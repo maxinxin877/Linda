@@ -1,0 +1,158 @@
+# miniCoze/docker-compose.yml
+# 根目录唯一 compose 文件；不使用已废弃的顶层 version 字段。
+# 服务名固定：frontend / backend / ai-service / postgres / nginx，全部接入自定义网络 minicoze-net。
+
+services:
+  # 前端：多阶段构建产物由容器内 nginx 静态托管，仅内网 80，不发布宿主机端口
+  frontend:
+    build:
+      context: ./minicoze-web
+      args:
+        # VITE_* 是构建期注入，必须经 build.args -> Dockerfile ARG 传入
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
+    image: minicoze-web:local
+    container_name: minicoze-frontend
+    expose:
+      - "80"
+    networks:
+      - minicoze-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  # 后端：Spring Boot 单 Maven 工程，容器内 8080，context-path=/api
+  backend:
+    build:
+      context: ./minicoze-server
+    image: minicoze-server:local
+    container_name: minicoze-server
+    environment:
+      APP_ENV: ${APP_ENV:-dev}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      # 完整 URL 优先；未设置时 application.yml 用 POSTGRES_HOST/PORT/DB 组合
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/minicoze}
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_DB: ${POSTGRES_DB:-minicoze}
+      POSTGRES_USER: ${POSTGRES_USER:-minicoze}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-minicoze}
+      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-service:8000}
+      AI_CONNECT_TIMEOUT: ${AI_CONNECT_TIMEOUT:-3000}
+      AI_READ_TIMEOUT: ${AI_READ_TIMEOUT:-60000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      # 接口文档（Knife4j）开关
+      DOC_ENABLED: ${DOC_ENABLED:-true}
+      # 数据库迁移（Flyway）开关
+      FLYWAY_ENABLED: ${FLYWAY_ENABLED:-true}
+      # 接口鉴权（JWT）
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
+      JWT_SECRET: ${JWT_SECRET:-minicoze-dev-only-secret-please-change-me-32bytes}
+      JWT_EXPIRE_SECONDS: ${JWT_EXPIRE_SECONDS:-7200}
+      JWT_ISSUER: ${JWT_ISSUER:-minicoze-server}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Asia/Shanghai}
+    expose:
+      - "8080"
+    networks:
+      - minicoze-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  # AI 服务：FastAPI + Uvicorn，容器内固定 8000，路由前缀 /ai
+  ai-service:
+    build:
+      context: ./minicoze-ai
+    image: minicoze-ai:local
+    container_name: minicoze-ai
+    environment:
+      APP_ENV: ${APP_ENV:-dev}
+      # 容器内监听端口固定 8000（宿主机映射端口见下方 ports）
+      AI_SERVICE_PORT: "8000"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Asia/Shanghai}
+    expose:
+      - "8000"
+    ports:
+      # 仅开发调试需要；生产不发布到宿主机（由 nginx 经内网 /ai 访问）
+      - "${AI_SERVICE_PORT:-8000}:8000"
+    networks:
+      - minicoze-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/ai/health',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  # 数据库：仅提供空实例，本阶段不含任何表结构设计
+  postgres:
+    image: postgres:16-alpine
+    container_name: minicoze-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-minicoze}
+      POSTGRES_USER: ${POSTGRES_USER:-minicoze}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-minicoze}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      # 开发环境映射到宿主机；生产可删除本段只留内网
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - minicoze-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-minicoze} -d ${POSTGRES_DB:-minicoze}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # 网关：唯一对外入口，静态资源 -> frontend，/api -> backend，/ai -> ai-service
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: minicoze-nginx
+    ports:
+      - "${NGINX_PORT:-80}:80"
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - minicoze-net
+    depends_on:
+      frontend:
+        condition: service_started
+      backend:
+        condition: service_started
+      ai-service:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+networks:
+  minicoze-net:
+    name: minicoze-net
+    driver: bridge
+
+volumes:
+  pgdata:
+    name: minicoze-pgdata

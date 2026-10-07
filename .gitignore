@@ -1,0 +1,42 @@
+# miniCoze/.gitignore —— 仓库级忽略规则
+
+# 前端依赖与产物
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# 后端构建产物
+target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# 环境变量：只提交 .env.example
+.env
+.env.local
+.env.*.local
+
+# 日志
+logs/
+*.log
+
+# Maven Wrapper 自动下载产物（mvnw/mvnw.cmd 与 wrapper.properties 必须提交）
+.mvn/wrapper/maven-wrapper.jar
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# 本地工具缓存（agent memory / 临时文件），不入库
+.workbuddy/

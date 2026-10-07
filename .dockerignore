@@ -1,0 +1,18 @@
+# miniCoze/.dockerignore —— 根目录通用忽略（各子模块另有自己的 .dockerignore 生效）
+.git
+.gitignore
+docs
+README.md
+*.md
+.env
+.env.*
+!.env.example
+node_modules
+**/node_modules
+**/dist
+**/target
+**/__pycache__
+**/.venv
+**/*.log
+.idea
+.vscode

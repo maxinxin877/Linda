@@ -1,0 +1,8 @@
+# minicoze-web/.dockerignore
+node_modules
+dist
+.env.local
+.env.*.local
+*.log
+.vscode
+.idea

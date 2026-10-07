@@ -1,0 +1,8 @@
+# miniCoze/.gitattributes
+# 统一换行符，避免 Windows 检出后 mvnw（shell 脚本）在 Linux 容器内无法执行
+* text=auto
+mvnw text eol=lf
+*.sh text eol=lf
+mvnw.cmd text eol=crlf
+*.cmd text eol=crlf
+docker-compose.yml text eol=lf
