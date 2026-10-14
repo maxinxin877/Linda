@@ -5,7 +5,7 @@ import { getHealth } from '../api/health';
 import type { HealthData } from '../types/api';
 
 /** 首页占位：仅验证 /api/health 连通性，接口失败显示 Empty 占位 */
-export default function HomePage() {
+function HomePage() {
   const [loading, setLoading] = useState(true);
   const [health, setHealth] = useState<HealthData | null>(null);
   const [failed, setFailed] = useState(false);
@@ -30,3 +30,5 @@ export default function HomePage() {
     </Card>
   );
 }
+
+export default HomePage
