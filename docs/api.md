@@ -2,10 +2,32 @@
 
 本文件只描述**占位协议骨架**：本阶段不实现用户、权限、智能体、工作流、插件、知识库、模型接入等业务逻辑，也不含任何数据库表设计。
 
+> ⚠️ **重要变更（2026-10-17，commit `a7afddb`「后端骨架重构」）**
+>
+> 本文档第 2 ~ 7 节描述的**全部占位接口已随骨架重构删除**，包括：
+> `GET /api/agents`、`GET /api/agents/{id}`、`GET /api/workflows`、
+> `POST /api/chat`、`POST /api/chat/stream`，
+> 以及承载它们的 `com.minicoze.server.dto.ChatRequestDTO`。
+>
+> 原因：这些接口零业务且包路径已随模块化调整变更（`ChatController` 的 SSE 事件名
+> `message`/`done` 也与接口契约的 7 类事件不一致），保留会误导接入方。
+>
+> **当前后端仅存以下对外接口**：
+
+  | 方法 | 路径 | 说明 |
+  | --- | --- | --- |
+  | GET | `/api/health` | 健康检查（免鉴权） |
+  | POST | `/api/auth/login` | 占位登录，签发 JWT（免鉴权，不校验口令） |
+  | GET | `/api/auth/me` | 当前登录用户，需令牌 |
+
+>
+> 流式对话接口由核心 E 在 `conversation` 模块实现，契约另见核心 E 的接口文档。
+> 下文保留历史内容仅作协议风格参考，**不要照此开发**。
+
 ## 接口文档（Knife4j）
 
 - Knife4j UI：`http://<host>:<port>/api/doc.html`（容器内经网关为 `http://localhost:${NGINX_PORT}/api/doc.html`）
-- OpenAPI JSON：`/api/v3/api-docs`；分组 JSON：`/api/v3/api-docs/minicoze-server`（分组定义见 `application.yml` 的 `springdoc.group-configs`）
+- OpenAPI JSON：`/api/v3/api-docs`；分组 JSON：按模块分组（`system`、`auth` 等，定义见 `application.yml` 的 `springdoc.group-configs`）
 - 开关：`DOC_ENABLED`（默认 `true`；生产置 `false`，或在 Nginx 放开 `deploy/nginx/nginx.conf` 中注释掉的文档屏蔽规则）
 - 注解约定：Controller 用 `@Tag` / `@Operation`，DTO 用 `@Schema`；本阶段只描述占位接口，不含业务字段
 
@@ -131,7 +153,8 @@ Authorization: Bearer <accessToken>
 { "message": "你好", "sessionId": "s-001" }
 ```
 
-后端承载类：`com.minicoze.server.dto.ChatRequestDTO`（字段 `message`、`sessionId`），命名遵循 `docs/08-后端分层目录与命名规范.md`。
+后端承载类：`com.minicoze.server.dto.ChatRequestDTO`（字段 `message`、`sessionId`），命名遵循 [`docs/08-后端包结构与命名规范.md`](08-后端包结构与命名规范.md)。
+> ⚠️ 历史内容：该类已随骨架重构删除，现位于 `conversation` 模块由核心 E 重新设计。
 前端 TS 类型（`minicoze-web/src/types/api.ts` 的 `ChatRequest`）与 Python 模型（`minicoze-ai/app/schemas/chat.py` 的 `ChatRequest`）属各自模块，不在后端分层规范约束内，字段与本契约保持一致。
 
 响应 200（单对象占位，本阶段固定 null）：

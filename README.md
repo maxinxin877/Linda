@@ -186,7 +186,7 @@ minicoze/
 ├── minicoze-ai/      # FastAPI AI 服务（路由前缀 /ai，不被浏览器直接调用）
 ├── deploy/nginx/     # 生产反向代理配置（唯一对外入口）
 ├── docs/api.md       # 接口协议示例（JSON 骨架）
-├── docs/08-后端分层目录与命名规范.md  # 后端命名规则、依赖方向、Flyway 约定
+├── docs/08-后端包结构与命名规范.md      # 后端包结构、命名规则、依赖方向、Flyway 约定
 ├── docs/09-后端包结构改造方案.md      # 后端包结构：基础层 + 按业务模块划分
 └── docker-compose.yml
 ```
@@ -211,7 +211,7 @@ minicoze-server/src/main/java/com/minicoze/server/
 
 完整规则（模块内依赖方向、跨模块调用边界、`common` 准入、Flyway 号段分配）见
 [docs/09-后端包结构改造方案.md](docs/09-后端包结构改造方案.md)；
-命名规则见 [docs/08-后端分层目录与命名规范.md](docs/08-后端分层目录与命名规范.md)；
+命名规则见 [docs/08-后端包结构与命名规范.md](docs/08-后端包结构与命名规范.md)；
 代码旁的速查版见 `minicoze-server/src/main/java/com/minicoze/server/README.md`。
 
 ## 7. 本阶段约定速查
