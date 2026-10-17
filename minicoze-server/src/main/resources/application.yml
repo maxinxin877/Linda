@@ -1,7 +1,7 @@
 # minicoze-server/src/main/resources/application.yml
 # 全部敏感配置走环境变量；本文件不含任何真实口令
 server:
-  port: 8080
+  port: 8081
   servlet:
     # 对外路径 = context-path(/api) + Controller 路径（/health -> /api/health）
     context-path: /api
@@ -18,7 +18,7 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   datasource:
     # 完整 URL 优先；未设置时由 POSTGRES_HOST/PORT/DB 组合
-    url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}}"
+    url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/minicoze?stringtype=unspecified}"
     username: ${POSTGRES_USER:minicoze}
     password: ${POSTGRES_PASSWORD:minicoze}
     driver-class-name: org.postgresql.Driver
