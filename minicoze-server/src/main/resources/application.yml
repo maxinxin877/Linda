@@ -109,7 +109,6 @@ minicoze:
       - /webjars/**
       - /v3/api-docs/**
       - /agents/**
-      - /workflows/**
       - /chat/**
   jwt:
     # HS256 密钥，至少 32 字节；APP_ENV=prod 时使用默认值会启动失败
