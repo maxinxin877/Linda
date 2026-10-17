@@ -33,7 +33,10 @@ spring:
     # 纯前端联调（无库）可置 FLYWAY_ENABLED=false；生产必须 true
     enabled: ${FLYWAY_ENABLED:true}
     locations: classpath:db/migration
-    # 已有表但无迁移历史时按版本 0 基线，保证 V1 不会被 baseline 静默跳过
+    # 已有表但无迁移历史时按版本 0 基线。
+    # ⚠️ 因基线脚本本身是 V0，V0 不大于 baseline-version，会被判定为「已由基线覆盖」而跳过。
+    #这正是期望行为：V0 仅是打通迁移链路的占位脚本（SELECT 1），跳过无副作用。
+    # 真正的业务脚本从 V1 起（且须遵守模块号段，见 server/README.md）。
     baseline-on-migrate: true
     baseline-version: 0
     validate-on-migrate: true
@@ -47,7 +50,7 @@ spring:
     default-property-inclusion: always
 
 mybatis-plus:
-  # 仅占位配置：本阶段不生成 Mapper / Entity / XML
+  # 各业务模块的 Mapper / Entity 由模块负责人在自己的包下创建
   configuration:
     map-underscore-to-camel-case: true
   global-config:
@@ -63,10 +66,15 @@ springdoc:
     enabled: ${DOC_ENABLED:true}
     path: /swagger-ui.html
   # 分组：Knife4j /doc.html 右上角分组下拉使用
+  # 按业务模块分组（模块包名变更时需同步维护此处）
   group-configs:
-    - group: minicoze-server
-      display-name: minicoze-server（后端骨架）
-      packages-to-scan: com.minicoze.server
+    - group: system
+      display-name: 系统（健康检查）
+      packages-to-scan: com.minicoze.server.system
+      paths-to-match: /**
+    - group: auth
+      display-name: 认证与用户
+      packages-to-scan: com.minicoze.server.auth
       paths-to-match: /**
 
 knife4j:
@@ -97,8 +105,8 @@ minicoze:
     # 鉴权总开关：false 时所有接口放行（仅限联调/压测），生产必须 true
     enabled: ${AUTH_ENABLED:true}
     # 免鉴权白名单：路径不含 context-path(/api) 前缀。
-    # 注意：/agents、/workflows、/chat 是骨架期占位接口，暂时放行；
-    #       接入真实业务逻辑时必须从白名单移除，改为需要令牌。
+    # ⚠️ 骨架期占位接口 /agents、/workflows、/chat 已随包结构改造删除，
+    #    对应白名单条目同步移除；各模块接入真实业务后默认全部需要令牌。
     permit-all:
       - /health
       - /error
@@ -108,9 +116,6 @@ minicoze:
       - /swagger-ui/**
       - /webjars/**
       - /v3/api-docs/**
-      - /agents/**
-      - /workflows/**
-      - /chat/**
   jwt:
     # HS256 密钥，至少 32 字节；APP_ENV=prod 时使用默认值会启动失败
     secret: ${JWT_SECRET:minicoze-dev-only-secret-please-change-me-32bytes}

@@ -117,10 +117,14 @@ curl -i http://localhost:${NGINX_PORT:-80}/api/health
 curl -i http://localhost:${NGINX_PORT:-80}/ai/health
 curl -s http://localhost:8000/ai/health        # 直连容器映射端口（开发环境）
 
-# SSE：应收到 message ×3 → done
-curl -N -X POST http://localhost:${NGINX_PORT:-80}/api/chat/stream \
-  -H "Content-Type: application/json" -d "{\"message\":\"hi\"}"
+# 占位登录：任意非空用户名/口令即可签发 JWT（APP_ENV=prod 时禁用）
+curl -s -X POST http://localhost:${NGINX_PORT:-80}/api/auth/login \
+  -H "Content-Type: application/json" -d '{"username":"demo","password":"123456"}'
 ```
+
+> ⚠️ 骨架期的 `/api/chat`、`/api/chat/stream`、`/api/agents`、`/api/workflows`
+> 均为零业务占位接口，已随包结构改造（见 `docs/09`）**全部删除**，不再提供。
+> 流式对话接口由核心 E 在 `conversation` 模块实现。
 
 启停与日志：
 
@@ -135,9 +139,9 @@ docker compose down            # 保留数据卷；加 -v 会删除 pgdata
 
 ### 数据库迁移（Flyway）
 
-- **脚本目录**：`minicoze-server/src/main/resources/db/migration/`，命名 `V{版本}__{小写描述}.sql`（如 `V2__create_agent_table.sql`）。
+- **脚本目录**：`minicoze-server/src/main/resources/db/migration/`，命名 `V{版本}__{小写描述}.sql`（如 `V10__create_conversation_table.sql`）。
 - **启动即迁移**：后端启动时自动执行未应用的脚本，版本与 checksum 记录在 `flyway_schema_history` 表；**已执行脚本不可再修改**，改了会导致启动校验失败。
-- **当前只有基线** `V1__baseline.sql`（骨架期不含业务表）。业务表由表结构负责人评审 `docs/03-数据库DDL.sql` 后拆分为 `V2`、`V3`… 提交，**禁止手工连库改表**。
+- **当前只有基线** `V0__baseline.sql`（版本号刻意用 V0，骨架期不含业务表，仅 `SELECT 1` 打通链路）。业务表由表结构负责人评审 `docs/03-数据库DDL.sql` 后按模块号段拆分提交，**禁止手工连库改表**。
 - **开关**：`FLYWAY_ENABLED`（默认 `true`）。置 `false` 时后端不连库做迁移、可在数据库不可用时启动（纯前端联调，已实测）；生产必须为 `true`。
 - **注意**：保持 `true` 时数据库不可达会**导致后端启动失败**——实测会重试约 1 分钟后进程以 `exit 1` 退出。compose 里 `backend` 已用 `postgres: service_healthy` 兜住这个竞态；本地单独跑后端时请确保库先起来，或临时置 `FLYWAY_ENABLED=false`。
 - **查看已应用版本**：
@@ -182,11 +186,33 @@ minicoze/
 ├── minicoze-ai/      # FastAPI AI 服务（路由前缀 /ai，不被浏览器直接调用）
 ├── deploy/nginx/     # 生产反向代理配置（唯一对外入口）
 ├── docs/api.md       # 接口协议示例（JSON 骨架）
-├── docs/08-后端分层目录与命名规范.md  # 后端分层目录职责与命名规则
+├── docs/08-后端分层目录与命名规范.md  # 后端命名规则、依赖方向、Flyway 约定
+├── docs/09-后端包结构改造方案.md      # 后端包结构：基础层 + 按业务模块划分
 └── docker-compose.yml
 ```
 
-后端分层目录（`controller` / `service` + `service/impl` / `mapper` / `entity` / `dto` / `vo`）的职责、依赖方向与命名规则见 [docs/08-后端分层目录与命名规范.md](docs/08-后端分层目录与命名规范.md)。
+后端包结构为**两级：基础层 + 模块层**。一级包即业务模块，模块内统一六层
+（`controller` / `service`+`service/impl` / `mapper` / `entity` / `dto` / `vo`）：
+
+```
+minicoze-server/src/main/java/com/minicoze/server/
+├── common/       # 🔒 基础层：统一响应、错误码、异常、常量、跨端契约对象
+├── config/       # 🔒 基础层：CORS / HTTP 客户端 / 安全 / Knife4j 配置
+├── security/     # 🔒 基础层：JWT 签发解析、认证过滤器、401/403 响应
+├── system/       # 🔒 平台运维：健康检查
+├── auth/         # 📌 认证与用户身份
+├── agent/        # 📦 核心 A：单 Agent 搭建
+├── knowledge/    # 📦 核心 B：RAG 知识库
+├── workflow/     # 📦 核心 C：工作流
+├── openapi/      # 📦 核心 D：SDK / 公开 API
+├── conversation/ # 📦 核心 E：对话链路
+└── plugin/       # 📦 核心 F：插件工具
+```
+
+完整规则（模块内依赖方向、跨模块调用边界、`common` 准入、Flyway 号段分配）见
+[docs/09-后端包结构改造方案.md](docs/09-后端包结构改造方案.md)；
+命名规则见 [docs/08-后端分层目录与命名规范.md](docs/08-后端分层目录与命名规范.md)；
+代码旁的速查版见 `minicoze-server/src/main/java/com/minicoze/server/README.md`。
 
 ## 7. 本阶段约定速查
 
