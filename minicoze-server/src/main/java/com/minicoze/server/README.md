@@ -75,13 +75,30 @@ server/
 | --- | --- |
 | 🔴 context-path | `server.servlet.context-path: /api`，Controller 的 `@RequestMapping` **不得再写 `/api` 前缀**，否则拼成 `/api/api/...` 直接 404 |
 | 🔴 不建 MyBatis XML | `src/main/resources/mapper/` **不创建**，统一注解式 |
-| 🔴 不用 Lombok | getter/setter 手写，依赖用显式构造器 |
 | 不引入 Micrometer | 链路追踪用 MDC + 手工 `traceId` 透传（`%X{traceId}`） |
 | Filter 不声明为 Bean | 由 `SecurityConfig` 手动 `new` + 注册，否则会被容器重复注册导致执行两遍 |
 | 不用 Lombok | DTO / VO 用 Java 17 `record`（语言特性，零环境配置风险）；Entity 手写 getter/setter，依赖用显式构造器 |
-| Flyway | `V0__baseline.sql` 骨架基线不动，业务表从 `V1` 起；**版本号已按模块分配号段，禁止越段占用** |
+| Flyway | `V0__baseline.sql` 骨架基线不动；业务表用**各模块专属版本号**前缀，禁止占用他人版本号 |
 
-## Flyway 版本号段
+## Flyway 版本号（团队约定：一人一个）
 
 基线脚本为 `V0__baseline.sql`（刻意用 V0，骨架期仅 `SELECT 1` 打通链路）。
-业务表按模块号段提交，**禁止越段占用**，防止多人并行提交撞版本号：
+业务表由各模块负责人用**自己的专属版本号**前缀提交，**禁止占用他人版本号**，
+从根本上避免多人并行提交撞版本号：
+
+| 版本号 | 编号 | 模块 | 负责人 |
+| --- | --- | --- | --- |
+| `V1.0` | 核心 A | 单 Agent 搭建 | 甘家源 |
+| `V1.1` | 核心 B | RAG 知识库管理 | 林陆川 |
+| `V1.2` | 核心 C | 工作流（自定义节点版） | 胡梅 |
+| `V1.3` | 核心 D | Agent SDK / API 封装 | 马均欣 |
+| `V1.4` | 核心 E | 对话页面（后端链路） | 朱涛 |
+| `V1.5` | 核心 F | 插件 / 工具调用 | 胡梅 |
+| `V1.6` | 基础 A | 前端框架 + 用户身份 + 插件工具 | 王凝 |
+| `V1.7` | 基础 B | 平台主设计 + 文件资源 + 知识库内容 | 刘静怡 |
+| `V1.8` | 基础 C | 对话页 UI 与工作流画布 | 李想 |
+| `V1.9` | 基础 D | 全链路 trace_id、模型配置管理 | 陈睿 |
+
+同一模块需追加脚本时用 `V1.4.1` 这类三位序号（Flyway 按数值比较，`V1.4.1` > `V1.4`）。
+
+已执行脚本**禁止修改**（Flyway 校验 checksum，改动会导致启动失败）。
