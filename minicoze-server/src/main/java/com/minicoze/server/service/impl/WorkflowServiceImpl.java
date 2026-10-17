@@ -4,11 +4,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.BizException;
+import com.minicoze.server.dto.CanvasGraphDTO;
 import com.minicoze.server.dto.CreateWorkflowRequestDTO;
 import com.minicoze.server.dto.UpdateWorkflowRequestDTO;
 import com.minicoze.server.entity.WorkflowEntity;
 import com.minicoze.server.mapper.WorkflowMapper;
 import com.minicoze.server.service.WorkflowService;
+import com.minicoze.server.service.engine.WorkflowEngine;
 import com.minicoze.server.vo.WorkflowDetailVO;
 import com.minicoze.server.vo.WorkflowVO;
 import org.springframework.stereotype.Service;
@@ -22,43 +24,38 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     private final WorkflowMapper workflowMapper;
     private final ObjectMapper objectMapper;
+    private final WorkflowEngine workflowEngine;
 
-    public WorkflowServiceImpl(WorkflowMapper workflowMapper, ObjectMapper objectMapper) {
+    public WorkflowServiceImpl(WorkflowMapper workflowMapper, ObjectMapper objectMapper, WorkflowEngine workflowEngine) {
         this.workflowMapper = workflowMapper;
         this.objectMapper = objectMapper;
+        this.workflowEngine = workflowEngine;
     }
 
     @Override
     public WorkflowDetailVO createWorkflow(CreateWorkflowRequestDTO request) {
-        // 1. 校验 code 唯一（软删也算占用）
         Long count = workflowMapper.selectCount(
-                new LambdaQueryWrapper<WorkflowEntity>()
-                        .eq(WorkflowEntity::getCode, request.getCode())
+                new LambdaQueryWrapper<WorkflowEntity>().eq(WorkflowEntity::getCode, request.getCode())
         );
         if (count > 0) {
             throw new BizException(40901, "工作流 code 已存在");
         }
 
-        // 2. 组装实体
         WorkflowEntity entity = new WorkflowEntity();
         entity.setCode(request.getCode());
         entity.setName(request.getName());
         entity.setDescription(request.getDescription());
-        entity.setDefinition(request.getDefinition().toString()); // JsonNode -> String
-        entity.setStatus("draft"); // 默认草稿
+        entity.setDefinition(request.getDefinition().toString());
+        entity.setStatus("draft");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
 
-        // 3. 插入（雪花 ID 自动生成并回填）
         workflowMapper.insert(entity);
-
-        // 4. 返回详情
         return toDetailVO(entity);
     }
 
     @Override
     public List<WorkflowVO> listWorkflows() {
-        // 查询未删除的，按更新时间倒序
         List<WorkflowEntity> list = workflowMapper.selectList(
                 new LambdaQueryWrapper<WorkflowEntity>()
                         .isNull(WorkflowEntity::getDeletedAt)
@@ -77,16 +74,9 @@ public class WorkflowServiceImpl implements WorkflowService {
     public WorkflowDetailVO updateWorkflow(String workflowId, UpdateWorkflowRequestDTO request) {
         WorkflowEntity entity = getEntityOrThrow(workflowId);
 
-        // 只更新传入的字段
-        if (request.getName() != null) {
-            entity.setName(request.getName());
-        }
-        if (request.getDescription() != null) {
-            entity.setDescription(request.getDescription());
-        }
-        if (request.getDefinition() != null) {
-            entity.setDefinition(request.getDefinition().toString());
-        }
+        if (request.getName() != null) entity.setName(request.getName());
+        if (request.getDescription() != null) entity.setDescription(request.getDescription());
+        if (request.getDefinition() != null) entity.setDefinition(request.getDefinition().toString());
 
         entity.setUpdatedAt(LocalDateTime.now());
         workflowMapper.updateById(entity);
@@ -97,20 +87,31 @@ public class WorkflowServiceImpl implements WorkflowService {
     @Override
     public void deleteWorkflow(String workflowId) {
         WorkflowEntity entity = getEntityOrThrow(workflowId);
-
-        // TODO: 后续需校验是否有 Agent 绑定了该工作流，如果有，禁止删除
-
-        // 软删除
         entity.setDeletedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         workflowMapper.updateById(entity);
     }
 
+    @Override
+    public String runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId) {
+        // 1. 查工作流
+        WorkflowEntity workflow = getEntityOrThrow(workflowId);
+
+        // 2. 把画布 JSON 解析成 CanvasGraphDTO
+        CanvasGraphDTO graph;
+        try {
+            graph = objectMapper.readValue(workflow.getDefinition(), CanvasGraphDTO.class);
+        } catch (Exception e) {
+            throw new BizException(50000, "画布 JSON 格式错误");
+        }
+
+        // 3. 调用执行引擎
+        System.out.println("接收到的 traceId: " + traceId + ", toolCallId: " + toolCallId);
+        return workflowEngine.runWorkflow(graph, inputParams);
+    }
+
     // ================= 私有辅助方法 =================
 
-    /**
-     * 查询实体，不存在或已删除则抛异常
-     */
     private WorkflowEntity getEntityOrThrow(String workflowId) {
         Long id;
         try {
@@ -126,43 +127,23 @@ public class WorkflowServiceImpl implements WorkflowService {
         return entity;
     }
 
-    /**
-     * 实体转列表 VO
-     */
     private WorkflowVO toVO(WorkflowEntity entity) {
         return new WorkflowVO(
-                String.valueOf(entity.getId()),
-                entity.getName(),
-                entity.getCode(),
-                entity.getDescription(),
-                entity.getStatus(),
-                entity.getCreatedAt(),
-                entity.getUpdatedAt()
+                String.valueOf(entity.getId()), entity.getName(), entity.getCode(),
+                entity.getDescription(), entity.getStatus(), entity.getCreatedAt(), entity.getUpdatedAt()
         );
     }
 
-    /**
-     * 实体转详情 VO
-     */
     private WorkflowDetailVO toDetailVO(WorkflowEntity entity) {
         JsonNode definitionNode = null;
         if (entity.getDefinition() != null) {
             try {
                 definitionNode = objectMapper.readTree(entity.getDefinition());
-            } catch (Exception e) {
-                // JSON 解析失败，返回 null 或原样返回
-            }
+            } catch (Exception ignored) {}
         }
-
         return new WorkflowDetailVO(
-                String.valueOf(entity.getId()),
-                entity.getName(),
-                entity.getCode(),
-                entity.getDescription(),
-                definitionNode,
-                entity.getStatus(),
-                entity.getCreatedAt(),
-                entity.getUpdatedAt()
+                String.valueOf(entity.getId()), entity.getName(), entity.getCode(),
+                entity.getDescription(), definitionNode, entity.getStatus(), entity.getCreatedAt(), entity.getUpdatedAt()
         );
     }
 }

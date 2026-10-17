@@ -36,4 +36,13 @@ public interface WorkflowService {
      * 删除工作流（软删除）
      */
     void deleteWorkflow(String workflowId);
+    /**
+     * 运行工作流
+     * @param workflowId 工作流 ID
+     * @param inputParams 入参 JSON
+     * @param traceId 链路 ID
+     * @param toolCallId 工具调用 ID
+     * @return 运行结果
+     */
+    String runWorkflow(String workflowId, com.fasterxml.jackson.databind.JsonNode inputParams, String traceId, String toolCallId);
 }

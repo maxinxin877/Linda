@@ -3,6 +3,7 @@ package com.minicoze.server.controller;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.dto.CreateWorkflowRequestDTO;
 import com.minicoze.server.dto.UpdateWorkflowRequestDTO;
+import com.minicoze.server.dto.RunWorkflowRequestDTO;
 import com.minicoze.server.service.AgentWorkflowBindingService;
 import com.minicoze.server.service.WorkflowService;
 import com.minicoze.server.vo.BindingVO;
@@ -67,4 +68,26 @@ public class WorkflowController {
     public Result<List<BindingVO>> listAgentsByWorkflow(@PathVariable String workflowId) {
         return Result.success(bindingService.listAgentsByWorkflow(workflowId));
     }
+
+    // ================= 新增运行接口 =================
+
+    @Operation(summary = "执行工作流", description = "核心 E 或测试调用此接口运行工作流")
+    @PostMapping("/run")
+    public Result<String> run(
+            @RequestHeader(value = "X-Trace-Id", required = false) String traceId,
+            @Valid @RequestBody RunWorkflowRequestDTO request) {
+
+        if (traceId == null || traceId.trim().isEmpty()) {
+            traceId = java.util.UUID.randomUUID().toString().replace("-", "");
+        }
+
+        String result = workflowService.runWorkflow(
+                request.getWorkflowId(),
+                request.getInputParams(),
+                traceId,
+                request.getToolCallId()
+        );
+        return Result.success(result);
+    }
+
 }
