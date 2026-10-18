@@ -28,7 +28,9 @@ spring:
       connection-timeout: 3000
       maximum-pool-size: 5
       minimum-idle: 1
-  # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本}__{描述}.sql
+  # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本号}__{描述}.sql
+  # ⚠️ 版本号由团队「一人一个专属版本号」分配（V1.0~V1.9），禁止占用他人版本号，
+  #    对照表见 docs/08-后端包结构与命名规范.md §6.1。
   flyway:
     # 纯前端联调（无库）可置 FLYWAY_ENABLED=false；生产必须 true
     enabled: ${FLYWAY_ENABLED:true}
@@ -36,7 +38,7 @@ spring:
     # 已有表但无迁移历史时按版本 0 基线。
     # ⚠️ 因基线脚本本身是 V0，V0 不大于 baseline-version，会被判定为「已由基线覆盖」而跳过。
     #这正是期望行为：V0 仅是打通迁移链路的占位脚本（SELECT 1），跳过无副作用。
-    # 真正的业务脚本从 V1 起（且须遵守模块号段，见 server/README.md）。
+    # 真正的业务脚本用团队分配的专属版本号（V1.0 ~ V1.9），且须遵守团队数据库强制规范。
     baseline-on-migrate: true
     baseline-version: 0
     validate-on-migrate: true
@@ -94,7 +96,7 @@ minicoze:
   # APP_ENV 用于启动日志中的环境标识
   app-env: ${APP_ENV:dev}
   ai:
-    # AI_SERVICE_URL 不含 /ai，代码内固定拼接 /ai/chat、/ai/chat/stream
+    # AI_SERVICE_URL 不含路径前缀，代码内固定拼接 /internal/agent/run（Q1 已定稿）
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}

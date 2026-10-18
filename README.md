@@ -139,9 +139,11 @@ docker compose down            # 保留数据卷；加 -v 会删除 pgdata
 
 ### 数据库迁移（Flyway）
 
-- **脚本目录**：`minicoze-server/src/main/resources/db/migration/`，命名 `V{版本}__{小写描述}.sql`（如 `V10__create_conversation_table.sql`）。
+- **脚本目录**：`minicoze-server/src/main/resources/db/migration/`，命名 `V{版本号}__{小写描述}.sql`（如 `V1.4__create_conversation_table.sql`）。
 - **启动即迁移**：后端启动时自动执行未应用的脚本，版本与 checksum 记录在 `flyway_schema_history` 表；**已执行脚本不可再修改**，改了会导致启动校验失败。
-- **当前只有基线** `V0__baseline.sql`（版本号刻意用 V0，骨架期不含业务表，仅 `SELECT 1` 打通链路）。业务表由表结构负责人评审 `docs/03-数据库DDL.sql` 后按模块号段拆分提交，**禁止手工连库改表**。
+- **版本号分配**：团队已拍板「**一人一个专属版本号**」，见 [docs/08-后端包结构与命名规范.md](docs/08-后端包结构与命名规范.md) §6.1 的团队版本号表。**禁止占用他人版本号。** 同模块追加脚本用三位序号（`V1.4.1`）。
+- **当前只有基线** `V0__baseline.sql`（版本号刻意用 V0，骨架期不含业务表，仅 `SELECT 1` 打通链路）。业务表由各模块负责人按自己的专属版本号拆分提交，**禁止手工连库改表**。
+- **建表规范**：一律遵守团队数据库强制规范 —— BIGINT 雪花主键（应用层生成，DB 不自增）、`TIMESTAMP` 不写精度、软删字段统一 `deleted_at`、普通索引用部分索引带 `WHERE deleted_at IS NULL`、**禁 `ON DELETE CASCADE`**、枚举用 `VARCHAR + CHECK` 不用 PG ENUM、BIGINT 出参序列化为字符串。
 - **开关**：`FLYWAY_ENABLED`（默认 `true`）。置 `false` 时后端不连库做迁移、可在数据库不可用时启动（纯前端联调，已实测）；生产必须为 `true`。
 - **注意**：保持 `true` 时数据库不可达会**导致后端启动失败**——实测会重试约 1 分钟后进程以 `exit 1` 退出。compose 里 `backend` 已用 `postgres: service_healthy` 兜住这个竞态；本地单独跑后端时请确保库先起来，或临时置 `FLYWAY_ENABLED=false`。
 - **查看已应用版本**：
@@ -183,11 +185,12 @@ docker compose down            # 保留数据卷；加 -v 会删除 pgdata
 minicoze/
 ├── minicoze-web/     # React 前端（静态资源，仅调用 /api）
 ├── minicoze-server/  # Spring Boot 后端（单 Maven 工程，context-path=/api）
-├── minicoze-ai/      # FastAPI AI 服务（路由前缀 /ai，不被浏览器直接调用）
+├── minicoze-ai/      # FastAPI AI 服务（健康检查 /ai/health；业务接口 /internal/agent/run 仅 Java 可达）
 ├── deploy/nginx/     # 生产反向代理配置（唯一对外入口）
 ├── docs/api.md       # 接口协议示例（JSON 骨架）
 ├── docs/08-后端包结构与命名规范.md      # 后端包结构、命名规则、依赖方向、Flyway 约定
 ├── docs/09-后端包结构改造方案.md      # 后端包结构：基础层 + 按业务模块划分
+├── docs/10-Python服务包结构改造方案.md # Python 侧包结构：基础层 + 按业务模块划分
 └── docker-compose.yml
 ```
 
@@ -209,7 +212,20 @@ minicoze-server/src/main/java/com/minicoze/server/
 └── plugin/       # 📦 核心 F：插件工具
 ```
 
-完整规则（模块内依赖方向、跨模块调用边界、`common` 准入、Flyway 号段分配）见
+Python 侧同样是**基础层 + 模块层**，心智模型与 Java 一致，但不照搬六层
+（Python 无数据库，故无 `mapper`/`entity`；无 Spring IoC，故无 `service/impl/`）：
+
+```
+minicoze-ai/app/
+├── core/         # 🔒 基础层：config / logging / trace（trace.py 待实现）
+├── client/       # 🔒 基础层：出站 HTTP 封装（knowledge.py 待实现）
+├── errors.py     # 🔒 基础层：统一异常与错误码
+├── system/       # 📦 平台运维：router.py（GET /ai/health）
+├── agent/        # 📦 核心 E：router / schema / service / runtime（待实现）
+└── knowledge/    # 📦 核心 B：service.py（占位，下一阶段）
+```
+
+完整规则（模块内依赖方向、跨模块调用边界、`common` 准入、Flyway 专属版本号分配）见
 [docs/09-后端包结构改造方案.md](docs/09-后端包结构改造方案.md)；
 命名规则见 [docs/08-后端包结构与命名规范.md](docs/08-后端包结构与命名规范.md)；
 代码旁的速查版见 `minicoze-server/src/main/java/com/minicoze/server/README.md`。
