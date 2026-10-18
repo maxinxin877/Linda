@@ -1,5 +1,6 @@
 package com.minicoze.server.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.dto.CreatePluginRequestDTO;
 import com.minicoze.server.dto.CreatePluginToolRequestDTO;
 import com.minicoze.server.dto.TestToolRequestDTO;
@@ -15,4 +16,7 @@ public interface PluginService {
     PluginDetailVO getPluginDetail(String pluginId);
     PluginDetailVO addTool(String pluginId, CreatePluginToolRequestDTO request);
     Map<String, Object> testTool(String pluginId, String toolId, TestToolRequestDTO request);
+
+    // 新增：正式调用工具
+    Map<String, Object> invokeTool(String toolName, JsonNode args, String traceId, String toolCallId, String agentId);
 }

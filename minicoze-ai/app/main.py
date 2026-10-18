@@ -3,35 +3,19 @@
 不配置 CORS 中间件：AI 服务只被 Spring Boot 服务端在内网调用，浏览器不直接访问，跨域无关。
 """
 
-import logging
-from contextlib import asynccontextmanager
-
 from fastapi import FastAPI
-
-from app.core.config import settings
-from app.core.logging import setup_logging
-from app.routes import chat, health
-
-setup_logging()
-
-logger = logging.getLogger("minicoze-ai")
-
-
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    """启动日志形如：[minicoze-ai] env=dev port=8000。"""
-    logger.info("[minicoze-ai] env=%s port=%s", settings.app_env, settings.ai_service_port)
-    yield
-
+# 导入咱们刚才写的工具路由
+from app.routes.plugin_routes import router as plugin_router
 
 app = FastAPI(
-    title="minicoze-ai",
-    version="0.1.0",
-    lifespan=lifespan,
-    docs_url="/ai/docs",
-    openapi_url="/ai/openapi.json",
+    title="MiniCoze AI 引擎", 
+    description="负责核心 C (工作流执行) 和 核心 F (插件工具调用)",
+    version="1.0.0"
 )
 
-# 路由前缀统一为 /ai（health.router 与 chat.router 均为 APIRouter(prefix="/ai")）
-app.include_router(health.router)
-app.include_router(chat.router)
+# 注册咱们的工具路由
+app.include_router(plugin_router)
+
+@app.get("/health", tags=["健康检查"])
+def health_check():
+    return {"status": "ok", "message": "MiniCoze AI 引擎已就绪"}
