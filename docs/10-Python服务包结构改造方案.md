@@ -94,7 +94,7 @@ app/
 | 两端 | 浏览器 ↔ Java(8080) | Java(8080) ↔ Python(8000) |
 | 协议 | **SSE**（已定，POST + fetch） | **NDJSON**（✅ 本次拍板） |
 | 事件 | 7 类（`start` 由 Java 发） | 6 类（Python 只发 6 类） |
-| 路径 | `/api/v1/conversations/chat` | `/internal/agent/run` |
+| 路径 | `/api/conversations/chat` | `/internal/agent/run` |
 
 **7 类事件的映射发生在 Java 侧**，因此 Q2 选NDJSON **不影响前端任何一行代码**。
 
