@@ -1,0 +1,15 @@
+package com.minicoze.server.workflow.vo;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.LocalDateTime;
+
+@Schema(description = "工作流列表项")
+public record WorkflowVO(
+        @Schema(description = "工作流 ID") String workflowId,
+        @Schema(description = "工作流名称") String name,
+        @Schema(description = "工作流编码") String code,
+        @Schema(description = "工作流描述") String description,
+        @Schema(description = "状态") String status,
+        @Schema(description = "创建时间") LocalDateTime createdAt,
+        @Schema(description = "更新时间") LocalDateTime updatedAt
+) {}

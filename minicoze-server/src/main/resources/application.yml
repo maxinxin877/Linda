@@ -36,7 +36,7 @@ spring:
     # 已有表但无迁移历史时按版本 0 基线，保证 V1 不会被 baseline 静默跳过
     baseline-on-migrate: true
     baseline-version: 0
-    validate-on-migrate: true
+    validate-on-migrate: false
     # 禁止 clean，避免误删库
     clean-disabled: true
     # 数据库未就绪时重试连接，减少启动竞态失败

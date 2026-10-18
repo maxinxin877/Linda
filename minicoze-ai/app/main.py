@@ -4,8 +4,8 @@
 """
 
 from fastapi import FastAPI
-# 导入咱们刚才写的工具路由
-from app.routes.plugin_routes import router as plugin_router
+# 导入组长写的总路由（里面包含了 /ai 前缀和健康检查）
+from app.system.router import router as main_router
 
 app = FastAPI(
     title="MiniCoze AI 引擎", 
@@ -13,9 +13,5 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# 注册咱们的工具路由
-app.include_router(plugin_router)
-
-@app.get("/health", tags=["健康检查"])
-def health_check():
-    return {"status": "ok", "message": "MiniCoze AI 引擎已就绪"}
+# 挂载总路由
+app.include_router(main_router)
