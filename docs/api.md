@@ -202,10 +202,18 @@ data: {"code":50000,"message":"internal error","data":null}
 
 心跳：Python 侧真实实现每 15s 发送注释帧 `: ping\n\n`，占位实现不发。
 
-## 8. POST /ai/chat、POST /ai/chat/stream（Python 侧，路径前缀 /ai）
+## 8. Java↔Python 内部链路（路径前缀 /internal，仅容器内网可达）
 
-- `POST /ai/chat` → `{ "code": 0, "message": "ok", "data": null }`
-- `POST /ai/chat/stream` → 帧序列与第 7 节完全一致。
+链路 B 与链路 A 是两套独立协议，**对外不暴露**。
 
-调用链：`前端 /api/chat/stream` → `Spring Boot` → `POST http://ai-service:8000/ai/chat/stream`。
-注意：`AI_SERVICE_URL` 不含 `/ai`，`/ai` 由代码内固定拼接，严禁出现 `/ai/ai/...` 或 `/api/api/...`。
+- `POST /internal/agent/run` → 请求体 `AgentRuntimeContext`，响应为 **NDJSON**（一行一个事件）
+- Python 只发 6 类事件（`token` / `tool_call` / `tool_result` / `reference` / `done` / `error`），
+  `start` 帧由 Java 侧生成后随链路 A 的 SSE 下发（conversationId / messageId / seq 落库后才确定）
+
+调用链：`前端 --SSE--> Spring Boot --NDJSON--> http://ai-service:8000/internal/agent/run`。
+
+路由约束：
+- `AI_SERVICE_URL` 不含任何路径前缀（形如 `http://localhost:8000`），路径由代码内用常量拼接
+  （见 `HttpClientConfig.AI_AGENT_RUN_PATH`），严禁出现 `/ai/ai/...` 或 `/api/api/...`
+- Nginx 只透出 `location = /ai/health` 这一个精确路径；`/ai/` 下其余路径一律 `return 404`
+- 原 `POST /ai/chat`、`POST /ai/chat/stream` 占位接口**已随目录重构删除**，请勿再参照

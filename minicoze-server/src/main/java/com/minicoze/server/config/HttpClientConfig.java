@@ -14,10 +14,24 @@ import reactor.netty.http.client.HttpClient;
 /**
  * AI 服务 HTTP 客户端占位。
  * <p>同步用 RestClient，流式用 WebClient；基址一律从 AI_SERVICE_URL 注入，禁止硬编码。
- * <p>注意：base-url 不含 /ai，调用路径由代码内固定拼接（如 /ai/chat），避免出现 /ai/ai。
+ * <p>注意：base-url 不含任何路径前缀（形如 {@code http://localhost:8000}），
+ * 业务路径一律由代码内用常量拼接，避免出现 {@code /ai/ai} 这类重复前缀。
+ * <p>对外暴露的健康检查路径是 {@code /ai/health}（Nginx 只透出这一个精确路径）；
+ * 而 Java↔Python 的内部调用走 {@link #AI_AGENT_RUN_PATH}，仅容器内网可达，不经 Nginx。
  */
 @Configuration
 public class HttpClientConfig {
+
+    /**
+     * 链路 B（Java↔Python）的内部调用路径，Q1 已定稿。
+     * <p>请求体 {@code AgentRuntimeContext}，响应为 NDJSON（一行一个事件）。
+     */
+    public static final String AI_AGENT_RUN_PATH = "/internal/agent/run";
+
+    /**
+     * 链路 B 的链路健康检查路径，与 {@code app/system/router.py} 的 prefix 对应。
+     */
+    public static final String AI_HEALTH_PATH = "/ai/health";
 
     @Value("${minicoze.ai.base-url}")
     private String baseUrl;
@@ -43,7 +57,10 @@ public class HttpClientConfig {
                 .build();
     }
 
-    /** 流式调用占位 Bean：本阶段 /api/chat/stream 直接发固定事件序列，保持未使用状态 */
+    /**
+     * 流式调用占位 Bean：链路 B 用它消费 Python 返回的 NDJSON。
+     * <p>本阶段保持未使用状态，等 agent/runtime.py 实现后再接入。
+     */
     @Bean
     public WebClient aiWebClient() {
         HttpClient httpClient = HttpClient.create()
