@@ -4,13 +4,16 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.BizException;
+import com.minicoze.server.security.TraceIdContext;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
 import com.minicoze.server.workflow.entity.WorkflowEntity;
+import com.minicoze.server.workflow.entity.WorkflowRunEntity;
 import com.minicoze.server.workflow.mapper.WorkflowMapper;
+import com.minicoze.server.workflow.mapper.WorkflowRunMapper;
 import com.minicoze.server.workflow.service.WorkflowService;
-import com.minicoze.server.workflow.service.engine.WorkflowEngine;
+import com.minicoze.server.workflow.service.engine.WorkflowEngine; // 你的包路径
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
 import org.springframework.stereotype.Service;
@@ -23,11 +26,16 @@ import java.util.stream.Collectors;
 public class WorkflowServiceImpl implements WorkflowService {
 
     private final WorkflowMapper workflowMapper;
+    private final WorkflowRunMapper workflowRunMapper;
     private final ObjectMapper objectMapper;
     private final WorkflowEngine workflowEngine;
 
-    public WorkflowServiceImpl(WorkflowMapper workflowMapper, ObjectMapper objectMapper, WorkflowEngine workflowEngine) {
+    public WorkflowServiceImpl(WorkflowMapper workflowMapper,
+                               WorkflowRunMapper workflowRunMapper,
+                               ObjectMapper objectMapper,
+                               WorkflowEngine workflowEngine) {
         this.workflowMapper = workflowMapper;
+        this.workflowRunMapper = workflowRunMapper;
         this.objectMapper = objectMapper;
         this.workflowEngine = workflowEngine;
     }
@@ -94,34 +102,51 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     @Override
     public String runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId) {
-        // 1. 查工作流
         WorkflowEntity workflow = getEntityOrThrow(workflowId);
 
-        // 2. 把画布 JSON 解析成 CanvasGraphDTO
-        CanvasGraphDTO graph;
-        try {
-            graph = objectMapper.readValue(workflow.getDefinition(), CanvasGraphDTO.class);
-        } catch (Exception e) {
-            throw new BizException(50000, "画布 JSON 格式错误: " + e.getMessage());
+        String currentTraceId = traceId;
+        if (currentTraceId == null || currentTraceId.isEmpty()) {
+            // 尝试从组长的上下文中获取，获取不到就重新生成
+            currentTraceId = TraceIdContext.get();
+            if (currentTraceId == null) {
+                currentTraceId = TraceIdContext.newTraceId(); // 组长写的生成 UUID 方法
+            }
         }
 
-        // 3. 调用执行引擎（把5个参数全都传进去！）
-        System.out.println("========== 开始执行工作流 ==========");
-        System.out.println("接收到的 traceId: " + traceId + ", toolCallId: " + toolCallId);
+        // 1. 插入 workflow_run 主流水
+        WorkflowRunEntity runEntity = new WorkflowRunEntity();
+        runEntity.setWorkflowId(workflow.getId());
+        runEntity.setTraceId(currentTraceId);
+        runEntity.setToolCallId(toolCallId);
+        runEntity.setInput(inputParams != null ? inputParams.toString() : "{}");
+        runEntity.setStatus("running");
+        runEntity.setStartedAt(LocalDateTime.now());
+        workflowRunMapper.insert(runEntity);
 
-        String result = workflowEngine.runWorkflow(
-                workflow.getId(),
-                graph,
-                inputParams,
-                traceId,
-                toolCallId
-        );
+        try {
+            CanvasGraphDTO graph = objectMapper.readValue(workflow.getDefinition(), CanvasGraphDTO.class);
 
-        System.out.println("========== 工作流执行完毕 ==========");
-        return result;
+            // ========================================================
+            // 就在这里！传入 3 个参数（graph, inputParams, runEntity.getId()）
+            // ========================================================
+            String result = workflowEngine.runWorkflow(graph, inputParams, runEntity.getId(),currentTraceId);
+
+            runEntity.setStatus("success");
+            runEntity.setOutput(result);
+            runEntity.setEndedAt(LocalDateTime.now());
+            workflowRunMapper.updateById(runEntity);
+
+            return result;
+
+        } catch (Exception e) {
+            runEntity.setStatus("failed");
+            runEntity.setErrorMessage(e.getMessage());
+            runEntity.setEndedAt(LocalDateTime.now());
+            workflowRunMapper.updateById(runEntity);
+
+            throw new BizException(50000, "工作流执行失败: " + e.getMessage());
+        }
     }
-
-    // ================= 私有辅助方法 =================
 
     private WorkflowEntity getEntityOrThrow(String workflowId) {
         Long id;
