@@ -1,9 +1,10 @@
 package com.minicoze.server.workflow.service;
 
-import com.minicoze.server.dto.CreateWorkflowRequestDTO;
-import com.minicoze.server.dto.UpdateWorkflowRequestDTO;
-import com.minicoze.server.vo.WorkflowDetailVO;
-import com.minicoze.server.vo.WorkflowVO;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
+import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
+import com.minicoze.server.workflow.vo.WorkflowDetailVO;
+import com.minicoze.server.workflow.vo.WorkflowVO;
 
 import java.util.List;
 

@@ -1,14 +1,14 @@
 package com.minicoze.server.workflow.controller;
 
 import com.minicoze.server.common.Result;
-import com.minicoze.server.dto.CreateWorkflowRequestDTO;
-import com.minicoze.server.dto.UpdateWorkflowRequestDTO;
-import com.minicoze.server.dto.RunWorkflowRequestDTO;
+import com.minicoze.server.vo.BindingVO;
+import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
+import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
+import com.minicoze.server.workflow.dto.RunWorkflowRequestDTO;
 import com.minicoze.server.workflow.service.AgentWorkflowBindingService;
 import com.minicoze.server.workflow.service.WorkflowService;
-import com.minicoze.server.vo.BindingVO;
-import com.minicoze.server.vo.WorkflowDetailVO;
-import com.minicoze.server.vo.WorkflowVO;
+import com.minicoze.server.workflow.vo.WorkflowDetailVO;
+import com.minicoze.server.workflow.vo.WorkflowVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -22,7 +22,7 @@ import java.util.List;
 public class WorkflowController {
 
     private final WorkflowService workflowService;
-    private final AgentWorkflowBindingService bindingService; // 新增注入
+    private final AgentWorkflowBindingService bindingService;
 
     public WorkflowController(WorkflowService workflowService, AgentWorkflowBindingService bindingService) {
         this.workflowService = workflowService;
@@ -62,14 +62,11 @@ public class WorkflowController {
         return Result.success(null);
     }
 
-    // ===== 这里是新增的契约接口 =====
     @Operation(summary = "查询工作流被哪些 Agent 绑定", description = "删除工作流前置校验，做删除保护")
     @GetMapping("/{workflowId}/bind-agents")
     public Result<List<BindingVO>> listAgentsByWorkflow(@PathVariable String workflowId) {
         return Result.success(bindingService.listAgentsByWorkflow(workflowId));
     }
-
-    // ================= 新增运行接口 =================
 
     @Operation(summary = "执行工作流", description = "核心 E 或测试调用此接口运行工作流")
     @PostMapping("/run")
@@ -89,5 +86,4 @@ public class WorkflowController {
         );
         return Result.success(result);
     }
-
 }

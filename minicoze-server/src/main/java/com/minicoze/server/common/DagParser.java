@@ -1,6 +1,6 @@
 package com.minicoze.server.common;
 
-import com.minicoze.server.dto.CanvasGraphDTO;
+import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 
 import java.util.*;
 

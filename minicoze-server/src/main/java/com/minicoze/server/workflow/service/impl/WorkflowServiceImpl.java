@@ -4,15 +4,15 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.BizException;
-import com.minicoze.server.dto.CanvasGraphDTO;
-import com.minicoze.server.dto.CreateWorkflowRequestDTO;
-import com.minicoze.server.dto.UpdateWorkflowRequestDTO;
+import com.minicoze.server.workflow.dto.CanvasGraphDTO;
+import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
+import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
 import com.minicoze.server.workflow.entity.WorkflowEntity;
 import com.minicoze.server.workflow.mapper.WorkflowMapper;
 import com.minicoze.server.workflow.service.WorkflowService;
 import com.minicoze.server.workflow.service.engine.WorkflowEngine;
-import com.minicoze.server.vo.WorkflowDetailVO;
-import com.minicoze.server.vo.WorkflowVO;
+import com.minicoze.server.workflow.vo.WorkflowDetailVO;
+import com.minicoze.server.workflow.vo.WorkflowVO;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -102,12 +102,23 @@ public class WorkflowServiceImpl implements WorkflowService {
         try {
             graph = objectMapper.readValue(workflow.getDefinition(), CanvasGraphDTO.class);
         } catch (Exception e) {
-            throw new BizException(50000, "画布 JSON 格式错误");
+            throw new BizException(50000, "画布 JSON 格式错误: " + e.getMessage());
         }
 
-        // 3. 调用执行引擎
+        // 3. 调用执行引擎（把5个参数全都传进去！）
+        System.out.println("========== 开始执行工作流 ==========");
         System.out.println("接收到的 traceId: " + traceId + ", toolCallId: " + toolCallId);
-        return workflowEngine.runWorkflow(graph, inputParams);
+
+        String result = workflowEngine.runWorkflow(
+                workflow.getId(),
+                graph,
+                inputParams,
+                traceId,
+                toolCallId
+        );
+
+        System.out.println("========== 工作流执行完毕 ==========");
+        return result;
     }
 
     // ================= 私有辅助方法 =================
