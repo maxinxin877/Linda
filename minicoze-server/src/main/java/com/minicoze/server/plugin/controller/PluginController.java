@@ -1,12 +1,12 @@
 package com.minicoze.server.plugin.controller;
 
 import com.minicoze.server.common.Result;
-import com.minicoze.server.dto.CreatePluginRequestDTO;
-import com.minicoze.server.dto.CreatePluginToolRequestDTO;
-import com.minicoze.server.dto.TestToolRequestDTO;
+import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
+import com.minicoze.server.plugin.dto.CreatePluginToolRequestDTO;
+import com.minicoze.server.plugin.dto.TestToolRequestDTO;
 import com.minicoze.server.plugin.service.PluginService;
-import com.minicoze.server.vo.PluginDetailVO;
-import com.minicoze.server.vo.PluginVO;
+import com.minicoze.server.plugin.vo.PluginDetailVO;
+import com.minicoze.server.plugin.vo.PluginVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -53,9 +53,7 @@ public class PluginController {
     @Operation(summary = "测试工具执行")
     @PostMapping("/{id}/tools/{toolId}/test")
     public Result<Map<String, Object>> testTool(
-            @PathVariable String id,
-            @PathVariable String toolId,
-            @Valid @RequestBody TestToolRequestDTO request) {
+            @PathVariable String id, @PathVariable String toolId, @Valid @RequestBody TestToolRequestDTO request) {
         return Result.success(pluginService.testTool(id, toolId, request));
     }
 }

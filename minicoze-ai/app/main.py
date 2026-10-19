@@ -4,14 +4,13 @@
 """
 
 from fastapi import FastAPI
+
 # 导入组长写的总路由（里面包含了 /ai 前缀和健康检查）
 from app.system.router import router as main_router
+from app.system.chat_routes import router as chat_router
 
-app = FastAPI(
-    title="MiniCoze AI 引擎", 
-    description="负责核心 C (工作流执行) 和 核心 F (插件工具调用)",
-    version="1.0.0"
-)
+app = FastAPI(title="MiniCoze AI 引擎", docs_url="/docs", openapi_url="/openapi.json")
 
 # 挂载总路由
 app.include_router(main_router)
+app.include_router(chat_router, prefix="/ai")

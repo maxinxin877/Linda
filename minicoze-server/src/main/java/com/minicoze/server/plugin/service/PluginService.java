@@ -1,11 +1,11 @@
 package com.minicoze.server.plugin.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.minicoze.server.dto.CreatePluginRequestDTO;
-import com.minicoze.server.dto.CreatePluginToolRequestDTO;
-import com.minicoze.server.dto.TestToolRequestDTO;
-import com.minicoze.server.vo.PluginDetailVO;
-import com.minicoze.server.vo.PluginVO;
+import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
+import com.minicoze.server.plugin.dto.CreatePluginToolRequestDTO;
+import com.minicoze.server.plugin.dto.TestToolRequestDTO;
+import com.minicoze.server.plugin.vo.PluginDetailVO;
+import com.minicoze.server.plugin.vo.PluginVO;
 
 import java.util.List;
 import java.util.Map;

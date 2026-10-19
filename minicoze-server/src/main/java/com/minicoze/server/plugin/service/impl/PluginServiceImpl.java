@@ -4,9 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.BizException;
-import com.minicoze.server.dto.CreatePluginRequestDTO;
-import com.minicoze.server.dto.CreatePluginToolRequestDTO;
-import com.minicoze.server.dto.TestToolRequestDTO;
+import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
+import com.minicoze.server.plugin.dto.CreatePluginToolRequestDTO;
+import com.minicoze.server.plugin.dto.TestToolRequestDTO;
 import com.minicoze.server.plugin.entity.PluginEntity;
 import com.minicoze.server.plugin.entity.PluginInvocationEntity;
 import com.minicoze.server.plugin.entity.PluginToolEntity;
@@ -14,9 +14,9 @@ import com.minicoze.server.plugin.mapper.PluginInvocationMapper;
 import com.minicoze.server.plugin.mapper.PluginMapper;
 import com.minicoze.server.plugin.mapper.PluginToolMapper;
 import com.minicoze.server.plugin.service.PluginService;
-import com.minicoze.server.vo.PluginDetailVO;
-import com.minicoze.server.vo.PluginToolVO;
-import com.minicoze.server.vo.PluginVO;
+import com.minicoze.server.plugin.vo.PluginDetailVO;
+import com.minicoze.server.plugin.vo.PluginToolVO;
+import com.minicoze.server.plugin.vo.PluginVO;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -132,7 +132,7 @@ public class PluginServiceImpl implements PluginService {
 
         Map<String, Object> resultMap = new HashMap<>();
         try {
-            // 注意这里加了 /ai 前缀
+            // 这里改成 Python 不带 /ai 或者带 /ai 的实际路径，根据你刚才测试的来
             String pythonUrl = "http://localhost:8000/ai/tools/" + toolName + "/invoke";
 
             Map<String, Object> requestBody = new HashMap<>();
@@ -142,7 +142,6 @@ public class PluginServiceImpl implements PluginService {
             headers.setContentType(MediaType.APPLICATION_JSON);
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
-            // 这里加上了泛型防止警告
             Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
 
             long duration = System.currentTimeMillis() - startTime;
@@ -184,7 +183,7 @@ public class PluginServiceImpl implements PluginService {
                 entity.getIcon(),
                 entity.getType(),
                 entity.getStatus(),
-                entity.getCreatedAt() // 注意：如果是 Record 这里必须有 8 个参数
+                entity.getCreatedAt()
         );
     }
 
@@ -200,7 +199,6 @@ public class PluginServiceImpl implements PluginService {
                 t.getStatus()
         )).collect(Collectors.toList());
 
-        // 注意：这里必须对应 PluginDetailVO 的 Record 结构，9 个参数
         return new PluginDetailVO(
                 String.valueOf(entity.getId()),
                 entity.getName(),
@@ -209,8 +207,8 @@ public class PluginServiceImpl implements PluginService {
                 entity.getIcon(),
                 entity.getType(),
                 entity.getStatus(),
-                entity.getCreatedAt(), // LocalDateTime 类型
-                toolVOs                // List 类型
+                entity.getCreatedAt(),
+                toolVOs
         );
     }
 }
