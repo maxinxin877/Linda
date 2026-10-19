@@ -64,7 +64,7 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
         if (principal.isAborted()) {
             log.warn("反查命中已中断的运行，拒绝执行内部回调。traceId={} userId={}",
                     normalized, principal.userId());
-            throw new BusinessException(ErrorCode.CONVERSATION_ABORTED,
+            throw new BusinessException(ErrorCode.CONVERSATION_DELETED,
                     "该次运行已被用户中断，拒绝执行后续工具调用");
         }
 

@@ -76,7 +76,7 @@ class AgentTraceQueryServiceTest {
         assertThatThrownBy(() -> service.resolveByTraceId(TRACE_ABORTED))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getCode())
-                .isEqualTo(ErrorCode.CONVERSATION_ABORTED.getCode());
+                .isEqualTo(ErrorCode.CONVERSATION_DELETED.getCode());
     }
 
     @Test

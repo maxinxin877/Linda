@@ -38,7 +38,7 @@ public interface AgentTraceQueryService {
      * @return 执行主体，<b>永不返回 {@code null}</b>
      * @throws com.minicoze.server.common.exception.BusinessException
      *         格式非法或查不到行时抛 {@link com.minicoze.server.common.ErrorCode#PARAM_INVALID}；
-     *         状态为 {@code ABORTED} 时抛 {@link com.minicoze.server.common.ErrorCode#CONVERSATION_ABORTED}
+     *         状态为 {@code ABORTED} 时抛 {@link com.minicoze.server.common.ErrorCode#CONVERSATION_DELETED}
      */
     AgentTracePrincipalVO resolveByTraceId(String traceId);
 }
