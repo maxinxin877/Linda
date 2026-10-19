@@ -93,6 +93,14 @@ minicoze:
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  internal:
+    # Java↔Python 内部通道令牌，走 HTTP 头 X-Service-Token。
+    # 🔴 未配置时应用启动失败（StartupConfigValidator fail-fast）：
+    #    内部接口没有第二条认证路径，「未配置则放行」等于对全网敞开。
+    #    本地调试：export AGENT_INTERNAL_TOKEN=dev-internal-token
+    #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
+    #    轮换期可同时配置 primary + previous，服务端暂不接受双值（待 B7 收敛）。
+    token: ${AGENT_INTERNAL_TOKEN:}
   security:
     # 鉴权总开关：false 时所有接口放行（仅限联调/压测），生产必须 true
     enabled: ${AUTH_ENABLED:true}

@@ -12,25 +12,23 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.netty.http.client.HttpClient;
 
 /**
- * AI 服务 HTTP 客户端占位。
- * <p>同步用 RestClient，流式用 WebClient；基址一律从 AI_SERVICE_URL 注入，禁止硬编码。
- * <p>注意：base-url 不含任何路径前缀（形如 {@code http://localhost:8000}），
- * 业务路径一律由代码内用常量拼接，避免出现 {@code /ai/ai} 这类重复前缀。
- * <p>对外暴露的健康检查路径是 {@code /ai/health}（Nginx 只透出这一个精确路径）；
- * 而 Java↔Python 的内部调用走 {@link #AI_AGENT_RUN_PATH}，仅容器内网可达，不经 Nginx。
+ * AI 服务 HTTP 客户端占位。同步用 RestClient，流式用 WebClient。
+ *
+ * <p>base-url 一律从 AI_SERVICE_URL 注入且<b>不含任何路径前缀</b>，
+ * 业务路径由代码内常量拼接，避免出现 {@code /ai/ai} 这类重复前缀。
+ * 对外健康检查是 {@code /ai/health}（Nginx 只透出这一个精确路径）；
+ * Java↔Python 内部调用走 {@link #AI_AGENT_RUN_PATH}，仅容器内网可达、不经 Nginx。
  */
 @Configuration
 public class HttpClientConfig {
 
     /**
-     * 链路 B（Java↔Python）的内部调用路径，Q1 已定稿。
-     * <p>请求体 {@code AgentRuntimeContext}，响应为 NDJSON（一行一个事件）。
+     * 链路 B（Java↔Python）内部调用路径，Q1 已定稿。
+     * 请求体 {@code AgentRuntimeContext}，响应为 NDJSON（一行一个事件）。
      */
     public static final String AI_AGENT_RUN_PATH = "/internal/agent/run";
 
-    /**
-     * 链路 B 的链路健康检查路径，与 {@code app/system/router.py} 的 prefix 对应。
-     */
+    /** 与 {@code app/system/router.py} 的 prefix 对应。 */
     public static final String AI_HEALTH_PATH = "/ai/health";
 
     @Value("${minicoze.ai.base-url}")
@@ -42,9 +40,13 @@ public class HttpClientConfig {
     @Value("${minicoze.ai.read-timeout-ms}")
     private int readTimeoutMs;
 
-    /** 同步调用占位 Bean：超时来自 AI_CONNECT_TIMEOUT / AI_READ_TIMEOUT */
+    /**
+     * 同步调用 Bean：超时来自 AI_CONNECT_TIMEOUT / AI_READ_TIMEOUT。
+     * <p>🔑 已挂 {@link TraceClientHttpInterceptor}：出站自动注入
+     * {@code X-Trace-Id} + {@code X-Service-Token}，并做响应侧读回比对。
+     */
     @Bean
-    public RestClient aiRestClient() {
+    public RestClient aiRestClient(InternalTokenProperties internalTokenProperties) {
         // 用 JDK HttpClient（写全限定名，避免与下方 reactor 的 HttpClient 冲突）
         java.net.http.HttpClient jdkHttpClient = java.net.http.HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(connectTimeoutMs))
@@ -54,21 +56,23 @@ public class HttpClientConfig {
         return RestClient.builder()
                 .baseUrl(baseUrl)
                 .requestFactory(requestFactory)
+                .requestInterceptor(new TraceClientHttpInterceptor(internalTokenProperties))
                 .build();
     }
 
     /**
-     * 流式调用占位 Bean：链路 B 用它消费 Python 返回的 NDJSON。
-     * <p>本阶段保持未使用状态，等 agent/runtime.py 实现后再接入。
+     * 流式调用 Bean：链路 B 用它消费 Python 返回的 NDJSON。
+     * <p>🔑 已挂 {@link TraceWebClientFilter}：NDJSON 流式链路靠它透传 traceId。
      */
     @Bean
-    public WebClient aiWebClient() {
+    public WebClient aiWebClient(InternalTokenProperties internalTokenProperties) {
         HttpClient httpClient = HttpClient.create()
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, connectTimeoutMs)
                 .responseTimeout(Duration.ofMillis(readTimeoutMs));
         return WebClient.builder()
                 .baseUrl(baseUrl)
                 .clientConnector(new ReactorClientHttpConnector(httpClient))
+                .filter(new TraceWebClientFilter(internalTokenProperties))
                 .build();
     }
 }
