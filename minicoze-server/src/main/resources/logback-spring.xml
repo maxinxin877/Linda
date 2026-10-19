@@ -1,12 +1,50 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- minicoze-server/src/main/resources/logback-spring.xml —— 仅控制台输出，级别由 LOG_LEVEL 控制 -->
+<!--
+  minicoze-server/src/main/resources/logback-spring.xml —— 仅控制台输出，级别由 LOG_LEVEL 控制
+
+  🔑 %X{traceId}：从 MDC 取本次请求的 traceId（由 security.TraceIdFilter 写入）。
+     ⚠️ 取不到时输出 "-" 而不是异常 —— 非请求线程（定时任务 / MQ 消费 /
+        @PreDestroy）本来就没有 traceId，不能因此打日志失败。
+     ⚠️ 跨线程场景（SSE、并行工具调用）必须经 TraceExecutorConfig#traceExecutor
+        提交任务，MDC 才会被 TraceMdcTaskDecorator 带过去。
+-->
 <configuration>
+    <include resource="org/springframework/boot/logging/backoff/legacydefaults.xml"/>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
     <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
 
     <property name="LOG_LEVEL" value="${LOG_LEVEL:-INFO}"/>
+    <property name="LOG_PATTERN"
+              value="%d{HH:mm:ss.SSS} %highlight([%-5level]) %cyan(%logger{36}) [traceId=%X{traceId:-}] %msg%n"/>
+
+    <!-- 控制台：颜色 + traceId -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 文件：同一格式但去掉高亮色转义，落到 logs/minicoze-server.log -->
+    <property name="FILE_LOG_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%-5level] [%thread] %logger{36} [traceId=%X{traceId:-}] %msg%n"/>
+
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_FILE:-logs/minicoze-server.log}</file>
+        <encoder>
+            <pattern>${FILE_LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_FILE:-logs/minicoze-server}.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+            <totalSizeCap>1GB</totalSizeCap>
+        </rollingPolicy>
+    </appender>
 
     <root level="${LOG_LEVEL}">
         <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
     </root>
 </configuration>

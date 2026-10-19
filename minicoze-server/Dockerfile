@@ -21,6 +21,12 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=build /build/target/*.jar /app/app.jar
 
+# 🔴 日志目录必须【在 USER 之前】建好并授权。
+#   logback 的 RollingFileAppender 不会自动建父目录；
+#   目录不存在或属主是 root 时，非 root 用户写不进去。
+#   compose 侧再用 named volume 覆盖 /app/logs，容器重建后历史日志仍在宿主机。
+RUN mkdir -p /app/logs && chown -R minicoze:minicoze /app/logs
+
 USER minicoze
 EXPOSE 8080
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]

@@ -1,12 +1,16 @@
 """minicoze-ai 入口：只做装配（配置 → 日志 → 挂载路由），不含任何 LLM / 工作流 / RAG 逻辑。
 
-包结构为「基础层+ 模块层」，与 Java 侧心智模型一致：
+包结构为「基础层 + 模块层」，与 Java 侧心智模型一致：
   core/ config logging trace  🔒 基础层，全员共用，禁止塞业务
-  client/                     🔒 基础层，出站 HTTP 封装
-  errors.py                🔒 基础层，统一异常
-  agent / system / knowledge  📦 模块层，一级包 = 一个业务模块
+  client/                     🔒 基础层，出站 HTTP 封装（含最小示例）
+  agent / system              📦 模块层，一级包 = 一个业务模块
 
 不配置 CORS 中间件：AI 服务只被 Spring Boot 服务端在内网调用，浏览器不直接访问，跨域无关。
+
+traceId 装配（不涉及业务）：
+  ① install_logging_trace() → 给root/uvicorn handler 挂 Filter + 换带 traceId 的格式
+  ② install(app)            → 纯 ASGI 中间件：入站读 X-Trace-Id → contextvars → 响应头回写
+两者都必须在 app 创建之后、第一个请求之前，入口文件是唯一可装配的位置。
 """
 
 import logging
@@ -16,6 +20,7 @@ from fastapi import FastAPI
 
 from app.core.config import settings
 from app.core.logging import setup_logging
+from app.core.trace import install, install_logging_trace
 from app.system import router as system_router
 
 setup_logging()
@@ -27,6 +32,15 @@ logger = logging.getLogger("minicoze-ai")
 async def lifespan(_: FastAPI):
     """启动日志形如：[minicoze-ai] env=dev port=8000。"""
     logger.info("[minicoze-ai] env=%s port=%s", settings.app_env, settings.ai_service_port)
+    if not settings.agent_internal_token:
+        # 不 fail-fast：Python 侧缺令牌只会导致「回调 Java 拿不到内部通道身份」，
+        # 而 Java 侧才是那个必须拒绝无令牌请求的一方（见 InternalAuthFilter）。
+        # 这里只提示，避免本地起服务时看不懂「为什么回调一直 401」。
+        logger.warning(
+            "[minicoze-ai] AGENT_INTERNAL_TOKEN 未设置，回调 Java 时不带 %s —— "
+            "Java 侧会返回 401，请确认两端配置一致",
+            "X-Service-Token",
+        )
     yield
 
 
@@ -37,6 +51,9 @@ app = FastAPI(
     docs_url="/ai/docs",
     openapi_url="/ai/openapi.json",
 )
+
+install_logging_trace()
+install(app)
 
 # 路由挂载：模块层一级包 = 一个业务模块
 #   system.router → GET /ai/health（对外唯一接口，compose healthcheck 依赖）

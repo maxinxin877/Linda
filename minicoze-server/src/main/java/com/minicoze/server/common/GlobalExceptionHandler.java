@@ -1,6 +1,7 @@
 package com.minicoze.server.common;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.exception.BusinessException;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
 import java.io.IOException;
@@ -84,6 +85,16 @@ public class GlobalExceptionHandler {
     public void handleNoResourceFound(NoResourceFoundException ex, HttpServletResponse response) {
         log.debug("resource not found: {}", ex.getResourcePath());
         response.setStatus(HttpStatus.NOT_FOUND.value());
+    }
+
+    /** 业务异常：Service 层语义化抛出的失败（HTTP 200 + code≠0，与骨架口径一致） */
+    @ExceptionHandler(BusinessException.class)
+    public void handleBusiness(BusinessException ex, HttpServletResponse response) throws IOException {
+        // warn 而非 error：业务失败是预期内的分支，记 error 会把监控噪声放大
+        log.warn("business exception: code={} message={}",
+                ex.getCode(), ex.getMessage());
+        write(response, HttpStatus.OK,
+                Result.fail(ex.getCode(), ex.getMessage()));
     }
 
     /** 兜底：未捕获系统异常 */
