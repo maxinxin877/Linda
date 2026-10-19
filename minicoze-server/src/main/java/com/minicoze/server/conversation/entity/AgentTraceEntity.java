@@ -1,4 +1,4 @@
-package com.minicoze.server.agent.entity;
+package com.minicoze.server.conversation.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -19,7 +19,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
  * 且基础 D 的包尚未建立。当前按表名前缀放 {@code agent/}，
  * 若后续改判需整包搬迁，跨模块只调 Service 接口不受影响。
  *
- * @see com.minicoze.server.agent.service.AgentTraceQueryService
+ * @see com.minicoze.server.conversation.service.AgentTraceQueryService
  */
 @TableName("agent_trace")
 public class AgentTraceEntity {

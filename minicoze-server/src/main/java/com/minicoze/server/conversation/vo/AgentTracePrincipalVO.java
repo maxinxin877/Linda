@@ -1,6 +1,7 @@
-package com.minicoze.server.agent.vo;
+package com.minicoze.server.conversation.vo;
 
-import com.minicoze.server.agent.entity.AgentTraceEntity;
+import com.minicoze.server.common.constant.TraceStatus;
+import com.minicoze.server.conversation.entity.AgentTraceEntity;
 
 /**
  * 内部回调的执行主体（方案 A反查结果）。
@@ -11,14 +12,14 @@ import com.minicoze.server.agent.entity.AgentTraceEntity;
  *
  * @param userId <b>执行主体</b>，来自 {@code agent_trace.user_id}，Python 无法影响
  * @param conversationId 所属会话 id，用于内部数据归属校验
- * @param status 运行状态，见 {@link #isAborted()} 与 {@link AgentTraceConstants}
+ * @param status 运行状态，见 {@link #isAborted()} 与 {@code TraceStatus}
  */
 public record AgentTracePrincipalVO(Long userId, Long conversationId, String status) {
 
     /** 该次运行是否已被中断（用户点了停止）。
      *  命中时内部回调应拒绝执行残留工具调用，避免「用户已停止，Agent 还在改数据」。 */
     public boolean isAborted() {
-        return AgentTraceConstants.STATUS_ABORTED.equals(status);
+        return TraceStatus.ABORTED.equals(status);
     }
 
     /** 从实体转换。<b>只搬运不计算</b>，保证「业务看到的身份 = 数据库里的身份」。 */

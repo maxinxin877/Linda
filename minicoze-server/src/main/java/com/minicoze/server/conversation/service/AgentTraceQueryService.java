@@ -1,6 +1,6 @@
-package com.minicoze.server.agent.service;
+package com.minicoze.server.conversation.service;
 
-import com.minicoze.server.agent.vo.AgentTracePrincipalVO;
+import com.minicoze.server.conversation.vo.AgentTracePrincipalVO;
 
 /**
  * 链路身份反查服务（方案 A，2026-10-19 拍板）。
@@ -23,8 +23,8 @@ import com.minicoze.server.agent.vo.AgentTracePrincipalVO;
  * <b>刻意不加</b> {@code AND user_id = ?}。对外的 {@code GET /api/traces/{traceId}}
  * 必须另写带归属条件的查询，两者互抄即为越权。
  *
- * @see com.minicoze.server.agent.mapper.AgentTraceMapper#selectIdentityByTraceId
- * @see com.minicoze.server.agent.vo.AgentTracePrincipalVO
+ * @see com.minicoze.server.conversation.mapper.AgentTraceMapper#selectIdentityByTraceId
+ * @see com.minicoze.server.conversation.vo.AgentTracePrincipalVO
  */
 public interface AgentTraceQueryService {
 

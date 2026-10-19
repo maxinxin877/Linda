@@ -1,7 +1,7 @@
-package com.minicoze.server.agent.mapper;
+package com.minicoze.server.conversation.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.minicoze.server.agent.entity.AgentTraceEntity;
+import com.minicoze.server.conversation.entity.AgentTraceEntity;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Select;
 
@@ -10,7 +10,7 @@ import org.apache.ibatis.annotations.Select;
  *
  * <p>🔴 <b>禁止被其他模块直接引用</b>：跨模块只许调对方 Service 或走 HTTP，
  * 禁止引 Mapper / Entity / ServiceImpl。外部需要身份反查请调
- * {@link com.minicoze.server.agent.service.AgentTraceQueryService}。
+ * {@link com.minicoze.server.conversation.service.AgentTraceQueryService}。
  */
 @Mapper
 public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {

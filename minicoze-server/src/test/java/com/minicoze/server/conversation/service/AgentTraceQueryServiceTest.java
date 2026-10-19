@@ -1,4 +1,4 @@
-package com.minicoze.server.agent.service;
+package com.minicoze.server.conversation.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -7,10 +7,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.minicoze.server.agent.entity.AgentTraceEntity;
-import com.minicoze.server.agent.mapper.AgentTraceMapper;
-import com.minicoze.server.agent.service.impl.AgentTraceQueryServiceImpl;
-import com.minicoze.server.agent.vo.AgentTracePrincipalVO;
+import com.minicoze.server.conversation.entity.AgentTraceEntity;
+import com.minicoze.server.conversation.mapper.AgentTraceMapper;
+import com.minicoze.server.conversation.service.impl.AgentTraceQueryServiceImpl;
+import com.minicoze.server.conversation.vo.AgentTracePrincipalVO;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import org.apache.ibatis.annotations.Select;
