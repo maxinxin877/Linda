@@ -36,6 +36,44 @@ public class GlobalExceptionHandler {
         this.objectMapper = objectMapper;
     }
 
+    /** 业务异常：按错误码范围映射到对应 HTTP 状态 */
+    @ExceptionHandler(ResultException.class)
+    public void handleResultException(ResultException ex, HttpServletResponse response) throws IOException {
+        log.warn("business exception: code={}, message={}", ex.getErrorCode().getCode(), ex.getMessage());
+        HttpStatus status = resolveHttpStatus(ex.getErrorCode());
+        write(response, status, Result.fail(ex.getErrorCode().getCode(), ex.getMessage()));
+    }
+
+    /** 根据错误码表决定 HTTP 状态：400/440 系业务错误默认 200，401/403/404/409/429/5xx 按 code 范围映射 */
+    private HttpStatus resolveHttpStatus(ErrorCode errorCode) {
+        int code = errorCode.getCode();
+        if (code >= 40100 && code < 40200) {
+            return HttpStatus.UNAUTHORIZED;
+        }
+        if (code >= 40300 && code < 40400) {
+            return HttpStatus.FORBIDDEN;
+        }
+        if (code >= 40400 && code < 40500) {
+            return HttpStatus.NOT_FOUND;
+        }
+        if (code >= 40900 && code < 41000) {
+            return HttpStatus.CONFLICT;
+        }
+        if (code >= 42900 && code < 43000) {
+            return HttpStatus.TOO_MANY_REQUESTS;
+        }
+        if (code >= 50000 && code < 50100) {
+            return HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        if (code >= 50200 && code < 50300) {
+            return HttpStatus.BAD_GATEWAY;
+        }
+        if (code >= 50400 && code < 50500) {
+            return HttpStatus.GATEWAY_TIMEOUT;
+        }
+        return HttpStatus.OK;
+    }
+
     /** @Valid 校验失败 */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public void handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
@@ -79,11 +117,11 @@ public class GlobalExceptionHandler {
         response.setStatus(HttpStatus.METHOD_NOT_ALLOWED.value());
     }
 
-    /** 路径/静态资源不存在（404）：返回 404，避免被兜底改写成 500（如接口文档静态资源探测） */
+    /** 路径/静态资源不存在（404）：返回统一结构 code=40400，避免被兜底改写成 500 */
     @ExceptionHandler(NoResourceFoundException.class)
-    public void handleNoResourceFound(NoResourceFoundException ex, HttpServletResponse response) {
+    public void handleNoResourceFound(NoResourceFoundException ex, HttpServletResponse response) throws IOException {
         log.debug("resource not found: {}", ex.getResourcePath());
-        response.setStatus(HttpStatus.NOT_FOUND.value());
+        write(response, HttpStatus.NOT_FOUND, Result.fail(ErrorCode.NOT_FOUND));
     }
 
     /** 兜底：未捕获系统异常 */

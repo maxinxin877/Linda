@@ -52,16 +52,33 @@ public class JwtTokenProvider {
         this.secretKey = Keys.hmacShaKeyFor(secretBytes);
     }
 
-    /** 签发访问令牌；roles 为占位权限，接入用户体系后按真实权限填充 */
-    public String createToken(String username, List<String> roles) {
+    /** 签发访问令牌；sub 存放用户 ID，username 作为附加声明保留 */
+    public String createToken(Long userId, String username, List<String> roles) {
         Instant now = Instant.now();
         return Jwts.builder()
-                .subject(username)
+                .subject(userId.toString())
                 .issuer(properties.getIssuer())
+                .claim("username", username)
                 .claim("roles", roles)
+                .claim("type", "access")
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(properties.getExpireSeconds())))
                 // 显式固定算法：jjwt 默认按密钥长度自动选 HS256/384/512，会导致换密钥时算法漂移
+                .signWith(secretKey, Jwts.SIG.HS256)
+                .compact();
+    }
+
+    /** 签发刷新令牌；sub 存放用户 ID */
+    public String createRefreshToken(Long userId, String username, List<String> roles) {
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .subject(userId.toString())
+                .issuer(properties.getIssuer())
+                .claim("username", username)
+                .claim("roles", roles)
+                .claim("type", "refresh")
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(properties.getExpireSeconds() * 24)))
                 .signWith(secretKey, Jwts.SIG.HS256)
                 .compact();
     }
