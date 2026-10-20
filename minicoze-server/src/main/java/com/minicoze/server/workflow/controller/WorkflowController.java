@@ -70,13 +70,10 @@ public class WorkflowController {
 
     @Operation(summary = "执行工作流", description = "核心 E 或测试调用此接口运行工作流")
     @PostMapping("/run")
-    public Result<String> run(
-            @RequestHeader(value = "X-Trace-Id", required = false) String traceId,
-            @Valid @RequestBody RunWorkflowRequestDTO request) {
+    public Result<String> run(@Valid @RequestBody RunWorkflowRequestDTO request) {
 
-        if (traceId == null || traceId.trim().isEmpty()) {
-            traceId = java.util.UUID.randomUUID().toString().replace("-", "");
-        }
+        String traceId = com.minicoze.server.security.TraceIdContext.get();
+        System.out.println(">>> 当前工作流真实的 TraceId: " + traceId);
 
         String result = workflowService.runWorkflow(
                 request.getWorkflowId(),

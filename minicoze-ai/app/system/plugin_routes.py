@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Dict, Any
-from app.core.plugin_tools import AVAILABLE_TOOLS
+from app.client.plugin_tools import AVAILABLE_TOOLS
 
 # 创建一个路由实例，以后在 main.py 里统一注册
 # 这里的 prefix 保持 /tools，因为外层 router.py 已经统一加了 /ai

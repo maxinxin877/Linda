@@ -5,7 +5,7 @@ import json
 import os
 from openai import OpenAI
 from dotenv import load_dotenv
-from app.core.plugin_tools import AVAILABLE_TOOLS
+from app.client.plugin_tools import AVAILABLE_TOOLS
 
 load_dotenv()
 
