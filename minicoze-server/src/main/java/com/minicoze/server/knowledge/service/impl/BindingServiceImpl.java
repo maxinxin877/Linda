@@ -1,0 +1,197 @@
+package com.minicoze.server.knowledge.service.impl;
+
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.dto.BindingItemDTO;
+import com.minicoze.server.knowledge.dto.BindingReplaceDTO;
+import com.minicoze.server.knowledge.entity.AgentKbBindingEntity;
+import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
+import com.minicoze.server.knowledge.mapper.AgentKbBindingMapper;
+import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
+import com.minicoze.server.knowledge.service.BindingService;
+import com.minicoze.server.knowledge.vo.BindingSaveVO;
+import com.minicoze.server.knowledge.vo.BindingVO;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Agent 挂库实现（无版本体系，直接按 agent_id 绑定，保存即生效）。
+ *
+ * <p>幂等语义：PUT/POST 一律成功，不报 44004；重绑复用历史行（复活），
+ * 部分唯一索引 uk_agent_kb_active 保证同一 (agent, kb) 只有一条有效行。
+ */
+@Service
+public class BindingServiceImpl implements BindingService {
+
+    private static final String MODE_MANAGEMENT = "management";
+    private static final String MODE_RUNTIME = "runtime";
+
+    private final AgentKbBindingMapper bindingMapper;
+    private final KnowledgeBaseMapper knowledgeBaseMapper;
+
+
+    public BindingServiceImpl(AgentKbBindingMapper bindingMapper,
+                              KnowledgeBaseMapper knowledgeBaseMapper) {
+        this.bindingMapper = bindingMapper;
+        this.knowledgeBaseMapper = knowledgeBaseMapper;
+
+    }
+
+    @Override
+    @Transactional
+    public BindingSaveVO replaceAll(Long agentId, BindingReplaceDTO dto) {
+        List<BindingItemDTO> items = dto.items();
+        if (items == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "items 不能为空");
+        }
+        Set<Long> kbIds = new LinkedHashSet<>();
+        for (BindingItemDTO item : items) {
+            kbIds.add(item.knowledgeBaseId());
+        }
+        validateKbsExist(kbIds);
+
+        if (kbIds.isEmpty()) {
+            bindingMapper.softDeleteAllByAgent(agentId);
+        } else {
+            bindingMapper.softDeleteByAgentExcluding(agentId, new ArrayList<>(kbIds));
+        }
+        for (BindingItemDTO item : items) {
+            upsert(agentId, item);
+        }
+        return new BindingSaveVO(agentId, items.size());
+    }
+
+    @Override
+    @Transactional
+    public BindingSaveVO addOne(Long agentId, BindingItemDTO dto) {
+        Long kbId = dto.knowledgeBaseId();
+        validateKbsExist(List.of(kbId));
+        upsert(agentId, dto);
+        return new BindingSaveVO(agentId, 1);
+    }
+
+    @Override
+    public List<BindingVO> list(Long agentId, String mode) {
+        String normalizedMode = mode == null || mode.isBlank() ? MODE_MANAGEMENT : mode.trim();
+        if (!MODE_MANAGEMENT.equals(normalizedMode) && !MODE_RUNTIME.equals(normalizedMode)) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "mode 只能是 management 或 runtime");
+        }
+        List<AgentKbBindingEntity> bindings = bindingMapper.selectActiveByAgent(agentId);
+        if (bindings.isEmpty()) {
+            return List.of();
+        }
+        List<Long> kbIds = bindings.stream().map(AgentKbBindingEntity::getKnowledgeBaseId).toList();
+        Map<Long, KnowledgeBaseEntity> kbMap = knowledgeBaseMapper.selectBatchIds(kbIds).stream()
+                .collect(Collectors.toMap(KnowledgeBaseEntity::getId, Function.identity(), (a, b) -> a));
+        List<BindingVO> result = new ArrayList<>(bindings.size());
+        for (AgentKbBindingEntity binding : bindings) {
+            KnowledgeBaseEntity kb = kbMap.get(binding.getKnowledgeBaseId());
+            boolean deleted = kb == null || kb.getDeletedAt() != null;
+            boolean disabled = kb != null && kb.getDeletedAt() == null && !"ACTIVE".equals(kb.getStatus());
+            boolean enabled = Boolean.TRUE.equals(binding.getEnabled());
+            if (MODE_RUNTIME.equals(normalizedMode)) {
+                if (!enabled || deleted || disabled) {
+                    continue;
+                }
+                // runtime 模式只返回轻量字段（review/14 §3.3）
+                result.add(new BindingVO(
+                        binding.getKnowledgeBaseId(),
+                        null,
+                        true,
+                        null,
+                        null,
+                        null,
+                        binding.getTopK(),
+                        binding.getScoreThreshold(),
+                        binding.getCreatedAt()));
+                continue;
+            }
+            // 已删除的库一律报 UNKNOWN（review/14 §3.3 响应样例）
+            String status = (kb == null || kb.getDeletedAt() != null) ? "UNKNOWN" : kb.getStatus();
+            String invalidReason = null;
+            if (kb == null) {
+                invalidReason = "KNOWLEDGE_BASE_NOT_FOUND";
+            } else if (kb.getDeletedAt() != null) {
+                invalidReason = "KNOWLEDGE_BASE_DELETED";
+            } else if (disabled) {
+                invalidReason = "KNOWLEDGE_BASE_DISABLED";
+            }
+            result.add(new BindingVO(
+                    binding.getKnowledgeBaseId(),
+                    kb == null ? null : kb.getName(),
+                    enabled,
+                    status,
+                    deleted,
+                    invalidReason,
+                    binding.getTopK(),
+                    binding.getScoreThreshold(),
+                    binding.getCreatedAt()));
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional
+    public void unbindOne(Long agentId, Long kbId) {
+        bindingMapper.softDeleteOne(agentId, kbId);
+    }
+
+    @Override
+    @Transactional
+    public void softDeleteByKb(Long kbId) {
+        bindingMapper.softDeleteByKb(kbId);
+    }
+
+    /** 复用历史行（复活）优先，避免同一 (agent, kb) 产生多条历史垃圾行 */
+    private void upsert(Long agentId, BindingItemDTO item) {
+        Long kbId = item.knowledgeBaseId();
+        boolean enabled = item.enabled() == null || item.enabled();
+        AgentKbBindingEntity existing = bindingMapper.selectAnyByAgentAndKb(agentId, kbId);
+        if (existing != null) {
+            bindingMapper.revive(existing.getId(), enabled, item.topK(), item.scoreThreshold());
+            return;
+        }
+        AgentKbBindingEntity entity = new AgentKbBindingEntity();
+        entity.setAgentId(agentId);
+        entity.setKnowledgeBaseId(kbId);
+        entity.setEnabled(enabled);
+        entity.setTopK(item.topK());
+        entity.setScoreThreshold(item.scoreThreshold());
+        entity.setCreatedBy(CurrentUser.id());
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        bindingMapper.insert(entity);
+    }
+
+    /** 有效库查询（直接走本模块 Mapper，避免与 KnowledgeBaseService 循环依赖） */
+    private List<KnowledgeBaseEntity> listActiveByIds(List<Long> kbIds) {
+        if (kbIds.isEmpty()) {
+            return List.of();
+        }
+        return knowledgeBaseMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<KnowledgeBaseEntity>()
+                .in(KnowledgeBaseEntity::getId, kbIds)
+                .isNull(KnowledgeBaseEntity::getDeletedAt)
+                .eq(KnowledgeBaseEntity::getStatus, "ACTIVE"));
+    }
+
+    /** 挂库校验：必须存在且 ACTIVE（否则 44001） */
+    private void validateKbsExist(java.util.Collection<Long> kbIds) {
+        if (kbIds.isEmpty()) {
+            return;
+        }
+        List<Long> ids = new ArrayList<>(kbIds);
+        List<KnowledgeBaseEntity> found = listActiveByIds(ids);
+        if (found.size() != ids.size()) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND,
+                    "知识库不存在、已停用或已删除");
+        }
+    }
+}
