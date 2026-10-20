@@ -46,7 +46,7 @@ public class PluginNodeExecutor implements NodeExecutor {
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("X-Trace-Id", traceId); // 把上游的 traceId 透传过去
             headers.set("X-Agent-Id", "1001");  // 暂时写死一个 agentId，真实场景应从上下文获取
-            headers.set("X-Service-Token", "local-test-token-123");
+            headers.set("X-Service-Token", System.getenv("AGENT_INTERNAL_TOKEN"));
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
             // 3. 调你自己 Java 端写的正式执行接口

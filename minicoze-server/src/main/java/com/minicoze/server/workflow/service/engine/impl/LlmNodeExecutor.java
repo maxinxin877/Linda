@@ -54,7 +54,7 @@ public class LlmNodeExecutor implements NodeExecutor {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("X-Trace-Id", traceId);
-            headers.set("X-Service-Token", "local-test-token-123"); // 和你配的暗号一致
+            headers.set("X-Service-Token", System.getenv("AGENT_INTERNAL_TOKEN"));
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
