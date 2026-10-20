@@ -1,12 +1,9 @@
 package com.minicoze.server.common;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.exception.BusinessException;
-import jakarta.servlet.http.HttpServletResponse;
-import jakarta.validation.ConstraintViolationException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.stream.Collectors;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -19,15 +16,20 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.exception.BusinessException;
+
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.ConstraintViolationException;
+
 /**
  * 全局异常处理。
  *
- * <p><b>HTTP 状态码口径</b>：由 {@link ErrorCode#getHttpStatus()} 决定 —— 团队错误码表第 4 列
- * 标注了 404/409/429/500/502/504 的按标注走，留空的统一 200 + {@code code != 0}。
+ * <p>HTTP 状态码取 {@link ErrorCode#getHttpStatus()}（团队错误码表第 4 列逐条标注）。
+ * 不用「按 code 范围推断」：新增码若落在所有区间外会静默变200，字段声明则漏了编译不过。
  *
- * <p><b>为什么直接写响应体而不走 {@code @ResponseBody}</b>：SSE 接口的
- * {@code Accept} 只有 {@code text/event-stream}，走内容协商会二次失败并抛栈。
- * 这里显式写出 JSON 规避该问题。
+ * <p>直接写响应体而不走 {@code @ResponseBody}：SSE 接口的 Accept 只有
+ * {@code text/event-stream}，走内容协商会二次失败并抛栈。
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -38,6 +40,14 @@ public class GlobalExceptionHandler {
 
     public GlobalExceptionHandler(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+    }
+
+    /** 业务异常：Service 层语义化抛出的失败，HTTP 状态码随 {@code ErrorCode} */
+    @ExceptionHandler(BusinessException.class)
+    public void handleBusiness(BusinessException ex, HttpServletResponse response) throws IOException {
+        // warn 而非 error：业务失败是预期内的分支，记 error 会把监控噪声放大
+        log.warn("business exception: code={} message={}", ex.getCode(), ex.getMessage());
+        write(response, httpStatusOf(ex.getCode()), Result.fail(ex.getCode(), ex.getMessage()));
     }
 
     /** {@code @Valid} 校验失败。40000 为通用参数码，HTTP 200 */
@@ -82,26 +92,11 @@ public class GlobalExceptionHandler {
         response.setStatus(HttpStatus.METHOD_NOT_ALLOWED.value());
     }
 
-    /**
-     * 路径 / 静态资源不存在：返回 404，避免被兜底改写成 500
-     * （如 Knife4j 文档静态资源探测）。
-     */
+    /** 路径/静态资源不存在：返回 404，避免被兜底改写成 500（如 Knife4j 静态资源探测） */
     @ExceptionHandler(NoResourceFoundException.class)
     public void handleNoResourceFound(NoResourceFoundException ex, HttpServletResponse response) {
         log.debug("resource not found: {}", ex.getResourcePath());
         response.setStatus(HttpStatus.NOT_FOUND.value());
-    }
-
-    /**
-     * 业务异常：Service 层语义化抛出的失败。
-     * <p>HTTP 状态码随 {@code ErrorCode}：40400→404、409xx→409、42900→429、
-     * 50201→502、504xx→504；440xx 等留空的一律 200。
-     */
-    @ExceptionHandler(BusinessException.class)
-    public void handleBusiness(BusinessException ex, HttpServletResponse response) throws IOException {
-        // warn 而非 error：业务失败是预期内的分支，记 error 会把监控噪声放大
-        log.warn("business exception: code={} message={}", ex.getCode(), ex.getMessage());
-        write(response, httpStatusOf(ex.getCode()), Result.fail(ex.getCode(), ex.getMessage()));
     }
 
     /** 兜底：未捕获系统异常 */
@@ -112,9 +107,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 业务码 → HTTP 状态码。
-     * <p>{@link BusinessException} 只带 code 不带 {@link ErrorCode}，故反查一次；
-     * 查不到说明是本枚举外的自定义码，回落 HTTP 200（与「未标注即 200」口径一致）。
+     * 业务码 → HTTP 状态码。{@link BusinessException} 只带 int code，故反查枚举；
+     * 查不到即枚举外的自定义码，回落 200（与「未标注即 200」口径一致）。
      */
     private int httpStatusOf(int code) {
         for (ErrorCode c : ErrorCode.values()) {
