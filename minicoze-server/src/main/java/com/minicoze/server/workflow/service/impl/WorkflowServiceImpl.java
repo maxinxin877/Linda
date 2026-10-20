@@ -117,6 +117,12 @@ public class WorkflowServiceImpl implements WorkflowService {
         WorkflowRunEntity runEntity = new WorkflowRunEntity();
         runEntity.setWorkflowId(workflow.getId());
         runEntity.setTraceId(currentTraceId);
+        // 🌟如果没传 toolCallId，自动生成一个
+        if (toolCallId == null || toolCallId.isEmpty()) {
+            toolCallId = "call_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        }
+        runEntity.setToolCallId(toolCallId);
+
         runEntity.setToolCallId(toolCallId);
         runEntity.setInput(inputParams != null ? inputParams.toString() : "{}");
         runEntity.setStatus("running");
@@ -129,7 +135,7 @@ public class WorkflowServiceImpl implements WorkflowService {
             // ========================================================
             // 就在这里！传入 3 个参数（graph, inputParams, runEntity.getId()）
             // ========================================================
-            String result = workflowEngine.runWorkflow(graph, inputParams, runEntity.getId(),currentTraceId);
+            String result = workflowEngine.runWorkflow(graph, inputParams, traceId, runEntity.getId());
 
             runEntity.setStatus("success");
             runEntity.setOutput(result);
