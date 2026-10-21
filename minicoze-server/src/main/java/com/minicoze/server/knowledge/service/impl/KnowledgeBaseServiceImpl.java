@@ -103,7 +103,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 .orderByDesc(KnowledgeBaseEntity::getCreatedAt)
                 .orderByDesc(KnowledgeBaseEntity::getId);
         if (keyword != null && !keyword.isBlank()) {
-            wrapper.like(KnowledgeBaseEntity::getName, keyword.trim());
+            // 契约：keyword 对 name 做大小写不敏感的模糊匹配（与 lower(name) 判重谓词一致）
+            wrapper.apply("lower(name) LIKE lower({0})", "%" + keyword.trim() + "%");
         }
         Page<KnowledgeBaseEntity> result = knowledgeBaseMapper.selectPage(new Page<>(safePage, safePageSize), wrapper);
         List<KbVO> list = result.getRecords().stream().map(this::toVO).toList();

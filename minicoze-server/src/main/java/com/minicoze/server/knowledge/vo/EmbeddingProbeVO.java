@@ -1,5 +1,6 @@
 package com.minicoze.server.knowledge.vo;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
@@ -22,6 +23,7 @@ public record EmbeddingProbeVO(
     }
 
     @Schema(description = "整体是否可用 = listReachable && embedReachable && count > 0")
+    @JsonProperty("reachable")
     public boolean reachable() {
         return listReachable && embedReachable && availableEmbeddingCount > 0;
     }
