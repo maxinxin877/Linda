@@ -1,0 +1,207 @@
+package com.minicoze.server.knowledge.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
+import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
+import com.minicoze.server.knowledge.service.BindingService;
+import com.minicoze.server.knowledge.service.DocumentService;
+import com.minicoze.server.knowledge.service.KnowledgeBaseService;
+import com.minicoze.server.knowledge.service.ModelCatalogClient;
+import com.minicoze.server.knowledge.vo.KbVO;
+import com.minicoze.server.knowledge.vo.PageVO;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 知识库头 CRUD 实现。 */
+@Service
+public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
+
+    /** 一期向量列固定 vector(1024)，只允许 1024 维模型 */
+    private static final int LOCKED_DIM = 1024;
+    private static final String STATUS_ACTIVE = "ACTIVE";
+
+    private final KnowledgeBaseMapper knowledgeBaseMapper;
+    private final ModelCatalogClient modelCatalogClient;
+    private final DocumentService documentService;
+    private final BindingService bindingService;
+    private final ObjectProvider<EnvEmbedder> envEmbedderProvider;
+
+    public KnowledgeBaseServiceImpl(KnowledgeBaseMapper knowledgeBaseMapper,
+                                    ModelCatalogClient modelCatalogClient,
+                                    DocumentService documentService,
+                                    BindingService bindingService,
+                                    ObjectProvider<EnvEmbedder> envEmbedderProvider) {
+        this.knowledgeBaseMapper = knowledgeBaseMapper;
+        this.modelCatalogClient = modelCatalogClient;
+        this.documentService = documentService;
+        this.bindingService = bindingService;
+        this.envEmbedderProvider = envEmbedderProvider;
+    }
+
+    @Override
+    public KbVO create(com.minicoze.server.knowledge.dto.CreateKbDTO dto) {
+        String name = dto.name() == null ? "" : dto.name().trim();
+        if (name.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "name 不能为空");
+        }
+        if (knowledgeBaseMapper.countActiveByName(name, null) > 0) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NAME_EXISTS, "库名已存在");
+        }
+
+        Long modelConfigId = Ids.parseOrNull(dto.embeddingModelId(), "embeddingModelId");
+        String embeddingModel;
+        int embeddingDim;
+        if (modelConfigId == null) {
+            // prod/test 无兜底；仅 local/dev 开了 allow-env-fallback 才允许 ENV 建库
+            EnvEmbedder envEmbedder = envEmbedderProvider.getIfAvailable();
+            if (envEmbedder == null || !envEmbedder.isEnabled()) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "embeddingModelId 必填");
+            }
+            embeddingModel = envEmbedder.modelName();
+            embeddingDim = envEmbedder.dimensions();
+        } else {
+            ModelCatalogClient.EmbeddingModel model = modelCatalogClient.requireEmbeddingModel(modelConfigId);
+            embeddingModel = model.modelName();
+            embeddingDim = model.embeddingDim() == null ? 0 : model.embeddingDim();
+        }
+        if (embeddingDim != LOCKED_DIM) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "一期只允许 embeddingDim=" + LOCKED_DIM + " 的模型，当前维度 " + embeddingDim);
+        }
+
+        KnowledgeBaseEntity entity = new KnowledgeBaseEntity();
+        entity.setName(name);
+        entity.setDescription(dto.description() == null ? "" : dto.description());
+        entity.setEmbeddingModel(embeddingModel);
+        entity.setEmbeddingDim(embeddingDim);
+        entity.setEmbeddingModelId(modelConfigId);
+        entity.setStatus(STATUS_ACTIVE);
+        entity.setDocumentCount(0);
+        entity.setCreatedBy(CurrentUser.id());
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        knowledgeBaseMapper.insert(entity);
+        return toVO(entity);
+    }
+
+    @Override
+    public PageVO<KbVO> list(int page, int pageSize, String keyword) {
+        int safePage = Pages.checkPage(page);
+        int safePageSize = Pages.checkPageSize(pageSize);
+        LambdaQueryWrapper<KnowledgeBaseEntity> wrapper = new LambdaQueryWrapper<KnowledgeBaseEntity>()
+                .isNull(KnowledgeBaseEntity::getDeletedAt)
+                .orderByDesc(KnowledgeBaseEntity::getCreatedAt)
+                .orderByDesc(KnowledgeBaseEntity::getId);
+        if (keyword != null && !keyword.isBlank()) {
+            wrapper.like(KnowledgeBaseEntity::getName, keyword.trim());
+        }
+        Page<KnowledgeBaseEntity> result = knowledgeBaseMapper.selectPage(new Page<>(safePage, safePageSize), wrapper);
+        List<KbVO> list = result.getRecords().stream().map(this::toVO).toList();
+        return new PageVO<>(result.getTotal(), result.getCurrent(), result.getSize(), list);
+    }
+
+    @Override
+    public KbVO get(String kbId) {
+        return toVO(requireActive(Ids.parse(kbId, "kbId")));
+    }
+
+    @Override
+    @Transactional
+    public KbVO update(String kbId, com.minicoze.server.knowledge.dto.UpdateKbDTO dto) {
+        Long id = Ids.parse(kbId, "kbId");
+        KnowledgeBaseEntity entity = requireActive(id);
+        if (dto.embeddingModelId() != null || dto.embeddingModel() != null || dto.embeddingDim() != null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "不允许修改 embeddingModelId/embeddingModel/embeddingDim，换模只能整库重建");
+        }
+        String newName = dto.name() == null ? null : dto.name().trim();
+        if (newName != null && newName.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "name 不能为空");
+        }
+        if (newName != null && !newName.equals(entity.getName())
+                && knowledgeBaseMapper.countActiveByName(newName, id) > 0) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NAME_EXISTS, "库名已存在");
+        }
+        LambdaUpdateWrapper<KnowledgeBaseEntity> update = new LambdaUpdateWrapper<KnowledgeBaseEntity>()
+                .eq(KnowledgeBaseEntity::getId, id)
+                .set(KnowledgeBaseEntity::getUpdatedAt, LocalDateTime.now());
+        if (newName != null) {
+            update.set(KnowledgeBaseEntity::getName, newName);
+            entity.setName(newName);
+        }
+        if (dto.description() != null) {
+            update.set(KnowledgeBaseEntity::getDescription, dto.description());
+            entity.setDescription(dto.description());
+        }
+        knowledgeBaseMapper.update(null, update);
+        return toVO(entity);
+    }
+
+    @Override
+    @Transactional
+    public void delete(String kbId) {
+        Long id = Ids.parse(kbId, "kbId");
+        KnowledgeBaseEntity entity = knowledgeBaseMapper.selectById(id);
+        if (entity == null || entity.getDeletedAt() != null) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
+        }
+        Long userId = CurrentUser.id();
+        knowledgeBaseMapper.softDelete(id, userId);
+        documentService.softDeleteByKb(id);
+        bindingService.softDeleteByKb(id);
+    }
+
+    @Override
+    public KnowledgeBaseEntity requireActive(Long kbId) {
+        KnowledgeBaseEntity entity = kbId == null ? null : knowledgeBaseMapper.selectById(kbId);
+        if (entity == null || entity.getDeletedAt() != null || !STATUS_ACTIVE.equals(entity.getStatus())) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
+        }
+        return entity;
+    }
+
+    @Override
+    public List<KnowledgeBaseEntity> listActiveByIds(List<Long> kbIds) {
+        if (kbIds == null || kbIds.isEmpty()) {
+            return List.of();
+        }
+        List<KnowledgeBaseEntity> rows = knowledgeBaseMapper.selectList(
+                new LambdaQueryWrapper<KnowledgeBaseEntity>()
+                        .in(KnowledgeBaseEntity::getId, kbIds)
+                        .isNull(KnowledgeBaseEntity::getDeletedAt)
+                        .eq(KnowledgeBaseEntity::getStatus, STATUS_ACTIVE));
+        Map<Long, KnowledgeBaseEntity> byId = new LinkedHashMap<>();
+        rows.forEach(row -> byId.put(row.getId(), row));
+        List<KnowledgeBaseEntity> ordered = new ArrayList<>();
+        for (Long id : kbIds) {
+            KnowledgeBaseEntity row = byId.get(id);
+            if (row != null) {
+                ordered.add(row);
+            }
+        }
+        return ordered;
+    }
+
+    private KbVO toVO(KnowledgeBaseEntity entity) {
+        return new KbVO(
+                Ids.str(entity.getId()),
+                entity.getName(),
+                entity.getDescription(),
+                Ids.str(entity.getEmbeddingModelId()),
+                entity.getEmbeddingModel(),
+                entity.getEmbeddingDim(),
+                entity.getStatus(),
+                entity.getDocumentCount(),
+                entity.getCreatedAt());
+    }
+}
