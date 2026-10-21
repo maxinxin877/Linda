@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.minicoze.server.agent.dto.AgentQueryDTO;
 import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
 import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
+import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.entity.AgentEntity;
 import com.minicoze.server.agent.entity.AgentVersionEntity;
 import com.minicoze.server.agent.mapper.AgentMapper;
@@ -78,6 +79,19 @@ public class AgentServiceImpl implements AgentService {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         return toDetail(agent);
+    }
+
+    @Override
+    public AgentDetailVO update(Long userId, Long agentId, UpdateAgentRequestDTO request) {
+        int updated = agentMapper.updateBasics(
+                userId, agentId, request.revision(), request.name().trim(),
+                trimToNull(request.description()), trimToNull(request.avatarUrl()));
+        if (updated != 1) {
+            AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+            if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+            throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        }
+        return toDetail(agentMapper.selectOwnedActive(userId, agentId));
     }
 
     @Override

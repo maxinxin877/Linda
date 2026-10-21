@@ -15,6 +15,11 @@ public interface AgentMapper extends BaseMapper<AgentEntity> {
     @Update("UPDATE agent SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = #{agentId} AND created_by = #{userId} AND deleted_at IS NULL AND revision = #{revision}")
     int bumpRevision(@Param("userId") Long userId, @Param("agentId") Long agentId, @Param("revision") Long revision);
 
+    @Update("UPDATE agent SET name = #{name}, description = #{description}, avatar_url = #{avatarUrl}, revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = #{agentId} AND created_by = #{userId} AND deleted_at IS NULL AND revision = #{revision}")
+    int updateBasics(@Param("userId") Long userId, @Param("agentId") Long agentId,
+                     @Param("revision") Long revision, @Param("name") String name,
+                     @Param("description") String description, @Param("avatarUrl") String avatarUrl);
+
     @Select("SELECT * FROM agent WHERE id = #{agentId} AND created_by = #{userId} AND deleted_at IS NULL")
     AgentEntity selectOwnedActive(@Param("userId") Long userId, @Param("agentId") Long agentId);
 

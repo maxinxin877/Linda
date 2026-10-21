@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.minicoze.server.agent.dto.AgentQueryDTO;
 import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
 import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
+import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentDetailVO;
 import com.minicoze.server.agent.vo.AgentDraftVO;
@@ -55,6 +56,12 @@ public class AgentController {
     @GetMapping("/{agentId}")
     public Result<AgentDetailVO> get(@PathVariable String agentId) {
         return Result.success(agentService.get(CurrentUserHolder.requireUserId(), parseId(agentId)));
+    }
+
+    @Operation(summary = "更新 Agent 基础信息")
+    @PutMapping("/{agentId}")
+    public Result<AgentDetailVO> update(@PathVariable String agentId, @RequestBody @Valid UpdateAgentRequestDTO request) {
+        return Result.success(agentService.update(CurrentUserHolder.requireUserId(), parseId(agentId), request));
     }
 
     @Operation(summary = "查询 Agent 草稿配置")
