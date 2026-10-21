@@ -48,8 +48,7 @@ public class VariableResolver {
                 }
             }
 
-            // 🌟 核心救星：转义 JSON 特殊字符（双引号、反斜杠、换行符）
-            // 这能保证无论替换进去的是多复杂的 JSON，都不会破坏外层结构！
+            // 转义 JSON 特殊字符（双引号、反斜杠、换行符）
             String safeReplacement = replacement
                     .replace("\\", "\\\\")
                     .replace("\"", "\\\"")

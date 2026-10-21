@@ -5,11 +5,13 @@ import json
 import os
 from openai import OpenAI
 from dotenv import load_dotenv
-from app.client.plugin_tools import AVAILABLE_TOOLS
+from app.agent.plugin_tools import AVAILABLE_TOOLS
 
 load_dotenv()
 
 router = APIRouter(prefix="/chat", tags=["AI 对话"])
+
+DEFAULT_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-v4.1-flash")
 
 client = OpenAI(
     api_key=os.getenv("DEEPSEEK_API_KEY"),
@@ -19,9 +21,10 @@ DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-v4.1-flash")
 
 # 定义请求体
 class ChatRequest(BaseModel):
-    message: str
+    message: str   
     history: List[Dict[str, Any]] = [] # 支持多轮对话
-
+    system_prompt: str = " "
+    model: str = DEFAULT_MODEL
 # 定义响应体
 class ChatResponse(BaseModel):
     reply: str
@@ -30,12 +33,16 @@ class ChatResponse(BaseModel):
 @router.post("", response_model=ChatResponse)
 def chat_with_tools(request: ChatRequest):
     print(f"👤 收到用户提问: {request.message}")
-    
+    print(f"🧠 接收到的 Model: {request.model}, SystemPrompt: {request.system_prompt}")
     tools = [tool.to_openai_schema() for tool in AVAILABLE_TOOLS.values()]
     
-    # 组装历史消息
-    messages = request.history.copy()
-    messages.append({'role': 'user', 'content': request.message})
+    # 组装历史消息和系统提示词
+    messages = []
+    if request.system_prompt:
+        messages.append({"role": "system", "content": request.system_prompt})
+    
+    messages.extend(request.history)
+    messages.append({'role': 'user', 'content': request.message}) 
     
     # 第一次请求模型
     response = client.chat.completions.create(

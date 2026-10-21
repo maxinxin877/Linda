@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 # 导入你的工具路由
-from app.system.plugin_routes import router as plugin_router
+from app.routes.plugin_routes import router as plugin_router
 
 # 创建主路由，统一加上 /ai 前缀
 router = APIRouter(prefix="/ai")

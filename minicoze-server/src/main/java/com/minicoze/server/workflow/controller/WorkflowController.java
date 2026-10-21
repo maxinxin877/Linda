@@ -18,7 +18,7 @@ import java.util.List;
 
 @Tag(name = "工作流-画布管理", description = "工作流画布的增删改查接口")
 @RestController
-@RequestMapping("/workflows")
+@RequestMapping("/workflows") //类统一前缀
 public class WorkflowController {
 
     private final WorkflowService workflowService;

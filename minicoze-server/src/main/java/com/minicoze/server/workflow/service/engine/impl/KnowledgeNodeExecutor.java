@@ -27,6 +27,7 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
         this.objectMapper = objectMapper;
     }
 
+    @SuppressWarnings("unchecked")
     @Override
     public String execute(CanvasGraphDTO.Node node, String inputData, String traceId) {
         try {
@@ -44,7 +45,7 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
 
             System.out.println("📚 知识库节点正在请求核心B检索，KB_ID: " + kbId + ", 查询词: " + query);
 
-            // 2. 组装请求核心 B 的 URL 和 Body (按照文档 2.12 通用检索)
+            // 2. 组装请求 URL 和 Body
             String bUrl = "http://localhost:8081/api/knowledge/retrieve";
 
             Map<String, Object> requestBody = new HashMap<>();
@@ -90,7 +91,7 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
 
             System.out.println("📚 知识库检索完成，命中段落数: " + (knowledgeText.length() > 20 ? "大于0" : "0"));
 
-            // 5. 封装输出给下游的 LLM 节点
+            // 5. 封装输出给下游的节点
             Map<String, String> output = new HashMap<>();
             output.put("output", knowledgeText.toString());
             return objectMapper.writeValueAsString(output);

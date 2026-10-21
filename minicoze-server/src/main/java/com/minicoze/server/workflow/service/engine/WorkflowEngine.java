@@ -3,7 +3,6 @@ package com.minicoze.server.workflow.service.engine;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.BizException;
-import com.minicoze.server.common.DagParser;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.entity.WorkflowRunNodeEntity;
 import com.minicoze.server.workflow.mapper.WorkflowRunNodeMapper;
@@ -37,7 +36,6 @@ public class WorkflowEngine {
         Map<String, String> context = new HashMap<>();
         String currentInput = initialInput != null ? initialInput.toString() : "{}";
 
-        // 🌟 核心修复：把用户的初始入参死死钉在上下文里（对应 start 节点）
         if (!executionOrder.isEmpty()) {
             String startNodeId = executionOrder.get(0);
             context.put(startNodeId, currentInput);
@@ -46,9 +44,10 @@ public class WorkflowEngine {
         System.out.println("========== 工作流开始执行 ==========");
         System.out.println("执行顺序: " + executionOrder);
 
-        // 3. 按顺序遍历执行
+        // 3. 按顺序遍历执行每个节点
         for (String nodeId : executionOrder) {
             CanvasGraphDTO.Node currentNode = findNodeById(graph, nodeId);
+            //调用工厂方法，拿到对应执行器示例
             NodeExecutor executor = executorFactory.getExecutor(currentNode.getType());
 
             System.out.println("正在执行节点: [" + currentNode.getType() + "] " + nodeId);
@@ -66,10 +65,9 @@ public class WorkflowEngine {
             long startTime = System.currentTimeMillis();
 
             try {
-                // ================= 🌟 核心魔法：变量替换 =================
+                // ================= 变量替换 =================
                 if (currentNode.getData() != null) {
                     String nodeDataStr = currentNode.getData().toString();
-                    // 此时 context 里已经稳稳地存着 {"city":"北京"} 了
                     String resolvedDataStr = VariableResolver.resolve(nodeDataStr, context);
                     try {
                         currentNode.setData(objectMapper.readTree(resolvedDataStr));

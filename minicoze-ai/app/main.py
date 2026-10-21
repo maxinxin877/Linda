@@ -12,20 +12,20 @@ traceId 装配（不涉及业务）：
   ② install(app)            → 纯 ASGI 中间件：入站读 X-Trace-Id → contextvars → 响应头回写
 两者都必须在 app 创建之后、第一个请求之前，入口文件是唯一可装配的位置。
 """
-
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
-# 组长的底层基建导入
+# 1. 组长的底层基建导入
 from app.core.config import settings
 from app.core.logging import setup_logging
 from app.core.trace import install, install_logging_trace
-from app.system import router as system_router
 
-# ====== 你自己的业务路由导入 ======
-from app.system.router import router as main_router
-from app.system.chat_routes import router as chat_router
+# 2. 导入组长写的总系统路由（里面包含了健康检查，以及可能已经挂载好的 /ai 前缀）
+from app.system.router import router as system_router
+
+# 3. 导入你自己的业务路由
+from app.routes.chat_routes import router as chat_router
 
 logger = logging.getLogger("minicoze-ai")
 
@@ -56,11 +56,9 @@ install_logging_trace()
 install(app)
 
 # ====== 挂载路由区 ======
-# 1. 挂载组长的系统路由（健康检查等）
-app.include_router(system_router.router)
+# 1. 挂载组长的系统路由（包含健康检查和你的 plugin_routes，因为组长在他的 router.py 里挂载了你的）
+app.include_router(system_router)
 
-# 2. 挂载你的插件主路由（包含 /ai/tools）
-app.include_router(main_router)
-
-# 3. 挂载你的大模型对话路由（注意前缀，因为你的 chat_routes 里写了 /chat）
+# 2. 挂载你的大模型对话路由
+# 注意：你的 chat_routes.py 里写了 prefix="/chat"，这里加 /ai，最终就是 /ai/chat
 app.include_router(chat_router, prefix="/ai")
