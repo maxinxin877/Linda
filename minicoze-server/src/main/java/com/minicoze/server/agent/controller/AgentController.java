@@ -1,0 +1,67 @@
+package com.minicoze.server.agent.controller;
+
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.minicoze.server.agent.dto.AgentQueryDTO;
+import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
+import com.minicoze.server.agent.service.AgentService;
+import com.minicoze.server.agent.vo.AgentDetailVO;
+import com.minicoze.server.agent.vo.AgentPageVO;
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.Result;
+import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.security.CurrentUserHolder;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+
+@Tag(name = "Agent 搭建", description = "Agent 创建、查询与列表")
+@Validated
+@RestController
+@RequestMapping("/agents")
+public class AgentController {
+
+    private final AgentService agentService;
+
+    public AgentController(AgentService agentService) {
+        this.agentService = agentService;
+    }
+
+    @Operation(summary = "创建 Agent", description = "创建 Agent 并初始化一条草稿配置")
+    @PostMapping
+    public Result<AgentDetailVO> create(@RequestBody @Valid CreateAgentRequestDTO request) {
+        return Result.success(agentService.create(CurrentUserHolder.requireUserId(), request));
+    }
+
+    @Operation(summary = "查询 Agent 列表", description = "仅返回当前登录用户拥有且未删除的 Agent")
+    @GetMapping
+    public Result<AgentPageVO> list(@Valid @ModelAttribute AgentQueryDTO query) {
+        return Result.success(agentService.list(CurrentUserHolder.requireUserId(), query));
+    }
+
+    @Operation(summary = "查询 Agent 详情", description = "查询当前登录用户拥有的 Agent 基本信息")
+    @GetMapping("/{agentId}")
+    public Result<AgentDetailVO> get(@PathVariable String agentId) {
+        return Result.success(agentService.get(CurrentUserHolder.requireUserId(), parseId(agentId)));
+    }
+
+    private Long parseId(String rawId) {
+        try {
+            long id = Long.parseLong(rawId);
+            if (id <= 0) {
+                throw new NumberFormatException("ID must be positive");
+            }
+            return id;
+        } catch (NumberFormatException ex) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "agentId 格式不正确");
+        }
+    }
+}

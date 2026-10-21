@@ -3,6 +3,7 @@ package com.minicoze.server.agent.mapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import java.util.List;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.minicoze.server.agent.entity.AgentEntity;
@@ -12,4 +13,32 @@ public interface AgentMapper extends BaseMapper<AgentEntity> {
 
     @Select("SELECT * FROM agent WHERE id = #{agentId} AND created_by = #{userId} AND deleted_at IS NULL")
     AgentEntity selectOwnedActive(@Param("userId") Long userId, @Param("agentId") Long agentId);
+
+    @Select("""
+            <script>
+            SELECT * FROM agent
+            WHERE created_by = #{userId} AND deleted_at IS NULL
+            <if test="status != null and status != ''">AND status = #{status}</if>
+            <if test="name != null and name != ''">AND name ILIKE CONCAT('%', #{name}, '%')</if>
+            ORDER BY updated_at DESC NULLS LAST, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<AgentEntity> selectPageByOwner(@Param("userId") Long userId,
+                                        @Param("status") String status,
+                                        @Param("name") String name,
+                                        @Param("limit") int limit,
+                                        @Param("offset") long offset);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM agent
+            WHERE created_by = #{userId} AND deleted_at IS NULL
+            <if test="status != null and status != ''">AND status = #{status}</if>
+            <if test="name != null and name != ''">AND name ILIKE CONCAT('%', #{name}, '%')</if>
+            </script>
+            """)
+    long countByOwner(@Param("userId") Long userId,
+                      @Param("status") String status,
+                      @Param("name") String name);
 }
