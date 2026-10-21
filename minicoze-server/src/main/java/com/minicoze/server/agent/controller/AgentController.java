@@ -15,6 +15,7 @@ import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
 import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
 import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentDetailVO;
+import com.minicoze.server.agent.vo.AgentDraftVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.common.ErrorCode;
@@ -54,6 +55,12 @@ public class AgentController {
     @GetMapping("/{agentId}")
     public Result<AgentDetailVO> get(@PathVariable String agentId) {
         return Result.success(agentService.get(CurrentUserHolder.requireUserId(), parseId(agentId)));
+    }
+
+    @Operation(summary = "查询 Agent 草稿配置")
+    @GetMapping("/{agentId}/draft")
+    public Result<AgentDraftVO> getDraft(@PathVariable String agentId) {
+        return Result.success(agentService.getDraft(CurrentUserHolder.requireUserId(), parseId(agentId)));
     }
 
     @Operation(summary = "保存 Agent 草稿")

@@ -14,6 +14,7 @@ import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.agent.mapper.AgentVersionMapper;
 import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentDetailVO;
+import com.minicoze.server.agent.vo.AgentDraftVO;
 import com.minicoze.server.agent.vo.AgentListItemVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
@@ -77,6 +78,30 @@ public class AgentServiceImpl implements AgentService {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         return toDetail(agent);
+    }
+
+    @Override
+    public AgentDraftVO getDraft(Long userId, Long agentId) {
+        AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+        if (agent == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        AgentVersionEntity draft = agentVersionMapper.selectDraft(agent.getCurrentDraftId(), agentId);
+        if (draft == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        return new AgentDraftVO(
+                stringValue(agent.getId()),
+                stringValue(draft.getId()),
+                stringValue(agent.getRevision()),
+                draft.getSystemPrompt(),
+                draft.getWelcomeMessage(),
+                stringValue(draft.getModelConfigId()),
+                draft.getModelProvider(),
+                draft.getModelName(),
+                draft.getTemperature(),
+                draft.getTopP(),
+                draft.getMaxTokens());
     }
 
     @Override
