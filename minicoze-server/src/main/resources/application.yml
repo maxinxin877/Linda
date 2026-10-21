@@ -78,6 +78,10 @@ springdoc:
       display-name: 认证与用户
       packages-to-scan: com.minicoze.server.auth
       paths-to-match: /**
+    - group: knowledge
+      display-name: 知识库（RAG）
+      packages-to-scan: com.minicoze.server.knowledge
+      paths-to-match: /**
 
 knife4j:
   # 关闭后 /doc.html 不可用（与 springdoc 开关共用 DOC_ENABLED）
@@ -100,6 +104,26 @@ minicoze:
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}
+  # 模型管理（基础D）专用客户端：RAG 建库校验 + Embedding 委托调用
+  # 🔴 禁止复用 aiRestClient（其 base-url 指向 Python AI 服务）
+  model:
+    base-url: ${MODEL_SERVICE_URL:http://localhost:8080/api}
+    connect-timeout-ms: ${MODEL_CONNECT_TIMEOUT:3000}
+    read-timeout-ms: ${MODEL_READ_TIMEOUT:30000}
+  # RAG 文档入库：ENV 兜底仅 local/dev 联调可用，prod/test 必须关闭
+  embedding:
+    allow-env-fallback: ${EMBEDDING_ALLOW_ENV_FALLBACK:false}
+    base-url: ${EMBEDDING_BASE_URL:}
+    api-key: ${EMBEDDING_API_KEY:}
+    model: ${EMBEDDING_MODEL:text-embedding-v4}
+    dim: ${EMBEDDING_DIM:1024}
+    batch-size: ${EMBEDDING_BATCH_SIZE:32}
+  knowledge:
+    # 单批向量化批大小 / 文档整体超时（分钟）/ UPLOADED 补偿阈值（分钟）
+    embed-batch-size: ${KNOWLEDGE_EMBED_BATCH_SIZE:32}
+    index-timeout-minutes: ${KNOWLEDGE_INDEX_TIMEOUT_MINUTES:30}
+    uploaded-timeout-minutes: ${KNOWLEDGE_UPLOADED_TIMEOUT_MINUTES:30}
+    retrieve-trace-retention-days: ${KNOWLEDGE_TRACE_RETENTION_DAYS:90}
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
@@ -126,6 +150,8 @@ minicoze:
       - /swagger-ui/**
       - /webjars/**
       - /v3/api-docs/**
+      # 内部通道：不放行 JWT，由 InternalAuthFilter 校验 X-Service-Token
+      - /internal/**
   jwt:
     # HS256 密钥，至少 32 字节；APP_ENV=prod 时使用默认值会启动失败
     secret: ${JWT_SECRET:minicoze-dev-only-secret-please-change-me-32bytes}
