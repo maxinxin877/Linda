@@ -1,0 +1,109 @@
+package com.minicoze.server.knowledge.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.minicoze.server.knowledge.entity.ChunkVectorEntity;
+import java.util.List;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+/**
+ * chunk_vector 持久层（纯注解，无 XML）。
+ *
+ * <p>写入幂等：INSERT ... ON CONFLICT (chunk_id) DO NOTHING。
+ * 向量以字符串 "[v1,v2,...]" 传入，SQL 内 CAST AS vector，避免自定义 TypeHandler。
+ */
+public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
+
+    @Insert("INSERT INTO chunk_vector (chunk_id, embedding) VALUES (#{chunkId}, CAST(#{embedding} AS vector)) "
+            + "ON CONFLICT (chunk_id) DO NOTHING")
+    int insertIgnore(@Param("chunkId") Long chunkId, @Param("embedding") String embedding);
+
+    @Select("SELECT COUNT(*) FROM chunk_vector cv JOIN knowledge_chunk c ON c.id = cv.chunk_id "
+            + "WHERE c.document_id = #{docId} AND c.deleted_at IS NULL")
+    long countByDocument(@Param("docId") Long docId);
+
+    @Delete("DELETE FROM chunk_vector cv USING knowledge_chunk c "
+            + "WHERE cv.chunk_id = c.id AND c.document_id = #{docId}")
+    int physicalDeleteByDocument(@Param("docId") Long docId);
+
+    @Delete("DELETE FROM chunk_vector cv USING knowledge_chunk c "
+            + "WHERE cv.chunk_id = c.id AND c.kb_id = #{kbId}")
+    int physicalDeleteByKb(@Param("kbId") Long kbId);
+
+    /**
+     * pgvector 扩展版本（如 0.8.0）；未安装返回 null。
+     * <p>用于判断能否开启 hnsw.iterative_scan：先查版本再开开关，避免在事务里执行一条
+     * 可能失败的 SET（PostgreSQL 中事务内语句出错会让整个事务进入 aborted 状态）。
+     */
+    @Select("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+    String pgvectorVersion();
+
+    /**
+     * 开 iterative_scan（事务级，依赖调用方 @Transactional）。
+     * <p>只在 pgvector >= 0.8 时调用；过滤条件作用于 HNSW 扫描之后，
+     * 低选择率（如 agent 绑定单库）不开启会丢 topK 召回。
+     */
+    @Select("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)")
+    String enableIterativeScan();
+
+    /**
+     * 检索：cosine + HNSW + 全过滤条件；传 agentId 才 JOIN 绑定。
+     * kbIds 由调用方解析（必须非空），agentId 为 null 时不 JOIN、不按绑定过滤。
+     */
+    @Select({"<script>",
+            "SELECT c.id AS chunkId, c.content AS content,",
+            "       d.id AS documentId, d.original_name AS documentName,",
+            "       kb.id AS kbId, kb.name AS kbName,",
+            "       (cv.embedding &lt;=&gt; CAST(#{queryVector} AS vector)) AS distance",
+            "FROM chunk_vector cv",
+            "JOIN knowledge_chunk c ON c.id = cv.chunk_id",
+            "JOIN knowledge_document d ON d.id = c.document_id",
+            "JOIN knowledge_base kb ON kb.id = c.kb_id",
+            "<if test='agentId != null'>",
+            "JOIN agent_kb_binding b ON b.knowledge_base_id = c.kb_id",
+            "  AND b.agent_id = #{agentId} AND b.enabled = TRUE AND b.deleted_at IS NULL",
+            "</if>",
+            "WHERE (cv.embedding &lt;=&gt; CAST(#{queryVector} AS vector)) &lt; (1 - CAST(#{minScore} AS double precision))",
+            "  AND c.enabled = TRUE",
+            "  AND d.status = 'READY'",
+            "  AND kb.status = 'ACTIVE' AND kb.deleted_at IS NULL",
+            "  AND c.deleted_at IS NULL AND d.deleted_at IS NULL",
+            "  AND c.kb_id IN",
+            "<foreach collection='kbIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>",
+            "ORDER BY distance ASC",
+            "LIMIT #{topK}",
+            "</script>"})
+    List<HitRow> search(@Param("queryVector") String queryVector,
+                        @Param("kbIds") List<Long> kbIds,
+                        @Param("agentId") Long agentId,
+                        @Param("minScore") double minScore,
+                        @Param("topK") int topK);
+
+    /** 检索结果行（仅检索用，不对外暴露） */
+    class HitRow {
+        private Long chunkId;
+        private String content;
+        private Long documentId;
+        private String documentName;
+        private Long kbId;
+        private String kbName;
+        private Double distance;
+
+        public Long getChunkId() { return chunkId; }
+        public void setChunkId(Long chunkId) { this.chunkId = chunkId; }
+        public String getContent() { return content; }
+        public void setContent(String content) { this.content = content; }
+        public Long getDocumentId() { return documentId; }
+        public void setDocumentId(Long documentId) { this.documentId = documentId; }
+        public String getDocumentName() { return documentName; }
+        public void setDocumentName(String documentName) { this.documentName = documentName; }
+        public Long getKbId() { return kbId; }
+        public void setKbId(Long kbId) { this.kbId = kbId; }
+        public String getKbName() { return kbName; }
+        public void setKbName(String kbName) { this.kbName = kbName; }
+        public Double getDistance() { return distance; }
+        public void setDistance(Double distance) { this.distance = distance; }
+    }
+}
