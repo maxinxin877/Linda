@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.minicoze.server.agent.dto.AgentQueryDTO;
 import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
+import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
 import com.minicoze.server.agent.entity.AgentEntity;
 import com.minicoze.server.agent.entity.AgentVersionEntity;
 import com.minicoze.server.agent.mapper.AgentMapper;
@@ -15,6 +16,7 @@ import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentDetailVO;
 import com.minicoze.server.agent.vo.AgentListItemVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
+import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 
@@ -75,6 +77,25 @@ public class AgentServiceImpl implements AgentService {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         return toDetail(agent);
+    }
+
+    @Override
+    @Transactional
+    public SaveDraftVO saveDraft(Long userId, Long agentId, SaveDraftRequestDTO request) {
+        AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+        if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        if (!agent.getRevision().equals(request.revision())) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        AgentVersionEntity draft = agentVersionMapper.selectDraft(agent.getCurrentDraftId(), agentId);
+        if (draft == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        draft.setSystemPrompt(trimToNull(request.systemPrompt()));
+        draft.setWelcomeMessage(trimToNull(request.welcomeMessage()));
+        draft.setModelConfigId(request.modelConfigId());
+        draft.setTemperature(request.temperature());
+        draft.setTopP(request.topP());
+        draft.setMaxTokens(request.maxTokens());
+        agentVersionMapper.updateById(draft);
+        if (agentMapper.bumpRevision(userId, agentId, request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        return new SaveDraftVO(agentId.toString(), draft.getId().toString(), Long.toString(request.revision() + 1));
     }
 
     private AgentDetailVO toDetail(AgentEntity agent) {

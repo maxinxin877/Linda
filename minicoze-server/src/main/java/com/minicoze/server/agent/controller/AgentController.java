@@ -5,15 +5,18 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.minicoze.server.agent.dto.AgentQueryDTO;
 import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
+import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
 import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentDetailVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
+import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.common.exception.BusinessException;
@@ -51,6 +54,12 @@ public class AgentController {
     @GetMapping("/{agentId}")
     public Result<AgentDetailVO> get(@PathVariable String agentId) {
         return Result.success(agentService.get(CurrentUserHolder.requireUserId(), parseId(agentId)));
+    }
+
+    @Operation(summary = "保存 Agent 草稿")
+    @PutMapping("/{agentId}/draft")
+    public Result<SaveDraftVO> saveDraft(@PathVariable String agentId, @RequestBody @Valid SaveDraftRequestDTO request) {
+        return Result.success(agentService.saveDraft(CurrentUserHolder.requireUserId(), parseId(agentId), request));
     }
 
     private Long parseId(String rawId) {

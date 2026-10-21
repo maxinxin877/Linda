@@ -10,7 +10,7 @@ import com.minicoze.server.agent.entity.AgentVersionEntity;
 @Mapper
 public interface AgentVersionMapper extends BaseMapper<AgentVersionEntity> {
 
-    @Select("SELECT * FROM agent_version WHERE id = #{versionId} AND agent_id = #{agentId}")
-    AgentVersionEntity selectByIdAndAgentId(@Param("versionId") Long versionId,
-                                            @Param("agentId") Long agentId);
+    @Select("SELECT * FROM agent_version WHERE id = #{versionId} AND agent_id = #{agentId} AND version_type = 'DRAFT'")
+    AgentVersionEntity selectDraft(@Param("versionId") Long versionId,
+                                   @Param("agentId") Long agentId);
 }
