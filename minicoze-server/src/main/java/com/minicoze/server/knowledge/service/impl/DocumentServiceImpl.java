@@ -1,0 +1,279 @@
+package com.minicoze.server.knowledge.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.dto.RegisterDocDTO;
+import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
+import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
+import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
+import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
+import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
+import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
+import com.minicoze.server.knowledge.service.DocumentService;
+import com.minicoze.server.knowledge.vo.DocVO;
+import com.minicoze.server.knowledge.vo.IndexStatusVO;
+import com.minicoze.server.knowledge.vo.PageVO;
+import com.minicoze.server.knowledge.vo.RegisterDocResultVO;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 文档登记与管理实现。 */
+@Service
+public class DocumentServiceImpl implements DocumentService {
+
+    private static final Logger log = LoggerFactory.getLogger(DocumentServiceImpl.class);
+
+    /** 一期无解析器但可登记的格式：doc/docx 在 PARSING 阶段 FAILED */
+    private static final Set<String> ALLOWED_TYPES = Set.of("pdf", "md", "txt", "doc", "docx");
+    private static final Set<String> STATUSES = Set.of(
+            "UPLOADED", "PARSING", "CHUNKING", "EMBEDDING", "READY", "FAILED");
+
+    private final KnowledgeDocumentMapper documentMapper;
+    private final KnowledgeChunkMapper chunkMapper;
+    private final ChunkVectorMapper chunkVectorMapper;
+    private final KnowledgeBaseMapper knowledgeBaseMapper;
+    private final DocumentIndexJob documentIndexJob;
+    private final FileFetcher fileFetcher;
+
+    public DocumentServiceImpl(KnowledgeDocumentMapper documentMapper,
+                               KnowledgeChunkMapper chunkMapper,
+                               ChunkVectorMapper chunkVectorMapper,
+                               KnowledgeBaseMapper knowledgeBaseMapper,
+                               DocumentIndexJob documentIndexJob,
+                               FileFetcher fileFetcher) {
+        this.documentMapper = documentMapper;
+        this.chunkMapper = chunkMapper;
+        this.chunkVectorMapper = chunkVectorMapper;
+        this.knowledgeBaseMapper = knowledgeBaseMapper;
+        this.documentIndexJob = documentIndexJob;
+        this.fileFetcher = fileFetcher;
+    }
+
+    @Override
+    public RegisterDocResultVO register(String kbId, RegisterDocDTO dto) {
+        Long kbPk = Ids.parse(kbId, "kbId");
+        KnowledgeBaseEntity kb = requireActiveKb(kbPk);
+        String fileType = extension(dto.fileName());
+        if (!ALLOWED_TYPES.contains(fileType)) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "不支持的文件类型（仅 pdf/md/txt/doc/docx）：" + fileType);
+        }
+        checkChunkConfig(dto.chunkConfig());
+        Long fileAssetId = Ids.parse(dto.fileId(), "fileId");
+
+        // 同库同 file_hash 幂等：先算内容摘要（file_hash=sha256），命中直接回原 docId（44005）
+        byte[] bytes = fileFetcher.fetch(dto.fileUrl());
+        String fileHash = sha256(bytes);
+        KnowledgeDocumentEntity duplicated = documentMapper.findActiveByKbAndHash(kbPk, fileHash);
+        if (duplicated != null) {
+            return new RegisterDocResultVO(toVO(duplicated), true);
+        }
+
+        KnowledgeDocumentEntity entity = new KnowledgeDocumentEntity();
+        entity.setKbId(kb.getId());
+        entity.setFileAssetId(fileAssetId);
+        entity.setFileUrl(dto.fileUrl());
+        entity.setOriginalName(dto.fileName());
+        entity.setFileType(fileType);
+        entity.setFileSize((long) bytes.length);
+        entity.setStatus("UPLOADED");
+        entity.setFileHash(fileHash);
+        entity.setPageCount(0);
+        entity.setParsedChars(0L);
+        entity.setTotalChunks(0);
+        entity.setTotalChars(0L);
+        entity.setCreatedBy(CurrentUser.id());
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        documentMapper.insert(entity);
+
+        documentIndexJob.runAsync(entity.getId());
+        log.info("[knowledge] 文档登记 docId={} kbId={} type={} bytes={}",
+                entity.getId(), kb.getId(), fileType, bytes.length);
+        return new RegisterDocResultVO(toVO(entity), false);
+    }
+
+    @Override
+    public PageVO<DocVO> list(String kbId, int page, int pageSize, String status) {
+        Long kbPk = Ids.parse(kbId, "kbId");
+        requireActiveKb(kbPk);
+        int safePage = Pages.checkPage(page);
+        int safePageSize = Pages.checkPageSize(pageSize);
+        LambdaQueryWrapper<KnowledgeDocumentEntity> wrapper = new LambdaQueryWrapper<KnowledgeDocumentEntity>()
+                .eq(KnowledgeDocumentEntity::getKbId, kbPk)
+                .isNull(KnowledgeDocumentEntity::getDeletedAt)
+                .orderByDesc(KnowledgeDocumentEntity::getCreatedAt)
+                .orderByDesc(KnowledgeDocumentEntity::getId);
+        if (status != null && !status.isBlank()) {
+            String normalized = status.trim().toUpperCase();
+            if (!STATUSES.contains(normalized)) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "status 非法：" + status);
+            }
+            wrapper.eq(KnowledgeDocumentEntity::getStatus, normalized);
+        }
+        Page<KnowledgeDocumentEntity> result = documentMapper.selectPage(
+                new Page<>(safePage, safePageSize), wrapper);
+        List<DocVO> list = result.getRecords().stream().map(this::toVO).toList();
+        return new PageVO<>(result.getTotal(), result.getCurrent(), result.getSize(), list);
+    }
+
+    @Override
+    public IndexStatusVO indexStatus(String docId) {
+        return toIndexStatus(requireDocument(Ids.parse(docId, "docId")));
+    }
+
+    @Override
+    @Transactional
+    public void delete(String docId) {
+        Long id = Ids.parse(docId, "docId");
+        KnowledgeDocumentEntity doc = documentMapper.selectById(id);
+        if (doc == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "文档不存在");
+        }
+        if (doc.getDeletedAt() != null) {
+            return; // 幂等
+        }
+        Long userId = CurrentUser.id();
+        documentMapper.softDeleteById(id, userId);
+        chunkMapper.softDeleteByDocument(id);
+        chunkVectorMapper.physicalDeleteByDocument(id);
+        // document_count 只统计 READY 文档，因此只有 READY 的删除才 -1（floor 0 由 SQL 保证）
+        if ("READY".equals(doc.getStatus())) {
+            knowledgeBaseMapper.decrementDocumentCount(doc.getKbId());
+        }
+    }
+
+    @Override
+    public IndexStatusVO reparse(String docId) {
+        Long id = Ids.parse(docId, "docId");
+        KnowledgeDocumentEntity doc = requireDocument(id);
+        if (!"FAILED".equals(doc.getStatus())) {
+            throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL, "仅 FAILED 状态的文档可重解析");
+        }
+        // 🔴 刻意不用 @Transactional：本方法最后要投递 @Async Job；事务内投递会导致
+        // Job 在提交前就读到旧状态（甚至把 Job 新插入的 chunk 一并删掉）。
+        // 这里每条语句顺序提交：删向量 → 删 chunk → 状态回 UPLOADED → 投递 Job，
+        // Job 永远读到一致的已提交状态。
+        chunkVectorMapper.physicalDeleteByDocument(id);
+        chunkMapper.physicalDeleteByDocument(id);
+        documentMapper.update(null, new UpdateWrapper<KnowledgeDocumentEntity>()
+                .eq("id", id)
+                .isNull("deleted_at")
+                .set("status", "UPLOADED")
+                .set("failed_reason", null)
+                .set("error_stage", null)
+                .set("total_chunks", 0)
+                .set("total_chars", 0L)
+                .set("page_count", 0)
+                .set("parsed_chars", 0L)
+                .set("updated_at", LocalDateTime.now()));
+        documentIndexJob.runAsync(id);
+        return indexStatus(docId);
+    }
+
+    @Override
+    @Transactional
+    public void softDeleteByKb(Long kbId) {
+        Long userId = CurrentUser.id();
+        documentMapper.softDeleteByKb(kbId, userId);
+        chunkMapper.softDeleteByKb(kbId);
+        chunkVectorMapper.physicalDeleteByKb(kbId);
+    }
+
+    /** 知识库存在且 ACTIVE（避免与 KnowledgeBaseService 形成循环依赖，直接走本模块 Mapper） */
+    private KnowledgeBaseEntity requireActiveKb(Long kbId) {
+        KnowledgeBaseEntity kb = knowledgeBaseMapper.selectById(kbId);
+        if (kb == null || kb.getDeletedAt() != null || !"ACTIVE".equals(kb.getStatus())) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
+        }
+        return kb;
+    }
+
+    private KnowledgeDocumentEntity requireDocument(Long docId) {
+        KnowledgeDocumentEntity doc = documentMapper.selectById(docId);
+        if (doc == null || doc.getDeletedAt() != null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "文档不存在");
+        }
+        return doc;
+    }
+
+    private IndexStatusVO toIndexStatus(KnowledgeDocumentEntity doc) {
+        long embedded = chunkVectorMapper.countByDocument(doc.getId());
+        IndexStatusVO.ProgressVO progress = new IndexStatusVO.ProgressVO(
+                doc.getStatus(), doc.getTotalChunks(), embedded);
+        return new IndexStatusVO(
+                Ids.str(doc.getId()),
+                doc.getStatus(),
+                doc.getFailedReason(),
+                doc.getErrorStage(),
+                progress,
+                doc.getTotalChunks(),
+                doc.getTotalChars(),
+                doc.getPageCount(),
+                doc.getParsedChars());
+    }
+
+    private DocVO toVO(KnowledgeDocumentEntity entity) {
+        return new DocVO(
+                Ids.str(entity.getId()),
+                Ids.str(entity.getKbId()),
+                entity.getOriginalName(),
+                entity.getFileType(),
+                entity.getFileSize(),
+                entity.getStatus(),
+                entity.getStatus(),
+                entity.getFailedReason(),
+                entity.getErrorStage(),
+                entity.getPageCount(),
+                entity.getParsedChars(),
+                entity.getTotalChunks(),
+                entity.getTotalChars(),
+                entity.getCreatedAt());
+    }
+
+    private String extension(String fileName) {
+        if (fileName == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "fileName 不能为空");
+        }
+        int dot = fileName.lastIndexOf('.');
+        if (dot < 0 || dot == fileName.length() - 1) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "fileName 缺少扩展名");
+        }
+        return fileName.substring(dot + 1).toLowerCase();
+    }
+
+    /** 一期只支持 default/500/50；传了其它值直接 40000 */
+    private void checkChunkConfig(RegisterDocDTO.ChunkConfigDTO config) {
+        if (config == null) {
+            return;
+        }
+        if (config.strategy() != null && !"default".equalsIgnoreCase(config.strategy())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "一期仅支持 strategy=default");
+        }
+        if (config.chunkSize() != null && config.chunkSize() != TextChunker.CHUNK_SIZE) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "一期 chunkSize 固定 " + TextChunker.CHUNK_SIZE);
+        }
+        if (config.overlap() != null && config.overlap() != TextChunker.OVERLAP) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "一期 overlap 固定 " + TextChunker.OVERLAP);
+        }
+    }
+
+    private String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("JDK 缺少 SHA-256", e);
+        }
+    }
+}
