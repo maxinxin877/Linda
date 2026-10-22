@@ -3,6 +3,7 @@ package com.minicoze.server.knowledge.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.client.RestClient;
 
 /**
  * 委托 Embedding 的重试语义：只有显式标记为「可重试」的上游失败才重试。
@@ -74,5 +76,42 @@ class DelegateEmbedderRetryTest {
         assertThatThrownBy(() -> embedder.embed(1L, 1024, List.of("a")))
                 .isInstanceOf(BusinessException.class);
         assertThat(client.calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("embed 路径 HTTP 403 + 响应体 50201 → 不可重试（不白跑退避）")
+    void clientErrorWithRetryableBusinessCodeIsDemoted() {
+        BusinessException ex = translate(403, "{\"code\":50201,\"message\":\"forbidden\"}");
+
+        assertThat(ex).isNotInstanceOf(RetryableUpstreamException.class);
+        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        // 降级只改「能不能重试」，错误码与文案保留
+        assertThat(ex.getMessage()).contains("Embedding");
+    }
+
+    @Test
+    @DisplayName("embed 路径 HTTP 429/5xx + 响应体 50201 → 仍然可重试")
+    void serverSideWithRetryableBusinessCodeStaysRetryable() {
+        assertThat(translate(429, "{\"code\":50201}")).isInstanceOf(RetryableUpstreamException.class);
+        assertThat(translate(503, "{\"code\":50201}")).isInstanceOf(RetryableUpstreamException.class);
+    }
+
+    @Test
+    @DisplayName("降级后的失败在委托层只调一次")
+    void demotedFailureIsNotRetried() {
+        CountingClient client = new CountingClient(
+                translate(403, "{\"code\":50201,\"message\":\"forbidden\"}"));
+        DelegateEmbedder embedder = new DelegateEmbedder(client);
+
+        assertThatThrownBy(() -> embedder.embed(1L, 1024, List.of("a")))
+                .isInstanceOf(BusinessException.class);
+        assertThat(client.calls.get()).isEqualTo(1);
+    }
+
+    /** 走真实的 embed 响应翻译逻辑，保证测试覆盖的是生产路径 */
+    private static BusinessException translate(int status, String body) {
+        ModelCatalogClientImpl client = new ModelCatalogClientImpl(
+                RestClient.builder().build(), new ObjectMapper());
+        return client.translateResponse(status, body);
     }
 }

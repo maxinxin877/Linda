@@ -121,4 +121,22 @@ class EmbeddingErrorsTest {
         assertThat(EmbeddingErrors.byListHttpStatus(500).getErrorCode())
                 .isEqualTo(ErrorCode.UPSTREAM_ERROR);
     }
+
+    @Test
+    @DisplayName("ENV 路径 404 → 上游地址/模型名配错（不是「委托接口不存在」）")
+    void envPath404IsNotDelegateWording() {
+        BusinessException ex = EnvEmbedder.envHttpFailure(404);
+        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(ex.getMessage()).doesNotContain("委托接口不存在");
+        assertThat(ex.getMessage()).contains("上游地址或模型名");
+    }
+
+    @Test
+    @DisplayName("ENV 路径：403/404 不可重试，429/5xx 可重试")
+    void envPathRetrySemantics() {
+        assertThat(EnvEmbedder.envHttpFailure(403)).isNotInstanceOf(RetryableUpstreamException.class);
+        assertThat(EnvEmbedder.envHttpFailure(404)).isNotInstanceOf(RetryableUpstreamException.class);
+        assertThat(EnvEmbedder.envHttpFailure(429)).isInstanceOf(RetryableUpstreamException.class);
+        assertThat(EnvEmbedder.envHttpFailure(500)).isInstanceOf(RetryableUpstreamException.class);
+    }
 }

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
@@ -37,7 +38,7 @@ public class EnvEmbedder implements Embedder {
     private final int dim;
     private final boolean allowEnvFallback;
 
-    public EnvEmbedder(RestClient modelRestClient,
+    public EnvEmbedder(@Qualifier("modelRestClient") RestClient modelRestClient,
                        @Value("${minicoze.app-env:dev}") String appEnv,
                        @Value("${minicoze.embedding.allow-env-fallback:${app.embedding.allow-env-fallback:false}}") boolean allowEnvFallback,
                        @Value("${minicoze.embedding.base-url:${app.embedding.base-url:}}") String baseUrl,
@@ -59,6 +60,8 @@ public class EnvEmbedder implements Embedder {
         // 自建 RestClient 若不给 requestFactory，上游挂起会无限阻塞索引线程；
         // 自建又会多出一个 JDK HttpClient 连接池，故一律 mutate 复用。
         // base-url 必须换成 ENV 上游：模型管理客户端指向的是基础D 的 /api。
+        // ⚠️ 耦合说明：ENV 兜底路径的超时沿用模型管理客户端的配置
+        // （minicoze.model.connect-timeout-ms / read-timeout-ms），本轮不新增独立配置键。
         this.client = modelRestClient.mutate()
                 .baseUrl(baseUrl.isBlank() ? "http://localhost" : baseUrl)
                 .build();
@@ -144,7 +147,7 @@ public class EnvEmbedder implements Embedder {
                     .retrieve()
                     .body(JsonNode.class);
         } catch (RestClientResponseException e) {
-            throw EmbeddingErrors.byHttpStatus(e.getStatusCode().value());
+            throw envHttpFailure(e.getStatusCode().value());
         } catch (ResourceAccessException e) {
             throw new RetryableUpstreamException("ENV Embedding 调用超时或不可达");
         }
@@ -164,5 +167,33 @@ public class EnvEmbedder implements Embedder {
             }
         }
         return vectors;
+    }
+
+    /**
+     * ENV 直连上游的失败翻译：语义与「委托路径」不同，不能沿用委托端文案。
+     *
+     * <p>ENV 走的是 OpenAI 兼容的 {@code /embeddings}，404 是「上游地址或模型名配错」，
+     * 而委托路径的 404 是「Embedding 委托接口不存在」——两者混用会把排查方向带偏。
+     *
+     * <p>可重试口径与全局一致：只有 429/5xx 可重试，403/400/404 一律不可重试。
+     */
+    static BusinessException envHttpFailure(int status) {
+        if (status == 401) {
+            return new BusinessException(ErrorCode.API_KEY_INVALID,
+                    "ENV embedding 鉴权失败（HTTP 401）：请检查 EMBEDDING_API_KEY");
+        }
+        if (status == 403) {
+            return new BusinessException(ErrorCode.UPSTREAM_ERROR,
+                    "ENV embedding 上游拒绝访问（HTTP 403）");
+        }
+        if (status == 404) {
+            return new BusinessException(ErrorCode.UPSTREAM_ERROR,
+                    "ENV embedding 上游返回 404：上游地址或模型名配置有误");
+        }
+        if (status == 429 || status >= 500) {
+            return new RetryableUpstreamException("ENV embedding 上游不可用（HTTP " + status + "）");
+        }
+        return new BusinessException(ErrorCode.UPSTREAM_ERROR,
+                "ENV embedding 上游返回失败（HTTP " + status + "）");
     }
 }

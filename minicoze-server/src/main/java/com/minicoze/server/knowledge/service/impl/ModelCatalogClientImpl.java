@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.ResourceAccessException;
@@ -43,7 +44,8 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
     private volatile List<EmbeddingModel> cachedAllModels = List.of();
     private volatile long cacheExpiresAt = 0L;
 
-    public ModelCatalogClientImpl(RestClient modelRestClient, ObjectMapper objectMapper) {
+    public ModelCatalogClientImpl(@Qualifier("modelRestClient") RestClient modelRestClient,
+                                   ObjectMapper objectMapper) {
         this.modelRestClient = modelRestClient;
         this.objectMapper = objectMapper;
     }
@@ -214,7 +216,13 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
                 && model.embeddingDim() > 0;
     }
 
-    private BusinessException translateResponse(int status, String body) {
+    /**
+     * embed 路径的失败翻译：响应体业务码决定「错误语义」，HTTP 状态决定「能不能重试」。
+     *
+     * <p>为什么要把两者拆开：上游有时用 403/400/404 回一个 44009/50201 这类业务码，
+     * 只看业务码会白跑 2 次退避重试；而 403/400/404 重试多少次都不会变。
+     */
+    BusinessException translateResponse(int status, String body) {
         if (body != null && !body.isBlank()) {
             try {
                 JsonNode node = objectMapper.readTree(body);
@@ -223,14 +231,28 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
                     BusinessException known = EmbeddingErrors.byKnownCode(code);
                     // 业务码不认识时不能直接判死：上游 5xx 常带自造码，
                     // 按 HTTP 状态兜底才能保留「上游临时故障可重试」语义
-                    return known != null ? known
+                    BusinessException translated = known != null ? known
                             : EmbeddingErrors.byUnknownCode(status, "Embedding 委托调用失败");
+                    return demoteOnClientError(translated, status);
                 }
             } catch (Exception ignored) {
                 // 非 JSON 响应体，走状态码兜底
             }
         }
         return EmbeddingErrors.byHttpStatus(status);
+    }
+
+    /**
+     * 命中「可重试」业务码但 HTTP 是 4xx（429 除外）时降级为不可重试。
+     *
+     * <p>为什么要降级：冻结口径是 403/400/404 一律不可重试；上游用这些状态回 44009/50201
+     * 时按业务码判会白跑退避重试，换个身份重试结果也不会变。
+     */
+    private static BusinessException demoteOnClientError(BusinessException ex, int status) {
+        if (ex instanceof RetryableUpstreamException && status >= 400 && status < 500 && status != 429) {
+            return new BusinessException(ex.getErrorCode(), ex.getMessage());
+        }
+        return ex;
     }
 
     /**
