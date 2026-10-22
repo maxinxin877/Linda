@@ -59,11 +59,7 @@ public class BindingServiceImpl implements BindingService {
         }
         validateKbsExist(kbIds);
 
-        if (kbIds.isEmpty()) {
-            bindingMapper.softDeleteAllByAgent(agentId);
-        } else {
-            bindingMapper.softDeleteByAgentExcluding(agentId, new ArrayList<>(kbIds));
-        }
+        cleanUpOwnBindings(agentId, kbIds);
         for (BindingItemDTO item : items) {
             upsert(agentId, item);
         }
@@ -88,6 +84,16 @@ public class BindingServiceImpl implements BindingService {
         List<AgentKbBindingEntity> bindings = bindingMapper.selectActiveByAgent(agentId);
         if (bindings.isEmpty()) {
             return List.of();
+        }
+        Long owner = currentOwner();
+        if (owner != null && !MODE_RUNTIME.equals(normalizedMode)) {
+            // 管理页只看得到自己挂的库；runtime 是运行时读取，不过滤
+            bindings = bindings.stream()
+                    .filter(b -> owner.equals(b.getCreatedBy()))
+                    .toList();
+            if (bindings.isEmpty()) {
+                return List.of();
+            }
         }
         List<Long> kbIds = bindings.stream().map(AgentKbBindingEntity::getKnowledgeBaseId).toList();
         Map<Long, KnowledgeBaseEntity> kbMap = knowledgeBaseMapper.selectBatchIds(kbIds).stream()
@@ -142,6 +148,13 @@ public class BindingServiceImpl implements BindingService {
     @Override
     @Transactional
     public void unbindOne(Long agentId, Long kbId) {
+        AgentKbBindingEntity existing = bindingMapper.selectAnyByAgentAndKb(agentId, kbId);
+        if (existing != null && existing.getDeletedAt() == null) {
+            Long owner = currentOwner();
+            if (owner != null && !owner.equals(existing.getCreatedBy())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "无权解绑他人的知识库绑定");
+            }
+        }
         bindingMapper.softDeleteOne(agentId, kbId);
     }
 
@@ -183,16 +196,61 @@ public class BindingServiceImpl implements BindingService {
                 .eq(KnowledgeBaseEntity::getStatus, "ACTIVE"));
     }
 
-    /** 挂库校验：必须存在且 ACTIVE（否则 44001） */
+    /** 挂库校验：必须存在且 ACTIVE，且（用户通道）属于当前用户（否则 44001） */
     private void validateKbsExist(java.util.Collection<Long> kbIds) {
-        if (kbIds.isEmpty()) {
+        if (kbIds == null || kbIds.isEmpty()) {
             return;
         }
-        List<Long> ids = new ArrayList<>(kbIds);
+        List<Long> ids = new ArrayList<>(new LinkedHashSet<>(kbIds));
         List<KnowledgeBaseEntity> found = listActiveByIds(ids);
         if (found.size() != ids.size()) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND,
                     "知识库不存在、已停用或已删除");
+        }
+        Long owner = currentOwner();
+        if (owner == null) {
+            // 内部服务通道没有 userId，豁免归属过滤
+            return;
+        }
+        for (KnowledgeBaseEntity kb : found) {
+            if (!owner.equals(kb.getCreatedBy())) {
+                // 不区分「不存在」与「别人的」，避免泄露他人库的存在性
+                throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
+            }
+        }
+    }
+
+    /** 内部服务通道豁免归属过滤（内部身份没有 userId） */
+    private boolean ownerEnforced() {
+        return !CurrentUserHolder.isInternalService();
+    }
+
+    /** 当前用户通道的归属用户 id；内部服务通道返回 null（表示不校验归属） */
+    private Long currentOwner() {
+        return ownerEnforced() ? CurrentUserHolder.requireUserId() : null;
+    }
+
+    /**
+     * 全量覆盖时只清理当前用户自己的绑定，避免误删他人挂到同一 Agent 上的库。
+     * 内部服务通道没有归属概念，保持原有全量清理行为。
+     */
+    private void cleanUpOwnBindings(Long agentId, Set<Long> keepKbIds) {
+        Long owner = currentOwner();
+        if (owner == null) {
+            if (keepKbIds.isEmpty()) {
+                bindingMapper.softDeleteAllByAgent(agentId);
+            } else {
+                bindingMapper.softDeleteByAgentExcluding(agentId, new ArrayList<>(keepKbIds));
+            }
+            return;
+        }
+        for (AgentKbBindingEntity binding : bindingMapper.selectActiveByAgent(agentId)) {
+            if (!owner.equals(binding.getCreatedBy())) {
+                continue;
+            }
+            if (!keepKbIds.contains(binding.getKnowledgeBaseId())) {
+                bindingMapper.softDeleteOne(agentId, binding.getKnowledgeBaseId());
+            }
         }
     }
 }
