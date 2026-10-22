@@ -97,7 +97,17 @@ public class DocumentServiceImpl implements DocumentService {
         entity.setCreatedBy(CurrentUserHolder.requireUserId());
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
-        documentMapper.insert(entity);
+        try {
+            documentMapper.insert(entity);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发登记同文件：DB 唯一索引 uq_doc_kb_hash_active 兜底。
+            // 回原 docId，与串行去重路径同一语义（控制器翻成 code=44005）。
+            KnowledgeDocumentEntity concurrent = documentMapper.findActiveByKbAndHash(kbPk, fileHash);
+            if (concurrent != null) {
+                return new RegisterDocResultVO(toVO(concurrent), true);
+            }
+            throw e;
+        }
 
         documentIndexJob.runAsync(entity.getId());
         log.info("[knowledge] 文档登记 docId={} kbId={} type={} bytes={}",
@@ -131,21 +141,27 @@ public class DocumentServiceImpl implements DocumentService {
 
     @Override
     public IndexStatusVO indexStatus(String docId) {
-        return toIndexStatus(requireDocument(Ids.parse(docId, "docId")));
+        return toIndexStatus(requireVisibleDocument(Ids.parse(docId, "docId")));
     }
 
     @Override
     @Transactional
     public void delete(String docId) {
         Long id = Ids.parse(docId, "docId");
+        // 先取当前用户再查文档：未登录先拿 401，不泄露文档存在性
+        Long owner = currentOwner();
         KnowledgeDocumentEntity doc = documentMapper.selectById(id);
         if (doc == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "文档不存在");
+        }
+        if (owner != null && !isKbVisible(doc.getKbId(), owner)) {
+            // 他人库里的文档一律 40400，不区分「不存在」与「别人的」
             throw new BusinessException(ErrorCode.NOT_FOUND, "文档不存在");
         }
         if (doc.getDeletedAt() != null) {
             return; // 幂等
         }
-        Long userId = CurrentUserHolder.requireUserId();
+        Long userId = owner;
         documentMapper.softDeleteById(id, userId);
         chunkMapper.softDeleteByDocument(id);
         chunkVectorMapper.physicalDeleteByDocument(id);
@@ -158,7 +174,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     public IndexStatusVO reparse(String docId) {
         Long id = Ids.parse(docId, "docId");
-        KnowledgeDocumentEntity doc = requireDocument(id);
+        KnowledgeDocumentEntity doc = requireVisibleDocument(id);
         if (!"FAILED".equals(doc.getStatus())) {
             throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL, "仅 FAILED 状态的文档可重解析");
         }
@@ -192,21 +208,55 @@ public class DocumentServiceImpl implements DocumentService {
         chunkVectorMapper.physicalDeleteByKb(kbId);
     }
 
-    /** 知识库存在且 ACTIVE（避免与 KnowledgeBaseService 形成循环依赖，直接走本模块 Mapper） */
+    /** 知识库存在、ACTIVE、未软删，且（用户通道）属于当前用户；否则 44001 */
     private KnowledgeBaseEntity requireActiveKb(Long kbId) {
-        KnowledgeBaseEntity kb = knowledgeBaseMapper.selectById(kbId);
+        // 取当前用户提到查库之前：未登录请求先拿到 401，再谈库是否存在，
+        // 否则「存在/不存在」会通过 401 与 44001 的差别反泄露库的存在性
+        Long owner = currentOwner();
+        KnowledgeBaseEntity kb = kbId == null ? null : knowledgeBaseMapper.selectById(kbId);
         if (kb == null || kb.getDeletedAt() != null || !"ACTIVE".equals(kb.getStatus())) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
+        }
+        if (owner != null && !owner.equals(kb.getCreatedBy())) {
+            // 不区分「不存在」与「别人的」，避免泄露他人库的存在性
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
         }
         return kb;
     }
 
-    private KnowledgeDocumentEntity requireDocument(Long docId) {
-        KnowledgeDocumentEntity doc = documentMapper.selectById(docId);
+    /**
+     * 文档可见：文档存在、未软删，且（用户通道）其所属知识库属于当前用户。
+     *
+     * <p>库不可见 ⇔ 文档不可见：对外一律 40400，不区分「不存在」与「别人的」。
+     * 内部服务通道豁免归属这一步（内部身份没有 userId），但仍要求文档存在。
+     */
+    private KnowledgeDocumentEntity requireVisibleDocument(Long docId) {
+        Long owner = currentOwner();
+        KnowledgeDocumentEntity doc = docId == null ? null : documentMapper.selectById(docId);
         if (doc == null || doc.getDeletedAt() != null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "文档不存在");
         }
+        if (owner != null && !isKbVisible(doc.getKbId(), owner)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "文档不存在");
+        }
         return doc;
+    }
+
+    /** 库可见：存在、ACTIVE、未软删且属于该用户 */
+    private boolean isKbVisible(Long kbId, Long owner) {
+        KnowledgeBaseEntity kb = kbId == null ? null : knowledgeBaseMapper.selectById(kbId);
+        return kb != null && kb.getDeletedAt() == null
+                && "ACTIVE".equals(kb.getStatus()) && owner.equals(kb.getCreatedBy());
+    }
+
+    /** 内部服务通道豁免归属过滤（内部身份没有 userId）；用户通道按 created_by 过滤 */
+    private boolean ownerEnforced() {
+        return !CurrentUserHolder.isInternalService();
+    }
+
+    /** 当前用户通道的归属用户 id；内部服务通道返回 null（不校验归属） */
+    private Long currentOwner() {
+        return ownerEnforced() ? CurrentUserHolder.requireUserId() : null;
     }
 
     private IndexStatusVO toIndexStatus(KnowledgeDocumentEntity doc) {

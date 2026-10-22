@@ -91,7 +91,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         entity.setCreatedBy(CurrentUserHolder.requireUserId());
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
-        knowledgeBaseMapper.insert(entity);
+        try {
+            knowledgeBaseMapper.insert(entity);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发建同名库：预检 countActiveByName 存在竞态窗口，DB 唯一索引兜底
+            // → 44004（与预检路径同一语义，不落 50000）
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NAME_EXISTS, "库名已存在");
+        }
         return toVO(entity);
     }
 

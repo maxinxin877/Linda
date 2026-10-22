@@ -186,7 +186,18 @@ public class BindingServiceImpl implements BindingService {
         entity.setCreatedBy(CurrentUserHolder.requireUserId());
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
-        bindingMapper.insert(entity);
+        try {
+            bindingMapper.insert(entity);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发挂同一个库：唯一索引 uk_agent_kb_active 兜底。
+            // 挂库语义是幂等成功，不报错：复用刚被别的事务插入的那行（复活）。
+            AgentKbBindingEntity concurrent = bindingMapper.selectAnyByAgentAndKb(agentId, kbId);
+            if (concurrent != null) {
+                bindingMapper.revive(concurrent.getId(), enabled, item.topK(), item.scoreThreshold());
+                return;
+            }
+            throw e;
+        }
     }
 
     /**
