@@ -42,4 +42,23 @@ final class EmbeddingErrors {
         }
         return byCode(44009, "Embedding 委托服务不可用（HTTP " + status + "）");
     }
+
+    /**
+     * 模型<b>列表</b>接口的状态码兜底，与 {@link #byHttpStatus} 分开。
+     *
+     * <p>列表接口的 404 只可能是「模型管理接口不存在」（基础D 未落地、base-url 配错），
+     * 不可能是「某个模型配置不存在」——后者要等列表正常返回、逐条比对才有结论。
+     * 401 同理：RAG 零接触 Key，报成「API Key 无效」会把排查方向带偏。
+     */
+    static BusinessException byListHttpStatus(int status) {
+        if (status == 404) {
+            return new BusinessException(ErrorCode.UPSTREAM_ERROR,
+                    "模型管理接口不可用（HTTP 404）：基础D 的模型列表接口尚未提供，或 base-url 配错");
+        }
+        if (status == 401 || status == 403) {
+            return new BusinessException(ErrorCode.UPSTREAM_ERROR,
+                    "模型管理服务鉴权失败（HTTP " + status + "）");
+        }
+        return byHttpStatus(status);
+    }
 }

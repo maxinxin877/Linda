@@ -113,6 +113,11 @@ minicoze:
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}
   # 模型管理（基础D）专用客户端：RAG 建库校验 + Embedding 委托调用
   # 🔴 禁止复用 aiRestClient（其 base-url 指向 Python AI 服务）
+  # 默认值指向本服务 8080 不是笔误：基础D 是同一 Spring Boot 工程内的模块
+  # （docs/08 §1.1：model 包待创建），模型管理接口为
+  #   GET  {base-url}/model-configs[?type=embedding]
+  #   POST {base-url}/embeddings/embed
+  # 基础D 落地后应改为同进程直接调用，删除本客户端。
   model:
     base-url: ${MODEL_SERVICE_URL:http://localhost:8080/api}
     connect-timeout-ms: ${MODEL_CONNECT_TIMEOUT:3000}

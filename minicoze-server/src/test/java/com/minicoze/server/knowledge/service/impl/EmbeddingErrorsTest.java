@@ -84,4 +84,17 @@ class EmbeddingErrorsTest {
         assertThat(EmbeddingErrors.byHttpStatus(500).getErrorCode())
                 .isEqualTo(ErrorCode.UPSTREAM_ERROR);
     }
+
+    @Test
+    @DisplayName("列表接口 404/401 → 接口不可用，绝不报「配置不存在」「Key 无效」")
+    void listHttpStatusIsNotDelegateSemantics() {
+        assertThat(EmbeddingErrors.byListHttpStatus(404).getErrorCode())
+                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(EmbeddingErrors.byListHttpStatus(401).getErrorCode())
+                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(EmbeddingErrors.byListHttpStatus(403).getErrorCode())
+                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(EmbeddingErrors.byListHttpStatus(500).getErrorCode())
+                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
+    }
 }

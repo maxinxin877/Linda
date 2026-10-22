@@ -175,7 +175,7 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
                     .retrieve()
                     .body(JsonNode.class);
         } catch (RestClientResponseException e) {
-            throw EmbeddingErrors.byHttpStatus(e.getStatusCode().value());
+            throw translateListResponse(e.getStatusCode().value(), e.getResponseBodyAsString());
         } catch (ResourceAccessException e) {
             throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "模型管理服务不可达");
         }
@@ -224,5 +224,26 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
             }
         }
         return EmbeddingErrors.byHttpStatus(status);
+    }
+
+    /**
+     * 模型列表接口的失败翻译：先看响应体里的业务码，再按状态兜底。
+     *
+     * <p>与 embed 路径分开：列表接口 404/401 的含义完全不同（接口不存在 / 鉴权未过），
+     * 不能套用「模型配置不存在」「Key 无效」那套委托端语义。
+     */
+    private BusinessException translateListResponse(int status, String body) {
+        if (body != null && !body.isBlank()) {
+            try {
+                JsonNode node = objectMapper.readTree(body);
+                int code = node.path("code").asInt(0);
+                if (code != 0) {
+                    return EmbeddingErrors.byCode(code, "模型列表接口返回失败");
+                }
+            } catch (Exception ignored) {
+                // 非 JSON 响应体（如本服务 404 的默认错误页），走状态码兜底
+            }
+        }
+        return EmbeddingErrors.byListHttpStatus(status);
     }
 }
