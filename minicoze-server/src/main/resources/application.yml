@@ -11,6 +11,13 @@ server:
 spring:
   application:
     name: minicoze-server
+  # 本地直启时自动读取「本机密钥文件」.env.local（已 gitignore），无需手动 set 环境变量。
+  # 两个候选路径：从 minicoze-server 目录启动用前者，从仓库根目录启动用后者；都不存在则跳过。
+  # ⚠️ 只允许在 .env.local 里放本机密钥；禁止把根 .env 的 docker 值（SPRING_DATASOURCE_URL、AI_SERVICE_URL 等）抄进去，
+  #    那些值里的主机名（postgres / ai-service）只有容器网络能解析，抄进来会导致本机连不上库。
+  # ⚠️ .env.local 不入库（.gitignore 已有 `.env.local` 规则），Secret 只存在于本机与 GitHub 后台。
+  config:
+    import: optional:file:.env.local[.properties],optional:file:../.env.local[.properties]
   main:
     # 显式声明 Servlet 栈：引入 webflux 仅为获取 WebClient
     web-application-type: servlet
@@ -145,6 +152,9 @@ minicoze:
       - /health
       - /error
       - /auth/login
+      - /auth/register
+      - /auth/oauth/**
+      - /auth/refresh
       - /doc.html
       - /swagger-ui.html
       - /swagger-ui/**
@@ -162,6 +172,15 @@ minicoze:
     # 令牌所在请求头与前缀（代码内补空格，即 Authorization: Bearer <token>）
     header: ${JWT_HEADER:Authorization}
     prefix: ${JWT_PREFIX:Bearer}
+  oauth:
+    # OAuth 2.0 授权码流程配置；未配置时回调接口返回 OAUTH_NOT_CONFIGURED
+    redirect-uri: ${OAUTH_REDIRECT_URI:http://localhost:3000/oauth/callback}
+    google:
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+    github:
+      client-id: ${GITHUB_CLIENT_ID:}
+      client-secret: ${GITHUB_CLIENT_SECRET:}
 
 logging:
   level:
