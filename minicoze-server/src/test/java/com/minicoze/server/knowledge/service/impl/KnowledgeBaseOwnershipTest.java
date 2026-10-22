@@ -3,6 +3,7 @@ package com.minicoze.server.knowledge.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -79,10 +80,14 @@ class KnowledgeBaseOwnershipTest {
     }
 
     private KnowledgeBaseEntity kb(Long id, Long owner) {
+        return kb(id, owner, "ACTIVE");
+    }
+
+    private KnowledgeBaseEntity kb(Long id, Long owner, String status) {
         KnowledgeBaseEntity kb = new KnowledgeBaseEntity();
         kb.setId(id);
         kb.setName("kb");
-        kb.setStatus("ACTIVE");
+        kb.setStatus(status);
         kb.setCreatedBy(owner);
         kb.setEmbeddingDim(1024);
         return kb;
@@ -150,6 +155,46 @@ class KnowledgeBaseOwnershipTest {
                         .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND));
 
         verify(knowledgeBaseMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("删除自己的库 → 软删成功，且 deleted_by 是当前用户")
+    void ownKbCanBeDeleted() {
+        login(9001L);
+        when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
+        ArgumentCaptor<Long> deletedBy = ArgumentCaptor.forClass(Long.class);
+
+        service().delete("5");
+
+        verify(knowledgeBaseMapper).softDelete(eq(5L), deletedBy.capture());
+        assertThat(deletedBy.getValue()).isEqualTo(9001L);
+        verify(documentService).softDeleteByKb(5L);
+        verify(bindingService).softDeleteByKb(5L);
+    }
+
+    @Test
+    @DisplayName("删除已停用（DISABLED）但属于自己的库 → 成功，归属与 ACTIVE 是两件事")
+    void disabledOwnKbCanBeDeleted() {
+        login(9001L);
+        when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L, "DISABLED"));
+        ArgumentCaptor<Long> deletedBy = ArgumentCaptor.forClass(Long.class);
+
+        service().delete("5");
+
+        verify(knowledgeBaseMapper).softDelete(eq(5L), deletedBy.capture());
+        assertThat(deletedBy.getValue()).isEqualTo(9001L);
+    }
+
+    @Test
+    @DisplayName("读取已停用的库 → 44001（停用不可读改）")
+    void disabledKbCannotBeRead() {
+        login(9001L);
+        when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L, "DISABLED"));
+
+        assertThatThrownBy(() -> service().get("5"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND));
     }
 
     @Test

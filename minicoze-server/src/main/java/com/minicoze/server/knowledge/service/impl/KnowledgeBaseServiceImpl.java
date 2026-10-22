@@ -157,7 +157,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Transactional
     public void delete(String kbId) {
         Long id = Ids.parse(kbId, "kbId");
-        requireOwned(id);
+        // 删除不要求 ACTIVE：否则用户停用自己的库之后就再也删不掉了
+        requireOwnedExisting(id);
         Long userId = CurrentUserHolder.requireUserId();
         knowledgeBaseMapper.softDelete(id, userId);
         documentService.softDeleteByKb(id);
@@ -180,11 +181,28 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
      * <p>不区分「不存在」与「别人的」：区分开等于对外暴露库的存在性。
      */
     private KnowledgeBaseEntity requireOwned(Long kbId) {
-        KnowledgeBaseEntity entity = kbId == null ? null : knowledgeBaseMapper.selectById(kbId);
-        if (entity == null || entity.getDeletedAt() != null || !STATUS_ACTIVE.equals(entity.getStatus())) {
+        KnowledgeBaseEntity entity = requireOwnedExisting(kbId);
+        if (!STATUS_ACTIVE.equals(entity.getStatus())) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
         }
+        return entity;
+    }
+
+    /**
+     * 库存在、未软删且属于当前用户；不要求 ACTIVE。
+     *
+     * <p>「归属」与「ACTIVE」是两件事：停用的库依然属于创建者，仍然允许删除；
+     * 但停用的库不可读改，所以 {@link #requireOwned} 在此之上再叠一层 ACTIVE 校验。
+     *
+     * <p>取当前用户提到查库之前：未登录请求先拿到 401，再谈库是否存在；
+     * 否则「存在/不存在」会通过 401 与 44001 的差别反泄露库的存在性。
+     */
+    private KnowledgeBaseEntity requireOwnedExisting(Long kbId) {
         Long owner = currentOwner();
+        KnowledgeBaseEntity entity = kbId == null ? null : knowledgeBaseMapper.selectById(kbId);
+        if (entity == null || entity.getDeletedAt() != null) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
+        }
         if (owner != null && !owner.equals(entity.getCreatedBy())) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
         }
