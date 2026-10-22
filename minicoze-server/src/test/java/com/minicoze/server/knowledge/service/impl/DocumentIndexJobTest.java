@@ -23,7 +23,11 @@ import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -199,19 +203,106 @@ class DocumentIndexJobTest {
         List<UpdateWrapper<KnowledgeDocumentEntity>> wrappers = captor.getAllValues();
 
         // 状态必须被推进到 FAILED，且不能误置 READY
-        assertThat(wrappers).anyMatch(w -> valuesOf(w).contains("FAILED"));
-        assertThat(wrappers).noneMatch(w -> valuesOf(w).contains("READY"));
-
-        // 切片计数必须归零，避免 index-status 显示 totalChunks=N 而实际有效切片为 0
+        // 注意只看 set 子句：where 里的 ne(status,READY) 不算「置 READY」
         UpdateWrapper<KnowledgeDocumentEntity> failed = wrappers.stream()
-                .filter(w -> valuesOf(w).contains("FAILED"))
+                .filter(w -> setClause(w).contains("status=FAILED"))
                 .findFirst()
                 .orElseThrow();
-        assertThat(failed.getSqlSet()).contains("total_chunks").contains("total_chars");
-        assertThat(valuesOf(failed)).contains(0);
+        assertThat(wrappers).noneMatch(w -> setClause(w).contains("status=READY"));
+
+        // 切片计数必须归零，避免 index-status 显示 totalChunks=N 而实际有效切片为 0
+        assertThat(setClause(failed)).contains("total_chunks=0").contains("total_chars=0");
+        // 失败原因与失败阶段必须落库
+        assertThat(valuesOf(failed)).contains("boom", "EMBEDDING");
+    }
+
+    @Test
+    @DisplayName("清理抛异常 → 仍然落 FAILED（清理不能阻断 markFailed）")
+    void cleanupFailureStillMarksFailed() {
+        when(documentMapper.selectById(7L)).thenReturn(doc("UPLOADED"));
+        when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
+        when(documentMapper.update(isNull(), any())).thenReturn(1);
+        when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
+        when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
+        when(chunker.chunk(any())).thenReturn(List.of("chunk-a", "chunk-b"));
+        doAnswer(inv -> {
+            KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
+            row.setId(100L + row.getChunkOrd());
+            return 1;
+        }).when(chunkMapper).insert(any(KnowledgeChunkEntity.class));
+        when(delegateEmbedder.embed(anyLong(), anyInt(), any()))
+                .thenThrow(new BusinessException(ErrorCode.UPSTREAM_ERROR, "boom"));
+        // 清理向量时炸掉：不能因此跳过 markFailed
+        when(chunkVectorMapper.physicalDeleteByChunkIds(any())).thenThrow(new RuntimeException("cleanup boom"));
+
+        job().run(7L);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<UpdateWrapper<KnowledgeDocumentEntity>> captor =
+                ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(documentMapper, atLeastOnce()).update(isNull(), captor.capture());
+        // 文档状态仍被置为 FAILED
+        assertThat(captor.getAllValues()).anyMatch(w -> setClause(w).contains("status=FAILED"));
+        // 向量清理失败不应阻断 chunk 软删（两步各自兜底）
+        verify(chunkMapper).softDeleteByChunkIds(List.of(100L, 101L));
+    }
+
+    @Test
+    @DisplayName("抢占 SQL 必须带 status IN (UPLOADED,FAILED) 与 deleted_at IS NULL")
+    void claimSqlGuardsStatusAndDeletedAt() {
+        when(documentMapper.selectById(7L)).thenReturn(doc("UPLOADED"));
+        when(documentMapper.update(isNull(), any())).thenReturn(1);
+        // 知识库查不到 → 抢占后直接进入失败分支，减少无关调用
+        when(knowledgeBaseMapper.selectById(3L)).thenReturn(null);
+
+        job().run(7L);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<UpdateWrapper<KnowledgeDocumentEntity>> captor =
+                ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(documentMapper, atLeastOnce()).update(isNull(), captor.capture());
+        // 抢占那一轮的 update：set 子句里状态被置为 PARSING
+        UpdateWrapper<KnowledgeDocumentEntity> claim = captor.getAllValues().stream()
+                .filter(w -> setClause(w).contains("status=PARSING"))
+                .findFirst()
+                .orElseThrow();
+
+        // where 条件的参数要渲染后才进参数 map，这里先渲染再断言字面值
+        String where = whereClause(claim);
+        assertThat(where).contains("status IN (UPLOADED,FAILED)");
+        assertThat(where).contains("deleted_at IS NULL");
+    }
+
+    /** set 的值在 set() 时即进参数 map，where 的值要等 getSqlSegment() 渲染后才进 map */
+    private static final Pattern PARAM_PLACEHOLDER = Pattern.compile("#\\{ew\\.paramNameValuePairs\\.(\\w+)}");
+
+    /** 把 SQL 片段里的参数占位符还原成字面值 */
+    private String literal(String fragment, Map<String, Object> params) {
+        if (fragment == null) {
+            return "";
+        }
+        Matcher matcher = PARAM_PLACEHOLDER.matcher(fragment);
+        StringBuilder sb = new StringBuilder();
+        while (matcher.find()) {
+            Object value = params.get(matcher.group(1));
+            matcher.appendReplacement(sb, Matcher.quoteReplacement(value == null ? "null" : String.valueOf(value)));
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
+    }
+
+    /** set 子句的字面值，如 "status=FAILED,total_chunks=0,total_chars=0" */
+    private String setClause(UpdateWrapper<KnowledgeDocumentEntity> wrapper) {
+        return literal(wrapper.getSqlSet(), wrapper.getParamNameValuePairs());
+    }
+
+    /** where 子句的字面值（会先触发渲染，参数此时才进 map） */
+    private String whereClause(UpdateWrapper<KnowledgeDocumentEntity> wrapper) {
+        return literal(wrapper.getSqlSegment(), wrapper.getParamNameValuePairs());
     }
 
     private List<Object> valuesOf(UpdateWrapper<KnowledgeDocumentEntity> wrapper) {
-        return List.copyOf(wrapper.getParamNameValuePairs().values());
+        // 不能用 List.copyOf：set("failed_reason", null) 会往 map 里塞 null 元素，List.copyOf 直接 NPE
+        return new ArrayList<>(wrapper.getParamNameValuePairs().values());
     }
 }

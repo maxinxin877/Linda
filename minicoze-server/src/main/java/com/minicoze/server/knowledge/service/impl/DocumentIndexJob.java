@@ -143,18 +143,34 @@ public class DocumentIndexJob {
                 .isNull("deleted_at")
                 .in("status", List.of("UPLOADED", "FAILED"))
                 .set("status", "PARSING")
+                // 从 FAILED 重跑时一并清掉上次的失败原因与阶段，否则 index-status 仍显示旧失败信息
+                .set("failed_reason", null)
+                .set("error_stage", null)
                 .set("updated_at", LocalDateTime.now()));
         return updated > 0;
     }
 
-    /** 失败清理：先删向量再软删 chunk（顺序不能反，否则会残留孤儿向量） */
+    /**
+     * 失败清理：先删向量再软删 chunk（顺序不能反，否则会残留孤儿向量）。
+     *
+     * <p>两步各自兜底：任一步失败只记 warn，互不影响，也不能阻断 markFailed，
+     * 否则文档会卡在 PARSING/EMBEDDING，只能等补偿任务超时兜底。
+     */
     private void cleanupPartialWrites(List<KnowledgeChunkEntity> inserted) {
         if (inserted == null || inserted.isEmpty()) {
             return;
         }
         List<Long> chunkIds = inserted.stream().map(KnowledgeChunkEntity::getId).toList();
-        chunkVectorMapper.physicalDeleteByChunkIds(chunkIds);
-        chunkMapper.softDeleteByChunkIds(chunkIds);
+        try {
+            chunkVectorMapper.physicalDeleteByChunkIds(chunkIds);
+        } catch (Exception e) {
+            log.warn("[knowledge] 失败清理：删除向量异常 chunkIds={} error={}", chunkIds, reason(e), e);
+        }
+        try {
+            chunkMapper.softDeleteByChunkIds(chunkIds);
+        } catch (Exception e) {
+            log.warn("[knowledge] 失败清理：软删切片异常 chunkIds={} error={}", chunkIds, reason(e), e);
+        }
     }
 
     private Embedder chooseEmbedder(KnowledgeBaseEntity kb) {
