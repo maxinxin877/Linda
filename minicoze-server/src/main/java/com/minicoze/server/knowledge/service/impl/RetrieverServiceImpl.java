@@ -9,12 +9,14 @@ import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.RetrieveTraceEntity;
 import com.minicoze.server.knowledge.mapper.AgentKbBindingMapper;
 import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
+import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.RetrieveTraceMapper;
 import com.minicoze.server.knowledge.service.Embedder;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.service.RetrieverService;
 import com.minicoze.server.knowledge.vo.HitVO;
 import com.minicoze.server.knowledge.vo.RetrieveResultVO;
+import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -42,11 +44,13 @@ public class RetrieverServiceImpl implements RetrieverService {
     private static final int DEFAULT_TOP_K = 5;
     private static final double DEFAULT_MIN_SCORE = 0.7D;
     private static final int MAX_KB_IDS = 50;
+    private static final String STATUS_ACTIVE = "ACTIVE";
 
     private final ChunkVectorMapper chunkVectorMapper;
     private final RetrieveTraceMapper retrieveTraceMapper;
     private final AgentKbBindingMapper bindingMapper;
     private final KnowledgeBaseService knowledgeBaseService;
+    private final KnowledgeBaseMapper knowledgeBaseMapper;
     private final DelegateEmbedder delegateEmbedder;
     private final ObjectProvider<EnvEmbedder> envEmbedderProvider;
 
@@ -55,23 +59,63 @@ public class RetrieverServiceImpl implements RetrieverService {
                                 AgentKbBindingMapper bindingMapper,
                                 KnowledgeBaseService knowledgeBaseService,
                                 DelegateEmbedder delegateEmbedder,
-                                ObjectProvider<EnvEmbedder> envEmbedderProvider) {
+                                ObjectProvider<EnvEmbedder> envEmbedderProvider,
+                                KnowledgeBaseMapper knowledgeBaseMapper) {
         this.chunkVectorMapper = chunkVectorMapper;
         this.retrieveTraceMapper = retrieveTraceMapper;
         this.bindingMapper = bindingMapper;
         this.knowledgeBaseService = knowledgeBaseService;
         this.delegateEmbedder = delegateEmbedder;
         this.envEmbedderProvider = envEmbedderProvider;
+        this.knowledgeBaseMapper = knowledgeBaseMapper;
     }
 
     @Override
     @Transactional
     public RetrieveResultVO retrieveTest(String kbId, RetrieveTestDTO dto) {
         Long kbPk = Ids.parse(kbId, "kbId");
-        KnowledgeBaseEntity kb = knowledgeBaseService.requireActive(kbPk);
+        KnowledgeBaseEntity kb = requireOwnedKb(kbPk);
         int topK = checkTopK(dto.topK());
         double minScore = checkMinScore(dto.minScore());
         return doRetrieve(dto.query(), List.of(kb), List.of(kb.getId()), null, topK, minScore, null);
+    }
+
+    /**
+     * 对外检索测试的库校验：存在、ACTIVE、且属于当前用户。
+     *
+     * <p>🔴 归属校验不能省：retrieve-test 会把切片全文返回给调用方，
+     * 少了归属判断就能读到他人知识库的正文。这里直接查 Mapper 而不是走
+     * {@code KnowledgeBaseService}，是为了让「归属」这条口径只落在一处，
+     * 不受服务层语义变化影响。
+     *
+     * <p>内部服务通道豁免：内部身份没有 userId（principal 非数字），
+     * 取不到归属主体，强行比较会把内部调用全部打成 44001。
+     *
+     * <p>对外一律 44001：不让调用方区分「库不存在」与「库属于别人」。
+     */
+    private KnowledgeBaseEntity requireOwnedKb(Long kbId) {
+        // 内部服务通道豁免：内部身份没有 userId（principal 非数字），
+        // 取不到归属主体，硬比会把内部调用全部打成 44001
+        if (CurrentUserHolder.isInternalService()) {
+            return requireActiveKb(kbId);
+        }
+        // 先取用户身份再查库：否则未登录请求会因为「库不存在 / 库存在」
+        // 拿到不同错误码，反过来泄露库的存在性
+        Long userId = CurrentUserHolder.requireUserId();
+        KnowledgeBaseEntity kb = requireActiveKb(kbId);
+        if (!userId.equals(kb.getCreatedBy())) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
+        }
+        return kb;
+    }
+
+    /** 存在 + 未删除 + ACTIVE；对外一律 44001，不区分「不存在」与「已删除」 */
+    private KnowledgeBaseEntity requireActiveKb(Long kbId) {
+        KnowledgeBaseEntity kb = kbId == null ? null : knowledgeBaseMapper.selectById(kbId);
+        if (kb == null || kb.getDeletedAt() != null || !STATUS_ACTIVE.equals(kb.getStatus())) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
+        }
+        return kb;
     }
 
     @Override
