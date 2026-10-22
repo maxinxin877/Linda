@@ -33,6 +33,17 @@ public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
     int physicalDeleteByKb(@Param("kbId") Long kbId);
 
     /**
+     * 只删本次运行写入的向量（按 chunkId 精确删除）。
+     * <p>不能按 document_id 删：并发/重跑场景下别的 Job 已写好的向量会被误删，
+     * 导致文档状态 READY 但检索恒 0 命中（静默数据损坏）。
+     */
+    @Delete({"<script>",
+            "DELETE FROM chunk_vector WHERE chunk_id IN",
+            "<foreach collection='chunkIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>",
+            "</script>"})
+    int physicalDeleteByChunkIds(@Param("chunkIds") List<Long> chunkIds);
+
+    /**
      * pgvector 扩展版本（如 0.8.0）；未安装返回 null。
      * <p>用于判断能否开启 hnsw.iterative_scan：先查版本再开开关，避免在事务里执行一条
      * 可能失败的 SET（PostgreSQL 中事务内语句出错会让整个事务进入 aborted 状态）。

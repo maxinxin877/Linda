@@ -2,6 +2,7 @@ package com.minicoze.server.knowledge.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.minicoze.server.knowledge.entity.KnowledgeChunkEntity;
+import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Update;
@@ -20,4 +21,16 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
     /** reparse 用：先物理删旧 chunk（调用前必须已清 chunk_vector） */
     @Delete("DELETE FROM knowledge_chunk WHERE document_id = #{docId}")
     int physicalDeleteByDocument(@Param("docId") Long docId);
+
+    /**
+     * 软删本次运行插入的 chunk（失败清理用）。
+     * <p>按 id 精确删：按 document_id 软删会连带删掉并发 Job 已写好的切片。
+     * 调用前必须已清掉对应 chunk_vector。
+     */
+    @Update({"<script>",
+            "UPDATE knowledge_chunk SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP",
+            "WHERE deleted_at IS NULL AND id IN",
+            "<foreach collection='chunkIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>",
+            "</script>"})
+    int softDeleteByChunkIds(@Param("chunkIds") List<Long> chunkIds);
 }

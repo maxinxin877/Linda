@@ -24,7 +24,8 @@ import org.springframework.stereotype.Component;
 /**
  * 文档索引 Job：UPLOADED → PARSING → CHUNKING → EMBEDDING → READY | FAILED。
  *
- * <p>🔑 硬约束：全部批次成功才置 READY；失败必写 failed_reason + error_stage，并清理已落库的向量，
+ * <p>🔑 硬约束：全部批次成功才置 READY；失败必写 failed_reason + error_stage，
+ * 并只清理本次运行写入的向量与切片（不按文档删，否则会误删并发 Job 已写好的向量），
  * 保证重新触发后能干净重跑（不残留半套向量）。
  *
  * <p>异步执行走 traceExecutor（挂 TraceMdcTaskDecorator，异步日志带 traceId），
@@ -77,7 +78,9 @@ public class DocumentIndexJob {
         if (doc == null || doc.getDeletedAt() != null) {
             return;
         }
-        if ("READY".equals(doc.getStatus())) {
+        if (!claimForIndexing(docId)) {
+            log.info("[knowledge] 文档索引跳过（状态不允许或已有任务在跑）docId={} status={}",
+                    docId, doc.getStatus());
             return;
         }
         KnowledgeBaseEntity kb = knowledgeBaseMapper.selectById(doc.getKbId());
@@ -86,6 +89,8 @@ public class DocumentIndexJob {
             return;
         }
         String stage = "PARSING";
+        // catch 里要用，必须声明在 try 之外：记录本次运行实际写入的行
+        List<KnowledgeChunkEntity> inserted = new ArrayList<>();
         try {
             updateStatus(docId, "PARSING", null, null);
             byte[] bytes = fileFetcher.fetch(doc.getFileUrl());
@@ -98,7 +103,8 @@ public class DocumentIndexJob {
             if (chunks.isEmpty()) {
                 throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL, "解析结果为空，无可索引内容");
             }
-            List<KnowledgeChunkEntity> chunkRows = insertChunks(doc, chunks);
+            insertChunks(doc, chunks, inserted);
+            List<KnowledgeChunkEntity> chunkRows = inserted;
 
             stage = "EMBEDDING";
             updateStatus(docId, "EMBEDDING", null, null);
@@ -114,11 +120,36 @@ public class DocumentIndexJob {
             markReady(docId, kb.getId());
             log.info("[knowledge] 文档索引完成 docId={} chunks={}", docId, chunkRows.size());
         } catch (Exception e) {
-            // 部分批次失败必须清干净向量，避免半套向量 + 误标 READY
-            chunkVectorMapper.physicalDeleteByDocument(docId);
+            // 只清理本次运行写入的向量与 chunk：绝不按文档删，否则会删掉并发 Job 已写好的向量
+            cleanupPartialWrites(inserted);
             markFailed(docId, stage, reason(e));
             log.warn("[knowledge] 文档索引失败 docId={} stage={} reason={}", docId, stage, reason(e));
         }
+    }
+
+    /**
+     * 乐观抢占：只有 UPLOADED / FAILED 的文档能起跑。
+     * <p>更新行数为 0 说明有别的 Job 正在跑（或状态已被改），直接放弃，
+     * 否则两个 Job 会抢同一批 chunk_ord，撞唯一索引 uq_chunk_doc_ord_active。
+     */
+    private boolean claimForIndexing(Long docId) {
+        int updated = documentMapper.update(null, new UpdateWrapper<KnowledgeDocumentEntity>()
+                .eq("id", docId)
+                .isNull("deleted_at")
+                .in("status", List.of("UPLOADED", "FAILED"))
+                .set("status", "PARSING")
+                .set("updated_at", LocalDateTime.now()));
+        return updated > 0;
+    }
+
+    /** 失败清理：先删向量再软删 chunk（顺序不能反，否则会残留孤儿向量） */
+    private void cleanupPartialWrites(List<KnowledgeChunkEntity> inserted) {
+        if (inserted == null || inserted.isEmpty()) {
+            return;
+        }
+        List<Long> chunkIds = inserted.stream().map(KnowledgeChunkEntity::getId).toList();
+        chunkVectorMapper.physicalDeleteByChunkIds(chunkIds);
+        chunkMapper.softDeleteByChunkIds(chunkIds);
     }
 
     private Embedder chooseEmbedder(KnowledgeBaseEntity kb) {
@@ -133,9 +164,10 @@ public class DocumentIndexJob {
         return envEmbedder;
     }
 
-    private List<KnowledgeChunkEntity> insertChunks(KnowledgeDocumentEntity doc, List<String> chunks) {
+    /** 插入切片并把已落库的行回填到 inserted（中途失败时调用方据此精确清理） */
+    private void insertChunks(KnowledgeDocumentEntity doc, List<String> chunks,
+                              List<KnowledgeChunkEntity> inserted) {
         LocalDateTime now = LocalDateTime.now();
-        List<KnowledgeChunkEntity> rows = new ArrayList<>(chunks.size());
         int ord = 0;
         long totalChars = 0L;
         for (String content : chunks) {
@@ -150,16 +182,15 @@ public class DocumentIndexJob {
             row.setCreatedAt(now);
             row.setUpdatedAt(now);
             chunkMapper.insert(row);
+            inserted.add(row);
             totalChars += content.length();
-            rows.add(row);
         }
         documentMapper.update(null, new UpdateWrapper<KnowledgeDocumentEntity>()
                 .eq("id", doc.getId())
                 .isNull("deleted_at")
-                .set("total_chunks", rows.size())
+                .set("total_chunks", inserted.size())
                 .set("total_chars", totalChars)
                 .set("updated_at", now));
-        return rows;
     }
 
     private void writeVectors(List<KnowledgeChunkEntity> chunkRows, List<float[]> vectors) {
