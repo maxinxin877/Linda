@@ -103,6 +103,10 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 .isNull(KnowledgeBaseEntity::getDeletedAt)
                 .orderByDesc(KnowledgeBaseEntity::getCreatedAt)
                 .orderByDesc(KnowledgeBaseEntity::getId);
+        Long owner = currentOwner();
+        if (owner != null) {
+            wrapper.eq(KnowledgeBaseEntity::getCreatedBy, owner);
+        }
         if (keyword != null && !keyword.isBlank()) {
             // 契约：keyword 对 name 做大小写不敏感的模糊匹配（与 lower(name) 判重谓词一致）
             wrapper.apply("lower(name) LIKE lower({0})", "%" + keyword.trim() + "%");
@@ -114,14 +118,14 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     @Override
     public KbVO get(String kbId) {
-        return toVO(requireActive(Ids.parse(kbId, "kbId")));
+        return toVO(requireOwned(Ids.parse(kbId, "kbId")));
     }
 
     @Override
     @Transactional
     public KbVO update(String kbId, com.minicoze.server.knowledge.dto.UpdateKbDTO dto) {
         Long id = Ids.parse(kbId, "kbId");
-        KnowledgeBaseEntity entity = requireActive(id);
+        KnowledgeBaseEntity entity = requireOwned(id);
         if (dto.embeddingModelId() != null || dto.embeddingModel() != null || dto.embeddingDim() != null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID,
                     "不允许修改 embeddingModelId/embeddingModel/embeddingDim，换模只能整库重建");
@@ -153,14 +157,38 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Transactional
     public void delete(String kbId) {
         Long id = Ids.parse(kbId, "kbId");
-        KnowledgeBaseEntity entity = knowledgeBaseMapper.selectById(id);
-        if (entity == null || entity.getDeletedAt() != null) {
-            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
-        }
+        requireOwned(id);
         Long userId = CurrentUserHolder.requireUserId();
         knowledgeBaseMapper.softDelete(id, userId);
         documentService.softDeleteByKb(id);
         bindingService.softDeleteByKb(id);
+    }
+
+    /** 内部服务通道豁免归属过滤（内部身份没有 userId）；用户通道按 created_by 过滤 */
+    private boolean ownerEnforced() {
+        return !CurrentUserHolder.isInternalService();
+    }
+
+    /** 取当前用户 id；内部通道返回 null（不校验归属） */
+    private Long currentOwner() {
+        return ownerEnforced() ? CurrentUserHolder.requireUserId() : null;
+    }
+
+    /**
+     * 库存在、ACTIVE 且属于当前用户；否则一律 44001。
+     *
+     * <p>不区分「不存在」与「别人的」：区分开等于对外暴露库的存在性。
+     */
+    private KnowledgeBaseEntity requireOwned(Long kbId) {
+        KnowledgeBaseEntity entity = kbId == null ? null : knowledgeBaseMapper.selectById(kbId);
+        if (entity == null || entity.getDeletedAt() != null || !STATUS_ACTIVE.equals(entity.getStatus())) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
+        }
+        Long owner = currentOwner();
+        if (owner != null && !owner.equals(entity.getCreatedBy())) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
+        }
+        return entity;
     }
 
     @Override
