@@ -92,7 +92,7 @@ public class DocumentIndexJob {
         // catch 里要用，必须声明在 try 之外：记录本次运行实际写入的行
         List<KnowledgeChunkEntity> inserted = new ArrayList<>();
         try {
-            updateStatus(docId, "PARSING", null, null);
+            // 抢占已把状态置成 PARSING，这里不再重复写
             byte[] bytes = fileFetcher.fetch(doc.getFileUrl());
             DocumentTextParser.ParsedText parsed = parser.parse(bytes, doc.getFileType());
             updateParsedStats(docId, parsed.pageCount(), (long) parsed.text().length());
@@ -104,24 +104,29 @@ public class DocumentIndexJob {
                 throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL, "解析结果为空，无可索引内容");
             }
             insertChunks(doc, chunks, inserted);
-            List<KnowledgeChunkEntity> chunkRows = inserted;
 
             stage = "EMBEDDING";
             updateStatus(docId, "EMBEDDING", null, null);
             Embedder embedder = chooseEmbedder(kb);
             List<String> contents = new ArrayList<>(chunks.size());
-            chunkRows.forEach(row -> contents.add(row.getContent()));
+            inserted.forEach(row -> contents.add(row.getContent()));
             List<float[]> vectors = embedder.embed(kb.getEmbeddingModelId(), kb.getEmbeddingDim(), contents);
-            if (vectors.size() != chunkRows.size()) {
+            if (vectors.size() != inserted.size()) {
                 throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "Embedding 返回条数与切片数不一致");
             }
-            writeVectors(chunkRows, vectors);
+            writeVectors(inserted, vectors);
 
             markReady(docId, kb.getId());
-            log.info("[knowledge] 文档索引完成 docId={} chunks={}", docId, chunkRows.size());
+            log.info("[knowledge] 文档索引完成 docId={} chunks={}", docId, inserted.size());
         } catch (Exception e) {
             // 只清理本次运行写入的向量与 chunk：绝不按文档删，否则会删掉并发 Job 已写好的向量
-            cleanupPartialWrites(inserted);
+            // 清理失败不能阻断 markFailed，否则文档会永远停在 PARSING，只能等补偿任务超时兜底
+            try {
+                cleanupPartialWrites(inserted);
+            } catch (Exception cleanupError) {
+                log.warn("[knowledge] 索引失败后清理部分写入异常 docId={} cleanupError={}",
+                        docId, reason(cleanupError), cleanupError);
+            }
             markFailed(docId, stage, reason(e));
             log.warn("[knowledge] 文档索引失败 docId={} stage={} reason={}", docId, stage, reason(e));
         }
@@ -193,9 +198,9 @@ public class DocumentIndexJob {
                 .set("updated_at", now));
     }
 
-    private void writeVectors(List<KnowledgeChunkEntity> chunkRows, List<float[]> vectors) {
-        for (int i = 0; i < chunkRows.size(); i++) {
-            chunkVectorMapper.insertIgnore(chunkRows.get(i).getId(), toVectorLiteral(vectors.get(i)));
+    private void writeVectors(List<KnowledgeChunkEntity> rows, List<float[]> vectors) {
+        for (int i = 0; i < rows.size(); i++) {
+            chunkVectorMapper.insertIgnore(rows.get(i).getId(), toVectorLiteral(vectors.get(i)));
         }
     }
 
@@ -259,6 +264,10 @@ public class DocumentIndexJob {
                 .set("status", "FAILED")
                 .set("failed_reason", reason)
                 .set("error_stage", stage)
+                // 失败后本次写入的切片已被软删，计数必须一并归零，
+                // 否则 index-status 会显示 totalChunks=N 而实际有效切片为 0
+                .set("total_chunks", 0)
+                .set("total_chars", 0L)
                 .set("updated_at", LocalDateTime.now()));
     }
 
