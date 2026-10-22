@@ -3,24 +3,30 @@ package com.minicoze.server.knowledge.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.knowledge.dto.BindingItemDTO;
+import com.minicoze.server.knowledge.dto.BindingReplaceDTO;
 import com.minicoze.server.knowledge.entity.AgentKbBindingEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.mapper.AgentKbBindingMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
+import com.minicoze.server.knowledge.vo.BindingVO;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -37,6 +43,16 @@ class BindingOwnershipTest {
 
     private BindingServiceImpl service() {
         return new BindingServiceImpl(bindingMapper, knowledgeBaseMapper);
+    }
+
+    private AgentKbBindingEntity binding(Long id, Long kbId, Long owner) {
+        AgentKbBindingEntity binding = new AgentKbBindingEntity();
+        binding.setId(id);
+        binding.setAgentId(77L);
+        binding.setKnowledgeBaseId(kbId);
+        binding.setEnabled(true);
+        binding.setCreatedBy(owner);
+        return binding;
     }
 
     private KnowledgeBaseEntity kb(Long id, Long owner) {
@@ -112,5 +128,74 @@ class BindingOwnershipTest {
 
         service().unbindOne(77L, 5L);
         verify(bindingMapper).softDeleteOne(77L, 5L);
+    }
+
+    @Test
+    @DisplayName("created_by 为空的历史行视为无主绑定，允许解绑")
+    void canUnbindBindingWithoutOwner() {
+        login(9001L);
+        when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(binding(11L, 5L, null));
+
+        service().unbindOne(77L, 5L);
+
+        verify(bindingMapper).softDeleteOne(77L, 5L);
+    }
+
+    @Test
+    @DisplayName("复活历史行时归属同步给当前用户")
+    void reviveSyncsOwnershipToCurrentUser() {
+        login(9001L);
+        when(knowledgeBaseMapper.selectList(any())).thenReturn(List.of(kb(5L, 9001L)));
+        AgentKbBindingEntity legacy = binding(11L, 5L, 9002L);
+        legacy.setDeletedAt(LocalDateTime.now());
+        when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(legacy);
+
+        service().addOne(77L, new BindingItemDTO(5L, null, null, null));
+
+        verify(bindingMapper).revive(11L, true, null, null);
+        ArgumentCaptor<UpdateWrapper<AgentKbBindingEntity>> captor =
+                ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(bindingMapper).update(isNull(), captor.capture());
+        assertThat(captor.getValue().getSqlSet()).contains("created_by");
+        assertThat(captor.getValue().getParamNameValuePairs().values()).contains(9001L);
+        verify(bindingMapper, never()).insert(any(AgentKbBindingEntity.class));
+    }
+
+    @Test
+    @DisplayName("replaceAll 只清自己创建的绑定，别人挂的不受影响")
+    void replaceAllOnlyCleansOwnBindings() {
+        login(9001L);
+        when(knowledgeBaseMapper.selectList(any())).thenReturn(List.of(kb(5L, 9001L)));
+        when(bindingMapper.selectActiveByAgent(77L)).thenReturn(List.of(
+                binding(21L, 9L, 9001L),
+                binding(22L, 10L, 9002L)));
+        when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(null);
+
+        service().replaceAll(77L, new BindingReplaceDTO(List.of(new BindingItemDTO(5L, null, null, null))));
+
+        // 自己的旧绑定被清掉，他人挂的绑定行不受影响
+        verify(bindingMapper).softDeleteOne(77L, 9L);
+        verify(bindingMapper, never()).softDeleteOne(77L, 10L);
+        verify(bindingMapper, never()).softDeleteAllByAgent(anyLong());
+        verify(bindingMapper, never()).softDeleteByAgentExcluding(anyLong(), anyList());
+        verify(bindingMapper).insert(any(AgentKbBindingEntity.class));
+    }
+
+    @Test
+    @DisplayName("管理页只返回自己挂的绑定，runtime 不过滤")
+    void listFiltersByOwnerInManagementOnly() {
+        login(9001L);
+        when(bindingMapper.selectActiveByAgent(77L)).thenReturn(List.of(
+                binding(11L, 5L, 9001L),
+                binding(12L, 9L, 9002L)));
+        when(knowledgeBaseMapper.selectBatchIds(anyList()))
+                .thenReturn(List.of(kb(5L, 9001L), kb(9L, 9002L)));
+
+        List<BindingVO> management = service().list(77L, "management");
+        assertThat(management).hasSize(1);
+        assertThat(management.get(0).knowledgeBaseId()).isEqualTo(5L);
+
+        List<BindingVO> runtime = service().list(77L, "runtime");
+        assertThat(runtime).extracting(BindingVO::knowledgeBaseId).containsExactlyInAnyOrder(5L, 9L);
     }
 }

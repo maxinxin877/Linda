@@ -1,5 +1,6 @@
 package com.minicoze.server.knowledge.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.knowledge.dto.BindingItemDTO;
@@ -151,7 +152,9 @@ public class BindingServiceImpl implements BindingService {
         AgentKbBindingEntity existing = bindingMapper.selectAnyByAgentAndKb(agentId, kbId);
         if (existing != null && existing.getDeletedAt() == null) {
             Long owner = currentOwner();
-            if (owner != null && !owner.equals(existing.getCreatedBy())) {
+            // created_by 为 NULL 的历史行没有主人，视为无主绑定，任何用户通道都能解绑，
+            // 否则这类行谁也解不掉，会变成死绑定
+            if (owner != null && existing.getCreatedBy() != null && !owner.equals(existing.getCreatedBy())) {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "无权解绑他人的知识库绑定");
             }
         }
@@ -171,6 +174,7 @@ public class BindingServiceImpl implements BindingService {
         AgentKbBindingEntity existing = bindingMapper.selectAnyByAgentAndKb(agentId, kbId);
         if (existing != null) {
             bindingMapper.revive(existing.getId(), enabled, item.topK(), item.scoreThreshold());
+            takeOwnership(existing);
             return;
         }
         AgentKbBindingEntity entity = new AgentKbBindingEntity();
@@ -183,6 +187,24 @@ public class BindingServiceImpl implements BindingService {
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         bindingMapper.insert(entity);
+    }
+
+    /**
+     * 复活/重绑时把绑定行归属同步给当前操作人。
+     *
+     * <p>历史行可能仍留在旧创建者名下（老数据、别人挂过后软删的行），不同步的话
+     * 新主人既在管理页看不到这条绑定，也解不掉（40300），只有旧创建者能解。
+     * 内部服务通道没有 userId，保持原归属不动。
+     */
+    private void takeOwnership(AgentKbBindingEntity existing) {
+        Long owner = currentOwner();
+        if (owner == null || owner.equals(existing.getCreatedBy())) {
+            return;
+        }
+        bindingMapper.update(null, new UpdateWrapper<AgentKbBindingEntity>()
+                .eq("id", existing.getId())
+                .set("created_by", owner)
+                .set("updated_at", LocalDateTime.now()));
     }
 
     /** 有效库查询（直接走本模块 Mapper，避免与 KnowledgeBaseService 循环依赖） */
