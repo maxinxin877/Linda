@@ -7,7 +7,9 @@
 2. **业务代码禁止进入**：任何 `*Controller` / `*Service` / `*ServiceImpl` /
    `*Mapper` / `*Entity` 都**不允许**放进 `common`。这些一律放各自的业务模块包。
 3. **`common/model` 只放跨端契约对象**：`CurrentUser`、`PluginToolResult`、
-   `AgentStreamEvent` 这类多个模块共用的对象才放这里。**业务 VO 一律放模块内的 `vo/`。**
+   `AgentStreamEvent` 这类多个模块共用的对象才放这里，跨模块的异常基类
+   `BusinessException` 也在此（`auth` / `agent` / `knowledge` / `security` 共用）。
+   **业务 VO 一律放模块内的 `vo/`。**
 4. **判定流程**：
    - 只被一个模块使用 → 放该模块内
    - 两个及以上模块使用 → 放 `common`（需走上述登记）
@@ -20,5 +22,5 @@
 | `Result.java` | 统一响应结构 `{code, message, data}` |
 | `ErrorCode.java` | 业务错误码枚举 |
 | `GlobalExceptionHandler.java` | 全局异常处理 |
-| `constant/` | 常量（空目录，由使用方登记后创建） |
-| `model/` | 跨端契约对象（空目录，由使用方登记后创建） |
+| `constant/` | 常量（`TraceConstants` 等） |
+| `model/` | 跨端契约对象与跨模块异常基类（`BusinessException`） |

@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.knowledge.service.impl.DelegateEmbedder;
 import com.minicoze.server.knowledge.support.FakeModelServer;
 import com.minicoze.server.knowledge.support.RagInfraTestBase;

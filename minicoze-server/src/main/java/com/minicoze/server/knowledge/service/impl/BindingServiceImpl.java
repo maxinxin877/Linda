@@ -1,7 +1,7 @@
 package com.minicoze.server.knowledge.service.impl;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.knowledge.dto.BindingItemDTO;
 import com.minicoze.server.knowledge.dto.BindingReplaceDTO;
 import com.minicoze.server.knowledge.entity.AgentKbBindingEntity;

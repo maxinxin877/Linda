@@ -1,7 +1,7 @@
 package com.minicoze.server.knowledge.support;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
 import com.minicoze.server.knowledge.vo.EmbeddingProbeVO;
 import java.util.List;

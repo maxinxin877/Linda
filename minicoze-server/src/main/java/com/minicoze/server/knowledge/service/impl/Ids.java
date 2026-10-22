@@ -1,7 +1,7 @@
 package com.minicoze.server.knowledge.service.impl;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 
 /** 接口层 ID 全是字符串雪花，进 Service 后统一转 Long；格式非法 → 40000。 */
 final class Ids {
