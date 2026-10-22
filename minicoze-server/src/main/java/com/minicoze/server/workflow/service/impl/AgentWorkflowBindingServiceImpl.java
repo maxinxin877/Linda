@@ -87,10 +87,21 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
 
     @Override
     public void unbind(String bindId) {
-        AgentWorkflowBindingEntity entity = getEntityOrThrow(bindId);
-        entity.setDeletedAt(LocalDateTime.now());
-        entity.setUpdatedAt(LocalDateTime.now());
-        bindingMapper.updateById(entity);
+        try {
+            Long id = Long.valueOf(bindId);
+            AgentWorkflowBindingEntity entity = bindingMapper.selectById(id);
+
+            // 如果记录存在，且未删除，才执行软删
+            if (entity != null && entity.getDeletedAt() == null) {
+                entity.setDeletedAt(LocalDateTime.now());
+                entity.setUpdatedAt(LocalDateTime.now());
+                bindingMapper.updateById(entity);
+            }
+            // 如果记录不存在或已删除，直接静默成功，不抛异常
+        } catch (NumberFormatException e) {
+            // 捕获格式错误，例如前端传了 "abc"，也直接忽略，保证幂等
+            System.out.println("解绑的 bindId 格式非法，已忽略: " + bindId);
+        }
     }
 
     @Override

@@ -94,10 +94,20 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     @Override
     public void deleteWorkflow(String workflowId) {
-        WorkflowEntity entity = getEntityOrThrow(workflowId);
-        entity.setDeletedAt(LocalDateTime.now());
-        entity.setUpdatedAt(LocalDateTime.now());
-        workflowMapper.updateById(entity);
+        try {
+            Long id = Long.valueOf(workflowId);
+            WorkflowEntity entity = workflowMapper.selectById(id);
+
+            // 如果工作流存在且未删除，才执行软删
+            if (entity != null && entity.getDeletedAt() == null) {
+                entity.setDeletedAt(LocalDateTime.now());
+                entity.setUpdatedAt(LocalDateTime.now());
+                workflowMapper.updateById(entity);
+            }
+            // 如果不存在，直接静默成功
+        } catch (NumberFormatException e) {
+            System.out.println("删除的 workflowId 格式非法，已忽略: " + workflowId);
+        }
     }
 
     @Override
@@ -106,7 +116,7 @@ public class WorkflowServiceImpl implements WorkflowService {
 
         String currentTraceId = traceId;
         if (currentTraceId == null || currentTraceId.isEmpty()) {
-            // 尝试从组长的上下文中获取，获取不到就重新生成
+            // 从上下文中获取，获取不到就重新生成
             currentTraceId = TraceIdContext.get();
             if (currentTraceId == null) {
                 currentTraceId = TraceIdContext.newTraceId(); // 组长写的生成 UUID 方法
@@ -132,9 +142,6 @@ public class WorkflowServiceImpl implements WorkflowService {
         try {
             CanvasGraphDTO graph = objectMapper.readValue(workflow.getDefinition(), CanvasGraphDTO.class);
 
-            // ========================================================
-            // 就在这里！传入 3 个参数（graph, inputParams, runEntity.getId()）
-            // ========================================================
             String result = workflowEngine.runWorkflow(graph, inputParams, traceId, runEntity.getId());
 
             runEntity.setStatus("success");
