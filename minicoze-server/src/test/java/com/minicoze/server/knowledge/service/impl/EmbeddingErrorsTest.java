@@ -75,14 +75,38 @@ class EmbeddingErrorsTest {
     }
 
     @Test
-    @DisplayName("HTTP 状态兜底：401→Key 失效、404→配置不存在、其余→上游不可用")
+    @DisplayName("HTTP 状态兜底：401→Key 失效、404→接口不存在、其余→上游不可用")
     void httpStatusFallback() {
         assertThat(EmbeddingErrors.byHttpStatus(401).getErrorCode())
                 .isEqualTo(ErrorCode.API_KEY_INVALID);
         assertThat(EmbeddingErrors.byHttpStatus(404).getErrorCode())
-                .isEqualTo(ErrorCode.MODEL_CONFIG_NOT_FOUND);
+                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
         assertThat(EmbeddingErrors.byHttpStatus(500).getErrorCode())
                 .isEqualTo(ErrorCode.UPSTREAM_ERROR);
+    }
+
+    @Test
+    @DisplayName("embed 路径 404 → 上游接口不可用（不再是「配置不存在」）")
+    void embedHttp404IsUpstreamInterfaceMissing() {
+        assertThat(EmbeddingErrors.byHttpStatus(404).getErrorCode())
+                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(EmbeddingErrors.byHttpStatus(404).getMessage()).contains("接口不存在");
+    }
+
+    @Test
+    @DisplayName("403 → 上游不可用，但不可重试")
+    void forbiddenIsNotRetryable() {
+        BusinessException ex = EmbeddingErrors.byHttpStatus(403);
+        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(ex).isNotInstanceOf(RetryableUpstreamException.class);
+    }
+
+    @Test
+    @DisplayName("5xx / 429 → 可重试的上游失败")
+    void serverErrorsAreRetryable() {
+        assertThat(EmbeddingErrors.byHttpStatus(500)).isInstanceOf(RetryableUpstreamException.class);
+        assertThat(EmbeddingErrors.byHttpStatus(429)).isInstanceOf(RetryableUpstreamException.class);
+        assertThat(EmbeddingErrors.byCode(44009, "x")).isInstanceOf(RetryableUpstreamException.class);
     }
 
     @Test

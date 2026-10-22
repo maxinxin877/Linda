@@ -3,8 +3,6 @@ package com.minicoze.server.knowledge.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.BusinessException;
-import com.minicoze.server.config.InternalTokenProperties;
-import com.minicoze.server.config.TraceClientHttpInterceptor;
 import com.minicoze.server.knowledge.service.Embedder;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,7 +37,7 @@ public class EnvEmbedder implements Embedder {
     private final int dim;
     private final boolean allowEnvFallback;
 
-    public EnvEmbedder(InternalTokenProperties internalTokenProperties,
+    public EnvEmbedder(RestClient modelRestClient,
                        @Value("${minicoze.app-env:dev}") String appEnv,
                        @Value("${minicoze.embedding.allow-env-fallback:${app.embedding.allow-env-fallback:false}}") boolean allowEnvFallback,
                        @Value("${minicoze.embedding.base-url:${app.embedding.base-url:}}") String baseUrl,
@@ -57,9 +55,12 @@ public class EnvEmbedder implements Embedder {
                     + "向量化将拒绝执行");
         }
         this.allowEnvFallback = allowEnvFallback;
-        this.client = RestClient.builder()
+        // 复用模型管理客户端的 requestFactory（带 connect/read timeout）与连接池：
+        // 自建 RestClient 若不给 requestFactory，上游挂起会无限阻塞索引线程；
+        // 自建又会多出一个 JDK HttpClient 连接池，故一律 mutate 复用。
+        // base-url 必须换成 ENV 上游：模型管理客户端指向的是基础D 的 /api。
+        this.client = modelRestClient.mutate()
                 .baseUrl(baseUrl.isBlank() ? "http://localhost" : baseUrl)
-                .requestInterceptor(new TraceClientHttpInterceptor(internalTokenProperties))
                 .build();
         this.model = model;
         this.apiKey = apiKey;
@@ -117,10 +118,8 @@ public class EnvEmbedder implements Embedder {
     private List<float[]> callWithOneRetry(List<String> batch) {
         try {
             return call(batch);
-        } catch (BusinessException e) {
-            if (e.getErrorCode() != ErrorCode.UPSTREAM_ERROR) {
-                throw e;
-            }
+        } catch (RetryableUpstreamException e) {
+            // 只重试上游临时故障（超时/限流/5xx）；403/400/404 重试无意义
             try {
                 Thread.sleep(500L);
             } catch (InterruptedException ie) {
@@ -147,10 +146,10 @@ public class EnvEmbedder implements Embedder {
         } catch (RestClientResponseException e) {
             throw EmbeddingErrors.byHttpStatus(e.getStatusCode().value());
         } catch (ResourceAccessException e) {
-            throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "ENV Embedding 调用超时或不可达");
+            throw new RetryableUpstreamException("ENV Embedding 调用超时或不可达");
         }
         if (root == null) {
-            throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "ENV Embedding 返回为空");
+            throw new RetryableUpstreamException("ENV Embedding 返回为空");
         }
         JsonNode data = root.path("data");
         List<float[]> vectors = new ArrayList<>();

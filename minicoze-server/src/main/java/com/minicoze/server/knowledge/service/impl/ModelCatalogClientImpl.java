@@ -104,14 +104,17 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
         } catch (RestClientResponseException e) {
             throw translateResponse(e.getStatusCode().value(), e.getResponseBodyAsString());
         } catch (ResourceAccessException e) {
-            throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "Embedding 委托调用超时或不可达");
+            // 连接失败/读超时：上游临时故障，值得退避后重试
+            throw new RetryableUpstreamException("Embedding 委托调用超时或不可达");
         }
         if (root == null) {
-            throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "Embedding 委托返回为空");
+            throw new RetryableUpstreamException("Embedding 委托返回为空");
         }
         int code = root.path("code").asInt(0);
         if (code != 0) {
-            throw EmbeddingErrors.byCode(code, "Embedding 委托调用失败");
+            BusinessException known = EmbeddingErrors.byKnownCode(code);
+            throw known != null ? known
+                    : EmbeddingErrors.byUnknownCode(200, "Embedding 委托调用失败");
         }
         JsonNode data = root.path("data");
         JsonNode vectorsNode = data.path("vectors");
@@ -184,7 +187,7 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
         }
         int code = root.path("code").asInt(0);
         if (code != 0) {
-            throw EmbeddingErrors.byCode(code, "模型列表接口返回失败");
+            throw EmbeddingErrors.byListCode(code, "模型列表接口返回失败");
         }
         JsonNode data = root.path("data");
         JsonNode list = data.isArray() ? data : data.path("list");
@@ -217,7 +220,11 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
                 JsonNode node = objectMapper.readTree(body);
                 int code = node.path("code").asInt(0);
                 if (code != 0) {
-                    return EmbeddingErrors.byCode(code, "Embedding 委托调用失败");
+                    BusinessException known = EmbeddingErrors.byKnownCode(code);
+                    // 业务码不认识时不能直接判死：上游 5xx 常带自造码，
+                    // 按 HTTP 状态兜底才能保留「上游临时故障可重试」语义
+                    return known != null ? known
+                            : EmbeddingErrors.byUnknownCode(status, "Embedding 委托调用失败");
                 }
             } catch (Exception ignored) {
                 // 非 JSON 响应体，走状态码兜底
@@ -238,7 +245,7 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
                 JsonNode node = objectMapper.readTree(body);
                 int code = node.path("code").asInt(0);
                 if (code != 0) {
-                    return EmbeddingErrors.byCode(code, "模型列表接口返回失败");
+                    return EmbeddingErrors.byListCode(code, "模型列表接口返回失败");
                 }
             } catch (Exception ignored) {
                 // 非 JSON 响应体（如本服务 404 的默认错误页），走状态码兜底

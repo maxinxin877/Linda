@@ -76,8 +76,8 @@ public class DelegateEmbedder implements Embedder {
                 return modelCatalogClient.embed(modelConfigId, batch);
             } catch (BusinessException e) {
                 last = e;
-                // 只有「上游超时/限流/5xx」可重试；Key 失效、维度不符、配置错误重试无意义
-                if (e.getErrorCode() != ErrorCode.UPSTREAM_ERROR || attempt == RETRY_BACKOFF_MS.length) {
+                // 只有显式标记为「可重试」的上游失败才重试；403/400/404、Key 失效重试无意义
+                if (!(e instanceof RetryableUpstreamException) || attempt == RETRY_BACKOFF_MS.length) {
                     throw e;
                 }
                 sleep(RETRY_BACKOFF_MS[attempt], modelConfigId);
