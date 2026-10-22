@@ -27,11 +27,16 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import com.minicoze.server.security.JwtTokenProvider;
+
 /**
  * Base for RAG acceptance tests: real Spring context, real Flyway migrations,
- * real pgvector database, real HTTP filters (trace id + internal auth).
+ * real pgvector database, real HTTP filters (trace id + JWT + internal auth).
  *
  * <p>Only the model-management service is faked (see StubModelCatalogConfig).
+ *
+ * <p>鉴权默认开启：每个请求自动带一个真实 JWT（{@link #TEST_USER_ID}），
+ * 因为写操作会走 {@code CurrentUserHolder.requireUserId()} 拿 userId。
  *
  * <p>HTTP is issued through the JDK client on purpose: HttpURLConnection (used by
  * RestTemplate) turns a 401 response into a retry error and hides the response body,
@@ -39,7 +44,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestPropertySource(properties = {
-        "minicoze.security.enabled=false",
+        "minicoze.security.enabled=true",
         "minicoze.app-env=test",
         "minicoze.internal.token=test-internal-token-0123456789abcdef",
         "minicoze.embedding.allow-env-fallback=false",
@@ -48,6 +53,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
         "knife4j.enable=false"
 })
 public abstract class RagInfraTestBase {
+
+    /** 验收测试统一使用的用户 id，created_by 等落库字段都取自它 */
+    protected static final Long TEST_USER_ID = 9001L;
 
     protected static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>("pgvector/pgvector:pg16")
@@ -77,6 +85,18 @@ public abstract class RagInfraTestBase {
 
     @Autowired
     protected ObjectMapper json;
+
+    @Autowired
+    protected JwtTokenProvider jwtTokenProvider;
+
+    /**
+     * 是否给每个请求自动带上 JWT。默认开：RAG 写操作需要真实用户身份
+     * （CurrentUserHolder.requireUserId），关掉鉴权就无从谈起。
+     * 需要测匿名请求的用例覆写为 false。
+     */
+    protected boolean autoAuth() {
+        return true;
+    }
 
     @LocalServerPort
     protected int port;
@@ -125,6 +145,10 @@ public abstract class RagInfraTestBase {
             effective.putAll(headers);
         }
         effective.putIfAbsent("X-Trace-Id", newTraceId());
+        if (autoAuth()) {
+            effective.putIfAbsent("Authorization", "Bearer " + jwtTokenProvider
+                    .createToken(TEST_USER_ID, List.of("user")));
+        }
 
         String payload = body == null ? null
                 : (body instanceof String raw ? raw : writeJson(body));

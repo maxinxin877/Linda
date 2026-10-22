@@ -16,6 +16,7 @@ import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.vo.DocVO;
 import com.minicoze.server.knowledge.vo.IndexStatusVO;
 import com.minicoze.server.knowledge.vo.PageVO;
+import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.knowledge.vo.RegisterDocResultVO;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -93,7 +94,7 @@ public class DocumentServiceImpl implements DocumentService {
         entity.setParsedChars(0L);
         entity.setTotalChunks(0);
         entity.setTotalChars(0L);
-        entity.setCreatedBy(CurrentUser.id());
+        entity.setCreatedBy(CurrentUserHolder.requireUserId());
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         documentMapper.insert(entity);
@@ -144,7 +145,7 @@ public class DocumentServiceImpl implements DocumentService {
         if (doc.getDeletedAt() != null) {
             return; // 幂等
         }
-        Long userId = CurrentUser.id();
+        Long userId = CurrentUserHolder.requireUserId();
         documentMapper.softDeleteById(id, userId);
         chunkMapper.softDeleteByDocument(id);
         chunkVectorMapper.physicalDeleteByDocument(id);
@@ -185,7 +186,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     @Transactional
     public void softDeleteByKb(Long kbId) {
-        Long userId = CurrentUser.id();
+        Long userId = CurrentUserHolder.requireUserId();
         documentMapper.softDeleteByKb(kbId, userId);
         chunkMapper.softDeleteByKb(kbId);
         chunkVectorMapper.physicalDeleteByKb(kbId);

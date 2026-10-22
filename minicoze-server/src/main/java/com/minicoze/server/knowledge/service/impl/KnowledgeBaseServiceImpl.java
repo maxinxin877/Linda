@@ -13,6 +13,7 @@ import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
 import com.minicoze.server.knowledge.vo.KbVO;
 import com.minicoze.server.knowledge.vo.PageVO;
+import com.minicoze.server.security.CurrentUserHolder;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -87,7 +88,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         entity.setEmbeddingModelId(modelConfigId);
         entity.setStatus(STATUS_ACTIVE);
         entity.setDocumentCount(0);
-        entity.setCreatedBy(CurrentUser.id());
+        entity.setCreatedBy(CurrentUserHolder.requireUserId());
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         knowledgeBaseMapper.insert(entity);
@@ -156,7 +157,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         if (entity == null || entity.getDeletedAt() != null) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
         }
-        Long userId = CurrentUser.id();
+        Long userId = CurrentUserHolder.requireUserId();
         knowledgeBaseMapper.softDelete(id, userId);
         documentService.softDeleteByKb(id);
         bindingService.softDeleteByKb(id);

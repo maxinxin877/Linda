@@ -11,6 +11,7 @@ import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.service.BindingService;
 import com.minicoze.server.knowledge.vo.BindingSaveVO;
 import com.minicoze.server.knowledge.vo.BindingVO;
+import com.minicoze.server.security.CurrentUserHolder;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -165,7 +166,7 @@ public class BindingServiceImpl implements BindingService {
         entity.setEnabled(enabled);
         entity.setTopK(item.topK());
         entity.setScoreThreshold(item.scoreThreshold());
-        entity.setCreatedBy(CurrentUser.id());
+        entity.setCreatedBy(CurrentUserHolder.requireUserId());
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         bindingMapper.insert(entity);
