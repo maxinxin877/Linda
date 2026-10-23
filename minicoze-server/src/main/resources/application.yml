@@ -123,11 +123,14 @@ minicoze:
     connect-timeout-ms: ${MODEL_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${MODEL_READ_TIMEOUT:30000}
   # 模型管理 mock（本地联调用）：基础 D 落地后整个 mock 包删除
-  # 开启后提供 /mock-model-service/model-configs 与 /mock-model-service/embeddings/embed，
-  # 联调时把 model.base-url 指向 http://localhost:8080/api/mock-model-service
+  # 开启后提供 /mock-model-service/model-configs 与 /mock-model-service/embeddings/embed。
+  # ⚠️ 必须同时把 MODEL_SERVICE_URL 设成 http://localhost:8080/api/mock-model-service
+  #    （默认的 http://localhost:8080/api 不带 /mock-model-service，RAG 调列表会 404；
+  #     启动日志会把正确的 base-url 原样打出来，照抄即可）
   mock:
     model-service:
       # 默认关：mock 只用于本地联调，绝不能带进任何共享环境
+      # （APP_ENV=prod 或激活 prod profile 时开启 → 直接启动失败）
       enabled: ${MOCK_MODEL_SERVICE_ENABLED:false}
   # RAG 文档入库：ENV 兜底仅 local/dev 联调可用，prod/test 必须关闭
   embedding:

@@ -44,6 +44,14 @@ import com.minicoze.server.common.model.BusinessException;
 @ConditionalOnProperty(name = "minicoze.mock.model-service.enabled", havingValue = "true")
 public class MockModelServiceController {
 
+    /**
+     * 单次 embed 的最大条数。
+     *
+     * <p>mock 是本地联调设施，但也不该被一个超大 {@code inputs} 数组拖垮（向量是 CPU 计算，
+     * 条数无上限就等于给了个无上限的 CPU 占用口子）。超限直接 40000，让调用方分批。
+     */
+    static final int MAX_BATCH_SIZE = 256;
+
     /** 列表：GET /mock-model-service/model-configs[?type=embedding] */
     @GetMapping("/model-configs")
     public Result<Map<String, Object>> listModels(@RequestParam(required = false) String type) {
@@ -127,6 +135,10 @@ public class MockModelServiceController {
     private List<String> readInputs(Object raw) {
         if (!(raw instanceof List<?> list) || list.isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "inputs 必填且非空");
+        }
+        if (list.size() > MAX_BATCH_SIZE) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "inputs 条数超过上限 " + MAX_BATCH_SIZE + "，请分批调用（本次 " + list.size() + " 条）");
         }
         List<String> inputs = new ArrayList<>(list.size());
         for (Object item : list) {

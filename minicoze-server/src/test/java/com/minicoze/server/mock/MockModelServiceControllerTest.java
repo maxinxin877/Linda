@@ -73,6 +73,31 @@ class MockModelServiceControllerTest {
     }
 
     @Test
+    @DisplayName("列表：type=embedding 只返回 3 条，chat 模型（1900000000000000004）必须缺席")
+    void embeddingTypeFilterExcludesChatModel() throws Exception {
+        mvc.perform(get("/mock-model-service/model-configs").param("type", "embedding"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.list.length()").value(3))
+                .andExpect(jsonPath("$.data.list[0].id").value("1900000000000000001"))
+                .andExpect(jsonPath("$.data.list[1].id").value("1900000000000000002"))
+                .andExpect(jsonPath("$.data.list[2].id").value("1900000000000000003"))
+                // 🔴 chat 模型不得出现在 embedding 结果里
+                .andExpect(jsonPath("$.data.list[?(@.id=='1900000000000000004')]").isEmpty())
+                .andExpect(jsonPath("$.data.list[?(@.modelName=='qwen-plus')]").isEmpty());
+    }
+
+    @Test
+    @DisplayName("列表：type=chat 只返回对话模型那一条")
+    void chatTypeFilterReturnsOnlyChatModel() throws Exception {
+        mvc.perform(get("/mock-model-service/model-configs").param("type", "chat"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.list.length()").value(1))
+                .andExpect(jsonPath("$.data.list[0].id").value("1900000000000000004"))
+                .andExpect(jsonPath("$.data.list[0].modelName").value("qwen-plus"))
+                .andExpect(jsonPath("$.data.list[0].modelType").value("chat"));
+    }
+
+    @Test
     @DisplayName("embed：code=0、dim=1024、向量条数与 inputs 一致、每条 1024 维")
     void embed() throws Exception {
         String body = """
@@ -140,6 +165,32 @@ class MockModelServiceControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(jsonPath("$.code").value(40000));
+    }
+
+    @Test
+    @DisplayName("embed：inputs 条数超过上限（256）→ 40000，且不超过上限时正常返回")
+    void embedBatchSizeIsCapped() throws Exception {
+        StringBuilder tooMany = new StringBuilder("{\"modelConfigId\":\"1900000000000000001\",\"inputs\":[");
+        for (int i = 0; i < MockModelServiceController.MAX_BATCH_SIZE + 1; i++) {
+            tooMany.append(i == 0 ? "" : ",").append("\"退货政策").append(i).append("\"");
+        }
+        tooMany.append("]}");
+        mvc.perform(post("/mock-model-service/embeddings/embed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(tooMany.toString()))
+                .andExpect(jsonPath("$.code").value(40000))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("256")));
+
+        StringBuilder atLimit = new StringBuilder("{\"modelConfigId\":\"1900000000000000001\",\"inputs\":[");
+        for (int i = 0; i < MockModelServiceController.MAX_BATCH_SIZE; i++) {
+            atLimit.append(i == 0 ? "" : ",").append("\"退货政策").append(i).append("\"");
+        }
+        atLimit.append("]}");
+        mvc.perform(post("/mock-model-service/embeddings/embed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(atLimit.toString()))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.vectors.length()").value(MockModelServiceController.MAX_BATCH_SIZE));
     }
 
     @Test
