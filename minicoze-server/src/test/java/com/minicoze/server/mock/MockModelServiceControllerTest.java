@@ -1,0 +1,184 @@
+package com.minicoze.server.mock;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.GlobalExceptionHandler;
+
+/**
+ * mock 模型服务接口契约测试（standalone MockMvc，不起 Spring 上下文、不连数据库）。
+ *
+ * <p>契约照 review/13 §3.2：出参不含任何 Key 字段，id 为字符串。
+ */
+@DisplayName("Mock 模型服务接口")
+class MockModelServiceControllerTest {
+
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        mvc = MockMvcBuilders.standaloneSetup(new MockModelServiceController())
+                // 业务异常按基础层口径翻译成统一响应体（code + HTTP 状态）
+                .setControllerAdvice(new GlobalExceptionHandler(new ObjectMapper()))
+                .build();
+    }
+
+    @Test
+    @DisplayName("列表：code=0、id 为字符串、维度/状态/类型正确、无任何 Key 字段")
+    void listModels() throws Exception {
+        mvc.perform(get("/mock-model-service/model-configs").param("type", "embedding"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.message").value("ok"))
+                .andExpect(jsonPath("$.data.list").isArray())
+                .andExpect(jsonPath("$.data.list[0].id").value("1900000000000000001"))
+                .andExpect(jsonPath("$.data.list[0].name").value("Mock 通义千问 text-embedding-v4"))
+                .andExpect(jsonPath("$.data.list[0].modelName").value("text-embedding-v4"))
+                .andExpect(jsonPath("$.data.list[0].providerCode").value("mock"))
+                .andExpect(jsonPath("$.data.list[0].embeddingDim").value(1024))
+                .andExpect(jsonPath("$.data.list[0].status").value("active"))
+                .andExpect(jsonPath("$.data.list[0].modelType").value("embedding"))
+                // 🔴 出参绝不含凭据字段
+                .andExpect(jsonPath("$.data.list[0].apiKey").doesNotExist())
+                .andExpect(jsonPath("$.data.list[0].api_key").doesNotExist())
+                .andExpect(jsonPath("$.data.list[0].api_key_cipher").doesNotExist())
+                .andExpect(jsonPath("$.data.list[0].apiKeyCipher").doesNotExist())
+                .andExpect(jsonPath("$.data.list[0].api_key_iv").doesNotExist())
+                .andExpect(jsonPath("$.data.list[0].apiKeyIv").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("列表：4 条 mock 数据覆盖建库校验的四种归类")
+    void listCoversFourCases() throws Exception {
+        mvc.perform(get("/mock-model-service/model-configs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.list.length()").value(4))
+                .andExpect(jsonPath("$.data.list[1].id").value("1900000000000000002"))
+                .andExpect(jsonPath("$.data.list[1].status").value("disabled"))
+                .andExpect(jsonPath("$.data.list[2].id").value("1900000000000000003"))
+                .andExpect(jsonPath("$.data.list[2].embeddingDim").value(1536))
+                .andExpect(jsonPath("$.data.list[3].id").value("1900000000000000004"))
+                .andExpect(jsonPath("$.data.list[3].modelType").value("chat"));
+    }
+
+    @Test
+    @DisplayName("embed：code=0、dim=1024、向量条数与 inputs 一致、每条 1024 维")
+    void embed() throws Exception {
+        String body = """
+                {"modelConfigId":"1900000000000000001","inputs":["退货政策怎么申请","退款到账时间"]}
+                """;
+        mvc.perform(post("/mock-model-service/embeddings/embed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.modelConfigId").value("1900000000000000001"))
+                .andExpect(jsonPath("$.data.modelName").value("text-embedding-v4"))
+                .andExpect(jsonPath("$.data.dim").value(1024))
+                .andExpect(jsonPath("$.data.vectors.length()").value(2))
+                .andExpect(jsonPath("$.data.vectors[0].length()").value(1024))
+                .andExpect(jsonPath("$.data.vectors[1].length()").value(1024));
+    }
+
+    @Test
+    @DisplayName("embed：1536 维模型返回 1536 维向量（维度校验路径可被触发）")
+    void embed1536() throws Exception {
+        String body = """
+                {"modelConfigId":"1900000000000000003","inputs":["退货政策"]}
+                """;
+        mvc.perform(post("/mock-model-service/embeddings/embed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.dim").value(1536))
+                .andExpect(jsonPath("$.data.vectors[0].length()").value(1536));
+    }
+
+    @Test
+    @DisplayName("embed：未知模型 → 40401")
+    void embedUnknownModel() throws Exception {
+        String body = """
+                {"modelConfigId":"1900000000000009999","inputs":["退货政策"]}
+                """;
+        mvc.perform(post("/mock-model-service/embeddings/embed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(jsonPath("$.code").value(40401));
+    }
+
+    @Test
+    @DisplayName("embed：停用模型 → 44007")
+    void embedDisabledModel() throws Exception {
+        String body = """
+                {"modelConfigId":"1900000000000000002","inputs":["退货政策"]}
+                """;
+        mvc.perform(post("/mock-model-service/embeddings/embed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(jsonPath("$.code").value(44007));
+    }
+
+    @Test
+    @DisplayName("embed：非 embedding 模型 → 40000")
+    void embedChatModel() throws Exception {
+        String body = """
+                {"modelConfigId":"1900000000000000004","inputs":["你好"]}
+                """;
+        mvc.perform(post("/mock-model-service/embeddings/embed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(jsonPath("$.code").value(40000));
+    }
+
+    @Test
+    @DisplayName("开关默认关：未开 minicoze.mock.model-service.enabled 时不注册 mock 端点")
+    void switchIsOffByDefault() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(MockModelServiceController.class)
+                .run(context -> org.assertj.core.api.Assertions.assertThat(context)
+                        .doesNotHaveBean(MockModelServiceController.class));
+
+        new ApplicationContextRunner()
+                .withUserConfiguration(MockModelServiceController.class)
+                .withPropertyValues("minicoze.mock.model-service.enabled=true")
+                .run(context -> org.assertj.core.api.Assertions.assertThat(context)
+                        .hasSingleBean(MockModelServiceController.class));
+    }
+
+    @Test
+    @DisplayName("embed：modelConfigId 非法 / 缺失 → 40000")
+    void embedInvalidParams() throws Exception {
+        mvc.perform(post("/mock-model-service/embeddings/embed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"modelConfigId":"not-a-number","inputs":["x"]}
+                                """))
+                .andExpect(jsonPath("$.code").value(40000));
+
+        mvc.perform(post("/mock-model-service/embeddings/embed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"inputs":["x"]}
+                                """))
+                .andExpect(jsonPath("$.code").value(40000));
+
+        mvc.perform(post("/mock-model-service/embeddings/embed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"modelConfigId":"1900000000000000001"}
+                                """))
+                .andExpect(jsonPath("$.code").value(40000));
+    }
+}
