@@ -123,6 +123,10 @@ public abstract class RagInfraTestBase {
         return exchange(HttpMethod.GET, path, null, null);
     }
 
+    protected Resp get(String path, Map<String, String> headers) {
+        return exchange(HttpMethod.GET, path, null, headers);
+    }
+
     protected Resp post(String path, Object body) {
         return exchange(HttpMethod.POST, path, body, null);
     }
@@ -135,8 +139,27 @@ public abstract class RagInfraTestBase {
         return exchange(HttpMethod.PUT, path, body, null);
     }
 
+    protected Resp put(String path, Object body, Map<String, String> headers) {
+        return exchange(HttpMethod.PUT, path, body, headers);
+    }
+
     protected Resp delete(String path) {
         return exchange(HttpMethod.DELETE, path, null, null);
+    }
+
+    protected Resp delete(String path, Map<String, String> headers) {
+        return exchange(HttpMethod.DELETE, path, null, headers);
+    }
+
+    /**
+     * 以指定用户身份发请求的请求头（覆盖默认的 {@link #TEST_USER_ID} 身份）。
+     *
+     * <p>归属类用例需要「另一个用户」：默认身份是 9001，用例里用 {@code asUser(9002)}
+     * 换一个真实 JWT（同样的签发逻辑，不是伪造身份）。
+     */
+    protected Map<String, String> asUser(long userId) {
+        return Map.of("Authorization",
+                "Bearer " + jwtTokenProvider.createToken(userId, List.of("user")));
     }
 
     protected Resp exchange(HttpMethod method, String path, Object body, Map<String, String> headers) {
