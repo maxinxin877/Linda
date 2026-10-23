@@ -126,8 +126,8 @@ class SearchTool(BaseTool):
 
 # 统一注册所有工具
 AVAILABLE_TOOLS = {
-    "get_current_time": TimeTool(),
-    "echo_text": EchoTool(),
-    "get_weather": WeatherTool(),
-    "web_search": SearchTool()
+    "system__get_current_time": TimeTool(),
+    "system__echo_text": EchoTool(),
+    "weather__get_weather": WeatherTool(),
+    "search__web_search": SearchTool()
 }
