@@ -20,6 +20,7 @@ import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.mapper.AgentKbBindingMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.vo.BindingVO;
+import com.minicoze.server.security.JwtAuthenticationFilter;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -72,6 +73,13 @@ class BindingOwnershipTest {
     private void login(Long userId) {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(String.valueOf(userId), null, List.of()));
+    }
+
+    /** 内部服务身份（X-Service-Token 通道）：principal 不是数字，取不到 userId */
+    private void loginInternal() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(
+                        JwtAuthenticationFilter.SERVICE_PRINCIPAL, null, List.of()));
     }
 
     @Test
@@ -182,8 +190,8 @@ class BindingOwnershipTest {
     }
 
     @Test
-    @DisplayName("管理页只返回自己挂的绑定，runtime 不过滤")
-    void listFiltersByOwnerInManagementOnly() {
+    @DisplayName("管理页只返回自己挂的绑定")
+    void listFiltersByOwnerInManagement() {
         login(9001L);
         when(bindingMapper.selectActiveByAgent(77L)).thenReturn(List.of(
                 binding(11L, 5L, 9001L),
@@ -194,8 +202,57 @@ class BindingOwnershipTest {
         List<BindingVO> management = service().list(77L, "management");
         assertThat(management).hasSize(1);
         assertThat(management.get(0).knowledgeBaseId()).isEqualTo(5L);
+    }
+
+    @Test
+    @DisplayName("runtime 模式同样只返回自己挂的绑定，不泄露他人绑定")
+    void listFiltersByOwnerInRuntimeToo() {
+        login(9001L);
+        when(bindingMapper.selectActiveByAgent(77L)).thenReturn(List.of(
+                binding(11L, 5L, 9001L),
+                binding(12L, 9L, 9002L)));
+        when(knowledgeBaseMapper.selectBatchIds(anyList()))
+                .thenReturn(List.of(kb(5L, 9001L), kb(9L, 9002L)));
+
+        List<BindingVO> runtime = service().list(77L, "runtime");
+        assertThat(runtime).extracting(BindingVO::knowledgeBaseId).containsExactly(5L);
+    }
+
+    @Test
+    @DisplayName("内部服务通道查 runtime 不过滤归属")
+    void internalChannelRuntimeIsNotOwnerFiltered() {
+        loginInternal();
+        when(bindingMapper.selectActiveByAgent(77L)).thenReturn(List.of(
+                binding(11L, 5L, 9001L),
+                binding(12L, 9L, 9002L)));
+        when(knowledgeBaseMapper.selectBatchIds(anyList()))
+                .thenReturn(List.of(kb(5L, 9001L), kb(9L, 9002L)));
 
         List<BindingVO> runtime = service().list(77L, "runtime");
         assertThat(runtime).extracting(BindingVO::knowledgeBaseId).containsExactlyInAnyOrder(5L, 9L);
+    }
+
+    @Test
+    @DisplayName("未登录挂库 → 40100，不是 44001；且不查库")
+    void addOneWithoutUserIdRaisesUnauthorized() {
+        // 不设置任何身份：既没有用户身份，也不是内部服务身份
+        assertThatThrownBy(() -> service().addOne(77L, new BindingItemDTO(5L, null, null, null)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.UNAUTHORIZED));
+        // 先认证后查库：没认证就不该碰库，否则 401/44001 的差别会暴露库的存在性
+        verify(knowledgeBaseMapper, never()).selectList(any());
+        verify(bindingMapper, never()).insert(any(AgentKbBindingEntity.class));
+    }
+
+    @Test
+    @DisplayName("未登录解绑 → 40100，不是 40300/静默成功；且不查库")
+    void unbindWithoutUserIdRaisesUnauthorized() {
+        assertThatThrownBy(() -> service().unbindOne(77L, 5L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.UNAUTHORIZED));
+        verify(bindingMapper, never()).selectAnyByAgentAndKb(anyLong(), anyLong());
+        verify(bindingMapper, never()).softDeleteOne(anyLong(), anyLong());
     }
 }

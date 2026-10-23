@@ -88,13 +88,17 @@ public class BindingServiceImpl implements BindingService {
         if (!MODE_MANAGEMENT.equals(normalizedMode) && !MODE_RUNTIME.equals(normalizedMode)) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "mode 只能是 management 或 runtime");
         }
+        // 先取当前用户再查库：未登录的请求先拿到 401，不要让「查得到但不是我的」和「查不到」
+        // 两种响应的差别泄露绑定行的存在性。
+        Long owner = currentOwner();
         List<AgentKbBindingEntity> bindings = bindingMapper.selectActiveByAgent(agentId);
         if (bindings.isEmpty()) {
             return List.of();
         }
-        Long owner = currentOwner();
-        if (owner != null && !MODE_RUNTIME.equals(normalizedMode)) {
-            // 管理页只看得到自己挂的库；runtime 是运行时读取，不过滤
+        if (owner != null) {
+            // 用户通道两种 mode 都按归属过滤：agent 归属尚未建模，agentId 由调用方给出，
+            // 不过滤就能枚举他人绑定的知识库；内部服务通道没有用户身份（owner == null），
+            // 豁免归属过滤，运行时检索要读到 agent 主人配置的绑定。
             bindings = bindings.stream()
                     .filter(b -> owner.equals(b.getCreatedBy()))
                     .toList();
@@ -155,9 +159,11 @@ public class BindingServiceImpl implements BindingService {
     @Override
     @Transactional
     public void unbindOne(Long agentId, Long kbId) {
+        // 先取当前用户再查库：未登录的请求先拿到 401，不要让「查得到/查不到」的差别
+        // 泄露绑定行的存在性。顺序不可调换回去。
+        Long owner = currentOwner();
         AgentKbBindingEntity existing = bindingMapper.selectAnyByAgentAndKb(agentId, kbId);
         if (existing != null && existing.getDeletedAt() == null) {
-            Long owner = currentOwner();
             // created_by 为 NULL 的历史行没有主人，视为无主绑定，任何用户通道都能解绑，
             // 否则这类行谁也解不掉，会变成死绑定
             if (owner != null && existing.getCreatedBy() != null && !owner.equals(existing.getCreatedBy())) {
@@ -252,20 +258,25 @@ public class BindingServiceImpl implements BindingService {
                 .eq(KnowledgeBaseEntity::getStatus, "ACTIVE"));
     }
 
-    /** 挂库校验：必须存在且 ACTIVE，且（用户通道）属于当前用户（否则 44001） */
+    /**
+     * 挂库校验：必须存在且 ACTIVE，且（用户通道）属于当前用户（否则 44001）。
+     *
+     * <p>取当前用户提到查库之前：未登录的请求先拿到 401，再谈库是否存在；
+     * 否则「存在/不存在」会通过 401 与 44001 的差别反泄露库的存在性。顺序不可调换回去。
+     */
     private void validateKbsExist(java.util.Collection<Long> kbIds) {
         if (kbIds == null || kbIds.isEmpty()) {
             return;
         }
+        Long owner = currentOwner();
         List<Long> ids = new ArrayList<>(new LinkedHashSet<>(kbIds));
         List<KnowledgeBaseEntity> found = listActiveByIds(ids);
         if (found.size() != ids.size()) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND,
                     "知识库不存在、已停用或已删除");
         }
-        Long owner = currentOwner();
         if (owner == null) {
-            // 内部服务通道没有 userId，豁免归属过滤
+            // 内部服务通道没有 userId，豁免归属过滤（存在性/ACTIVE 校验已在上一步完成）
             return;
         }
         for (KnowledgeBaseEntity kb : found) {
