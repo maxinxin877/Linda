@@ -17,6 +17,7 @@ import com.minicoze.server.plugin.service.PluginService;
 import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
+import com.minicoze.server.plugin.vo.ToolInvokeVO; // 🌟 引入新建的 VO
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -103,6 +104,7 @@ public class PluginServiceImpl implements PluginService {
 
     @Override
     public Map<String, Object> testTool(String pluginId, String toolId, TestToolRequestDTO request) {
+        // 保持原样
         Map<String, Object> mockResult = new HashMap<>();
         mockResult.put("toolCallId", "tc_test_" + System.currentTimeMillis());
         mockResult.put("success", true);
@@ -113,7 +115,7 @@ public class PluginServiceImpl implements PluginService {
     }
 
     @Override
-    public Map<String, Object> invokeTool(String toolName, JsonNode args, String traceId, String toolCallId, String agentId) {
+    public ToolInvokeVO invokeTool(String toolName, JsonNode args, String traceId, String toolCallId, String agentId) {
         PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>().eq(PluginToolEntity::getCode, toolName));
         if (tool == null) throw new BizException(40400, "工具不存在");
 
@@ -130,9 +132,7 @@ public class PluginServiceImpl implements PluginService {
         invocation.setStartedAt(LocalDateTime.now());
         invocationMapper.insert(invocation);
 
-        Map<String, Object> resultMap = new HashMap<>();
         try {
-            // 这里改成 Python 不带 /ai 或者带 /ai 的实际路径，根据你刚才测试的来
             String pythonUrl = "http://localhost:8000/ai/tools/" + toolName + "/invoke";
 
             Map<String, Object> requestBody = new HashMap<>();
@@ -140,6 +140,9 @@ public class PluginServiceImpl implements PluginService {
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("X-Trace-Id", traceId);
+            headers.set("X-Service-Token", System.getenv("AGENT_INTERNAL_TOKEN"));
+
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
             Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
@@ -151,7 +154,11 @@ public class PluginServiceImpl implements PluginService {
             invocation.setFinishedAt(LocalDateTime.now());
             invocationMapper.updateById(invocation);
 
-            return response;
+            // 🌟 修改点：把 Map 转成 ToolInvokeVO 返回
+            if (response != null) {
+                return objectMapper.convertValue(response, ToolInvokeVO.class);
+            }
+            return new ToolInvokeVO(toolCallId, false, null, "Python 返回为空", 0);
 
         } catch (Exception e) {
             long duration = System.currentTimeMillis() - startTime;
@@ -161,9 +168,8 @@ public class PluginServiceImpl implements PluginService {
             invocation.setFinishedAt(LocalDateTime.now());
             invocationMapper.updateById(invocation);
 
-            resultMap.put("success", false);
-            resultMap.put("error", "Java调Python失败: " + e.getMessage());
-            return resultMap;
+            // 🌟 修改点：异常时也返回 VO
+            return new ToolInvokeVO(toolCallId, false, null, "Java调Python失败: " + e.getMessage(), (int) duration);
         }
     }
 
@@ -175,8 +181,9 @@ public class PluginServiceImpl implements PluginService {
     }
 
     private PluginVO toVO(PluginEntity entity) {
+        // 🌟 修改点：去掉了 String.valueOf
         return new PluginVO(
-                String.valueOf(entity.getId()),
+                entity.getId(),
                 entity.getName(),
                 entity.getCode(),
                 entity.getDescription(),
@@ -189,8 +196,8 @@ public class PluginServiceImpl implements PluginService {
 
     private PluginDetailVO toDetailVO(PluginEntity entity, List<PluginToolEntity> tools) {
         List<PluginToolVO> toolVOs = tools.stream().map(t -> new PluginToolVO(
-                String.valueOf(t.getId()),
-                String.valueOf(t.getPluginId()),
+                t.getId(),          // 🌟 去掉了 String.valueOf
+                t.getPluginId(),    // 🌟 去掉了 String.valueOf
                 t.getName(),
                 t.getCode(),
                 t.getDescription(),
@@ -200,7 +207,7 @@ public class PluginServiceImpl implements PluginService {
         )).collect(Collectors.toList());
 
         return new PluginDetailVO(
-                String.valueOf(entity.getId()),
+                entity.getId(),
                 entity.getName(),
                 entity.getCode(),
                 entity.getDescription(),

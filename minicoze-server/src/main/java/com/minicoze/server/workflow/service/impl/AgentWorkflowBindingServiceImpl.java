@@ -4,14 +4,14 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.BizException;
-import com.minicoze.server.dto.BindWorkflowRequestDTO;
-import com.minicoze.server.dto.UpdateBindingRequestDTO;
+import com.minicoze.server.workflow.dto.BindWorkflowRequestDTO;
+import com.minicoze.server.workflow.dto.UpdateBindingRequestDTO;
 import com.minicoze.server.workflow.entity.AgentWorkflowBindingEntity;
 import com.minicoze.server.workflow.entity.WorkflowEntity;
 import com.minicoze.server.workflow.mapper.AgentWorkflowBindingMapper;
 import com.minicoze.server.workflow.mapper.WorkflowMapper;
 import com.minicoze.server.workflow.service.AgentWorkflowBindingService;
-import com.minicoze.server.vo.BindingVO;
+import com.minicoze.server.workflow.vo.BindingVO;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -39,13 +39,11 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
         Long agentId = parseId(request.getAgentId());
         Long workflowId = parseId(request.getWorkflowId());
 
-        // 1. 校验工作流是否存在
         WorkflowEntity workflow = workflowMapper.selectById(workflowId);
         if (workflow == null || workflow.getDeletedAt() != null) {
             throw new BizException(40400, "工作流不存在");
         }
 
-        // 2. 校验是否已经绑定过（有效记录）
         Long count = bindingMapper.selectCount(
                 new LambdaQueryWrapper<AgentWorkflowBindingEntity>()
                         .eq(AgentWorkflowBindingEntity::getAgentId, agentId)
@@ -56,7 +54,6 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
             throw new BizException(40901, "该 Agent 已绑定此工作流，请勿重复绑定");
         }
 
-        // 3. 组装实体并插入
         AgentWorkflowBindingEntity entity = new AgentWorkflowBindingEntity();
         entity.setAgentId(agentId);
         entity.setWorkflowId(workflowId);
@@ -91,15 +88,13 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
             Long id = Long.valueOf(bindId);
             AgentWorkflowBindingEntity entity = bindingMapper.selectById(id);
 
-            // 如果记录存在，且未删除，才执行软删
+            // 幂等设计
             if (entity != null && entity.getDeletedAt() == null) {
                 entity.setDeletedAt(LocalDateTime.now());
                 entity.setUpdatedAt(LocalDateTime.now());
                 bindingMapper.updateById(entity);
             }
-            // 如果记录不存在或已删除，直接静默成功，不抛异常
         } catch (NumberFormatException e) {
-            // 捕获格式错误，例如前端传了 "abc"，也直接忽略，保证幂等
             System.out.println("解绑的 bindId 格式非法，已忽略: " + bindId);
         }
     }
@@ -119,11 +114,9 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
             return new ArrayList<>();
         }
 
-        // 查出所有关联的工作流 ID，一次性把名字查出来
         List<Long> workflowIds = list.stream().map(AgentWorkflowBindingEntity::getWorkflowId).collect(Collectors.toList());
         List<WorkflowEntity> workflows = workflowMapper.selectBatchIds(workflowIds);
 
-        // 构建 ID -> Name 的映射
         java.util.Map<Long, String> nameMap = workflows.stream()
                 .collect(Collectors.toMap(WorkflowEntity::getId, WorkflowEntity::getName));
 
@@ -136,7 +129,6 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
     public List<BindingVO> listAgentsByWorkflow(String workflowId) {
         Long parsedWorkflowId = parseId(workflowId);
 
-        // 查询工作流是否存在
         WorkflowEntity workflow = workflowMapper.selectById(parsedWorkflowId);
         String wfName = (workflow != null) ? workflow.getName() : "未知工作流";
 
@@ -178,10 +170,11 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
             } catch (Exception ignored) {}
         }
 
+        // 🌟 修改点：去掉所有的 String.valueOf
         return new BindingVO(
-                String.valueOf(entity.getId()),
-                String.valueOf(entity.getAgentId()),
-                String.valueOf(entity.getWorkflowId()),
+                entity.getId(),
+                entity.getAgentId(),
+                entity.getWorkflowId(),
                 workflowName,
                 entity.getEnabled(),
                 configNode,

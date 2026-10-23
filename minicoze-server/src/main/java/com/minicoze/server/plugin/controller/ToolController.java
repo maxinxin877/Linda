@@ -1,14 +1,13 @@
 package com.minicoze.server.plugin.controller;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.Result;
+import com.minicoze.server.plugin.dto.ToolInvokeRequestDTO;
 import com.minicoze.server.plugin.service.PluginService;
+import com.minicoze.server.plugin.vo.ToolInvokeVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.Map;
 
 @Tag(name = "工具执行", description = "核心 E/C 调用的正式工具执行接口")
 @RestController
@@ -16,31 +15,36 @@ import java.util.Map;
 public class ToolController {
 
     private final PluginService pluginService;
-    private final ObjectMapper objectMapper;
 
-    public ToolController(PluginService pluginService, ObjectMapper objectMapper) {
+    public ToolController(PluginService pluginService) {
         this.pluginService = pluginService;
-        this.objectMapper = objectMapper;
     }
 
     @Operation(summary = "正式执行工具（供核心E/C调用）")
     @PostMapping("/{toolName}/invoke")
-    public Result<Map<String, Object>> invokeTool(
+    public Result<ToolInvokeVO> invokeTool(
             @PathVariable String toolName,
             @RequestHeader(value = "X-Trace-Id", required = false) String traceId,
             @RequestHeader(value = "X-Agent-Id", defaultValue = "1001") String agentId,
-            @RequestBody Map<String, Object> requestBody) {
+            @Valid @RequestBody ToolInvokeRequestDTO requestBody) { // 🌟 换成 DTO 接收
 
         if (traceId == null || traceId.trim().isEmpty()) {
             traceId = java.util.UUID.randomUUID().toString().replace("-", "");
         }
 
-        JsonNode args = null;
-        if (requestBody.containsKey("args")) {
-            args = objectMapper.valueToTree(requestBody.get("args"));
+        // 从 DTO 中获取参数
+        String toolCallId = requestBody.getToolCallId();
+        if (toolCallId == null || toolCallId.isEmpty()) {
+            toolCallId = "call_" + System.currentTimeMillis();
         }
-        String toolCallId = (String) requestBody.getOrDefault("toolCallId", "call_" + System.currentTimeMillis());
 
-        return Result.success(pluginService.invokeTool(toolName, args, traceId, toolCallId, agentId));
+        // 传给 Service
+        return Result.success(pluginService.invokeTool(
+                toolName,
+                requestBody.getArgs(),
+                traceId,
+                toolCallId,
+                agentId
+        ));
     }
 }

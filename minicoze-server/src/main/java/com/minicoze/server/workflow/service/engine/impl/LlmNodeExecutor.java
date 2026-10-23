@@ -29,28 +29,30 @@ public class LlmNodeExecutor implements NodeExecutor {
     @Override
     public String execute(CanvasGraphDTO.Node node, String inputData, String traceId) {
         try {
-            // 1. 解析前端配置的 prompt、systemPrompt 和 model
-            String prompt = inputData;
+            // 🌟 核心修复：配置从 node.getData() 读取，而不是从 inputData 读取
+            String prompt = "";
             String systemPrompt = "";
-            String modelName = "deepseek-v4-flash"; // 默认模型
+            String modelName = "deepseek-v4-flash";
 
-            try {
-                JsonNode dataNode = objectMapper.readTree(inputData);
-                if (dataNode.has("userPrompt")) prompt = dataNode.get("userPrompt").asText();
-                if (dataNode.has("systemPrompt")) systemPrompt = dataNode.get("systemPrompt").asText();
-                if (dataNode.has("model")) modelName = dataNode.get("model").asText();
-            } catch (Exception e) {
-                // 如果解析失败，说明传进来的就是纯文本，直接当 prompt 用
+            if (node.getData() != null) {
+                if (node.getData().has("userPrompt")) prompt = node.getData().get("userPrompt").asText();
+                if (node.getData().has("systemPrompt")) systemPrompt = node.getData().get("systemPrompt").asText();
+                if (node.getData().has("model")) modelName = node.getData().get("model").asText();
             }
 
-            // 2. 组装发给 Python 的请求体 (带上 system_prompt 和 model)
+            // 兜底：如果画布里没配 userPrompt，就把上游传过来的纯文本直接当 prompt
+            if (prompt == null || prompt.isEmpty()) {
+                prompt = inputData;
+            }
+
+            // 组装发给 Python 的请求体
             Map<String, Object> requestBody = new HashMap<>();
             requestBody.put("message", prompt);
             requestBody.put("history", new ArrayList<>());
             requestBody.put("system_prompt", systemPrompt);
             requestBody.put("model", modelName);
 
-            // 3. 组装 Header 安全透传
+            // 组装 Header 安全透传
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("X-Trace-Id", traceId);
@@ -58,9 +60,8 @@ public class LlmNodeExecutor implements NodeExecutor {
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
-            // 4. 发送请求给 Python 的 /ai/chat
             String pythonUrl = "http://localhost:8000/ai/chat";
-            System.out.println("🧠 LLM 节点正在请求 Python 大模型服务，Model: " + modelName + ", Prompt: " + prompt);
+            System.out.println("🧠 LLM 节点正在请求 Python，Model: " + modelName + ", Prompt: " + prompt);
 
             @SuppressWarnings("unchecked")
             Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
@@ -72,7 +73,7 @@ public class LlmNodeExecutor implements NodeExecutor {
             String reply = (String) response.get("reply");
             System.out.println("🤖 大模型返回: " + reply);
 
-            // 5. 封装返回
+            // 封装返回给下一个节点
             Map<String, String> output = new HashMap<>();
             output.put("output", reply);
             return objectMapper.writeValueAsString(output);

@@ -1,10 +1,10 @@
 package com.minicoze.server.workflow.controller;
 
 import com.minicoze.server.common.Result;
-import com.minicoze.server.dto.BindWorkflowRequestDTO;
-import com.minicoze.server.dto.UpdateBindingRequestDTO;
+import com.minicoze.server.workflow.dto.BindWorkflowRequestDTO;
+import com.minicoze.server.workflow.dto.UpdateBindingRequestDTO;
 import com.minicoze.server.workflow.service.AgentWorkflowBindingService;
-import com.minicoze.server.vo.BindingVO;
+import com.minicoze.server.workflow.vo.BindingVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
