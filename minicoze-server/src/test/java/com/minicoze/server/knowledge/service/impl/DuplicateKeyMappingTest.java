@@ -118,6 +118,24 @@ class DuplicateKeyMappingTest {
                         .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NAME_EXISTS));
     }
 
+    @Test
+    @DisplayName("建库 insert 撞的不是库名唯一索引 → 原样抛出（不伪装成 44004）")
+    void createKbOtherUniqueViolationIsRethrown() {
+        login(9001L);
+        when(knowledgeBaseMapper.countActiveByName("kb", null)).thenReturn(0L);
+        when(modelCatalogClient.requireEmbeddingModel(9L))
+                .thenReturn(new ModelCatalogClient.EmbeddingModel(9L, "m", "text-embedding-v3",
+                        "dashscope", 1024, "active", "embedding"));
+        doThrow(new DuplicateKeyException("uq_something_else"))
+                .when(knowledgeBaseMapper).insert(any(KnowledgeBaseEntity.class));
+
+        KnowledgeBaseServiceImpl service = new KnowledgeBaseServiceImpl(knowledgeBaseMapper,
+                modelCatalogClient, documentService, bindingService, envEmbedderProvider);
+
+        assertThatThrownBy(() -> service.create(new CreateKbDTO("kb", "desc", "9")))
+                .isInstanceOf(DuplicateKeyException.class);
+    }
+
     // ---------- 挂库重复 → 幂等成功 ----------
 
     @Test
@@ -131,15 +149,31 @@ class DuplicateKeyMappingTest {
         concurrent.setKnowledgeBaseId(5L);
         concurrent.setEnabled(true);
         concurrent.setCreatedBy(9001L);
-        // 第一次查无行（走 insert），insert 撞索引后第二次查到并发插入的行
+        // 第一次查无行（走 ON CONFLICT 插入），插入返回 0 行（已有有效行）后第二次查到该行
         when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(null, concurrent);
-        doThrow(new DuplicateKeyException("uk_agent_kb_active"))
-                .when(bindingMapper).insert(any(AgentKbBindingEntity.class));
+        when(bindingMapper.insertIgnore(anyLong(), anyLong(), anyLong(), any(), any(), any(), anyLong()))
+                .thenReturn(0);
 
         BindingServiceImpl service = new BindingServiceImpl(bindingMapper, knowledgeBaseMapper);
 
         assertThat(service.addOne(77L, new BindingItemDTO(5L, null, null, null))).isNotNull();
         verify(bindingMapper).revive(31L, true, null, null);
+    }
+
+    @Test
+    @DisplayName("挂库 ON CONFLICT 插入成功 → 不复活任何行")
+    void bindingInsertIgnoreSuccessDoesNotRevive() {
+        login(9001L);
+        when(knowledgeBaseMapper.selectList(any())).thenReturn(List.of(kb(5L, 9001L)));
+        when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(null);
+        when(bindingMapper.insertIgnore(anyLong(), anyLong(), anyLong(), any(), any(), any(), anyLong()))
+                .thenReturn(1);
+
+        BindingServiceImpl service = new BindingServiceImpl(bindingMapper, knowledgeBaseMapper);
+
+        assertThat(service.addOne(77L, new BindingItemDTO(5L, null, null, null))).isNotNull();
+        verify(bindingMapper, never()).revive(anyLong(), anyBoolean(), any(), any());
+        verify(bindingMapper, never()).insert(any(AgentKbBindingEntity.class));
     }
 
     // ---------- 文档并发登记 → 44005 幂等返回 ----------
@@ -194,18 +228,22 @@ class DuplicateKeyMappingTest {
     }
 
     @Test
-    @DisplayName("挂库 insert 撞唯一索引但查不到已有行 → 原样抛出（不吞异常）")
-    void bindingDuplicateKeyWithoutExistingRowRethrows() {
+    @DisplayName("挂库 ON CONFLICT 插入返回 0 行但查不到已有行 → 退回普通插入仍冲突 → 40000，不落 50000")
+    void bindingDuplicateKeyWithoutExistingRowBecomesBusinessError() {
         login(9001L);
         when(knowledgeBaseMapper.selectList(any())).thenReturn(List.of(kb(5L, 9001L)));
         when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(null);
+        when(bindingMapper.insertIgnore(anyLong(), anyLong(), anyLong(), any(), any(), any(), anyLong()))
+                .thenReturn(0);
         doThrow(new DuplicateKeyException("uk_agent_kb_active"))
                 .when(bindingMapper).insert(any(AgentKbBindingEntity.class));
 
         BindingServiceImpl service = new BindingServiceImpl(bindingMapper, knowledgeBaseMapper);
 
         assertThatThrownBy(() -> service.addOne(77L, new BindingItemDTO(5L, null, null, null)))
-                .isInstanceOf(DuplicateKeyException.class);
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.PARAM_INVALID));
         verify(bindingMapper, never()).revive(anyLong(), anyBoolean(), any(), any());
     }
 }

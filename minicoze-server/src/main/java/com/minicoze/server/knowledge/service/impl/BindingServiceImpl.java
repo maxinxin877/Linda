@@ -1,6 +1,7 @@
 package com.minicoze.server.knowledge.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.knowledge.dto.BindingItemDTO;
@@ -21,6 +22,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,6 +39,8 @@ public class BindingServiceImpl implements BindingService {
 
     private static final String MODE_MANAGEMENT = "management";
     private static final String MODE_RUNTIME = "runtime";
+
+    private static final Logger log = LoggerFactory.getLogger(BindingServiceImpl.class);
 
     private final AgentKbBindingMapper bindingMapper;
     private final KnowledgeBaseMapper knowledgeBaseMapper;
@@ -173,10 +179,27 @@ public class BindingServiceImpl implements BindingService {
         boolean enabled = item.enabled() == null || item.enabled();
         AgentKbBindingEntity existing = bindingMapper.selectAnyByAgentAndKb(agentId, kbId);
         if (existing != null) {
-            bindingMapper.revive(existing.getId(), enabled, item.topK(), item.scoreThreshold());
-            takeOwnership(existing);
+            reviveAndTakeOwnership(existing, enabled, item);
             return;
         }
+        // 没有历史行：走 ON CONFLICT DO NOTHING 的裸插入。
+        // 🔴 绝不能「先 insert 再 catch DuplicateKeyException」：PG 上约束冲突会把事务置为
+        // aborted（SQLSTATE 25P02），catch 里再查就会炸，整个请求 500。
+        int inserted = bindingMapper.insertIgnore(
+                IdWorker.getId(), agentId, kbId, enabled, item.topK(), item.scoreThreshold(),
+                CurrentUserHolder.requireUserId());
+        if (inserted > 0) {
+            return;
+        }
+        // 0 行 = 已有有效行（并发插入或本事务内重复挂）：重新取回并复活
+        AgentKbBindingEntity concurrent = bindingMapper.selectAnyByAgentAndKb(agentId, kbId);
+        if (concurrent != null) {
+            log.warn("[knowledge] 挂库并发冲突，幂等复活 agentId={} kbId={}", agentId, kbId);
+            reviveAndTakeOwnership(concurrent, enabled, item);
+            return;
+        }
+        // 极窄窗口：有效行在两条语句之间被软删了。退回普通插入（非幂等），
+        // 若仍冲突说明状态已经乱了，转业务异常而不是让 500 逃出去。
         AgentKbBindingEntity entity = new AgentKbBindingEntity();
         entity.setAgentId(agentId);
         entity.setKnowledgeBaseId(kbId);
@@ -188,16 +211,16 @@ public class BindingServiceImpl implements BindingService {
         entity.setUpdatedAt(LocalDateTime.now());
         try {
             bindingMapper.insert(entity);
-        } catch (org.springframework.dao.DuplicateKeyException e) {
-            // 并发挂同一个库：唯一索引 uk_agent_kb_active 兜底。
-            // 挂库语义是幂等成功，不报错：复用刚被别的事务插入的那行（复活）。
-            AgentKbBindingEntity concurrent = bindingMapper.selectAnyByAgentAndKb(agentId, kbId);
-            if (concurrent != null) {
-                bindingMapper.revive(concurrent.getId(), enabled, item.topK(), item.scoreThreshold());
-                return;
-            }
-            throw e;
+        } catch (DuplicateKeyException e) {
+            log.warn("[knowledge] 挂库冲突且无可复活行 agentId={} kbId={}", agentId, kbId, e);
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "绑定状态冲突，请重试");
         }
+    }
+
+    /** 复活历史行并把归属同步给当前操作人（复用行与并发行共用同一路径） */
+    private void reviveAndTakeOwnership(AgentKbBindingEntity existing, boolean enabled, BindingItemDTO item) {
+        bindingMapper.revive(existing.getId(), enabled, item.topK(), item.scoreThreshold());
+        takeOwnership(existing);
     }
 
     /**

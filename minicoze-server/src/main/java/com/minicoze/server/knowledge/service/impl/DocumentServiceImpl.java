@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -78,6 +79,8 @@ public class DocumentServiceImpl implements DocumentService {
         String fileHash = sha256(bytes);
         KnowledgeDocumentEntity duplicated = documentMapper.findActiveByKbAndHash(kbPk, fileHash);
         if (duplicated != null) {
+            log.warn("[knowledge] 重复文件，幂等返回原 docId kbId={} docId={}",
+                    kbPk, duplicated.getId());
             return new RegisterDocResultVO(toVO(duplicated), true);
         }
 
@@ -99,11 +102,13 @@ public class DocumentServiceImpl implements DocumentService {
         entity.setUpdatedAt(LocalDateTime.now());
         try {
             documentMapper.insert(entity);
-        } catch (org.springframework.dao.DuplicateKeyException e) {
+        } catch (DuplicateKeyException e) {
             // 并发登记同文件：DB 唯一索引 uq_doc_kb_hash_active 兜底。
             // 回原 docId，与串行去重路径同一语义（控制器翻成 code=44005）。
             KnowledgeDocumentEntity concurrent = documentMapper.findActiveByKbAndHash(kbPk, fileHash);
             if (concurrent != null) {
+                log.warn("[knowledge] 并发登记同文件，幂等返回原 docId kbId={} docId={}",
+                        kbPk, concurrent.getId(), e);
                 return new RegisterDocResultVO(toVO(concurrent), true);
             }
             throw e;
@@ -242,11 +247,16 @@ public class DocumentServiceImpl implements DocumentService {
         return doc;
     }
 
-    /** 库可见：存在、ACTIVE、未软删且属于该用户 */
+    /**
+     * 库可见：存在、未软删且属于该用户。
+     *
+     * <p>不要求 status='ACTIVE'：归属与 ACTIVE 是两件事。用户停用自己的库之后，
+     * 库里的文档仍需能查、能删，否则文档永远删不掉。「停用的库不可再登记新文档」
+     * 由 {@link #requireActiveKb} 单独把关。
+     */
     private boolean isKbVisible(Long kbId, Long owner) {
         KnowledgeBaseEntity kb = kbId == null ? null : knowledgeBaseMapper.selectById(kbId);
-        return kb != null && kb.getDeletedAt() == null
-                && "ACTIVE".equals(kb.getStatus()) && owner.equals(kb.getCreatedBy());
+        return kb != null && kb.getDeletedAt() == null && owner.equals(kb.getCreatedBy());
     }
 
     /** 内部服务通道豁免归属过滤（内部身份没有 userId）；用户通道按 created_by 过滤 */

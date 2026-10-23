@@ -19,7 +19,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,6 +33,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /** 一期向量列固定 vector(1024)，只允许 1024 维模型 */
     private static final int LOCKED_DIM = 1024;
     private static final String STATUS_ACTIVE = "ACTIVE";
+
+    /** 库名唯一索引名（V1_1__kb_tables.sql）：只有撞它才映射成 44004 */
+    private static final String NAME_UNIQUE_INDEX = "uq_kb_name_active";
+
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeBaseServiceImpl.class);
 
     private final KnowledgeBaseMapper knowledgeBaseMapper;
     private final ModelCatalogClient modelCatalogClient;
@@ -93,12 +101,32 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         entity.setUpdatedAt(LocalDateTime.now());
         try {
             knowledgeBaseMapper.insert(entity);
-        } catch (org.springframework.dao.DuplicateKeyException e) {
-            // 并发建同名库：预检 countActiveByName 存在竞态窗口，DB 唯一索引兜底
-            // → 44004（与预检路径同一语义，不落 50000）
+        } catch (DuplicateKeyException e) {
+            // 并发建同名库：预检 countActiveByName 存在竞态窗口，DB 唯一索引兜底。
+            // 只有撞「库名唯一索引」才映射成 44004；撞其它唯一约束说明是别的数据问题，
+            // 一律原样抛出，不能把所有唯一冲突都伪装成「库名已存在」。
+            if (!isNameUniqueViolation(e)) {
+                log.warn("[knowledge] 建库撞非库名唯一约束，name={}", name, e);
+                throw e;
+            }
+            log.warn("[knowledge] 建库撞库名唯一索引，转 44004 name={}", name, e);
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NAME_EXISTS, "库名已存在");
         }
         return toVO(entity);
+    }
+
+    /**
+     * 判断唯一键冲突是否来自库名唯一索引。
+     *
+     * <p>PostgreSQL 的报错里带索引名（{@code detail: Key (lower(name))=(x) already exists}），
+     * 但 Spring 的 {@code DuplicateKeyException} 消息里只有原始约束名，
+     * 因此这里同时看 cause 的 message 和 SQLState 文本。
+     */
+    private boolean isNameUniqueViolation(DuplicateKeyException e) {
+        Throwable cause = e.getMostSpecificCause();
+        String causeMessage = cause == null || cause.getMessage() == null ? "" : cause.getMessage();
+        String ownMessage = e.getMessage() == null ? "" : e.getMessage();
+        return causeMessage.contains(NAME_UNIQUE_INDEX) || ownMessage.contains(NAME_UNIQUE_INDEX);
     }
 
     @Override
