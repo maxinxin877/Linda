@@ -30,8 +30,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
-    /** 一期向量列固定 vector(1024)，只允许 1024 维模型 */
-    private static final int LOCKED_DIM = 1024;
     private static final String STATUS_ACTIVE = "ACTIVE";
 
     /** 库名唯一索引名（V1_1__kb_tables.sql）：只有撞它才映射成 44004 */
@@ -83,9 +81,12 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             embeddingModel = model.modelName();
             embeddingDim = model.embeddingDim() == null ? 0 : model.embeddingDim();
         }
-        if (embeddingDim != LOCKED_DIM) {
+        // 维度区间校验：委托路径的 dim<=0 已由 requireEmbeddingModel 拦掉，
+        // 这里补上界，并兜住 ENV 兜底路径（配置写错时同样不能建库）
+        if (!EmbeddingDims.isValid(embeddingDim)) {
             throw new BusinessException(ErrorCode.PARAM_INVALID,
-                    "一期只允许 embeddingDim=" + LOCKED_DIM + " 的模型，当前维度 " + embeddingDim);
+                    "向量维度必须在 " + EmbeddingDims.MIN_DIM + ".." + EmbeddingDims.MAX_DIM
+                            + " 之间，当前维度 " + embeddingDim);
         }
 
         KnowledgeBaseEntity entity = new KnowledgeBaseEntity();

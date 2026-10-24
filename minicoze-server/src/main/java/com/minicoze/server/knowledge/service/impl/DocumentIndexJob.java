@@ -216,7 +216,11 @@ public class DocumentIndexJob {
 
     private void writeVectors(List<KnowledgeChunkEntity> rows, List<float[]> vectors) {
         for (int i = 0; i < rows.size(); i++) {
-            chunkVectorMapper.insertIgnore(rows.get(i).getId(), toVectorLiteral(vectors.get(i)));
+            float[] vector = vectors.get(i);
+            // dim 取向量实际长度：冻结维度来自模型目录，实际长度来自上游返回，
+            // 二者不一致时 embedder 已先抛 44003，这里不会写入脏数据
+            chunkVectorMapper.insertIgnore(rows.get(i).getId(), vector.length,
+                    toVectorLiteral(vector));
         }
     }
 

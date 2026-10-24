@@ -108,7 +108,7 @@ class RetrieverOwnershipTest {
     private void stubNoHit() {
         when(delegateEmbedder.embed(anyLong(), anyInt(), anyList()))
                 .thenReturn(List.of(new float[]{0.1f, 0.2f, 0.3f}));
-        when(chunkVectorMapper.search(any(), anyList(), any(), anyDouble(), anyInt()))
+        when(chunkVectorMapper.search(any(), anyList(), any(), anyDouble(), anyInt(), anyInt()))
                 .thenReturn(List.of());
     }
 

@@ -44,7 +44,7 @@ class KbOwnershipAcceptanceTest extends RagInfraTestBase {
 
     @DynamicPropertySource
     static void modelProperties(DynamicPropertyRegistry registry) {
-        registry.add("minicoze.model.base-url", MODEL::baseUrl);
+        registry.add("minicoze.model-service.base-url", MODEL::baseUrl);
     }
 
     @Test

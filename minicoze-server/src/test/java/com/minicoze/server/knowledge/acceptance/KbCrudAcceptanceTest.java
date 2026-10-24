@@ -68,7 +68,7 @@ class KbCrudAcceptanceTest extends RagIntegrationTestBase {
     }
 
     @Test
-    @DisplayName("create validation: missing/illegal model, wrong dim, disabled, non-embedding")
+    @DisplayName("create validation: missing/illegal model, dim out of range, disabled, non-embedding")
     void createValidation() {
         Resp missingModel = post("/knowledge-bases", Map.of("name", "no-model"));
         assertThat(missingModel.status()).isEqualTo(200);
@@ -77,9 +77,16 @@ class KbCrudAcceptanceTest extends RagIntegrationTestBase {
         Resp badModelId = post("/knowledge-bases", Map.of("name", "bad-id", "embeddingModelId", "abc"));
         assertThat(badModelId.code()).isEqualTo(40000);
 
-        Resp wrongDim = post("/knowledge-bases",
-                Map.of("name", "wrong-dim", "embeddingModelId", StubModelCatalogConfig.ACTIVE_1536));
-        assertThat(wrongDim.code()).isEqualTo(40000);
+        // 1536 维现在合法（维度限制已放开）
+        Resp dim1536 = post("/knowledge-bases",
+                Map.of("name", "dim-1536", "embeddingModelId", StubModelCatalogConfig.ACTIVE_1536));
+        assertThat(dim1536.code()).isZero();
+        assertThat(dim1536.data().path("embeddingDim").asInt()).isEqualTo(1536);
+
+        // 超过上限 2000 维的模型仍然拒绝建库
+        Resp tooLargeDim = post("/knowledge-bases",
+                Map.of("name", "dim-4096", "embeddingModelId", StubModelCatalogConfig.ACTIVE_4096));
+        assertThat(tooLargeDim.code()).isEqualTo(40000);
 
         Resp chatModel = post("/knowledge-bases",
                 Map.of("name", "chat-model", "embeddingModelId", StubModelCatalogConfig.CHAT_MODEL));

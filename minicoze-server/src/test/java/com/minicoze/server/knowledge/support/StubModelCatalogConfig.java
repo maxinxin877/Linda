@@ -20,6 +20,9 @@ import org.springframework.context.annotation.Primary;
  * NaN cosine distance in pgvector), dims 1..n fire when the text contains a keyword.
  * Query "return policy" then has cosine ~1 with chunks containing those words and
  * ~0.03 score with everything else, which makes minScore=0.7 filtering predictable.
+ *
+ * <p>The vector dimension follows the referenced model (9001 → 1024, 9003 → 1536,
+ * 9005 → 4096), so a non-1024 knowledge base indexes and retrieves end to end.
  */
 @TestConfiguration
 public class StubModelCatalogConfig {
@@ -29,6 +32,8 @@ public class StubModelCatalogConfig {
     public static final String ACTIVE_1536 = "9003";
     public static final String CHAT_MODEL = "9004";
     public static final String UNKNOWN_MODEL = "9999";
+    /** 维度超过上限（2000）的模型：建库必须被拒 */
+    public static final String ACTIVE_4096 = "9005";
 
     public static final String TRIGGER_DIM_MISMATCH = "TRIGGER_DIM_MISMATCH";
     public static final String TRIGGER_EMBED_FAIL = "EMBED_FAIL";
@@ -42,8 +47,8 @@ public class StubModelCatalogConfig {
     }
 
     /** Same deterministic mapping is reused by query and chunk vectors. */
-    public static float[] vectorOf(String text) {
-        float[] vector = new float[1024];
+    public static float[] vectorOf(String text, int dim) {
+        float[] vector = new float[dim];
         String lower = text == null ? "" : text.toLowerCase(Locale.ROOT);
         for (int i = 0; i < KEYWORDS.size(); i++) {
             if (lower.contains(KEYWORDS.get(i))) {
@@ -74,6 +79,10 @@ public class StubModelCatalogConfig {
 
         private static final EmbeddingModel ACTIVE = new EmbeddingModel(
                 9001L, "stub-1024", "stub-embed-1024", "stub", 1024, "active", "embedding");
+        private static final EmbeddingModel ACTIVE_1536_MODEL = new EmbeddingModel(
+                9003L, "stub-1536", "stub-embed-1536", "stub", 1536, "active", "embedding");
+        private static final EmbeddingModel ACTIVE_4096_MODEL = new EmbeddingModel(
+                9005L, "stub-4096", "stub-embed-4096", "stub", 4096, "active", "embedding");
 
         @Override
         public List<EmbeddingModel> listEmbeddingModels() {
@@ -89,8 +98,8 @@ public class StubModelCatalogConfig {
                 case ACTIVE_1024 -> ACTIVE;
                 case DISABLED_1024 -> throw new BusinessException(
                         ErrorCode.MODEL_STATUS_ILLEGAL, "embedding model is disabled");
-                case ACTIVE_1536 -> new EmbeddingModel(
-                        9003L, "stub-1536", "stub-embed-1536", "stub", 1536, "active", "embedding");
+                case ACTIVE_1536 -> ACTIVE_1536_MODEL;
+                case ACTIVE_4096 -> ACTIVE_4096_MODEL;
                 case CHAT_MODEL -> throw new BusinessException(
                         ErrorCode.PARAM_INVALID, "referenced model is not an embedding model");
                 default -> throw new BusinessException(
@@ -110,8 +119,23 @@ public class StubModelCatalogConfig {
                             "stub upstream failure");
                 }
             }
-            return new EmbedResult(inputs.stream().map(StubModelCatalogConfig::vectorOf).toList(),
-                    1024, "stub-embed-1024");
+            // 维度按被调模型走：不同维度的模型各出各的向量空间
+            int dim = dimOf(modelConfigId);
+            return new EmbedResult(
+                    inputs.stream().map(input -> vectorOf(input, dim)).toList(),
+                    dim, "stub-embed-" + dim);
+        }
+
+        /** 模型 id → 维度；未知模型按 1024 处理 */
+        private int dimOf(Long modelConfigId) {
+            if (modelConfigId == null) {
+                return 1024;
+            }
+            return switch (String.valueOf(modelConfigId)) {
+                case ACTIVE_1536 -> 1536;
+                case ACTIVE_4096 -> 4096;
+                default -> 1024;
+            };
         }
 
         @Override

@@ -31,7 +31,7 @@ public class KnowledgeBaseController {
         this.knowledgeBaseService = knowledgeBaseService;
     }
 
-    @Operation(summary = "2.1 创建知识库（embeddingModelId 必填，仅 1024 维模型）")
+    @Operation(summary = "2.1 创建知识库（embeddingModelId 必填，向量维度 1..2000）")
     @PostMapping
     public Result<KbVO> create(@Valid @RequestBody CreateKbDTO dto) {
         return Result.success(knowledgeBaseService.create(dto));

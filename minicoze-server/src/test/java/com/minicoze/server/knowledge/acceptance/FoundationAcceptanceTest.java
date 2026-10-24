@@ -82,7 +82,7 @@ class FoundationAcceptanceTest extends RagIntegrationTestBase {
     }
 
     @Test
-    @DisplayName("Flyway history is all success and vector extension + HNSW index exist")
+    @DisplayName("Flyway history is all success and vector extension + 按维度 HNSW 表达式索引 exist")
     void flywayAndVectorInfrastructure() {
         List<Map<String, Object>> history = jdbc.queryForList(
                 "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL");
@@ -90,14 +90,39 @@ class FoundationAcceptanceTest extends RagIntegrationTestBase {
         assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(true));
         assertThat(history).anySatisfy(row -> assertThat(row.get("version")).isEqualTo("1.1"));
         assertThat(history).anySatisfy(row -> assertThat(row.get("version")).isEqualTo("1.1.1"));
+        assertThat(history).anySatisfy(row -> assertThat(row.get("version")).isEqualTo("1.1.3"));
 
         Long vectorExtension = jdbc.queryForObject(
                 "SELECT count(*) FROM pg_extension WHERE extname = 'vector'", Long.class);
         assertThat(vectorExtension).isEqualTo(1L);
 
-        Long hnswIndex = jdbc.queryForObject(
+        // 向量列已放开维度限制：embedding 是无维约束的 vector，并新增 dim 列
+        String columnType = jdbc.queryForObject(
+                "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+                        + "JOIN pg_class c ON c.oid = a.attrelid "
+                        + "WHERE c.relname = 'chunk_vector' AND a.attname = 'embedding'",
+                String.class);
+        assertThat(columnType).isEqualTo("vector");
+
+        Long dimColumn = jdbc.queryForObject(
+                "SELECT count(*) FROM information_schema.columns "
+                        + "WHERE table_name = 'chunk_vector' AND column_name = 'dim' "
+                        + "AND data_type = 'integer'",
+                Long.class);
+        assertThat(dimColumn).isEqualTo(1L);
+
+        // 旧的固定维度索引已删除，改为按维度的表达式部分索引
+        Long legacyIndex = jdbc.queryForObject(
                 "SELECT count(*) FROM pg_indexes WHERE tablename = 'chunk_vector' AND indexname = 'idx_cv_hnsw'",
                 Long.class);
-        assertThat(hnswIndex).isEqualTo(1L);
+        assertThat(legacyIndex).isZero();
+
+        String indexDef = jdbc.queryForObject(
+                "SELECT indexdef FROM pg_indexes WHERE tablename = 'chunk_vector' AND indexname = 'idx_cv_hnsw_d1024'",
+                String.class);
+        assertThat(indexDef).contains("USING hnsw")
+                .contains("vector(1024)")
+                .contains("vector_cosine_ops")
+                .contains("dim = 1024");
     }
 }

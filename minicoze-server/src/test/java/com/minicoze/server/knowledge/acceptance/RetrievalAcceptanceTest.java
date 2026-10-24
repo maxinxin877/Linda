@@ -178,6 +178,32 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
     }
 
     @Test
+    @DisplayName("混合维度：同一个 Agent 绑定 1024 库与 1536 库，检索不报错且两个库都命中")
+    void mixedDimensionAgentScope() {
+        String kb1024 = createKb("Mixed1024", StubModelCatalogConfig.ACTIVE_1024);
+        createReadyTextDoc(kb1024, Fixtures.text1200());
+        String kb1536 = createKb("Mixed1536", StubModelCatalogConfig.ACTIVE_1536);
+        createReadyTextDoc(kb1536, Fixtures.text1200());
+
+        Resp bound = put("/agents/" + AGENT_ID + "/knowledge-bases",
+                Map.of("items", List.of(
+                        Map.of("knowledgeBaseId", Long.parseLong(kb1024)),
+                        Map.of("knowledgeBaseId", Long.parseLong(kb1536)))));
+        assertThat(bound.code()).as("bind: %s", bound.body()).isZero();
+
+        Resp resp = post("/internal/knowledge/retrieve",
+                Map.of("query", Fixtures.QUERY, "agentId", AGENT_ID),
+                Map.of("X-Service-Token", SERVICE_TOKEN));
+        assertThat(resp.code()).as("retrieve mixed dims: %s", resp.body()).isZero();
+
+        List<String> hitKbIds = new java.util.ArrayList<>();
+        for (JsonNode hit : resp.data().path("hits")) {
+            hitKbIds.add(hit.path("kbId").asText());
+        }
+        assertThat(hitKbIds).contains(kb1024, kb1536);
+    }
+
+    @Test
     @DisplayName("dimension mismatch surfaces as 44003 over HTTP 200")
     void dimensionMismatch() {
         String kbId = createKb("DimMismatch");

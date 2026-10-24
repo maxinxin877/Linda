@@ -8,8 +8,9 @@ import java.time.LocalDateTime;
 /**
  * chunk_vector 向量表。
  *
- * <p>embedding 列（vector(1024)）刻意不映射：写入一律走
+ * <p>embedding 列（不限维度的 vector）刻意不映射：写入一律走
  * ChunkVectorMapper#insertIgnore 的 CAST(#{embedding} AS vector)，读侧不返回向量。
+ * dim 列同样不映射：只随写入语句落库，供检索侧做维度过滤与 ANN 索引匹配。
  */
 @TableName("chunk_vector")
 public class ChunkVectorEntity {

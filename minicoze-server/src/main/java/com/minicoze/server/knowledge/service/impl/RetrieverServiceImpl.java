@@ -20,8 +20,11 @@ import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -174,33 +177,62 @@ public class RetrieverServiceImpl implements RetrieverService {
                 ? kbs.stream().map(KnowledgeBaseEntity::getId).toList()
                 : targetKbIds;
 
-        KnowledgeBaseEntity embedKb = kbs.get(0);
-        float[] queryVector = embedQuery(embedKb, query);
-
         // pgvector >= 0.8：低选择率过滤（单库 / 单 agent 绑定）需 iterative_scan 保住 topK 召回
         enableIterativeScanIfSupported();
 
-        List<ChunkVectorMapper.HitRow> rows =
-                chunkVectorMapper.search(toVectorLiteral(queryVector), kbIds, agentId, minScore, topK);
-        List<HitVO> hits = new ArrayList<>(rows.size());
-        List<Long> hitChunkIds = new ArrayList<>(rows.size());
-        for (ChunkVectorMapper.HitRow row : rows) {
-            double score = 1.0D - (row.getDistance() == null ? 1.0D : row.getDistance());
-            hits.add(new HitVO(
-                    Ids.str(row.getChunkId()),
-                    row.getContent(),
-                    Ids.str(row.getDocumentId()),
-                    row.getDocumentName(),
-                    Ids.str(row.getKbId()),
-                    row.getKbName(),
-                    score));
-            hitChunkIds.add(row.getChunkId());
+        // 🔴 按 (模型, 维度) 分组检索：不同维度的向量不能互相比较
+        //    （pgvector 会报 different vector dimensions），不同模型的向量也不在同一空间。
+        //    每组各自向量化一次 query、各查一次，最后按 score 合并截断。
+        List<ScoredHit> scored = new ArrayList<>();
+        for (Map.Entry<EmbedKey, List<Long>> group : groupByModelAndDim(kbs).entrySet()) {
+            EmbedKey key = group.getKey();
+            float[] queryVector = embedQuery(key, query);
+            List<ChunkVectorMapper.HitRow> rows = chunkVectorMapper.search(
+                    toVectorLiteral(queryVector), group.getValue(), agentId, minScore, topK, key.dim());
+            for (ChunkVectorMapper.HitRow row : rows) {
+                double score = 1.0D - (row.getDistance() == null ? 1.0D : row.getDistance());
+                scored.add(new ScoredHit(new HitVO(
+                        Ids.str(row.getChunkId()),
+                        row.getContent(),
+                        Ids.str(row.getDocumentId()),
+                        row.getDocumentName(),
+                        Ids.str(row.getKbId()),
+                        row.getKbName(),
+                        score), row.getChunkId()));
+            }
+        }
+        // 各组分别按 score 降序返回，合并后需要重新排序并截断到 topK
+        scored.sort(Comparator.comparingDouble((ScoredHit s) -> s.hit().score()).reversed());
+        List<HitVO> hits = new ArrayList<>();
+        List<Long> hitChunkIds = new ArrayList<>();
+        for (ScoredHit s : scored) {
+            if (hits.size() >= topK) {
+                break;
+            }
+            hits.add(s.hit());
+            hitChunkIds.add(s.chunkId());
         }
         Float top1Score = hits.isEmpty() ? null : (float) hits.get(0).score();
         long latency = System.currentTimeMillis() - start;
 
         writeTrace(query, kbIds, topK, minScore, agentId, conversationId, hitChunkIds, top1Score, latency);
         return new RetrieveResultVO(query, hits.size(), top1Score, hits);
+    }
+
+    /**
+     * 把目标库按 (embeddingModelId, embeddingDim) 分组。
+     *
+     * <p>同组 = 同一模型 + 同一维度 = 同一向量空间，可以放进一次查询里比。
+     * ENV 兜底的库没有 modelId（为 null），靠维度区分。
+     */
+    private Map<EmbedKey, List<Long>> groupByModelAndDim(List<KnowledgeBaseEntity> kbs) {
+        Map<EmbedKey, List<Long>> groups = new LinkedHashMap<>();
+        for (KnowledgeBaseEntity kb : kbs) {
+            Integer dim = kb.getEmbeddingDim();
+            EmbedKey key = new EmbedKey(kb.getEmbeddingModelId(), dim == null ? 0 : dim);
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(kb.getId());
+        }
+        return groups;
     }
 
     /**
@@ -229,9 +261,14 @@ public class RetrieverServiceImpl implements RetrieverService {
         }
     }
 
-    private float[] embedQuery(KnowledgeBaseEntity kb, String query) {
+    private float[] embedQuery(EmbedKey key, String query) {
+        // dim 会被拼进检索 SQL（${dim} 是字符串替换），必须先卡在合法区间内
+        if (!EmbeddingDims.isValid(key.dim())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "知识库冻结的向量维度非法：" + key.dim());
+        }
         Embedder embedder;
-        if (kb.getEmbeddingModelId() != null) {
+        if (key.modelId() != null) {
             embedder = delegateEmbedder;
         } else {
             EnvEmbedder envEmbedder = envEmbedderProvider.getIfAvailable();
@@ -240,13 +277,18 @@ public class RetrieverServiceImpl implements RetrieverService {
             }
             embedder = envEmbedder;
         }
-        int dim = kb.getEmbeddingDim() == null ? 0 : kb.getEmbeddingDim();
-        List<float[]> vectors = embedder.embed(kb.getEmbeddingModelId(), dim, List.of(query));
+        List<float[]> vectors = embedder.embed(key.modelId(), key.dim(), List.of(query));
         if (vectors.isEmpty()) {
             throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "查询向量化失败");
         }
         return vectors.get(0);
     }
+
+    /** 检索分组键：同一模型 + 同一维度 = 同一向量空间 */
+    private record EmbedKey(Long modelId, int dim) {}
+
+    /** 命中行 + 原始 chunkId（排序时必须成对移动，trace 记录的是 chunkId） */
+    private record ScoredHit(HitVO hit, Long chunkId) {}
 
     private void writeTrace(String query,
                             List<Long> kbIds,

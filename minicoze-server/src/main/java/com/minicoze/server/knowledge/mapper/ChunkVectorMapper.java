@@ -16,9 +16,18 @@ import org.apache.ibatis.annotations.Select;
  */
 public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
 
-    @Insert("INSERT INTO chunk_vector (chunk_id, embedding) VALUES (#{chunkId}, CAST(#{embedding} AS vector)) "
+    /**
+     * 幂等写入向量。
+     *
+     * <p>dim 必填：列本身已放开维度约束（不限维度的 vector），pgvector 无法从列类型
+     * 推断每行的维度，ANN 索引与检索过滤都靠这一列。
+     */
+    @Insert("INSERT INTO chunk_vector (chunk_id, dim, embedding) "
+            + "VALUES (#{chunkId}, #{dim}, CAST(#{embedding} AS vector)) "
             + "ON CONFLICT (chunk_id) DO NOTHING")
-    int insertIgnore(@Param("chunkId") Long chunkId, @Param("embedding") String embedding);
+    int insertIgnore(@Param("chunkId") Long chunkId,
+                     @Param("dim") int dim,
+                     @Param("embedding") String embedding);
 
     @Select("SELECT COUNT(*) FROM chunk_vector cv JOIN knowledge_chunk c ON c.id = cv.chunk_id "
             + "WHERE c.document_id = #{docId} AND c.deleted_at IS NULL")
@@ -62,12 +71,22 @@ public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
     /**
      * 检索：cosine + HNSW + 全过滤条件；传 agentId 才 JOIN 绑定。
      * kbIds 由调用方解析（必须非空），agentId 为 null 时不 JOIN、不按绑定过滤。
+     *
+     * <p>🔴 <b>dim 是硬要求</b>，调用方必须保证「本次查询涉及的库维度都相同」：
+     * <ul>
+     *   <li>{@code cv.dim = #{dim}} 过滤掉其它维度的行 —— 不加会报
+     *       {@code different vector dimensions}，混合维度的库放一起查直接崩；</li>
+     *   <li>{@code embedding::vector(${dim})} 里的维度必须与 ANN 索引表达式一致
+     *       （索引建在表达式上，见 V1_1_3 迁移），否则退化成顺序扫描；</li>
+     *   <li>dim 来自知识库冻结值（DB 里的 int），调用方须先校验 1..2000 再传入，
+     *       {@code ${}} 是字符串替换，不能拼用户输入。</li>
+     * </ul>
      */
     @Select({"<script>",
             "SELECT c.id AS chunkId, c.content AS content,",
             "       d.id AS documentId, d.original_name AS documentName,",
             "       kb.id AS kbId, kb.name AS kbName,",
-            "       (cv.embedding &lt;=&gt; CAST(#{queryVector} AS vector)) AS distance",
+            "       (cv.embedding::vector(${dim}) &lt;=&gt; CAST(#{queryVector} AS vector)) AS distance",
             "FROM chunk_vector cv",
             "JOIN knowledge_chunk c ON c.id = cv.chunk_id",
             "JOIN knowledge_document d ON d.id = c.document_id",
@@ -76,7 +95,9 @@ public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
             "JOIN agent_kb_binding b ON b.knowledge_base_id = c.kb_id",
             "  AND b.agent_id = #{agentId} AND b.enabled = TRUE AND b.deleted_at IS NULL",
             "</if>",
-            "WHERE (cv.embedding &lt;=&gt; CAST(#{queryVector} AS vector)) &lt; (1 - CAST(#{minScore} AS double precision))",
+            "WHERE (cv.embedding::vector(${dim}) &lt;=&gt; CAST(#{queryVector} AS vector)) "
+            + "&lt; (1 - CAST(#{minScore} AS double precision))",
+            "  AND cv.dim = #{dim}",
             "  AND c.enabled = TRUE",
             "  AND d.status = 'READY'",
             "  AND kb.status = 'ACTIVE' AND kb.deleted_at IS NULL",
@@ -90,7 +111,8 @@ public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
                         @Param("kbIds") List<Long> kbIds,
                         @Param("agentId") Long agentId,
                         @Param("minScore") double minScore,
-                        @Param("topK") int topK);
+                        @Param("topK") int topK,
+                        @Param("dim") int dim);
 
     /** 检索结果行（仅检索用，不对外暴露） */
     class HitRow {

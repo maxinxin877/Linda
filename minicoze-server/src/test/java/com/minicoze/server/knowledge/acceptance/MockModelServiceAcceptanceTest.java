@@ -21,15 +21,15 @@ import org.springframework.test.context.DynamicPropertySource;
  * {@code ModelCatalogClientImpl} + {@code DelegateEmbedder}，不是测试夹具里的 stub。
  *
  * <p>🔴 <b>为什么端口是固定的</b>：mock 与被测应用是同一个进程，
- * {@code minicoze.model.base-url} 必须在上下文启动时就指向 mock 的端口；
+ * {@code minicoze.model-service.base-url} 必须在上下文启动时就指向 mock 的端口；
  * 而随机端口要到 Web 服务器 {@code start()} 之后才确定。
  * 「{@code @BeforeEach} 里捕获端口再给属性用」的做法在本仓库<b>不成立</b>：
- * {@code @Value("${minicoze.model.base-url}")} 在 refresh 的
+ * {@code @Value("${minicoze.model-service.base-url}")} 在 refresh 的
  * {@code finishBeanFactoryInitialization}（单例实例化）阶段就解析完了，
  * 早于端口分配，也早于任何 {@code @BeforeEach}；等得到 {@code @BeforeEach} 时
  * 属性早已定型。
  * 所以这里在类加载时占一个空闲端口，用 {@code @DynamicPropertySource} 同时固定
- * {@code server.port} 与 {@code minicoze.model.base-url}（两者指向同一端口）。
+ * {@code server.port} 与 {@code minicoze.model-service.base-url}（两者指向同一端口）。
  *
  * <p>🔴 <b>为什么 {@code @DynamicPropertySource} 能覆盖 RANDOM_PORT 的 server.port=0</b>：
  * RANDOM_PORT 的 {@code server.port=0} 由 Spring Boot 写进「内联属性」源
@@ -66,17 +66,17 @@ class MockModelServiceAcceptanceTest extends RagInfraTestBase {
     static void mockProperties(DynamicPropertyRegistry registry) {
         registry.add("server.port", () -> String.valueOf(MOCK_PORT));
         registry.add("minicoze.mock.model-service.enabled", () -> "true");
-        registry.add("minicoze.model.base-url",
+        registry.add("minicoze.model-service.base-url",
                 () -> "http://localhost:" + MOCK_PORT + "/api/mock-model-service");
     }
 
     @Test
     @DisplayName("建库→登记文档→READY→有向量→检索命中（mock 向量过默认阈值 0.7）")
     void mockDrivesTheWholeRagPipeline() {
-        // 0) 先确认 mock 真的开着且在本进程内提供目录（4 条）
-        Resp mockList = get("/mock-model-service/model-configs");
+        // 0) 先确认 mock 真的开着且在本进程内提供目录（5 条）
+        Resp mockList = get("/mock-model-service/models");
         assertThat(mockList.code()).as("mock list: %s", mockList.body()).isZero();
-        assertThat(mockList.data().path("list").size()).isEqualTo(4);
+        assertThat(mockList.data().path("list").size()).isEqualTo(5);
 
         // 1) 用 mock 的 active 1024 维模型建库
         Resp created = post("/knowledge-bases",
@@ -107,22 +107,49 @@ class MockModelServiceAcceptanceTest extends RagInfraTestBase {
     }
 
     @Test
-    @DisplayName("建库校验对齐 mock 的 4 条：停用 44007 / 1536 维 40000 / chat 40000")
+    @DisplayName("建库校验对齐 mock 的 4 条：停用 44007 / chat 40000 / 1536 维可建库")
     void createKbValidationAgainstMockCatalog() {
         Resp disabled = post("/knowledge-bases",
                 Map.of("name", "Mock-停用模型", "embeddingModelId", MODEL_DISABLED));
         assertThat(disabled.status()).isEqualTo(200);
         assertThat(disabled.code()).isEqualTo(44007);
 
-        Resp wrongDim = post("/knowledge-bases",
+        // 维度限制已放开：1536 维模型可以建库，维度按建库时的模型冻结
+        Resp dim1536 = post("/knowledge-bases",
                 Map.of("name", "Mock-1536 维", "embeddingModelId", MODEL_ACTIVE_1536));
-        assertThat(wrongDim.status()).isEqualTo(200);
-        assertThat(wrongDim.code()).isEqualTo(40000);
+        assertThat(dim1536.status()).isEqualTo(200);
+        assertThat(dim1536.code()).isZero();
+        assertThat(dim1536.data().path("embeddingDim").asInt()).isEqualTo(1536);
 
         Resp chat = post("/knowledge-bases",
                 Map.of("name", "Mock-对话模型", "embeddingModelId", MODEL_CHAT));
         assertThat(chat.status()).isEqualTo(200);
         assertThat(chat.code()).isEqualTo(40000);
+    }
+
+    @Test
+    @DisplayName("1536 维知识库：建库→文档→READY→向量 1536 维→检索命中")
+    void nonDefaultDimensionWorksEndToEnd() {
+        Resp created = post("/knowledge-bases",
+                Map.of("name", "Mock-1536 维库", "embeddingModelId", MODEL_ACTIVE_1536));
+        assertThat(created.code()).as("create kb: %s", created.body()).isZero();
+        String kbId = created.data().path("kbId").asText();
+        assertThat(created.data().path("embeddingDim").asInt()).isEqualTo(1536);
+
+        String docId = registerTextDoc(kbId, "policy-1536-" + System.nanoTime() + ".txt", POLICY_TEXT);
+        JsonNode status = awaitDocStatus(docId, "READY", "FAILED");
+        assertThat(status.path("status").asText()).as("doc %s status: %s", docId, status).isEqualTo("READY");
+
+        // 落库的向量确实是 1536 维（不是被截成 1024）
+        Integer dim = jdbc.queryForObject(
+                "SELECT dim FROM chunk_vector cv JOIN knowledge_chunk c ON c.id = cv.chunk_id "
+                        + "WHERE c.document_id = ? LIMIT 1", Integer.class, Long.valueOf(docId));
+        assertThat(dim).isEqualTo(1536);
+
+        Resp retrieved = post("/knowledge-bases/" + kbId + "/retrieve-test",
+                Map.of("query", QUERY, "minScore", 0.7));
+        assertThat(retrieved.code()).as("retrieve-test: %s", retrieved.body()).isZero();
+        assertThat(retrieved.data().path("returnedCount").asInt()).isGreaterThan(0);
     }
 
     /** 取一个当前空闲的端口（绑定后立即释放，交给 Spring 的 Web 服务器使用） */

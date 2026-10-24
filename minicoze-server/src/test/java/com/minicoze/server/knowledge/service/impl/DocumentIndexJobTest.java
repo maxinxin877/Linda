@@ -97,7 +97,7 @@ class DocumentIndexJobTest {
         job().run(7L);
 
         verify(chunkMapper, never()).insert(any(KnowledgeChunkEntity.class));
-        verify(chunkVectorMapper, never()).insertIgnore(anyLong(), any());
+        verify(chunkVectorMapper, never()).insertIgnore(anyLong(), anyInt(), any());
     }
 
     @Test
