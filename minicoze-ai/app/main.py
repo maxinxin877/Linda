@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from app.core.config import settings
 from app.core.logging import setup_logging
 from app.core.trace import install, install_logging_trace
+from app.agent import router as agent_router
 from app.system import router as system_router
 
 setup_logging()
@@ -57,6 +58,6 @@ install(app)
 
 # 路由挂载：模块层一级包 = 一个业务模块
 #   system.router → GET /ai/health（对外唯一接口，compose healthcheck 依赖）
-#   agent.router  → POST /internal/agent/run（Java 专用，契约已定稿为 NDJSON，
-#                   实现待 agent/router.py 落地后在此挂载）
+#   agent.router  → POST /internal/agent/run（Java 专用，契约定稿为 NDJSON）
 app.include_router(system_router.router)
+app.include_router(agent_router.router)

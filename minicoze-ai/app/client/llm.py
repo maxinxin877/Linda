@@ -1,0 +1,281 @@
+"""调用大模型的客户端（OpenAI 兼容协议）。
+
+🔴 **为什么 Python 直连而不是让 Java 转发**：
+核心编排（ReAct 循环、工具调度）在 Python，若模型调用再绕回 Java，
+就变成「Python → Java → 上游」的往返，Java 重新背上推理职责，
+且流式要跨两次进程边界。故 Python 直连，Java 只负责业务数据与鉴权。
+
+🔴 **连接信息按 Agent 动态下发，不读固定配置**：
+``base_url`` / ``api_key`` / ``model_name`` 全部来自
+``context.agent_config``（核心 E 装配、核心 D 解密后给出）——
+不同 Agent 可以挂不同服务商（百炼 / DeepSeek / Kimi…），
+用固定配置项就锁死成一家了。
+
+使用的端点是 **OpenAI 兼容模式**：
+``POST {base_url}/chat/completions``，请求体字段与 OpenAI 一致
+（``messages`` / ``tools`` / ``stream`` / ``temperature`` / ``max_tokens``），
+这样换厂商不用改代码。
+
+———— 流式响应格式 ————
+上游返回的是 **SSE 风格**的文本流，每行形如 ``data: {json}``，
+最后一行是 ``data: [DONE]``。注意这与 Java↔Python 链路 B 的 NDJSON
+是**两回事**：链路 B 是 Java 解析本模块产出的 NDJSON；
+本模块是对**外部厂商**说话，用的是厂商的 SSE 格式，两者不要混。
+
+———— Function Calling ————
+``tools`` 传 OpenAI 格式的函数定义；模型决定调用时，
+响应里出现 ``tool_calls`` 而非 ``content``。
+流式下 tool_calls 的参数是**分片到达**的，必须按 ``index`` 累积拼接。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator, Dict, List, Optional
+
+import httpx
+
+from app.core.config import settings
+from app.errors import LLMError, LLMNotConfiguredError, LLMTimeoutError
+
+logger = logging.getLogger("minicoze-ai.client.llm")
+
+__all__ = ["LlmClient", "LlmDelta", "ToolCallDelta", "LlmNotConfiguredError"]
+
+
+@dataclass
+class ToolCallDelta:
+    """一次工具调用的累积结果（流式分片拼接后的完整形态）。
+
+    :param id:        工具调用 id
+    :param name:      工具名（可能分片到达，拼接后才是完整名）
+    :param arguments: 参数 JSON 字符串（**分片到达，需累积**）
+    :param index:     分片序号。🔴 流式下同一次调用的多帧靠它归并，
+                      丢了它会把不同调用的分片混在一起
+    """
+
+    id: Optional[str] = None
+    name: str = ""
+    arguments: str = ""
+    index: int = 0
+
+    def parsed_arguments(self) -> Dict[str, Any]:
+        """把参数 JSON 解析成 dict。
+
+        🔴 **解析失败必须降级成空 dict，不能抛**：模型偶尔会输出
+        截断的 JSON（流被中断、max_tokens 截断），此时把参数当空交给执行器，
+        由执行器报「参数无效」，比整个对话崩掉好。
+        """
+        if not self.arguments or not self.arguments.strip():
+            return {}
+        try:
+            parsed = json.loads(self.arguments)
+        except (ValueError, TypeError) as exc:
+            logger.warning("[llm] 工具参数 JSON 解析失败，降级为空参数 reason=%s", exc)
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+
+@dataclass
+class LlmDelta:
+    """一次模型调用的流式输出块。
+
+    :param content:   增量文本（可能是 None —— tool_calls 帧就没有文本）
+    :param reasoning: 增量推理文本（推理模型专有字段）。
+                       🔴 推理模型（DeepSeek-V4-Pro 等）的正式答案在
+                       ``delta.content``，而 ``delta.reasoning_content``
+                       是思考过程——两者**分开两个字段**，
+                       不能把 reasoning 当 content 推给用户（那是思维链，不是答案）
+    :param tool_calls: 本帧携带的工具调用分片
+    :param finish_reason: 结束原因（仅最后一帧有）
+    """
+
+    content: Optional[str] = None
+    reasoning: Optional[str] = None
+    tool_calls: List[ToolCallDelta] = field(default_factory=list)
+    finish_reason: Optional[str] = None
+    usage: Optional[Dict[str, Any]] = None
+
+
+class LlmClient:
+    """OpenAI 兼容端点客户端（按 Agent 动态指定服务商）。
+
+    刻意**不继承** :class:`~app.core.trace.TraceAsyncClient`：
+    本客户端打的是外部厂商，外部不认识 ``X-Trace-Id``，
+    带了也只是被忽略；而厂商侧响应头也不会回带 traceId，
+    继承它只会让「响应侧读回比对」永远空转。
+
+    ⚠️ 本客户端**不注入** ``X-Trace-Id``、**不带** ``X-Service-Token``：
+    内部令牌是给 Java 内部通道用的，发给外部厂商等于泄露服务间凭据。
+    """
+
+    def __init__(self, *, base_url: Optional[str] = None,
+                 api_key: Optional[str] = None,
+                 timeout: Optional[float] = None) -> None:
+        """🔴 ``base_url`` / ``api_key`` 来自 ``context.agent_config``，
+        每次调用可能不同（不同 Agent 挂不同服务商），**不从配置项读**——
+        配置项只留超时这类与服务商无关的参数。
+        """
+        self._api_key = api_key
+        self._base_url = (base_url or "").rstrip("/")
+        self._timeout = timeout if timeout is not None else settings.llm_timeout_seconds
+
+    def _ensure_configured(self) -> None:
+        if not self._base_url:
+            raise LLMNotConfiguredError(
+                "模型服务地址未配置（Agent 配置缺 baseUrl），无法调用大模型",
+                code=50000,
+            )
+        if not self._api_key:
+            raise LLMNotConfiguredError(
+                "模型 API Key 未配置（Agent 配置缺 apiKey），无法调用大模型",
+                code=50000,
+            )
+
+    def _headers(self) -> Dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+
+    async def stream_chat(
+        self,
+        *,
+        messages: List[Dict[str, Any]],
+        model: Optional[str] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+    ) -> AsyncIterator[LlmDelta]:
+        """发起一次流式对话，逐块 yield :class:`LlmDelta`。
+
+        :param messages:    OpenAI 格式的消息列表
+        :param model:       模型标识（如 {@code qwen-plus}）。🔴 来自
+                            ``context.agent_config.model_name``，不读配置项
+        :param tools:       OpenAI 格式的函数定义列表；为空则不带 tools 参数
+        :param temperature: 采样温度
+        :param max_tokens:  单次生成上限
+        :raises LLMNotConfiguredError: 未配置 baseUrl / apiKey
+        :raises LLMTimeoutError:      请求超时
+        :raises LLMError:             网络错误 / 非 2xx / 响应体异常
+        """
+        self._ensure_configured()
+
+        if not model:
+            raise LLMNotConfiguredError(
+                "模型标识未配置（Agent 配置缺 modelName），无法调用大模型",
+                code=50000,
+            )
+
+        payload: Dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": True,
+            # 让厂商在流式最后一帧回传 token 用量，否则 done 事件的计数永远是 0
+            "stream_options": {"include_usage": True},
+        }
+        if tools:
+            payload["tools"] = tools
+            # 🔴 工具模式下 temperature 必须为 0，否则同一条输入两次调用会得到不同的
+            #    参数选择，模型反复调同一个工具，死循环
+            payload["temperature"] = 0.0
+        else:
+            payload["temperature"] = (
+                temperature if temperature is not None else settings.llm_temperature
+            )
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
+        elif settings.llm_max_tokens:
+            payload["max_tokens"] = settings.llm_max_tokens
+
+        url = f"{self._base_url}/chat/completions"
+
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with client.stream(
+                    "POST", url, json=payload, headers=self._headers()
+                ) as response:
+                    if response.status_code >= 400:
+                        body = await response.aread()
+                        raise LLMError(
+                            f"大模型返回 HTTP {response.status_code}: {body[:300].decode('utf-8', 'replace')}"
+                        )
+                    async for delta in self._parse_sse(response):
+                        yield delta
+        except httpx.TimeoutException as exc:
+            raise LLMTimeoutError(f"调用大模型超时: {exc}") from exc
+        except httpx.HTTPError as exc:
+            raise LLMError(f"调用大模型失败: {exc}") from exc
+
+    async def _parse_sse(self, response: httpx.Response) -> AsyncIterator[LlmDelta]:
+        """解析厂商的 SSE 文本流。
+
+        ⚠️ **单行解析失败必须跳过而不是中断整条流**：厂商偶尔会插入
+        空行或注释行（``: keep-alive``），一条脏行不该让整轮对话失败。
+        """
+        async for raw_line in response.aiter_lines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if not line.startswith("data:"):
+                # 非 data 行（注释、心跳）直接跳过
+                continue
+            payload = line[len("data:"):].strip()
+            if payload == "[DONE]":
+                return
+            try:
+                chunk = json.loads(payload)
+            except ValueError as exc:
+                logger.warning("[llm] SSE 行解析失败已跳过 reason=%s", exc)
+                continue
+
+            if not isinstance(chunk, dict):
+                continue
+            if chunk.get("error"):
+                raise LLMError(f"大模型返回错误: {chunk.get('error')}")
+
+            usage = chunk.get("usage")
+            for choice in chunk.get("choices") or []:
+                delta = choice.get("delta") or {}
+                content = delta.get("content")
+                # 🔴 推理模型的思考过程在 reasoning_content，与 content 是两个字段。
+                #    不取它 → 推理阶段（往往是绝大多数帧）全部丢失，
+                #    用户看到的是「长时间空白 → 突然蹦出答案」。
+                reasoning = delta.get("reasoning_content")
+                tool_calls = self._extract_tool_calls(delta.get("tool_calls"))
+                finish_reason = choice.get("finish_reason")
+                if content or reasoning or tool_calls or finish_reason or usage:
+                    yield LlmDelta(
+                        content=content,
+                        reasoning=reasoning,
+                        tool_calls=tool_calls,
+                        finish_reason=finish_reason,
+                        usage=usage,
+                    )
+
+    @staticmethod
+    def _extract_tool_calls(raw: Any) -> List[ToolCallDelta]:
+        """从 ``delta.tool_calls`` 提取本帧的工具调用分片。
+
+        🔴 **必须保留 index**：流式下同一个工具调用的 id/name/arguments
+        会分多帧到达，每帧只带一部分。没有 index 就无法判断哪些分片属于同一次调用，
+        会拼出乱七八糟的参数。
+        """
+        if not raw:
+            return []
+        result: List[ToolCallDelta] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            function = item.get("function") or {}
+            result.append(
+                ToolCallDelta(
+                    id=item.get("id"),
+                    name=function.get("name") or "",
+                    arguments=function.get("arguments") or "",
+                    index=item.get("index") if isinstance(item.get("index"), int) else 0,
+                )
+            )
+        return result
