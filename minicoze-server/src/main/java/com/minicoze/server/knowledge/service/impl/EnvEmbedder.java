@@ -61,7 +61,7 @@ public class EnvEmbedder implements Embedder {
         // 自建又会多出一个 JDK HttpClient 连接池，故一律 mutate 复用。
         // base-url 必须换成 ENV 上游：模型管理客户端指向的是基础D 的 /api。
         // ⚠️ 耦合说明：ENV 兜底路径的超时沿用模型管理客户端的配置
-        // （minicoze.model.connect-timeout-ms / read-timeout-ms），本轮不新增独立配置键。
+        // （minicoze.model-service.connect-timeout-ms / read-timeout-ms），本轮不新增独立配置键。
         this.client = modelRestClient.mutate()
                 .baseUrl(baseUrl.isBlank() ? "http://localhost" : baseUrl)
                 .build();

@@ -9,7 +9,7 @@ import org.springframework.mock.env.MockEnvironment;
 /**
  * mock 启动日志里给出的 base-url 计算。
  *
- * <p>这条地址是联调时唯一能抄的「正确答案」：`minicoze.model.base-url` 默认值
+ * <p>这条地址是联调时唯一能抄的「正确答案」：`minicoze.model-service.base-url` 默认值
  * {@code http://localhost:8080/api} 不带 {@code /mock-model-service}，
  * 用默认值会让 RAG 调列表接口 404。端口非 8080 时也必须照实打出来。
  */

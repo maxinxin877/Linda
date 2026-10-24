@@ -27,16 +27,16 @@ class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
 
     @DynamicPropertySource
     static void modelProperties(DynamicPropertyRegistry registry) {
-        registry.add("minicoze.model.base-url", MODEL::baseUrl);
-        registry.add("minicoze.model.connect-timeout-ms", () -> "1000");
-        registry.add("minicoze.model.read-timeout-ms", () -> "3000");
+        registry.add("minicoze.model-service.base-url", MODEL::baseUrl);
+        registry.add("minicoze.model-service.connect-timeout-ms", () -> "1000");
+        registry.add("minicoze.model-service.read-timeout-ms", () -> "3000");
     }
 
     @Autowired
     private DelegateEmbedder delegateEmbedder;
 
     @Test
-    @DisplayName("create KB through the real catalog: 1024 ok; disabled 44007; 1536/chat 40000; unknown 40401")
+    @DisplayName("create KB through the real catalog: 1024/1536 ok; disabled 44007; chat 40000; unknown 40401")
     void createKbThroughRealCatalog() {
         MODEL.listFails(false);
 
@@ -48,8 +48,10 @@ class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
         Resp disabled = post("/knowledge-bases", Map.of("name", "real-disabled", "embeddingModelId", "7002"));
         assertThat(disabled.code()).isEqualTo(44007);
 
-        Resp wrongDim = post("/knowledge-bases", Map.of("name", "real-1536", "embeddingModelId", "7003"));
-        assertThat(wrongDim.code()).isEqualTo(40000);
+        // 维度限制已放开：1536 维模型可以建库
+        Resp dim1536 = post("/knowledge-bases", Map.of("name", "real-1536", "embeddingModelId", "7003"));
+        assertThat(dim1536.code()).isZero();
+        assertThat(dim1536.data().path("embeddingDim").asInt()).isEqualTo(1536);
 
         Resp chat = post("/knowledge-bases", Map.of("name", "real-chat", "embeddingModelId", "7004"));
         assertThat(chat.code()).isEqualTo(40000);
@@ -75,7 +77,7 @@ class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.VECTOR_DIM_MISMATCH));
         } finally {
-            MODEL.embedMode(FakeModelServer.EmbedMode.OK_1024);
+            MODEL.embedMode(FakeModelServer.EmbedMode.OK);
         }
     }
 
@@ -90,22 +92,22 @@ class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
                             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR));
             assertThat(MODEL.embedCalls() - before).isEqualTo(3);
         } finally {
-            MODEL.embedMode(FakeModelServer.EmbedMode.OK_1024);
+            MODEL.embedMode(FakeModelServer.EmbedMode.OK);
         }
     }
 
     @Test
-    @DisplayName("invalid API key (401) is not retried and maps to 40101")
+    @DisplayName("internal token mismatch (401) is not retried and maps to 50201, never to API_KEY_INVALID")
     void apiKeyInvalidNotRetried() {
         int before = MODEL.embedCalls();
         MODEL.embedMode(FakeModelServer.EmbedMode.HTTP_401);
         try {
             assertThatThrownBy(() -> delegateEmbedder.embed(7001L, 1024, List.of("x")))
                     .isInstanceOfSatisfying(BusinessException.class,
-                            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.API_KEY_INVALID));
+                            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR));
             assertThat(MODEL.embedCalls() - before).isEqualTo(1);
         } finally {
-            MODEL.embedMode(FakeModelServer.EmbedMode.OK_1024);
+            MODEL.embedMode(FakeModelServer.EmbedMode.OK);
         }
     }
 
@@ -118,7 +120,7 @@ class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR));
         } finally {
-            MODEL.embedMode(FakeModelServer.EmbedMode.OK_1024);
+            MODEL.embedMode(FakeModelServer.EmbedMode.OK);
         }
     }
 
@@ -129,7 +131,9 @@ class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
         Resp healthy = get("/embeddings/models");
         assertThat(healthy.code()).isZero();
         assertThat(healthy.data().path("reachable").asBoolean()).isTrue();
-        assertThat(healthy.data().path("availableEmbeddingCount").asInt()).isEqualTo(1);
+        // 正式列表接口返回全部「active + embedding」的模型：1024 维与 1536 维都算可用
+        // （维度是建库时按 1..2000 拦的，不是可用性）
+        assertThat(healthy.data().path("availableEmbeddingCount").asInt()).isEqualTo(2);
         assertThat(healthy.data().path("listReachable").asBoolean()).isTrue();
         assertThat(healthy.data().path("embedReachable").asBoolean()).isTrue();
 
@@ -142,6 +146,24 @@ class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
             assertThat(down.data().path("embedReachable").asBoolean()).isFalse();
         } finally {
             MODEL.listFails(false);
+        }
+    }
+
+    @Test
+    @DisplayName("模型列表跨页时，排在后页的模型仍能按类型归类（不是「不存在」）")
+    void catalogPaginatesThroughAllPages() {
+        // 把对方接口的 pageSize 上限压到 2，逼出「RAG 必须翻页拉全」的场景
+        MODEL.pageSizeCap(2);
+        try {
+            // 7004 是 chat 模型，排在第 4 位 —— 只取第一页会误判成 40401「不存在」
+            Resp chat = post("/knowledge-bases", Map.of("name", "paged-chat", "embeddingModelId", "7004"));
+            assertThat(chat.code()).isEqualTo(40000);
+
+            // 7002 停用模型在第 2 页 —— 必须归 44007 而不是 40401
+            Resp disabled = post("/knowledge-bases", Map.of("name", "paged-disabled", "embeddingModelId", "7002"));
+            assertThat(disabled.code()).isEqualTo(44007);
+        } finally {
+            MODEL.pageSizeCap(100);
         }
     }
 

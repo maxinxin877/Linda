@@ -70,10 +70,10 @@ class MockSecurityIsolationTest {
     @Test
     @DisplayName("mock 路径：没有 Authorization 头也能访问（permitAll）")
     void mockPathIsPermitAll() throws Exception {
-        mvc.perform(get("/mock-model-service/model-configs"))
+        mvc.perform(get("/mock-model-service/models"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.list.length()").value(4));
+                .andExpect(jsonPath("$.data.list.length()").value(5));
     }
 
     @Test

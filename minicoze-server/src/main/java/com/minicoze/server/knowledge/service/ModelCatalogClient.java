@@ -6,9 +6,12 @@ import java.util.List;
 /**
  * 模型管理（基础 D）客户端。
  *
- * <p>接口1 GET /model-configs?type=embedding：只读元数据（不含任何凭据）。
- * 接口2 POST /embeddings/embed：委托调用，传 modelConfigId + inputs 拿向量。
- * 失败码在 RAG 边界翻译为团队码（见 specs/rag-kb/00-frozen-decisions.md §4 / C7）。
+ * <p>按 review/15 §6 方案 B，直接调用模型管理的<b>正式接口</b>：
+ * <pre>
+ * 列表  GET  {base-url}/models?modelType=embedding&amp;onlyAvailable=true   （分页，RAG 翻页拉全）
+ * 委托  POST {base-url}/internal/models/{modelConfigId}/embeddings  body {"input":[...]}
+ * </pre>
+ * 列表只读元数据（不含任何凭据）；失败码在 RAG 边界翻译为团队码，绝不透传对方的码。
  */
 public interface ModelCatalogClient {
 

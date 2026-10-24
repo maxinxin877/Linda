@@ -20,11 +20,17 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
- * 模型管理客户端实现（接口1 列表 / 接口2 委托 embed / 2.17 探活）。
+ * 模型管理客户端实现（列表 / 委托 embed / 2.17 探活）。
  *
- * <p>🔑 接口1 {@code GET /api/model-configs?type=embedding} 按约定只返回「可用」行
- * （active + embedding + dim>0），因此单靠它无法区分「不存在(40401) / 已停用(44007) / 非 embedding(40000)」。
- * 为此额外拉一次<b>不带 type 过滤</b>的全量列表做诊断归类；该调用失败时退化为「查不到 → 40401」。
+ * <p>🔑 按 <b>review/15 §6 方案 B</b>：RAG 直接调用模型管理的<b>正式接口</b>，不再等对方做兼容层。
+ * <pre>
+ * 列表  GET  {base-url}/models?modelType=embedding&amp;onlyAvailable=true&amp;page=1&amp;pageSize=100
+ * 委托  POST {base-url}/internal/models/{modelConfigId}/embeddings   body {"input":[...]}
+ * </pre>
+ *
+ * <p>🔴 <b>列表必须翻页拉全</b>：模型管理的列表接口默认分页（pageSize 上限 100），
+ * 而 RAG 建库校验要靠「全量列表里有没有这一条」区分「不存在(40401) / 已停用(44007) / 非 embedding(40000)」。
+ * 只取第一页会把「排在第 21 条之后」误判成「模型不存在」——跑得通但结果错。
  *
  * <p>安全约束：只读元数据，本类不接触、不解析、不记录任何 Key 或密文；
  * 日志最多记 modelConfigId 与批次数/字符数。
@@ -34,6 +40,11 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
 
     private static final Logger log = LoggerFactory.getLogger(ModelCatalogClientImpl.class);
     private static final long CACHE_TTL_MS = 60_000L;
+
+    /** 翻页拉全时每页条数（模型管理侧 pageSize 上限 100，取满） */
+    private static final int LIST_PAGE_SIZE = 100;
+    /** 翻页护栏：最多翻这么多页，防止 total 撒谎导致无限翻页 */
+    private static final int MAX_LIST_PAGES = 100;
 
     private final RestClient modelRestClient;
     private final ObjectMapper objectMapper;
@@ -56,7 +67,7 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
         if (now < cacheExpiresAt) {
             return cachedModels;
         }
-        List<EmbeddingModel> usable = fetchModels("/model-configs?type=embedding").stream()
+        List<EmbeddingModel> usable = fetchAllPages("modelType=embedding&onlyAvailable=true", false).stream()
                 .filter(ModelCatalogClientImpl::isUsable)
                 .toList();
         cachedModels = usable;
@@ -96,11 +107,9 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
         JsonNode root;
         try {
             root = modelRestClient.post()
-                    .uri("/embeddings/embed")
+                    .uri("/internal/models/{modelConfigId}/embeddings", modelConfigId)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of(
-                            "modelConfigId", String.valueOf(modelConfigId),
-                            "inputs", inputs))
+                    .body(Map.of("input", inputs))
                     .retrieve()
                     .body(JsonNode.class);
         } catch (RestClientResponseException e) {
@@ -119,9 +128,10 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
                     : EmbeddingErrors.byUnknownCode(200, "Embedding 委托调用失败");
         }
         JsonNode data = root.path("data");
-        JsonNode vectorsNode = data.path("vectors");
+        // 正式契约的响应字段是 embeddings / dimensions（不是兼容层的 vectors / dim）
+        JsonNode vectorsNode = data.path("embeddings");
         if (!vectorsNode.isArray()) {
-            throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "Embedding 委托响应缺少 vectors");
+            throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "Embedding 委托响应缺少 embeddings");
         }
         List<float[]> vectors = new ArrayList<>(vectorsNode.size());
         for (JsonNode vectorNode : vectorsNode) {
@@ -131,7 +141,23 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
             }
             vectors.add(vector);
         }
-        return new EmbedResult(vectors, data.path("dim").asInt(0), data.path("modelName").asText(""));
+        int dim = data.path("dimensions").asInt(0);
+        if (dim <= 0 && !vectors.isEmpty()) {
+            // 响应没带 dimensions 时以实际向量长度兜底（DelegateEmbedder 还会按冻结维度再校验一次）
+            dim = vectors.get(0).length;
+        }
+        // 正式接口不回 modelName，用本地目录里的模型名兜底
+        return new EmbedResult(vectors, dim, resolveModelName(modelConfigId));
+    }
+
+    /** 从已缓存的目录里取模型名；缓存未命中时返回空串（仅用于日志，不影响判定） */
+    private String resolveModelName(Long modelConfigId) {
+        for (EmbeddingModel model : cachedAllModels) {
+            if (modelConfigId != null && modelConfigId.equals(model.id())) {
+                return model.modelName();
+            }
+        }
+        return "";
     }
 
     @Override
@@ -162,17 +188,76 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
         return new EmbeddingProbeVO(listReachable, embedReachable, models.size());
     }
 
-    /** 全量列表：失败时返回空列表（诊断信息缺失，退化为 40401 归类） */
+    /**
+     * 全量列表（<b>翻页拉全</b>）：不带 {@code modelType} / {@code onlyAvailable} 过滤，
+     * 逐页取回全部行，供建库校验归类使用。
+     *
+     * <p>失败时返回空列表（诊断信息缺失，退化为 40401 归类）；中途某页失败时返回<b>已取到的部分</b>，
+     * 同样按「查不到 → 40401」处理，不抛错打断建库。
+     */
     private List<EmbeddingModel> fetchAllModels() {
-        try {
-            return fetchModels("/model-configs");
-        } catch (Exception e) {
-            log.debug("[knowledge] 模型全量列表不可用，建库校验归类退化为「不存在」：{}", e.getMessage());
-            return List.of();
-        }
+        return fetchAllPages("", true);
     }
 
-    private List<EmbeddingModel> fetchModels(String uri) {
+    /**
+     * 按查询条件翻页拉全。
+     *
+     * @param query         附加查询条件（如 {@code modelType=embedding&onlyAvailable=true}），空串表示不过滤
+     * @param swallowErrors true = 失败时返回已取到的部分（诊断列表用，失败退化为「查不到」）；
+     *                      false = 失败直接抛（可用列表用，探活要靠它判断「不可达」）
+     */
+    private List<EmbeddingModel> fetchAllPages(String query, boolean swallowErrors) {
+        List<EmbeddingModel> all = new ArrayList<>();
+        try {
+            for (int page = 1; page <= MAX_LIST_PAGES; page++) {
+                String uri = "/models?" + (query.isEmpty() ? "" : query + "&")
+                        + "page=" + page + "&pageSize=" + LIST_PAGE_SIZE;
+                ListPage pageData = fetchModels(uri);
+                all.addAll(pageData.items());
+                if (!hasMorePages(pageData, all.size())) {
+                    break;
+                }
+            }
+        } catch (Exception e) {
+            if (!swallowErrors) {
+                throw e;
+            }
+            log.debug("[knowledge] 模型列表不可用，建库校验归类退化为「不存在」：{}", e.getMessage());
+        }
+        return List.copyOf(all);
+    }
+
+    /**
+     * 是否还有下一页。
+     *
+     * <p>终止条件（按优先级）：
+     * <ol>
+     *   <li>本页为空 —— 对方没有更多数据（硬兜底，任何情况下都会停）；</li>
+     *   <li>响应带 {@code total} 且已取条数 ≥ total —— 以对方的 total 为准（正常路径）；</li>
+     *   <li>响应不带 {@code total} 时，本页条数 &lt; 请求的 pageSize —— 视为最后一页。</li>
+     * </ol>
+     *
+     * <p>🔴 为什么不能拿「本页条数 &lt; pageSize」当主判据：对方可能把 pageSize 压到比我们请求的更小
+     * （正式接口上限 100，我们请求的也是 100，但实现变了就会失配），
+     * 那样第一页就会提前收尾，<b>后面的模型永远查不到</b> —— 正是「跑得通但结果错」的那类坑。
+     */
+    private boolean hasMorePages(ListPage pageData, int collected) {
+        List<EmbeddingModel> items = pageData.items();
+        if (items.isEmpty()) {
+            return false;
+        }
+        Integer total = pageData.total();
+        if (total != null) {
+            return collected < total;
+        }
+        return items.size() >= LIST_PAGE_SIZE;
+    }
+
+    /** 列表接口的一页：行 + total（total 可能缺失） */
+    private record ListPage(List<EmbeddingModel> items, Integer total) {
+    }
+
+    private ListPage fetchModels(String uri) {
         JsonNode root;
         try {
             root = modelRestClient.get()
@@ -185,7 +270,7 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
             throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "模型管理服务不可达");
         }
         if (root == null) {
-            return List.of();
+            return new ListPage(List.of(), null);
         }
         int code = root.path("code").asInt(0);
         if (code != 0) {
@@ -193,6 +278,7 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
         }
         JsonNode data = root.path("data");
         JsonNode list = data.isArray() ? data : data.path("list");
+        Integer total = data.path("total").isNumber() ? data.path("total").asInt() : null;
         List<EmbeddingModel> models = new ArrayList<>();
         if (list.isArray()) {
             for (JsonNode item : list) {
@@ -206,7 +292,7 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
                         item.path("modelType").asText(item.path("model_type").asText("embedding"))));
             }
         }
-        return List.copyOf(models);
+        return new ListPage(List.copyOf(models), total);
     }
 
     private static boolean isUsable(EmbeddingModel model) {

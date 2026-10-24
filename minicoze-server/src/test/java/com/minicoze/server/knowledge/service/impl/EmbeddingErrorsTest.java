@@ -8,61 +8,83 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * 委托端旧码 → 团队码翻译的回归测试。
+ * 委托端错误码 → 团队码翻译的回归测试（review/15 §4 对齐口径）。
  *
- * <p>🔴 这层翻译是「RAG 不把 review 旧码透给前端」的唯一保障：
- * 一旦漏掉某个码位，44006/44009 这类码会直接出现在接口响应和
+ * <p>🔴 这层翻译是「RAG 不把对方码透给前端」的唯一保障：
+ * 一旦漏掉某个码位，40400/50201 这类码会直接出现在接口响应和
  * {@code knowledge_document.failed_reason} 里，前端与运维都无从解读。
  */
 @DisplayName("Embedding 委托错误码翻译")
 class EmbeddingErrorsTest {
 
     @Test
-    @DisplayName("旧码 44006/40401 → 40401 MODEL_CONFIG_NOT_FOUND（HTTP 404）")
+    @DisplayName("40401 → 40401 MODEL_CONFIG_NOT_FOUND")
     void modelConfigNotFound() {
-        assertThat(EmbeddingErrors.byCode(44006, "x").getErrorCode())
-                .isEqualTo(ErrorCode.MODEL_CONFIG_NOT_FOUND);
         assertThat(EmbeddingErrors.byCode(40401, "x").getErrorCode())
                 .isEqualTo(ErrorCode.MODEL_CONFIG_NOT_FOUND);
     }
 
     @Test
-    @DisplayName("旧码 44007 → 44007 MODEL_STATUS_ILLEGAL（停用）")
+    @DisplayName("40000 / 40400 → 40000 PARAM_INVALID（参数非法 / 服务商不可用）")
+    void paramInvalid() {
+        assertThat(EmbeddingErrors.byCode(40000, "x").getErrorCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID);
+        BusinessException providerGone = EmbeddingErrors.byCode(40400, "x");
+        assertThat(providerGone.getErrorCode()).isEqualTo(ErrorCode.PARAM_INVALID);
+        assertThat(providerGone.getMessage()).contains("服务商");
+    }
+
+    @Test
+    @DisplayName("40400 不可重试：配置问题不是上游临时故障")
+    void providerGoneIsNotRetryable() {
+        assertThat(EmbeddingErrors.byCode(40400, "x"))
+                .isNotInstanceOf(RetryableUpstreamException.class);
+    }
+
+    @Test
+    @DisplayName("44007 → 44007 MODEL_STATUS_ILLEGAL（停用）")
     void modelDisabled() {
         assertThat(EmbeddingErrors.byCode(44007, "x").getErrorCode())
                 .isEqualTo(ErrorCode.MODEL_STATUS_ILLEGAL);
     }
 
     @Test
-    @DisplayName("旧码 44008 → 40000 PARAM_INVALID（非 embedding 类型）")
-    void notEmbeddingType() {
-        assertThat(EmbeddingErrors.byCode(44008, "x").getErrorCode())
-                .isEqualTo(ErrorCode.PARAM_INVALID);
-    }
-
-    @Test
-    @DisplayName("旧码 50401/40101 → 40101 API_KEY_INVALID（Key 失效）")
-    void apiKeyInvalid() {
-        assertThat(EmbeddingErrors.byCode(50401, "x").getErrorCode())
-                .isEqualTo(ErrorCode.API_KEY_INVALID);
-        assertThat(EmbeddingErrors.byCode(40101, "x").getErrorCode())
-                .isEqualTo(ErrorCode.API_KEY_INVALID);
-    }
-
-    @Test
-    @DisplayName("旧码 44009/50201 → 50201 UPSTREAM_ERROR（可重试类）")
-    void upstreamError() {
-        assertThat(EmbeddingErrors.byCode(44009, "x").getErrorCode())
-                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
-        assertThat(EmbeddingErrors.byCode(50201, "x").getErrorCode())
-                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
-    }
-
-    @Test
-    @DisplayName("旧码 44003 → 44003 VECTOR_DIM_MISMATCH（维度护栏）")
+    @DisplayName("44003 → 44003 VECTOR_DIM_MISMATCH（维度护栏）")
     void dimensionMismatch() {
         assertThat(EmbeddingErrors.byCode(44003, "x").getErrorCode())
                 .isEqualTo(ErrorCode.VECTOR_DIM_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("50201 / 50401 → 50201 UPSTREAM_ERROR 且可重试")
+    void upstreamError() {
+        assertThat(EmbeddingErrors.byCode(50201, "x").getErrorCode())
+                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(EmbeddingErrors.byCode(50401, "x").getErrorCode())
+                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(EmbeddingErrors.byCode(50201, "x")).isInstanceOf(RetryableUpstreamException.class);
+        assertThat(EmbeddingErrors.byCode(50401, "x")).isInstanceOf(RetryableUpstreamException.class);
+    }
+
+    @Test
+    @DisplayName("40101 → 50201「内部令牌不匹配」，不再报 API_KEY_INVALID")
+    void authFailureIsNotApiKeyInvalid() {
+        BusinessException ex = EmbeddingErrors.byCode(40101, "x");
+        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(ex.getErrorCode()).isNotEqualTo(ErrorCode.API_KEY_INVALID);
+        assertThat(ex.getMessage()).contains("令牌");
+        assertThat(ex).isNotInstanceOf(RetryableUpstreamException.class);
+    }
+
+    @Test
+    @DisplayName("旧码 44006 / 44008 / 44009 不再按旧语义翻译")
+    void legacyCodesAreNoLongerInterpreted() {
+        assertThat(EmbeddingErrors.byCode(44006, "x").getErrorCode())
+                .isNotEqualTo(ErrorCode.MODEL_CONFIG_NOT_FOUND);
+        assertThat(EmbeddingErrors.byCode(44008, "x").getErrorCode())
+                .isNotEqualTo(ErrorCode.PARAM_INVALID);
+        assertThat(EmbeddingErrors.byCode(44009, "x"))
+                .isNotInstanceOf(RetryableUpstreamException.class);
     }
 
     @Test
@@ -75,10 +97,11 @@ class EmbeddingErrorsTest {
     }
 
     @Test
-    @DisplayName("HTTP 状态兜底：401→Key 失效、404→接口不存在、其余→上游不可用")
+    @DisplayName("HTTP 状态兜底：401→令牌不匹配、404→接口不存在、5xx→可重试")
     void httpStatusFallback() {
         assertThat(EmbeddingErrors.byHttpStatus(401).getErrorCode())
-                .isEqualTo(ErrorCode.API_KEY_INVALID);
+                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(EmbeddingErrors.byHttpStatus(401).getMessage()).contains("令牌");
         assertThat(EmbeddingErrors.byHttpStatus(404).getErrorCode())
                 .isEqualTo(ErrorCode.UPSTREAM_ERROR);
         assertThat(EmbeddingErrors.byHttpStatus(500).getErrorCode())
@@ -106,7 +129,7 @@ class EmbeddingErrorsTest {
     void serverErrorsAreRetryable() {
         assertThat(EmbeddingErrors.byHttpStatus(500)).isInstanceOf(RetryableUpstreamException.class);
         assertThat(EmbeddingErrors.byHttpStatus(429)).isInstanceOf(RetryableUpstreamException.class);
-        assertThat(EmbeddingErrors.byCode(44009, "x")).isInstanceOf(RetryableUpstreamException.class);
+        assertThat(EmbeddingErrors.byCode(50201, "x")).isInstanceOf(RetryableUpstreamException.class);
     }
 
     @Test
@@ -120,6 +143,15 @@ class EmbeddingErrorsTest {
                 .isEqualTo(ErrorCode.UPSTREAM_ERROR);
         assertThat(EmbeddingErrors.byListHttpStatus(500).getErrorCode())
                 .isEqualTo(ErrorCode.UPSTREAM_ERROR);
+    }
+
+    @Test
+    @DisplayName("列表接口的业务码一律不可重试")
+    void listCodeIsNeverRetryable() {
+        assertThat(EmbeddingErrors.byListCode(50201, "x"))
+                .isNotInstanceOf(RetryableUpstreamException.class);
+        assertThat(EmbeddingErrors.byListCode(50401, "x"))
+                .isNotInstanceOf(RetryableUpstreamException.class);
     }
 
     @Test

@@ -13,22 +13,24 @@ import org.springframework.web.client.RestClient;
  * 模型管理专用 HTTP 客户端。
  *
  * <p>不能复用 aiRestClient：后者 base-url 指向 Python AI 服务，模型管理是另一套服务。
- * 同样挂 TraceClientHttpInterceptor，出站自动注入 X-Trace-Id。
+ * 同样挂 TraceClientHttpInterceptor，出站自动注入 X-Trace-Id 与 X-Service-Token。
  *
- * <p>基础 D 落定 model 模块的 Service 接口后，RAG 优先改走其接口，删除本客户端。
+ * <p>按 review/15 §6 方案 B：RAG 直接调用模型管理的<b>正式接口</b> ——
+ * {@code GET /models}（分页，RAG 翻页拉全）与 {@code POST /internal/models/{id}/embeddings}。
+ * 契约只有一套，双方都不再引入兼容层。
  *
  * <p>⚠️ 临时：本类本属基础层 {@code config/}，暂寄在 RAG 模块下，后期迁出或清除。
  */
 @Configuration
 public class ModelHttpClientConfig {
 
-    @Value("${minicoze.model.base-url}")
+    @Value("${minicoze.model-service.base-url}")
     private String baseUrl;
 
-    @Value("${minicoze.model.connect-timeout-ms:3000}")
+    @Value("${minicoze.model-service.connect-timeout-ms:3000}")
     private int connectTimeoutMs;
 
-    @Value("${minicoze.model.read-timeout-ms:30000}")
+    @Value("${minicoze.model-service.read-timeout-ms:30000}")
     private int readTimeoutMs;
 
     @Bean

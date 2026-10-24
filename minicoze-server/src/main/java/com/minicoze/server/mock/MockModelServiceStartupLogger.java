@@ -12,9 +12,9 @@ import org.springframework.stereotype.Component;
  * mock 启用时，在启动日志里把<b>RAG 客户端必须使用的 base-url 原样打出来</b>。
  *
  * <p><b>为什么需要它</b>：mock 的端点挂在 {@code /mock-model-service/**}
- * （刻意不占位基础 D 的 {@code /model-configs}、{@code /embeddings/embed}），
- * 而 {@code minicoze.model.base-url} 的默认值是 {@code http://localhost:8080/api}——
- * 直接用默认值，RAG 客户端会打到 {@code /api/model-configs} 上拿到 404，
+ * （刻意不占位基础 D 的 {@code /models}、{@code /internal/models/{id}/embeddings}），
+ * 而 {@code minicoze.model-service.base-url} 的默认值是 {@code http://localhost:8080/api}——
+ * 直接用默认值，RAG 客户端会打到 {@code /api/models} 上拿到 404，
  * 报出来的却是「base-url 配错」这种含糊话，联调的人根本想不到还要加 {@code /mock-model-service}。
  * 启动时把正确地址打出来（端口按实际 {@code server.port} 展开），照抄即可。
  *
@@ -40,10 +40,10 @@ public class MockModelServiceStartupLogger {
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
         String baseUrl = requiredBaseUrl();
-        log.info("[minicoze-server] 模型管理 mock 已启用：RAG 客户端 minicoze.model.base-url 必须设为 {}", baseUrl);
-        String configured = environment.getProperty("minicoze.model.base-url", "");
+        log.info("[minicoze-server] 模型管理 mock 已启用：RAG 客户端 minicoze.model-service.base-url 必须设为 {}", baseUrl);
+        String configured = environment.getProperty("minicoze.model-service.base-url", "");
         if (!configured.endsWith(MOCK_PATH)) {
-            log.warn("[minicoze-server] 当前 minicoze.model.base-url={} 未指向 mock 路径，"
+            log.warn("[minicoze-server] 当前 minicoze.model-service.base-url={} 未指向 mock 路径，"
                             + "RAG 调列表接口会拿到 404；请改为 {}", configured, baseUrl);
         }
     }
