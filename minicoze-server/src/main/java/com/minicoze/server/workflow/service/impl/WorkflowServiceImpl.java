@@ -3,7 +3,7 @@ package com.minicoze.server.workflow.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.BizException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
@@ -46,7 +46,7 @@ public class WorkflowServiceImpl implements WorkflowService {
                 new LambdaQueryWrapper<WorkflowEntity>().eq(WorkflowEntity::getCode, request.getCode())
         );
         if (count > 0) {
-            throw new BizException(40901, "工作流 code 已存在");
+            throw new BusinessException(40901, "工作流 code 已存在");
         }
 
         WorkflowEntity entity = new WorkflowEntity();
@@ -109,14 +109,14 @@ public class WorkflowServiceImpl implements WorkflowService {
     }
 
     @Override
-    public String runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId) {
+    public String runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId) {
         WorkflowEntity workflow = getEntityOrThrow(workflowId);
 
         CanvasGraphDTO graph;
         try {
             graph = objectMapper.readValue(workflow.getDefinition(), CanvasGraphDTO.class);
         } catch (Exception e) {
-            throw new BizException(50000, "画布 JSON 格式错误");
+            throw new BusinessException(50000, "画布 JSON 格式错误");
         }
 
         // 插入主流水
@@ -130,22 +130,19 @@ public class WorkflowServiceImpl implements WorkflowService {
         workflowRunMapper.insert(runEntity);
 
         try {
-            // 执行引擎
-            String result = workflowEngine.runWorkflow(graph, inputParams, traceId, runEntity.getId());
+            String result = workflowEngine.runWorkflow(graph, inputParams, traceId, runEntity.getId(), agentId);
 
             runEntity.setStatus("success");
             runEntity.setOutput(result);
             runEntity.setEndedAt(LocalDateTime.now());
             workflowRunMapper.updateById(runEntity);
-
             return result;
         } catch (Exception e) {
             runEntity.setStatus("failed");
             runEntity.setErrorMessage(e.getMessage());
             runEntity.setEndedAt(LocalDateTime.now());
             workflowRunMapper.updateById(runEntity);
-
-            throw new BizException(50000, "工作流执行失败: " + e.getMessage());
+            throw new BusinessException(50000, "工作流执行失败: " + e.getMessage());
         }
     }
 
@@ -156,12 +153,12 @@ public class WorkflowServiceImpl implements WorkflowService {
         try {
             id = Long.valueOf(workflowId);
         } catch (NumberFormatException e) {
-            throw new BizException(40400, "工作流不存在");
+            throw new BusinessException(40400, "工作流不存在");
         }
 
         WorkflowEntity entity = workflowMapper.selectById(id);
         if (entity == null || entity.getDeletedAt() != null) {
-            throw new BizException(40400, "工作流不存在");
+            throw new BusinessException(40400, "工作流不存在");
         }
         return entity;
     }

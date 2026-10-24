@@ -3,7 +3,7 @@ package com.minicoze.server.plugin.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.BizException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
 import com.minicoze.server.plugin.dto.CreatePluginToolRequestDTO;
 import com.minicoze.server.plugin.dto.TestToolRequestDTO;
@@ -17,7 +17,7 @@ import com.minicoze.server.plugin.service.PluginService;
 import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
-import com.minicoze.server.plugin.vo.ToolInvokeVO; // 🌟 引入新建的 VO
+import com.minicoze.server.plugin.vo.ToolInvokeVO;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -51,7 +51,7 @@ public class PluginServiceImpl implements PluginService {
     @Override
     public PluginDetailVO createPlugin(CreatePluginRequestDTO request) {
         Long count = pluginMapper.selectCount(new LambdaQueryWrapper<PluginEntity>().eq(PluginEntity::getCode, request.getCode()));
-        if (count > 0) throw new BizException(40901, "插件 code 已存在");
+        if (count > 0) throw new BusinessException(40901, "插件 code 已存在");
 
         PluginEntity entity = new PluginEntity();
         entity.setName(request.getName());
@@ -86,7 +86,7 @@ public class PluginServiceImpl implements PluginService {
         PluginEntity plugin = getPluginOrThrow(pluginId);
         Long count = toolMapper.selectCount(new LambdaQueryWrapper<PluginToolEntity>()
                 .eq(PluginToolEntity::getPluginId, plugin.getId()).eq(PluginToolEntity::getCode, request.getCode()));
-        if (count > 0) throw new BizException(40901, "该插件下工具 code 已存在");
+        if (count > 0) throw new BusinessException(40901, "该插件下工具 code 已存在");
 
         PluginToolEntity tool = new PluginToolEntity();
         tool.setPluginId(plugin.getId());
@@ -104,11 +104,21 @@ public class PluginServiceImpl implements PluginService {
 
     @Override
     public Map<String, Object> testTool(String pluginId, String toolId, TestToolRequestDTO request) {
-        // 保持原样
         Map<String, Object> mockResult = new HashMap<>();
         mockResult.put("toolCallId", "tc_test_" + System.currentTimeMillis());
         mockResult.put("success", true);
-        mockResult.put("data", request.getArgs() != null ? objectMapper.convertValue(request.getArgs(), Map.class) : new HashMap<>());
+
+        // 模拟真实返回的 data 结构
+        Map<String, Object> data = new HashMap<>();
+        if (request.getArgs() != null && request.getArgs().has("city")) {
+            data.put("city", request.getArgs().get("city").asText());
+            data.put("temp", 22);
+            data.put("condition", "晴天");
+        } else {
+            data.put("result", "模拟执行成功");
+        }
+        mockResult.put("data", data);
+
         mockResult.put("error", null);
         mockResult.put("durationMs", 85);
         return mockResult;
@@ -117,7 +127,7 @@ public class PluginServiceImpl implements PluginService {
     @Override
     public ToolInvokeVO invokeTool(String toolName, JsonNode args, String traceId, String toolCallId, String agentId) {
         PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>().eq(PluginToolEntity::getCode, toolName));
-        if (tool == null) throw new BizException(40400, "工具不存在");
+        if (tool == null) throw new BusinessException(40400, "工具不存在");
 
         long startTime = System.currentTimeMillis();
 
@@ -128,7 +138,9 @@ public class PluginServiceImpl implements PluginService {
         invocation.setToolCallId(toolCallId);
         invocation.setToolCode(toolName);
         invocation.setStatus("running");
-        invocation.setArgsSummary(args != null ? args.toString() : null);
+
+        // 🌟 修改点 1：args 是 JsonNode，直接塞进去
+        invocation.setArgsSummary(args);
         invocation.setStartedAt(LocalDateTime.now());
         invocationMapper.insert(invocation);
 
@@ -150,11 +162,17 @@ public class PluginServiceImpl implements PluginService {
             long duration = System.currentTimeMillis() - startTime;
             invocation.setStatus("success");
             invocation.setDurationMs((int) duration);
-            invocation.setOutputSummary(objectMapper.writeValueAsString(response));
+
+            // 🌟 修改点 2：把 Map 转换为 JsonNode 塞进去
+            if (response != null) {
+                invocation.setOutputSummary(objectMapper.valueToTree(response));
+            } else {
+                invocation.setOutputSummary(null);
+            }
+
             invocation.setFinishedAt(LocalDateTime.now());
             invocationMapper.updateById(invocation);
 
-            // 🌟 修改点：把 Map 转成 ToolInvokeVO 返回
             if (response != null) {
                 return objectMapper.convertValue(response, ToolInvokeVO.class);
             }
@@ -168,7 +186,6 @@ public class PluginServiceImpl implements PluginService {
             invocation.setFinishedAt(LocalDateTime.now());
             invocationMapper.updateById(invocation);
 
-            // 🌟 修改点：异常时也返回 VO
             return new ToolInvokeVO(toolCallId, false, null, "Java调Python失败: " + e.getMessage(), (int) duration);
         }
     }
@@ -176,12 +193,11 @@ public class PluginServiceImpl implements PluginService {
     private PluginEntity getPluginOrThrow(String idStr) {
         Long id = Long.valueOf(idStr);
         PluginEntity entity = pluginMapper.selectById(id);
-        if (entity == null || entity.getDeletedAt() != null) throw new BizException(40400, "插件不存在");
+        if (entity == null || entity.getDeletedAt() != null) throw new BusinessException(40400, "插件不存在");
         return entity;
     }
 
     private PluginVO toVO(PluginEntity entity) {
-        // 🌟 修改点：去掉了 String.valueOf
         return new PluginVO(
                 entity.getId(),
                 entity.getName(),
@@ -195,16 +211,32 @@ public class PluginServiceImpl implements PluginService {
     }
 
     private PluginDetailVO toDetailVO(PluginEntity entity, List<PluginToolEntity> tools) {
-        List<PluginToolVO> toolVOs = tools.stream().map(t -> new PluginToolVO(
-                t.getId(),          // 🌟 去掉了 String.valueOf
-                t.getPluginId(),    // 🌟 去掉了 String.valueOf
-                t.getName(),
-                t.getCode(),
-                t.getDescription(),
-                objectMapper.valueToTree(t.getParameters()),
-                objectMapper.valueToTree(t.getOutputSchema()),
-                t.getStatus()
-        )).collect(Collectors.toList());
+        List<PluginToolVO> toolVOs = tools.stream().map(t -> {
+            JsonNode parametersNode = null;
+            JsonNode outputSchemaNode = null;
+            try {
+                // 🌟 修改点 3：用 readTree 解析 String 为真实的 JSON 对象（千万不要用 valueToTree）
+                if (t.getParameters() != null && !t.getParameters().isEmpty()) {
+                    parametersNode = objectMapper.readTree(t.getParameters());
+                }
+                if (t.getOutputSchema() != null && !t.getOutputSchema().isEmpty()) {
+                    outputSchemaNode = objectMapper.readTree(t.getOutputSchema());
+                }
+            } catch (Exception e) {
+                // ignore
+            }
+
+            return new PluginToolVO(
+                    t.getId(),
+                    t.getPluginId(),
+                    t.getName(),
+                    t.getCode(),
+                    t.getDescription(),
+                    parametersNode,
+                    outputSchemaNode,
+                    t.getStatus()
+            );
+        }).collect(Collectors.toList());
 
         return new PluginDetailVO(
                 entity.getId(),

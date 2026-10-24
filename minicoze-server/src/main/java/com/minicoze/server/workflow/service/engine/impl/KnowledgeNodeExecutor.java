@@ -2,7 +2,7 @@ package com.minicoze.server.workflow.service.engine.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.BizException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.service.engine.NodeExecutor;
 import org.springframework.http.HttpEntity;
@@ -97,7 +97,7 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
             return objectMapper.writeValueAsString(output);
 
         } catch (Exception e) {
-            throw new BizException(50000, "知识库节点执行失败: " + e.getMessage());
+            throw new BusinessException(50000, "知识库节点执行失败: " + e.getMessage());
         }
     }
 

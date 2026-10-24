@@ -2,7 +2,7 @@ package com.minicoze.server.workflow.service.engine.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.BizException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.service.engine.NodeExecutor;
 import org.springframework.http.HttpEntity;
@@ -42,7 +42,7 @@ public class PluginNodeExecutor implements NodeExecutor {
             }
 
             if (toolName == null || toolName.isEmpty()) {
-                throw new BizException(40000, "插件节点缺失 toolName 配置");
+                throw new BusinessException(40000, "插件节点缺失 toolName 配置");
             }
 
             // 组装发给 Java 正式执行工具的请求体
@@ -61,6 +61,7 @@ public class PluginNodeExecutor implements NodeExecutor {
             }
             requestBody.put("args", argsMap);
             requestBody.put("toolCallId", "call_" + System.currentTimeMillis());
+            requestBody.put("agentId", "1001");
 
             // 组装 Header
             HttpHeaders headers = new HttpHeaders();
@@ -82,7 +83,7 @@ public class PluginNodeExecutor implements NodeExecutor {
             return objectMapper.writeValueAsString(output);
 
         } catch (Exception e) {
-            throw new BizException(50000, "插件节点执行失败: " + e.getMessage());
+            throw new BusinessException(50000, "插件节点执行失败: " + e.getMessage());
         }
     }
 

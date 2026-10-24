@@ -45,5 +45,5 @@ public interface WorkflowService {
      * @param toolCallId 工具调用 ID
      * @return 运行结果
      */
-    String runWorkflow(String workflowId, com.fasterxml.jackson.databind.JsonNode inputParams, String traceId, String toolCallId);
+    String runWorkflow(String workflowId, com.fasterxml.jackson.databind.JsonNode inputParams, String traceId, String toolCallId, String agentId);
 }

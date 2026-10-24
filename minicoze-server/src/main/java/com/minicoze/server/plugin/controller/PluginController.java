@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -34,8 +35,22 @@ public class PluginController {
 
     @Operation(summary = "获取插件列表")
     @GetMapping
-    public Result<List<PluginVO>> list(@RequestParam(value = "keyword", required = false) String keyword) {
-        return Result.success(pluginService.listPlugins(keyword));
+    public Result<Map<String, Object>> list(
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize) {
+
+        // 1. 查询数据
+        List<PluginVO> list = pluginService.listPlugins(keyword);
+
+        // 2. 组装契约规定的格式 { total, page, pageSize, list }
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", list.size()); // 一期简单实现：当前查出的数量就是总数
+        data.put("page", page);
+        data.put("pageSize", pageSize);
+        data.put("list", list);
+
+        return Result.success(data);
     }
 
     @Operation(summary = "获取插件详情（含工具）")

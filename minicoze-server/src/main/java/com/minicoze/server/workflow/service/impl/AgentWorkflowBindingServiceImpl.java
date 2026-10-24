@@ -3,7 +3,7 @@ package com.minicoze.server.workflow.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.BizException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.BindWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateBindingRequestDTO;
 import com.minicoze.server.workflow.entity.AgentWorkflowBindingEntity;
@@ -41,7 +41,7 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
 
         WorkflowEntity workflow = workflowMapper.selectById(workflowId);
         if (workflow == null || workflow.getDeletedAt() != null) {
-            throw new BizException(40400, "工作流不存在");
+            throw new BusinessException(40400, "工作流不存在");
         }
 
         Long count = bindingMapper.selectCount(
@@ -51,7 +51,7 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
                         .isNull(AgentWorkflowBindingEntity::getDeletedAt)
         );
         if (count > 0) {
-            throw new BizException(40901, "该 Agent 已绑定此工作流，请勿重复绑定");
+            throw new BusinessException(40901, "该 Agent 已绑定此工作流，请勿重复绑定");
         }
 
         AgentWorkflowBindingEntity entity = new AgentWorkflowBindingEntity();
@@ -149,7 +149,7 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
         Long id = parseId(bindId);
         AgentWorkflowBindingEntity entity = bindingMapper.selectById(id);
         if (entity == null || entity.getDeletedAt() != null) {
-            throw new BizException(40400, "绑定记录不存在");
+            throw new BusinessException(40400, "绑定记录不存在");
         }
         return entity;
     }
@@ -158,7 +158,7 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
         try {
             return Long.valueOf(idStr);
         } catch (NumberFormatException e) {
-            throw new BizException(40000, "无效的 ID 格式");
+            throw new BusinessException(40000, "无效的 ID 格式");
         }
     }
 
