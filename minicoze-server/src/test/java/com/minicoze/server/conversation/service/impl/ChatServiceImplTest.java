@@ -1,0 +1,216 @@
+package com.minicoze.server.conversation.service.impl;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.Map;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.conversation.dto.ChatRequestDTO;
+import com.minicoze.server.conversation.entity.AgentTraceEntity;
+import com.minicoze.server.conversation.entity.ConversationEntity;
+import com.minicoze.server.conversation.entity.MessageEntity;
+import com.minicoze.server.conversation.service.AgentConfigService;
+import com.minicoze.server.conversation.service.ConversationService;
+import com.minicoze.server.conversation.service.MessageService;
+import com.minicoze.server.conversation.service.SeqAllocatorService;
+import com.minicoze.server.conversation.service.TraceService;
+
+/**
+ * {@link ChatServiceImpl} 准备阶段测试。
+ *
+ * <p>🔴 重点防「预览态会话混进正式列表」：ConversationMapper 的列表与详情都带
+ * {@code AND is_preview = FALSE}，所以 prepare 必须把请求里的 isPreview
+ * 如实写进会话行——写成 false 会让「临时试聊」的会话出现在用户的历史里。
+ */
+@ExtendWith(MockitoExtension.class)
+class ChatServiceImplTest {
+
+    @Mock
+    private ConversationService conversationService;
+    @Mock
+    private MessageService messageService;
+    @Mock
+    private SeqAllocatorService seqAllocator;
+    @Mock
+    private TraceService traceService;
+    @Mock
+    private AgentConfigService agentConfigService;
+
+    @InjectMocks
+    private ChatServiceImpl service;
+
+    private ChatRequestDTO req(Boolean isPreview) {
+        return new ChatRequestDTO(null, 1L, "你好", Map.of(), isPreview);
+    }
+
+    private void stubPrepareDeps() {
+        when(seqAllocator.nextSeqs(anyLong(), org.mockito.ArgumentMatchers.eq(2)))
+                .thenReturn(java.util.List.of(1, 2));
+        // 核心 A 未接入时 versionId 为 null，这里给一个空壳配置即可
+        when(agentConfigService.build(anyLong(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(new com.minicoze.server.common.model.AgentRuntimeContext.AgentConfig(
+                        1L, 7L, null, null, null, null, "", 0.7, 4096, Map.of()));
+    }
+
+    @Test
+    @DisplayName("🔴 预览态：会话行 is_preview 必须为 true（否则会混进正式会话列表）")
+    void previewSessionIsMarkedAsPreview() {
+        stubPrepareDeps();
+
+        service.prepare(req(Boolean.TRUE), "a".repeat(32), 1L);
+
+        ArgumentCaptor<ConversationEntity> captor =
+                ArgumentCaptor.forClass(ConversationEntity.class);
+        verify(conversationService).insert(captor.capture());
+        assertEquals(Boolean.TRUE, captor.getValue().getIsPreview(),
+                "预览会话被存成了正式会话");
+    }
+
+    @Test
+    @DisplayName("正常态：会话行 is_preview 为 false")
+    void normalSessionIsNotPreview() {
+        stubPrepareDeps();
+
+        service.prepare(req(Boolean.FALSE), "b".repeat(32), 1L);
+
+        ArgumentCaptor<ConversationEntity> captor =
+                ArgumentCaptor.forClass(ConversationEntity.class);
+        verify(conversationService).insert(captor.capture());
+        assertEquals(Boolean.FALSE, captor.getValue().getIsPreview());
+    }
+
+    @Test
+    @DisplayName("isPreview 不传（null）：按 false 处理")
+    void nullIsPreviewTreatedAsFalse() {
+        stubPrepareDeps();
+
+        service.prepare(req(null), "c".repeat(32), 1L);
+
+        ArgumentCaptor<ConversationEntity> captor =
+                ArgumentCaptor.forClass(ConversationEntity.class);
+        verify(conversationService).insert(captor.capture());
+        assertEquals(Boolean.FALSE, captor.getValue().getIsPreview());
+    }
+
+    @Test
+    @DisplayName("🔴 预览态消息也照常落库（本次只修会话标记，消息不区分）")
+    void previewMessagesAreStillPersisted() {
+        stubPrepareDeps();
+
+        service.prepare(req(Boolean.TRUE), "d".repeat(32), 1L);
+
+        // 两条消息（user + assistant 占位）都落库 —— 这是当前的既定行为
+        verify(messageService, org.mockito.Mockito.times(2))
+                .insert(org.mockito.ArgumentMatchers.any(MessageEntity.class));
+    }
+
+    @Test
+    @DisplayName("content 为空 → 40000")
+    void blankContentRejected() {
+        ChatRequestDTO bad = new ChatRequestDTO(null, 1L, "   ", Map.of(), Boolean.FALSE);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.prepare(bad, "e".repeat(32), 1L));
+        assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex.getCode());
+    }
+
+    @Test
+    @DisplayName("🔴 链路记录带上了新会话 id 与 agentId（agent_trace.conversation_id NOT NULL）")
+    void traceCarriesConversationAndAgentId() {
+        stubPrepareDeps();
+        var prep = service.prepare(req(Boolean.TRUE), "f".repeat(32), 1L);
+
+        ArgumentCaptor<AgentTraceEntity> captor =
+                ArgumentCaptor.forClass(AgentTraceEntity.class);
+        verify(traceService).initRunning(captor.capture());
+        assertEquals(prep.conversationId(), captor.getValue().getConversationId());
+        assertEquals(1L, captor.getValue().getAgentId());
+    }
+
+    @Test
+    @DisplayName("标题超长截断到 30 字")
+    void titleTruncatedTo30() {
+        stubPrepareDeps();
+        String long40 = "一".repeat(40);
+
+        service.prepare(new ChatRequestDTO(null, 1L, long40, Map.of(), Boolean.FALSE),
+                "a".repeat(32), 1L);
+
+        ArgumentCaptor<ConversationEntity> captor =
+                ArgumentCaptor.forClass(ConversationEntity.class);
+        verify(conversationService).insert(captor.capture());
+        assertEquals(30, captor.getValue().getTitle().length());
+    }
+
+    @Test
+    @DisplayName("🔴 已存在的会话：不重复建会话（延迟创建只在首轮）")
+    void existingConversationIsNotRecreated() {
+        ConversationEntity existing = new ConversationEntity();
+        existing.setId(123L);
+        existing.setAgentId(1L);
+        existing.setUserId(1L);
+        when(conversationService.requireActiveForUpdate(123L, 1L)).thenReturn(existing);
+        stubPrepareDeps();
+
+        ChatRequestDTO withConv =
+                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE);
+        var prep = service.prepare(withConv, "a".repeat(32), 1L);
+
+        assertEquals(123L, prep.conversationId());
+        verify(conversationService, org.mockito.Mockito.never()).insert(any(ConversationEntity.class));
+    }
+
+    @Test
+    @DisplayName("已有会话但 Agent 不一致 → 40400（不泄露归属）")
+    void existingConversationWithDifferentAgentRejected() {
+        ConversationEntity existing = new ConversationEntity();
+        existing.setId(123L);
+        existing.setAgentId(999L);      // 与请求里的 agentId=1 不一致
+        existing.setUserId(1L);
+        when(conversationService.requireActiveForUpdate(123L, 1L)).thenReturn(existing);
+
+        ChatRequestDTO withConv =
+                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.prepare(withConv, "a".repeat(32), 1L));
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+    }
+
+    @Test
+    @DisplayName("已有会话但不属于该用户 → requireActiveForUpdate 抛 40400")
+    void existingConversationOfOtherUserRejected() {
+        when(conversationService.requireActiveForUpdate(123L, 1L))
+                .thenThrow(new BusinessException(ErrorCode.NOT_FOUND));
+
+        ChatRequestDTO withConv =
+                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.prepare(withConv, "a".repeat(32), 1L));
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+    }
+
+    @Test
+    @DisplayName("agentId 为 null → 40000")
+    void nullAgentIdRejected() {
+        ChatRequestDTO bad = new ChatRequestDTO(null, null, "你好", Map.of(), Boolean.FALSE);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.prepare(bad, "a".repeat(32), 1L));
+        assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex.getCode());
+    }
+}

@@ -10,24 +10,28 @@ import org.apache.ibatis.annotations.Update;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.minicoze.server.conversation.entity.MessageEntity;
 
-/**
- * {@code message} 数据访问（核心 E）。
+ /**
+ * message 数据访问（核心 E）。
  *
- * <p>🔴 同 {@code ConversationMapper}：禁止被其他模块直接引用。
- * 本表是<b>流水表，无 deleted_at</b>，所有 SQL 都不应出现该条件。
+ * 🔴 同 ConversationMapper：禁止被其他模块直接引用。
+ * 本表是流水表，无 deleted_at，所有 SQL 都不应出现该条件。
  */
 @Mapper
 public interface MessageMapper extends BaseMapper<MessageEntity> {
 
-    /**
-     * 历史消息分页：按 seq 倒序 + 游标（{@code seq < beforeSeq}）。
+     /**
+     * 历史消息分页：按 seq 倒序 + 游标（seq < beforeSeq）。
      *
-     * <p>🔴 <b>排序只用 seq，绝不用 created_at</b>：TIMESTAMP 不写精度，
-     * 一次发送的三行写入极易撞时刻，按created_at 排会乱序。
+     * 🔴 排序只用 seq，绝不用 created_at：实测 Windows 上连续 5 次
+     * LocalDateTime.now() 有 3 次完全相同（PG 的 TIMESTAMP 默认 precision=6 微秒，
+     * 撞的是时钟分辨率不是列精度）。created_at 相同的行按它排序时
+     * 相对顺序由物理位置决定 —— 行一删除重插或 UPDATE 行移动，顺序就乱。
+     * 复合排序 created_at, id 可行但依赖雪花 ID 的单机有序性，多机部署不保证。
      *
-     * @param conversationId 会话 id
-     * @param beforeSeq      游标：只返回 seq 小于它的记录；首页传 null
-     * @param limit          条数上限
+     * 🔴 游标参数必须显式 CAST：占位符 JDBC 不带类型信息，
+     * PG 报 could not determine data type of parameter $2（MySQL 能跑、换 PG 就炸）。
+     *
+     * @param beforeSeq 游标：只返回 seq 小于它的记录；首页传 null
      */
     @Select("""
             SELECT id, conversation_id, agent_version_id, role, content, model,
@@ -35,7 +39,7 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
                    trace_id, seq, status, latency_ms, ttft_ms
             FROM message
             WHERE conversation_id = #{conversationId}
-              AND (#{beforeSeq} IS NULL OR seq < #{beforeSeq})
+              AND (CAST(#{beforeSeq} AS INTEGER) IS NULL OR seq < CAST(#{beforeSeq} AS INTEGER))
             ORDER BY seq DESC
             LIMIT #{limit}
             """)
@@ -43,33 +47,67 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
                                                  @Param("beforeSeq") Integer beforeSeq,
                                                  @Param("limit") int limit);
 
+    /**
+     * 取会话中 seq 最大的若干条消息，**按 seq 正序返回**。
+     *
+     * 🔴 与 {@link #selectPageByConversation} 的区别是**排序方向**：
+     * 那个是 DESC（分页给前端看，最新的在前）；这个是 ASC
+     * （组装模型上下文，历史必须按时间正序，否则模型看到的是倒序对话）。
+     *
+     * 🔴 为什么用子查询而不是直接 ORDER BY seq DESC LIMIT 再反转：
+     * 直接 DESC LIMIT 取到的是「最新 N 条（倒序）」，在 Java 侧反转也能得到正序，
+     * 但那样 LIMIT 的 N 与最终条数对不上（要先多取再裁），容易算错。
+     * 子查询直接对「最大的 N 条」排序，语义与 LIMIT 一一对应。
+     *
+     * @param limit 取最近多少条（按 seq 从大到小取）
+     */
+    @Select("""
+            SELECT id, conversation_id, agent_version_id, role, content, model,
+                   metadata, token_usage, error_message, created_at,
+                   trace_id, seq, status, latency_ms, ttft_ms
+            FROM message
+            WHERE conversation_id = #{conversationId}
+              AND seq IN (
+                  SELECT seq FROM message
+                  WHERE conversation_id = #{conversationId}
+                  ORDER BY seq DESC
+                  LIMIT #{limit}
+              )
+            ORDER BY seq ASC
+            """)
+    List<MessageEntity> selectRecentByConversation(@Param("conversationId") Long conversationId,
+                                                    @Param("limit") int limit);
+
     /** 会话消息总数 */
     @Select("SELECT COUNT(*) FROM message WHERE conversation_id = #{conversationId}")
     long countByConversation(@Param("conversationId") Long conversationId);
 
-    /**
-     * 会话内当前最大 seq，供 {@code SeqAllocatorServiceImpl} 分配 {@code MAX+1}。
+     /**
+     * 会话内当前最大 seq，供 SeqAllocatorServiceImpl 分配连续区间。
      *
-     * <p>🔴 <b>返回值 0 表示该会话还没有任何消息</b>（COALESCE 的作用），
-     * 调用方据此分配 seq=1。空会话返回 null 而非 0 会让 NPE 出现在业务层。
+     * 🔴 返回 0 表示空会话（COALESCE 的作用），调用方据此分配 seq=1；
+     * 返回 null 会让 NPE 出现在业务层。
      */
     @Select("SELECT COALESCE(MAX(seq), 0) FROM message WHERE conversation_id = #{conversationId}")
     int selectMaxSeq(@Param("conversationId") Long conversationId);
 
-    /**
-     * assistant 占位消息收尾：{@code STREAMING → 终态}。
+     /**
+     * assistant 占位消息收尾：STREAMING → 终态。
      *
-     * <p>🔴 <b>{@code AND status = 'STREAMING'} 是必需的</b>：
-     * 流式与中断接口可能同时到达，少了这个条件会出现「后写覆盖先写」——
-     * 用户点了停止（ABORTED）后流刚好正常结束（SUCCEEDED），用户看到的却是 SUCCEEDED。
+     * 🔴 AND status = 'STREAMING' 必需：流式与中断可能同时到达，
+     * 少了会出现「后写覆盖先写」——用户点了停止后流刚好正常结束。
      *
-     * @return 影响行数；0 表示已被中断接口抢先写过终态，调用方应放弃本次写入
+     * 🔴 token_usage 必须 CAST 成 jsonb：列是 JSONB 而入参是 JSON 字符串，
+     * JDBC 按 varchar 传参会报类型不匹配。用 CAST 而非改列类型——
+     * 列类型是团队规范，改列会破坏结构化查询 token 明细。
+     *
+     * @return 影响行数；0 表示已被中断抢先写过终态，调用方应放弃本次写入
      */
     @Update("""
             UPDATE message
             SET content = #{content},
                 model = #{model},
-                token_usage = #{tokenUsage},
+                token_usage = CAST(#{tokenUsage} AS jsonb),
                 status = #{status},
                 latency_ms = #{latencyMs},
                 ttft_ms = #{ttftMs},

@@ -2,35 +2,122 @@ package com.minicoze.server.conversation.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.minicoze.server.conversation.entity.AgentTraceEntity;
-import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Select;
+import java.time.LocalDateTime;
+import java.util.List;
 
-/**
- * {@code agent_trace} 数据访问（核心 E）。
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+ /**
+ * agent_trace 数据访问（核心 E）。
  *
- * <p>🔴 <b>禁止被其他模块直接引用</b>：跨模块只许调对方 Service 或走 HTTP，
+ * 🔴 禁止被其他模块直接引用：跨模块只许调对方 Service 或走 HTTP，
  * 禁止引 Mapper / Entity / ServiceImpl。外部需要身份反查请调
  * {@link com.minicoze.server.conversation.service.AgentTraceQueryService}。
  */
 @Mapper
 public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
 
-    /**
-     * 按 traceId 反查身份与状态（方案 A 核心）。
+     /**
+     * 按 traceId 反查身份（方案 A 核心），刻意不加归属条件：
+     * user_id 正是要查出来的东西；也不加 deleted_at IS NULL
+     * （agent_trace 是流水表，无软删列，加了直接 SQL 报错）。
      *
-     * <p>SQL 刻意不附加任何条件：不加 {@code AND user_id = ?}（user_id 正是要查出来的东西）；
-     * 不加 {@code AND deleted_at IS NULL}（{@code agent_trace} 是流水表，团队规范明确无软删列，
-     * 加了直接 SQL 报错）。
+     * 🔴 只允许内部回调（已过 X-Service-Token）用。
+     * 对外必须用 {@link #selectByTraceIdAndUser}——复用本方法等于越权。
      *
-     * <p>🔴 <b>归属条件边界</b>：本方法只允许内部回调（{@code /internal/**}，已过
-     * {@code X-Service-Token}）使用。对外的 {@code GET /api/traces/{traceId}} 绝不能复用它，
-     * 必须另写带 {@code AND user_id = ?} 的查询 —— 否则登录用户改一下 URL 里的 traceId
-     * 就能看别人的链路详情。
-     *
-     * @param traceId 32 位小写 hex
-     * @return 命中返回单行，未命中返回 {@code null}
+     * @return 命中返回单行，未命中返回 null
      */
     @Select("SELECT trace_id, conversation_id, agent_id, user_id, status "
             + "FROM agent_trace WHERE trace_id = #{traceId}")
     AgentTraceEntity selectIdentityByTraceId(String traceId);
+
+    // ===== 以下是【对外】查询，与上方内部反查形成对照 =====
+
+     /**
+     * 🔴 对外链路详情：必须带 AND user_id = ?，漏掉即为越权。
+     */
+    @Select("SELECT * FROM agent_trace WHERE trace_id = #{traceId} AND user_id = #{userId}")
+    AgentTraceEntity selectByTraceIdAndUser(@Param("traceId") String traceId,
+                                            @Param("userId") Long userId);
+
+     /**
+     * 对外链路列表。归属条件同样写进 SQL。
+     *
+     * 🔴 status 必须显式 CAST：占位符 JDBC 不带类型信息，
+     * PG 报 could not determine data type of parameter $2。
+     */
+    @Select("""
+            SELECT * FROM agent_trace
+            WHERE user_id = #{userId}
+              AND (CAST(#{status} AS VARCHAR) IS NULL OR status = CAST(#{status} AS VARCHAR))
+            ORDER BY created_at DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<AgentTraceEntity> selectTraceList(@Param("userId") Long userId,
+                                           @Param("status") String status,
+                                           @Param("limit") int limit,
+                                           @Param("offset") long offset);
+
+    /** 按 traceId 取全字段（内部用，不对外暴露） */
+    @Select("SELECT * FROM agent_trace WHERE trace_id = #{traceId}")
+    AgentTraceEntity selectByTraceId(@Param("traceId") String traceId);
+
+     /**
+     * 链路收尾：RUNNING → 终态。
+     *
+     * 🔴 AND status = 'RUNNING' 必需：流式与中断可能同时到达同一 traceId，
+     * 不加会出现「后写覆盖先写」——用户点了停止后流刚好正常结束。
+     *
+     * @return 影响行数；0 表示已被中断抢先写过
+     */
+    @Update("""
+            UPDATE agent_trace
+            SET status = #{status},
+                prompt_tokens = COALESCE(#{promptTokens}, prompt_tokens),
+                completion_tokens = COALESCE(#{completionTokens}, completion_tokens),
+                total_tokens = COALESCE(#{totalTokens}, total_tokens),
+                llm_call_count = COALESCE(#{llmCallCount}, llm_call_count),
+                tool_call_count = COALESCE(#{toolCallCount}, tool_call_count),
+                reference_count = COALESCE(#{referenceCount}, reference_count),
+                first_token_ms = COALESCE(#{firstTokenMs}, first_token_ms),
+                duration_ms = COALESCE(#{durationMs}, duration_ms),
+                model_id = COALESCE(#{modelId}, model_id),
+                model_name = COALESCE(#{modelName}, model_name),
+                error_code = #{errorCode},
+                error_message = #{errorMessage},
+                finished_at = #{finishedAt},
+                updated_at = #{finishedAt}
+            WHERE trace_id = #{traceId} AND status = 'RUNNING'
+            """)
+    int finish(@Param("traceId") String traceId,
+               @Param("status") String status,
+               @Param("promptTokens") Integer promptTokens,
+               @Param("completionTokens") Integer completionTokens,
+               @Param("totalTokens") Integer totalTokens,
+               @Param("llmCallCount") Integer llmCallCount,
+               @Param("toolCallCount") Integer toolCallCount,
+               @Param("referenceCount") Integer referenceCount,
+               @Param("firstTokenMs") Integer firstTokenMs,
+               @Param("durationMs") Integer durationMs,
+               @Param("modelId") Long modelId,
+               @Param("modelName") String modelName,
+               @Param("errorCode") String errorCode,
+               @Param("errorMessage") String errorMessage,
+               @Param("finishedAt") LocalDateTime finishedAt);
+
+     /**
+     * 中断链路 RUNNING → ABORTED。
+     * 🔴 带 user_id：不能只凭 traceId 让任何人中断他人的链路。
+     */
+    @Update("""
+            UPDATE agent_trace
+            SET status = 'ABORTED', finished_at = #{now}, updated_at = #{now}
+            WHERE trace_id = #{traceId} AND user_id = #{userId} AND status = 'RUNNING'
+            """)
+    int abort(@Param("traceId") String traceId,
+              @Param("userId") Long userId,
+              @Param("now") LocalDateTime now);
 }

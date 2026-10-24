@@ -1,42 +1,82 @@
 package com.minicoze.server.conversation.entity;
 
+import java.time.LocalDateTime;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
-/**
- * 链路运行记录（{@code agent_trace}）—— <b>仅承载 traceId 反查身份所需的最小字段集</b>。
+ /**
+ * 链路运行记录（agent_trace）。
  *
- * <p>不是全量 25 字段：本类当前唯一用途是方案 A 的身份反查（见 {@code docs/12} §3.2），
- * 只 SELECT 主键 + 归属 + 状态四列。待核心 E 的 conversation / message 落库代码接入后，
- * 再按需补齐 token 计数、耗时、{@code metadata} 等字段。
+ * 表结构关键点（核心 E 建，V1.4）：主键就是
+ * trace_id VARCHAR(32) 而非 id 列 → 反查走主键零额外索引；已含
+ * user_id → 方案 A 反查身份零 DDL 零 JOIN；
+ * 无 deleted_at（流水表，团队规范 §5）→ 反查不要加该条件。
  *
- * <p><b>表结构关键点</b>（核心 E 建，{@code V1.4}）：主键就是 {@code trace_id VARCHAR(32)}
- * 而非 id 列 → 反查走主键零额外索引；已含 {@code user_id} → 反查身份零 DDL 零 JOIN；
- * <b>无 {@code deleted_at}</b>（流水表，团队规范 §5）→ 反查<b>不要</b>加该条件。
- *
- * <p>⚠️ <b>包归属待拍板（Q5）</b>：团队报的基础 D 也要 {@code agent_trace} 持久层，
- * 且基础 D 的包尚未建立。当前按表名前缀放 {@code agent/}，
- * 若后续改判需整包搬迁，跨模块只调 Service 接口不受影响。
+ * ⚠️ 反查（方案 A）依赖的三个前提，改动前必读：① 主键必须是
+ * trace_id VARCHAR(32)，不能换成自增 id；② 必须含 user_id——
+ * Python 回调时只带 X-Trace-Id，userId 由此列反查；③ 不要加 deleted_at，
+ * 真加了反查 SQL 必须同步去掉该条件。
  *
  * @see com.minicoze.server.conversation.service.AgentTraceQueryService
  */
 @TableName("agent_trace")
 public class AgentTraceEntity {
 
-    /** 主键：32 位小写 hex，即全链路 {@code X-Trace-Id} 的值 */
+    /** 主键：32 位小写 hex，即全链路 X-Trace-Id 的值（前端生成，Java 校验） */
     @TableId(value = "trace_id", type = IdType.INPUT)
     private String traceId;
 
+    /** 逻辑关联 conversation.id，不建外键 */
     private Long conversationId;
 
+    /** 逻辑关联核心 A agent.id */
     private Long agentId;
 
-    /** 会话归属用户 id —— <b>方案 A 反查的目标字段</b> */
+    /** 会话归属用户 id —— 方案 A 反查的目标字段，Python 无法影响 */
     private Long userId;
+
+    /** 嵌套调用时使用，一期恒null（保留列避免二期改表） */
+    private String parentTraceId;
+
+    /** 调用来源：WEB_UI / SDK_API / API_DEBUG */
+    private String traceSource;
 
     /** RUNNING / SUCCEEDED / FAILED / ABORTED / TIMEOUT */
     private String status;
+
+    /** 用户输入（超 4000 字截断） */
+    private String inputText;
+
+    /** 实际使用的模型；BIGINT 对齐基础 D 的 model_config.id */
+    private Long modelId;
+
+    private String modelName;
+
+    private Integer promptTokens;
+    private Integer completionTokens;
+    private Integer totalTokens;
+    private Integer llmCallCount;
+    private Integer toolCallCount;
+    private Integer referenceCount;
+
+    /** 首字耗时（毫秒） */
+    private Integer firstTokenMs;
+
+    /** 总耗时（毫秒） */
+    private Integer durationMs;
+
+    private String errorCode;
+    private String errorMessage;
+
+    /** 编排快照。不存 tool_calls 等明细——那些在核心 F 自己的表里，避免重复落库 */
+    private String metadata;
+
+    private LocalDateTime startedAt;
+    private LocalDateTime finishedAt;
+    private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
 
     public String getTraceId() {
         return traceId;
@@ -70,11 +110,171 @@ public class AgentTraceEntity {
         this.userId = userId;
     }
 
+    public String getParentTraceId() {
+        return parentTraceId;
+    }
+
+    public void setParentTraceId(String parentTraceId) {
+        this.parentTraceId = parentTraceId;
+    }
+
+    public String getTraceSource() {
+        return traceSource;
+    }
+
+    public void setTraceSource(String traceSource) {
+        this.traceSource = traceSource;
+    }
+
     public String getStatus() {
         return status;
     }
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public String getInputText() {
+        return inputText;
+    }
+
+    public void setInputText(String inputText) {
+        this.inputText = inputText;
+    }
+
+    public Long getModelId() {
+        return modelId;
+    }
+
+    public void setModelId(Long modelId) {
+        this.modelId = modelId;
+    }
+
+    public String getModelName() {
+        return modelName;
+    }
+
+    public void setModelName(String modelName) {
+        this.modelName = modelName;
+    }
+
+    public Integer getPromptTokens() {
+        return promptTokens;
+    }
+
+    public void setPromptTokens(Integer promptTokens) {
+        this.promptTokens = promptTokens;
+    }
+
+    public Integer getCompletionTokens() {
+        return completionTokens;
+    }
+
+    public void setCompletionTokens(Integer completionTokens) {
+        this.completionTokens = completionTokens;
+    }
+
+    public Integer getTotalTokens() {
+        return totalTokens;
+    }
+
+    public void setTotalTokens(Integer totalTokens) {
+        this.totalTokens = totalTokens;
+    }
+
+    public Integer getLlmCallCount() {
+        return llmCallCount;
+    }
+
+    public void setLlmCallCount(Integer llmCallCount) {
+        this.llmCallCount = llmCallCount;
+    }
+
+    public Integer getToolCallCount() {
+        return toolCallCount;
+    }
+
+    public void setToolCallCount(Integer toolCallCount) {
+        this.toolCallCount = toolCallCount;
+    }
+
+    public Integer getReferenceCount() {
+        return referenceCount;
+    }
+
+    public void setReferenceCount(Integer referenceCount) {
+        this.referenceCount = referenceCount;
+    }
+
+    public Integer getFirstTokenMs() {
+        return firstTokenMs;
+    }
+
+    public void setFirstTokenMs(Integer firstTokenMs) {
+        this.firstTokenMs = firstTokenMs;
+    }
+
+    public Integer getDurationMs() {
+        return durationMs;
+    }
+
+    public void setDurationMs(Integer durationMs) {
+        this.durationMs = durationMs;
+    }
+
+    public String getErrorCode() {
+        return errorCode;
+    }
+
+    public void setErrorCode(String errorCode) {
+        this.errorCode = errorCode;
+    }
+
+    public String getErrorMessage() {
+        return errorMessage;
+    }
+
+    public void setErrorMessage(String errorMessage) {
+        this.errorMessage = errorMessage;
+    }
+
+    public String getMetadata() {
+        return metadata;
+    }
+
+    public void setMetadata(String metadata) {
+        this.metadata = metadata;
+    }
+
+    public LocalDateTime getStartedAt() {
+        return startedAt;
+    }
+
+    public void setStartedAt(LocalDateTime startedAt) {
+        this.startedAt = startedAt;
+    }
+
+    public LocalDateTime getFinishedAt() {
+        return finishedAt;
+    }
+
+    public void setFinishedAt(LocalDateTime finishedAt) {
+        this.finishedAt = finishedAt;
+    }
+
+    public LocalDateTime getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(LocalDateTime createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public LocalDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
     }
 }

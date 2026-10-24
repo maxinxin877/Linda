@@ -1,0 +1,71 @@
+package com.minicoze.server.conversation.service.impl;
+
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+
+import com.minicoze.server.common.constant.MessageStatus;
+import com.minicoze.server.conversation.vo.MessagePageVO;
+import com.minicoze.server.conversation.entity.MessageEntity;
+import com.minicoze.server.conversation.mapper.MessageMapper;
+import com.minicoze.server.conversation.service.MessageService;
+import com.minicoze.server.conversation.vo.MessageVO;
+
+/** {@link MessageService} 实现。 */
+@Service
+public class MessageServiceImpl implements MessageService {
+
+    private final MessageMapper messageMapper;
+
+    public MessageServiceImpl(MessageMapper messageMapper) {
+        this.messageMapper = messageMapper;
+    }
+
+    @Override
+    public void insert(MessageEntity message) {
+        messageMapper.insert(message);
+    }
+
+    @Override
+    public boolean completeAssistant(Long messageId, String content, String model, String tokenUsageJson,
+                                    String status, Integer latencyMs, Integer ttftMs, String errorMessage) {
+        // 🔴 Mapper 里带 WHERE status='STREAMING' 乐观校验，返回 0 表示被中断接口抢先写过
+        return messageMapper.completeAssistant(messageId, content, model, tokenUsageJson,
+                status, latencyMs, ttftMs, errorMessage) > 0;
+    }
+
+    @Override
+    public boolean failAssistant(Long messageId, String errorMessage) {
+        return messageMapper.completeAssistant(messageId, "", null, null,
+                MessageStatus.FAILED, null, null, errorMessage) > 0;
+    }
+
+    @Override
+    public MessagePageVO pageByConversation(Long conversationId, Integer cursor, int limit) {
+        long total = messageMapper.countByConversation(conversationId);
+        // 🔴 多取一条用于判断「还有下一页」，但只返回 limit 条给前端
+        List<MessageEntity> rows = messageMapper.selectPageByConversation(conversationId, cursor, limit + 1);
+
+        boolean hasMore = rows.size() > limit;
+        if (hasMore) {
+            rows = rows.subList(0, limit);
+        }
+
+        Integer nextCursor = hasMore && !rows.isEmpty() ? rows.get(rows.size() - 1).getSeq() : null;
+        return new MessagePageVO(rows.stream().map(MessageVO::from).toList(), total, nextCursor);
+    }
+
+    @Override
+    public List<MessageEntity> listRecentByConversation(Long conversationId, int limit) {
+        if (limit <= 0) {
+            // 0 轮 = 不带任何历史。此时不该打 DB（空结果集也是一次往返）
+            return List.of();
+        }
+        return messageMapper.selectRecentByConversation(conversationId, limit);
+    }
+
+    @Override
+    public List<MessageEntity> listByTraceId(String traceId) {
+        return messageMapper.selectByTraceId(traceId);
+    }
+}

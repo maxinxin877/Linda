@@ -1,0 +1,47 @@
+package com.minicoze.server.conversation.service;
+
+import java.util.List;
+
+import com.minicoze.server.conversation.entity.AgentTraceEntity;
+import com.minicoze.server.conversation.vo.TraceVO;
+
+ /**
+ * agent_trace 写入与查询。
+ *
+ * 🔴 本接口服务对外调用，方法必须带 userId 做归属校验。
+ * 内部回调（Python 带 X-Trace-Id 反查）走 {@link AgentTraceQueryService}，
+ * 那条刻意不加归属条件（user_id 正是要查出来的）——两者互抄即为越权：
+ * 对外用了内部那条 = 任何登录用户改 URL 就能看别人的链路。
+ */
+public interface TraceService {
+
+     /**
+     * 按 traceId 取链路详情。
+     * @param userId 当前用户；必带，不匹配按 40400 处理
+     */
+    TraceVO detail(String traceId, Long userId);
+
+    /** 链路列表（当前用户，按时间倒序） */
+    List<TraceVO> page(Long userId, String status, int limit, long offset);
+
+     /**
+     * 初始化一条 RUNNING 链路，准备阶段事务内调用。
+     * 🔴 主键冲突（PG 23505）会抛 DuplicateKeyException，
+     * 由 ChatService 转成业务码 40901（相同 traceId 已有链路记录）。
+     */
+    void initRunning(AgentTraceEntity entity);
+
+     /**
+     * 收尾：RUNNING → 终态。
+     * @return true 表示本次写入生效；false 表示已被中断接口抢先写过
+     */
+    boolean finish(String traceId, String status,
+                   Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                   Integer llmCallCount, Integer toolCallCount, Integer referenceCount,
+                   Integer firstTokenMs, Integer durationMs,
+                   Long modelId, String modelName,
+                   String errorCode, String errorMessage);
+
+    /** 中断：RUNNING → ABORTED。幂等 */
+    boolean abort(String traceId, Long userId);
+}

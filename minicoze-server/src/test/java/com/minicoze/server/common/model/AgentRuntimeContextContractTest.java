@@ -1,0 +1,126 @@
+package com.minicoze.server.common.model;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Map;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/**
+ * AgentConfig 契约测试（2026-10-21）。
+ *
+ * <p>🔴 <b>防的是「模型连接信息没送到 Python」</b>：改动前
+ * {@code baseUrl} / {@code apiKey} 是 Python 侧的固定配置项，
+ * 装配时根本不进请求体。现在改为由 Java 按 Agent 动态装配并下发，
+ * 契约字段名必须与 Python 侧 {@code app/agent/schema.py} 逐字一致
+ * （{@code baseUrl} / {@code apiKey}），少一个 Python 就读不到。
+ *
+ * <p>⚠️ <b>不起 Spring 容器</b>：本测试只验 JSON 字段名，不需要上下文
+ * （起容器会因 {@code AGENT_INTERNAL_TOKEN} 未配置而失败）。
+ */
+class AgentRuntimeContextContractTest {
+
+    /** 与应用内 JacksonConfig 保持一致（Long→String 的规则会影响输出形态） */
+    private final ObjectMapper objectMapper = new ObjectMapper()
+            .registerModule(new com.fasterxml.jackson.databind.module.SimpleModule()
+                    .addSerializer(Long.class,
+                            com.fasterxml.jackson.databind.ser.std.ToStringSerializer.instance))
+            .registerModule(new com.fasterxml.jackson.databind.module.SimpleModule()
+                    .addSerializer(Long.TYPE,
+                            com.fasterxml.jackson.databind.ser.std.ToStringSerializer.instance));
+
+    @Test
+    @DisplayName("🔴 AgentConfig 序列化后必须含 baseUrl / apiKey（Python 按这两个字段读）")
+    void agentConfigCarriesModelConnection() throws Exception {
+        AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
+                1001L,            // agentId
+                7L,               // versionId
+                3L,               // modelId
+                "qwen-plus",      // modelName
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",  // baseUrl
+                "sk-xxx",         // apiKey
+                "你是助手",        // systemPrompt
+                0.7,
+                1024,
+                Map.of());
+
+        String json = objectMapper.writeValueAsString(config);
+
+        assertTrue(json.contains("\"baseUrl\""), "缺 baseUrl 字段：" + json);
+        assertTrue(json.contains("\"apiKey\""), "缺 apiKey 字段：" + json);
+        assertTrue(json.contains("qwen-plus"), "缺 modelName：" + json);
+        assertTrue(json.contains("dashscope.aliyuncs.com"), "缺 baseUrl 值：" + json);
+    }
+
+    @Test
+    @DisplayName("🔴 字段名必须与 Python 侧 alias 一致（baseUrl / apiKey，不是 base_url / api_key）")
+    void fieldNamesMatchPythonAlias() throws Exception {
+        AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
+                1L, null, null, "m", "http://x/v1", "k", "", 0.7, 1024, Map.of());
+
+        String json = objectMapper.writeValueAsString(config);
+
+        assertTrue(json.contains("\"baseUrl\""), "应为 baseUrl：" + json);
+        assertTrue(json.contains("\"apiKey\""), "应为 apiKey：" + json);
+        // Python 侧 pydantic 用的是 alias=baseUrl / alias=apiKey，
+        // 下划线形式会读不到 → 静默拿不到连接信息
+        assertFalse(json.contains("base_url"), "不应出现下划线形式 base_url：" + json);
+        assertFalse(json.contains("api_key"), "不应出现下划线形式 api_key：" + json);
+    }
+
+    @Test
+    @DisplayName("AgentConfig 为空时各连接字段都是 null（不报异常）")
+    void nullConnectionFieldsAreSafe() throws Exception {
+        AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
+                1L, null, null, null, null, null, null, null, null, Map.of());
+
+        String json = objectMapper.writeValueAsString(config);
+
+        assertTrue(json.contains("agentId"), "应含 agentId：" + json);
+    }
+
+    @Test
+    @DisplayName("🔴 AgentTool 必须带 refId 字段（Python 侧靠它拿工作流 id）")
+    void agentToolCarriesRefId() throws Exception {
+        AgentRuntimeContext.AgentTool tool = new AgentRuntimeContext.AgentTool(
+                "__workflow__text_summary", "生成摘要", Map.of(), 1900000000000000001L);
+
+        String json = objectMapper.writeValueAsString(tool);
+
+        assertTrue(json.contains("\"refId\""), "缺 refId 字段：" + json);
+        assertTrue(json.contains("1900000000000000001"), "缺 refId 值：" + json);
+        // Python 侧 pydantic 是 alias=refId，下划线形式读不到
+        assertFalse(json.contains("ref_id"), "不应出现下划线形式 ref_id：" + json);
+    }
+
+    @Test
+    @DisplayName("🔴 refId 在内部链路上必须是数字（Python 侧按 int 声明）")
+    void refIdIsNumericOnInternalLink() throws Exception {
+        // 🔴 Java→Python 用的是 WebClient 自己的 mapper（Jackson2ObjectMapperBuilder.json().build()），
+        //    **不经过** JacksonConfig 的 Long→String 规则 —— 那是浏览器侧 MVC 才用的。
+        //    所以内部链路的 ID 是数字，Python 侧 pydantic 才能按 int 收到。
+        ObjectMapper internalMapper = new ObjectMapper();
+        AgentRuntimeContext.AgentTool tool = new AgentRuntimeContext.AgentTool(
+                "__workflow__text_summary", "生成摘要", Map.of(), 1900000000000000001L);
+
+        String json = internalMapper.writeValueAsString(tool);
+
+        assertTrue(json.contains("\"refId\":1900000000000000001"),
+                "内部链路的 refId 应为数字：" + json);
+    }
+
+    @Test
+    @DisplayName("AgentTool 的 refId 为 null 时正常序列化（插件工具留空）")
+    void nullRefIdIsSafe() throws Exception {
+        AgentRuntimeContext.AgentTool tool = new AgentRuntimeContext.AgentTool(
+                "weather__get_weather", "查天气", Map.of(), null);
+
+        String json = objectMapper.writeValueAsString(tool);
+
+        assertTrue(json.contains("\"name\""), "应含 name：" + json);
+    }
+}
