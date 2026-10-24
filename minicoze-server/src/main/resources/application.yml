@@ -35,17 +35,12 @@ spring:
       connection-timeout: 3000
       maximum-pool-size: 5
       minimum-idle: 1
-  # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本号}__{描述}.sql
-  # ⚠️ 版本号由团队「一人一个专属版本号」分配（V1.0~V1.9），禁止占用他人版本号，
-  #    对照表见 docs/08-后端包结构与命名规范.md §6.1。
+  # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本}__{描述}.sql
   flyway:
     # 纯前端联调（无库）可置 FLYWAY_ENABLED=false；生产必须 true
     enabled: ${FLYWAY_ENABLED:true}
     locations: classpath:db/migration
-    # 已有表但无迁移历史时按版本 0 基线。
-    # ⚠️ 因基线脚本本身是 V0，V0 不大于 baseline-version，会被判定为「已由基线覆盖」而跳过。
-    #这正是期望行为：V0 仅是打通迁移链路的占位脚本（SELECT 1），跳过无副作用。
-    # 真正的业务脚本用团队分配的专属版本号（V1.0 ~ V1.9），且须遵守团队数据库强制规范。
+    # 已有表但无迁移历史时按版本 0 基线，保证 V1 不会被 baseline 静默跳过
     baseline-on-migrate: true
     baseline-version: 0
     validate-on-migrate: true
@@ -74,7 +69,7 @@ spring:
     default-property-inclusion: always
 
 mybatis-plus:
-  # 各业务模块的 Mapper / Entity 由模块负责人在自己的包下创建
+  # 仅占位配置：本阶段不生成 Mapper / Entity / XML
   configuration:
     map-underscore-to-camel-case: true
   global-config:
@@ -90,15 +85,10 @@ springdoc:
     enabled: ${DOC_ENABLED:true}
     path: /swagger-ui.html
   # 分组：Knife4j /doc.html 右上角分组下拉使用
-  # 按业务模块分组（模块包名变更时需同步维护此处）
   group-configs:
-    - group: system
-      display-name: 系统（健康检查）
-      packages-to-scan: com.minicoze.server.system
-      paths-to-match: /**
-    - group: auth
-      display-name: 认证与用户
-      packages-to-scan: com.minicoze.server.auth
+    - group: minicoze-server
+      display-name: minicoze-server（后端骨架）
+      packages-to-scan: com.minicoze.server
       paths-to-match: /**
 
 knife4j:
@@ -118,7 +108,7 @@ minicoze:
   # APP_ENV 用于启动日志中的环境标识
   app-env: ${APP_ENV:dev}
   ai:
-    # AI_SERVICE_URL 不含路径前缀，代码内固定拼接 /internal/agent/run（Q1 已定稿）
+    # AI_SERVICE_URL 不含 /ai，代码内固定拼接 /ai/chat、/ai/chat/stream
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}
@@ -127,7 +117,7 @@ minicoze:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
   internal:
     # Java↔Python 内部通道令牌，走 HTTP 头 X-Service-Token。
-    # 🔴 未配置时应用启动失败（StartupConfigValidator fail-fast）：
+    # 未配置时应用启动失败（StartupConfigValidator fail-fast）：
     #    内部接口没有第二条认证路径，「未配置则放行」等于对全网敞开。
     #    本地调试：export AGENT_INTERNAL_TOKEN=dev-internal-token
     #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
@@ -156,8 +146,8 @@ minicoze:
     # 鉴权总开关：false 时所有接口放行（仅限联调/压测），生产必须 true
     enabled: ${AUTH_ENABLED:true}
     # 免鉴权白名单：路径不含 context-path(/api) 前缀。
-    # ⚠️ 骨架期占位接口 /agents、/workflows、/chat 已随包结构改造删除，
-    #    对应白名单条目同步移除；各模块接入真实业务后默认全部需要令牌。
+    # 注意：/agents、/workflows、/chat 是骨架期占位接口，暂时放行；
+    #       接入真实业务逻辑时必须从白名单移除，改为需要令牌。
     permit-all:
       - /health
       - /error
@@ -170,6 +160,7 @@ minicoze:
       - /swagger-ui/**
       - /webjars/**
       - /v3/api-docs/**
+
   jwt:
     # HS256 密钥，至少 32 字节；APP_ENV=prod 时使用默认值会启动失败
     secret: ${JWT_SECRET:minicoze-dev-only-secret-please-change-me-32bytes}

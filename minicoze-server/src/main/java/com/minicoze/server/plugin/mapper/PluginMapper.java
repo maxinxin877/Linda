@@ -1,0 +1,9 @@
+package com.minicoze.server.plugin.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.minicoze.server.plugin.entity.PluginEntity;
+import org.apache.ibatis.annotations.Mapper;
+
+@Mapper
+public interface PluginMapper extends BaseMapper<PluginEntity> {
+}

@@ -4,6 +4,12 @@ uvicorn[standard]==0.32.1
 httpx==0.27.2
 pydantic==2.9.2
 pydantic-settings==2.6.1
+# 核心 F 插件工具执行用（app/agent/plugin_tools.py 直接调插件 HTTP 接口）
+requests==2.32.3
+# 核心 C 工作流节点直连厂商用（app/routes/chat_routes.py 自己 new OpenAI 客户端）
+openai==1.51.2
+# 读 .env 里的厂商配置
+python-dotenv==1.0.1
 
 # ---- 测试依赖（不进生产镜像）----
 # ⚠️ 本地开发的 venv 里装这些；生产镜像不要带（体积大且无用）。

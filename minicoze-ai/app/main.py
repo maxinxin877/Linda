@@ -12,19 +12,18 @@ traceId 装配（不涉及业务）：
   ② install(app)            → 纯 ASGI 中间件：入站读 X-Trace-Id → contextvars → 响应头回写
 两者都必须在 app 创建之后、第一个请求之前，入口文件是唯一可装配的位置。
 """
-
 import logging
 from contextlib import asynccontextmanager
-
 from fastapi import FastAPI
 
+# 1. 组长的底层基建导入
 from app.core.config import settings
 from app.core.logging import setup_logging
 from app.core.trace import install, install_logging_trace
 from app.agent import router as agent_router
-from app.system import router as system_router
 
-setup_logging()
+# 2. 导入组长写的总系统路由（里面包含了健康检查，以及可能已经挂载好的 /ai 前缀）
+from app.system.router import router as system_router
 
 logger = logging.getLogger("minicoze-ai")
 
@@ -34,9 +33,6 @@ async def lifespan(_: FastAPI):
     """启动日志形如：[minicoze-ai] env=dev port=8000。"""
     logger.info("[minicoze-ai] env=%s port=%s", settings.app_env, settings.ai_service_port)
     if not settings.agent_internal_token:
-        # 不 fail-fast：Python 侧缺令牌只会导致「回调 Java 拿不到内部通道身份」，
-        # 而 Java 侧才是那个必须拒绝无令牌请求的一方（见 InternalAuthFilter）。
-        # 这里只提示，避免本地起服务时看不懂「为什么回调一直 401」。
         logger.warning(
             "[minicoze-ai] AGENT_INTERNAL_TOKEN 未设置，回调 Java 时不带 %s —— "
             "Java 侧会返回 401，请确认两端配置一致",
@@ -53,11 +49,17 @@ app = FastAPI(
     openapi_url="/ai/openapi.json",
 )
 
+# 装配组长的日志和 trace 链路追踪中间件
 install_logging_trace()
 install(app)
 
 # 路由挂载：模块层一级包 = 一个业务模块
 #   system.router → GET /ai/health（对外唯一接口，compose healthcheck 依赖）
+#                  + /ai/tools/*（核心 F 插件工具执行）
 #   agent.router  → POST /internal/agent/run（Java 专用，契约定稿为 NDJSON）
-app.include_router(system_router.router)
+#
+# 🔴 不挂载 app/routes/chat_routes.py：那是与 agent/router.py 并行的**第二套对话实现**
+#    （自己 new OpenAI 客户端、同步阻塞、非流式、请求体另定义一套），
+#    与冻结契约 /internal/agent/run 重复。核心 E 的对话入口只有 agent.router 一个。
+app.include_router(system_router)
 app.include_router(agent_router.router)

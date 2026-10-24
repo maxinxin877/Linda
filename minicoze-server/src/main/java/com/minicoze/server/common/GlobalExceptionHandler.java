@@ -125,6 +125,12 @@ public class GlobalExceptionHandler {
         write(response, code.getHttpStatus(), Result.fail(code.getCode(), message));
     }
 
+    /** 捕获自定义业务异常 */
+    @ExceptionHandler(BizException.class)
+    public void handleBizException(BizException ex, HttpServletResponse response) throws IOException {
+        write(response, HttpStatus.OK.value(), Result.fail(ex.getCode(), ex.getMessage()));
+    }
+
     /** 直接写统一结构 JSON；响应已提交（如流式过程中出错）时不再写入 */
     private void write(HttpServletResponse response, int httpStatus, Result<Void> body)
             throws IOException {
