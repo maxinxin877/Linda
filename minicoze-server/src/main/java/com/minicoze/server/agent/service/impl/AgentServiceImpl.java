@@ -115,7 +115,8 @@ public class AgentServiceImpl implements AgentService {
                 draft.getModelName(),
                 draft.getTemperature(),
                 draft.getTopP(),
-                draft.getMaxTokens());
+                draft.getMaxTokens(),
+                draft.getHistoryTurns());
     }
 
     @Override

@@ -13,5 +13,6 @@ public record AgentDraftVO(
         String modelName,
         BigDecimal temperature,
         BigDecimal topP,
-        Integer maxTokens) {
+        Integer maxTokens,
+        Integer historyTurns) {
 }

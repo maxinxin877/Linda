@@ -23,6 +23,7 @@ public class AgentVersionEntity {
     private BigDecimal temperature;
     private BigDecimal topP;
     private Integer maxTokens;
+    private Integer historyTurns;
     private Long createdBy;
     private LocalDateTime createdAt;
     private LocalDateTime publishedAt;
@@ -51,6 +52,8 @@ public class AgentVersionEntity {
     public void setTopP(BigDecimal topP) { this.topP = topP; }
     public Integer getMaxTokens() { return maxTokens; }
     public void setMaxTokens(Integer maxTokens) { this.maxTokens = maxTokens; }
+    public Integer getHistoryTurns() { return historyTurns; }
+    public void setHistoryTurns(Integer historyTurns) { this.historyTurns = historyTurns; }
     public Long getCreatedBy() { return createdBy; }
     public void setCreatedBy(Long createdBy) { this.createdBy = createdBy; }
     public LocalDateTime getCreatedAt() { return createdAt; }
