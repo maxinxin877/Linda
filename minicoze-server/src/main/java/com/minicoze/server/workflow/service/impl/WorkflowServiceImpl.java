@@ -25,15 +25,11 @@ import java.util.stream.Collectors;
 public class WorkflowServiceImpl implements WorkflowService {
 
     private final WorkflowMapper workflowMapper;
-    private final WorkflowRunMapper workflowRunMapper; // 🌟 新增注入
+    private final WorkflowRunMapper workflowRunMapper;
     private final ObjectMapper objectMapper;
     private final WorkflowEngine workflowEngine;
 
-    // 🌟 构造函数补全
-    public WorkflowServiceImpl(WorkflowMapper workflowMapper,
-                               WorkflowRunMapper workflowRunMapper,
-                               ObjectMapper objectMapper,
-                               WorkflowEngine workflowEngine) {
+    public WorkflowServiceImpl(WorkflowMapper workflowMapper, WorkflowRunMapper workflowRunMapper, ObjectMapper objectMapper, WorkflowEngine workflowEngine) {
         this.workflowMapper = workflowMapper;
         this.workflowRunMapper = workflowRunMapper;
         this.objectMapper = objectMapper;
@@ -42,53 +38,40 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     @Override
     public WorkflowDetailVO createWorkflow(CreateWorkflowRequestDTO request) {
-        Long count = workflowMapper.selectCount(
-                new LambdaQueryWrapper<WorkflowEntity>().eq(WorkflowEntity::getCode, request.getCode())
-        );
-        if (count > 0) {
-            throw new BusinessException(40901, "工作流 code 已存在");
-        }
+        Long count = workflowMapper.selectCount(new LambdaQueryWrapper<WorkflowEntity>().eq(WorkflowEntity::getCode, request.getCode()));
+        if (count > 0) throw new BusinessException(40901, "工作流 code 已存在");
 
         WorkflowEntity entity = new WorkflowEntity();
         entity.setCode(request.getCode());
         entity.setName(request.getName());
         entity.setDescription(request.getDescription());
-        entity.setDefinition(request.getDefinition().toString());
+        entity.setDefinition(request.getDefinition()); // 🌟 直接传 JsonNode
         entity.setStatus("draft");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
-
         workflowMapper.insert(entity);
         return toDetailVO(entity);
     }
 
     @Override
     public List<WorkflowVO> listWorkflows() {
-        List<WorkflowEntity> list = workflowMapper.selectList(
-                new LambdaQueryWrapper<WorkflowEntity>()
-                        .isNull(WorkflowEntity::getDeletedAt)
-                        .orderByDesc(WorkflowEntity::getUpdatedAt)
-        );
+        List<WorkflowEntity> list = workflowMapper.selectList(new LambdaQueryWrapper<WorkflowEntity>().isNull(WorkflowEntity::getDeletedAt).orderByDesc(WorkflowEntity::getUpdatedAt));
         return list.stream().map(this::toVO).collect(Collectors.toList());
     }
 
     @Override
     public WorkflowDetailVO getWorkflowDetail(String workflowId) {
-        WorkflowEntity entity = getEntityOrThrow(workflowId);
-        return toDetailVO(entity);
+        return toDetailVO(getEntityOrThrow(workflowId));
     }
 
     @Override
     public WorkflowDetailVO updateWorkflow(String workflowId, UpdateWorkflowRequestDTO request) {
         WorkflowEntity entity = getEntityOrThrow(workflowId);
-
         if (request.getName() != null) entity.setName(request.getName());
         if (request.getDescription() != null) entity.setDescription(request.getDescription());
-        if (request.getDefinition() != null) entity.setDefinition(request.getDefinition().toString());
-
+        if (request.getDefinition() != null) entity.setDefinition(request.getDefinition()); // 🌟 直接传 JsonNode
         entity.setUpdatedAt(LocalDateTime.now());
         workflowMapper.updateById(entity);
-
         return toDetailVO(entity);
     }
 
@@ -97,34 +80,30 @@ public class WorkflowServiceImpl implements WorkflowService {
         try {
             Long id = Long.valueOf(workflowId);
             WorkflowEntity entity = workflowMapper.selectById(id);
-
             if (entity != null && entity.getDeletedAt() == null) {
                 entity.setDeletedAt(LocalDateTime.now());
                 entity.setUpdatedAt(LocalDateTime.now());
                 workflowMapper.updateById(entity);
             }
-        } catch (NumberFormatException e) {
-            System.out.println("删除的 workflowId 格式非法，已忽略: " + workflowId);
-        }
+        } catch (NumberFormatException ignored) {}
     }
 
     @Override
     public String runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId) {
         WorkflowEntity workflow = getEntityOrThrow(workflowId);
-
         CanvasGraphDTO graph;
         try {
-            graph = objectMapper.readValue(workflow.getDefinition(), CanvasGraphDTO.class);
+            // 🌟 核心修复：用 treeToValue 解析 JsonNode
+            graph = objectMapper.treeToValue(workflow.getDefinition(), CanvasGraphDTO.class);
         } catch (Exception e) {
             throw new BusinessException(50000, "画布 JSON 格式错误");
         }
 
-        // 插入主流水
         WorkflowRunEntity runEntity = new WorkflowRunEntity();
         runEntity.setWorkflowId(workflow.getId());
         runEntity.setTraceId(traceId);
         runEntity.setToolCallId(toolCallId != null ? toolCallId : "call_" + System.currentTimeMillis());
-        runEntity.setInput(inputParams != null ? inputParams.toString() : "{}");
+        runEntity.setInput(inputParams); // 🌟 直接传 JsonNode
         runEntity.setStatus("running");
         runEntity.setStartedAt(LocalDateTime.now());
         workflowRunMapper.insert(runEntity);
@@ -133,7 +112,10 @@ public class WorkflowServiceImpl implements WorkflowService {
             String result = workflowEngine.runWorkflow(graph, inputParams, traceId, runEntity.getId(), agentId);
 
             runEntity.setStatus("success");
-            runEntity.setOutput(result);
+            // 🌟 核心修复：引擎返回的是 String，需要转成 JsonNode 存入
+            if (result != null) {
+                runEntity.setOutput(objectMapper.valueToTree(result));
+            }
             runEntity.setEndedAt(LocalDateTime.now());
             workflowRunMapper.updateById(runEntity);
             return result;
@@ -146,8 +128,6 @@ public class WorkflowServiceImpl implements WorkflowService {
         }
     }
 
-    // ================= 私有辅助方法 =================
-
     private WorkflowEntity getEntityOrThrow(String workflowId) {
         Long id;
         try {
@@ -155,39 +135,23 @@ public class WorkflowServiceImpl implements WorkflowService {
         } catch (NumberFormatException e) {
             throw new BusinessException(40400, "工作流不存在");
         }
-
         WorkflowEntity entity = workflowMapper.selectById(id);
-        if (entity == null || entity.getDeletedAt() != null) {
-            throw new BusinessException(40400, "工作流不存在");
-        }
+        if (entity == null || entity.getDeletedAt() != null) throw new BusinessException(40400, "工作流不存在");
         return entity;
     }
 
     private WorkflowVO toVO(WorkflowEntity entity) {
-        return new WorkflowVO(
-                entity.getId(),
-                entity.getName(),
-                entity.getCode(),
-                entity.getDescription(),
-                entity.getStatus(),
-                entity.getCreatedAt(),
-                entity.getUpdatedAt()
-        );
+        return new WorkflowVO(entity.getId(), entity.getName(), entity.getCode(), entity.getDescription(), entity.getStatus(), entity.getCreatedAt(), entity.getUpdatedAt());
     }
 
     private WorkflowDetailVO toDetailVO(WorkflowEntity entity) {
-        JsonNode definitionNode = null;
-        if (entity.getDefinition() != null) {
-            try {
-                definitionNode = objectMapper.readTree(entity.getDefinition());
-            } catch (Exception ignored) {}
-        }
+        // 🌟 核心修复：不用再 readTree 解析了，直接传！
         return new WorkflowDetailVO(
                 entity.getId(),
                 entity.getName(),
                 entity.getCode(),
                 entity.getDescription(),
-                definitionNode,
+                entity.getDefinition(), // 直接传 JsonNode
                 entity.getStatus(),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()

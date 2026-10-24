@@ -93,8 +93,8 @@ public class PluginServiceImpl implements PluginService {
         tool.setName(request.getName());
         tool.setCode(request.getCode());
         tool.setDescription(request.getDescription());
-        tool.setParameters(request.getParameters().toString());
-        tool.setOutputSchema(request.getOutputSchema() != null ? request.getOutputSchema().toString() : null);
+        tool.setParameters(request.getParameters());
+        tool.setOutputSchema(request.getOutputSchema() != null ? request.getOutputSchema() : null);
         tool.setStatus("active");
         tool.setCreatedAt(LocalDateTime.now());
         tool.setUpdatedAt(LocalDateTime.now());
@@ -107,8 +107,6 @@ public class PluginServiceImpl implements PluginService {
         Map<String, Object> mockResult = new HashMap<>();
         mockResult.put("toolCallId", "tc_test_" + System.currentTimeMillis());
         mockResult.put("success", true);
-
-        // 模拟真实返回的 data 结构
         Map<String, Object> data = new HashMap<>();
         if (request.getArgs() != null && request.getArgs().has("city")) {
             data.put("city", request.getArgs().get("city").asText());
@@ -118,66 +116,59 @@ public class PluginServiceImpl implements PluginService {
             data.put("result", "模拟执行成功");
         }
         mockResult.put("data", data);
-
         mockResult.put("error", null);
         mockResult.put("durationMs", 85);
         return mockResult;
     }
 
     @Override
-    public ToolInvokeVO invokeTool(String toolName, JsonNode args, String traceId, String toolCallId, String agentId) {
-        PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>().eq(PluginToolEntity::getCode, toolName));
-        if (tool == null) throw new BusinessException(40400, "工具不存在");
+    public ToolInvokeVO invokeTool(String pluginId, String toolCode, JsonNode args, String traceId, String toolCallId, String agentId) {
+        // 🌟 联合查询，绝对安全
+        PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
+                .eq(PluginToolEntity::getPluginId, Long.valueOf(pluginId))
+                .eq(PluginToolEntity::getCode, toolCode)
+                .isNull(PluginToolEntity::getDeletedAt)
+        );
+
+        if (tool == null) throw new BusinessException(40400, "该插件下工具不存在");
 
         long startTime = System.currentTimeMillis();
-
         PluginInvocationEntity invocation = new PluginInvocationEntity();
         invocation.setPluginId(tool.getPluginId());
         invocation.setAgentId(Long.valueOf(agentId));
         invocation.setTraceId(traceId);
         invocation.setToolCallId(toolCallId);
-        invocation.setToolCode(toolName);
+        invocation.setToolCode(toolCode);
         invocation.setStatus("running");
-
-        // 🌟 修改点 1：args 是 JsonNode，直接塞进去
         invocation.setArgsSummary(args);
         invocation.setStartedAt(LocalDateTime.now());
         invocationMapper.insert(invocation);
 
         try {
-            String pythonUrl = "http://localhost:8000/ai/tools/" + toolName + "/invoke";
-
+            String pythonUrl = "http://localhost:8000/ai/tools/" + toolCode + "/invoke";
             Map<String, Object> requestBody = new HashMap<>();
             requestBody.put("args", objectMapper.convertValue(args, Map.class));
-
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("X-Trace-Id", traceId);
             headers.set("X-Service-Token", System.getenv("AGENT_INTERNAL_TOKEN"));
-
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
+            @SuppressWarnings("unchecked")
             Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
 
             long duration = System.currentTimeMillis() - startTime;
             invocation.setStatus("success");
             invocation.setDurationMs((int) duration);
-
-            // 🌟 修改点 2：把 Map 转换为 JsonNode 塞进去
-            if (response != null) {
-                invocation.setOutputSummary(objectMapper.valueToTree(response));
-            } else {
-                invocation.setOutputSummary(null);
-            }
-
+            if (response != null) invocation.setOutputSummary(objectMapper.valueToTree(response));
             invocation.setFinishedAt(LocalDateTime.now());
             invocationMapper.updateById(invocation);
 
             if (response != null) {
-                return objectMapper.convertValue(response, ToolInvokeVO.class);
+                ToolInvokeVO vo = objectMapper.convertValue(response, ToolInvokeVO.class);
+                return new ToolInvokeVO(toolCallId, vo.success(), vo.data(), vo.error(), (int) duration);
             }
             return new ToolInvokeVO(toolCallId, false, null, "Python 返回为空", 0);
-
         } catch (Exception e) {
             long duration = System.currentTimeMillis() - startTime;
             invocation.setStatus("failed");
@@ -185,9 +176,19 @@ public class PluginServiceImpl implements PluginService {
             invocation.setErrorSummary(e.getMessage());
             invocation.setFinishedAt(LocalDateTime.now());
             invocationMapper.updateById(invocation);
-
             return new ToolInvokeVO(toolCallId, false, null, "Java调Python失败: " + e.getMessage(), (int) duration);
         }
+    }
+
+    // 核心实现：不管画布传什么 toolCode，直接反查出它真实的 pluginId
+    @Override
+    public Long getPluginIdByToolCode(String toolCode) {
+        PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
+                .eq(PluginToolEntity::getCode, toolCode)
+                .isNull(PluginToolEntity::getDeletedAt)
+                .last("LIMIT 1"));
+        if (tool == null) throw new BusinessException(40400, "未知工具: " + toolCode);
+        return tool.getPluginId();
     }
 
     private PluginEntity getPluginOrThrow(String idStr) {
@@ -198,45 +199,22 @@ public class PluginServiceImpl implements PluginService {
     }
 
     private PluginVO toVO(PluginEntity entity) {
-        return new PluginVO(
-                entity.getId(),
-                entity.getName(),
-                entity.getCode(),
-                entity.getDescription(),
-                entity.getIcon(),
-                entity.getType(),
-                entity.getStatus(),
-                entity.getCreatedAt()
-        );
+        return new PluginVO(entity.getId(), entity.getName(), entity.getCode(), entity.getDescription(), entity.getIcon(), entity.getType(), entity.getStatus(), entity.getCreatedAt());
     }
 
     private PluginDetailVO toDetailVO(PluginEntity entity, List<PluginToolEntity> tools) {
-        List<PluginToolVO> toolVOs = tools.stream().map(t -> {
-            JsonNode parametersNode = null;
-            JsonNode outputSchemaNode = null;
-            try {
-                // 🌟 修改点 3：用 readTree 解析 String 为真实的 JSON 对象（千万不要用 valueToTree）
-                if (t.getParameters() != null && !t.getParameters().isEmpty()) {
-                    parametersNode = objectMapper.readTree(t.getParameters());
-                }
-                if (t.getOutputSchema() != null && !t.getOutputSchema().isEmpty()) {
-                    outputSchemaNode = objectMapper.readTree(t.getOutputSchema());
-                }
-            } catch (Exception e) {
-                // ignore
-            }
-
-            return new PluginToolVO(
-                    t.getId(),
-                    t.getPluginId(),
-                    t.getName(),
-                    t.getCode(),
-                    t.getDescription(),
-                    parametersNode,
-                    outputSchemaNode,
-                    t.getStatus()
-            );
-        }).collect(Collectors.toList());
+        List<PluginToolVO> toolVOs = tools.stream().map(t ->
+                new PluginToolVO(
+                        t.getId(),
+                        t.getPluginId(),
+                        t.getName(),
+                        t.getCode(),
+                        t.getDescription(),
+                        t.getParameters(),
+                        t.getOutputSchema(),
+                        t.getStatus()
+                )
+        ).collect(Collectors.toList());
 
         return new PluginDetailVO(
                 entity.getId(),

@@ -21,9 +21,10 @@ public class ToolController {
     }
 
     @Operation(summary = "正式执行工具（供核心E/C调用）")
-    @PostMapping("/{toolName}/invoke")
+    @PostMapping("/{pluginId}/{toolCode}/invoke")
     public Result<ToolInvokeVO> invokeTool(
-            @PathVariable String toolName,
+            @PathVariable String pluginId,
+            @PathVariable String toolCode,
             @RequestHeader(value = "X-Trace-Id", required = false) String traceId,
             @Valid @RequestBody ToolInvokeRequestDTO requestBody) {
 
@@ -36,9 +37,9 @@ public class ToolController {
             toolCallId = "call_" + System.currentTimeMillis();
         }
 
-        // 从 requestBody 中获取 agentId
         return Result.success(pluginService.invokeTool(
-                toolName,
+                pluginId,
+                toolCode,
                 requestBody.getArgs(),
                 traceId,
                 toolCallId,

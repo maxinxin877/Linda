@@ -58,7 +58,7 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
         entity.setAgentId(agentId);
         entity.setWorkflowId(workflowId);
         entity.setEnabled(request.getEnabled() != null ? request.getEnabled() : true);
-        entity.setConfigJson(request.getConfigJson() != null ? request.getConfigJson().toString() : null);
+        entity.setConfigJson(request.getConfigJson() != null ? request.getConfigJson() : null);
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
 
@@ -75,7 +75,7 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
             entity.setEnabled(request.getEnabled());
         }
         if (request.getConfigJson() != null) {
-            entity.setConfigJson(request.getConfigJson().toString());
+            entity.setConfigJson(request.getConfigJson());
         }
         entity.setUpdatedAt(LocalDateTime.now());
 
@@ -166,7 +166,7 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
         JsonNode configNode = null;
         if (entity.getConfigJson() != null) {
             try {
-                configNode = objectMapper.readTree(entity.getConfigJson());
+                configNode = objectMapper.readTree(entity.getConfigJson().traverse());
             } catch (Exception ignored) {}
         }
 

@@ -27,7 +27,7 @@ class BaseTool(ABC):
         }
 
 class TimeTool(BaseTool):
-    name = "get_current_time"
+    name = "system__get_current_time"
     description = "获取当前的系统时间和日期"
     parameters = {"type": "object", "properties": {}}
 
@@ -35,7 +35,7 @@ class TimeTool(BaseTool):
         return {"current_time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
 
 class EchoTool(BaseTool):
-    name = "echo_text"
+    name = "system__echo_text"
     description = "回显用户输入的文本"
     parameters = {
         "type": "object",
@@ -46,7 +46,7 @@ class EchoTool(BaseTool):
         return {"echo": args.get("text", "")}
 
 class WeatherTool(BaseTool):
-    name = "get_weather"
+    name = "weather__get_weather"
     description = "查询指定城市的天气情况"
     parameters = {
         "type": "object",
@@ -64,7 +64,6 @@ class WeatherTool(BaseTool):
             
             current_condition = data["current_condition"][0]
             
-            # 🌟 修复天气容错：有中文取中文，没中文取英文
             if "lang_zh" in current_condition:
                 weather_desc = current_condition["lang_zh"][0]["value"]
             else:
@@ -81,7 +80,7 @@ class WeatherTool(BaseTool):
             return {"error": f"查询天气失败: {str(e)}"}
 
 class SearchTool(BaseTool):
-    name = "web_search"
+    name = "search__web_search"
     description = "当用户询问新闻、最新资讯、实时动态、搜索资料时，【必须】使用此工具进行联网搜索"
     parameters = {
         "type": "object",
@@ -108,7 +107,6 @@ class SearchTool(BaseTool):
             response.raise_for_status()
             data = response.json()
             
-            # 🌟 完美解析 LangSearch 返回的嵌套结构
             results = []
             web_pages = data.get("data", {}).get("webPages", {}).get("value", [])
             for item in web_pages:

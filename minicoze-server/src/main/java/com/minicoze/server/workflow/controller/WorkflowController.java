@@ -40,10 +40,13 @@ public class WorkflowController {
 
     @Operation(summary = "获取工作流列表", description = "按更新时间倒序排列")
     @GetMapping
-    public Result<List<WorkflowVO>> list() {
-        return Result.success(workflowService.listWorkflows());
+    public Result<Map<String, Object>> list() {
+        List<WorkflowVO> list = workflowService.listWorkflows();
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", list.size());
+        data.put("list", list);
+        return Result.success(data);
     }
-
     @Operation(summary = "获取工作流详情", description = "包含画布 definition")
     @GetMapping("/{workflowId}")
     public Result<WorkflowDetailVO> detail(@PathVariable String workflowId) {

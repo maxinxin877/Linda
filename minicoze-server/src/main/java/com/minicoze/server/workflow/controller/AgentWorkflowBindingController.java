@@ -51,15 +51,12 @@ public class AgentWorkflowBindingController {
     public Result<Map<String, Object>> listByAgent(
             @RequestParam(value = "agentId", required = false) String agentId) {
 
-        // 1. 如果 没传 agentId，默认给个 1001（防止直接报错 500）
         if (agentId == null || agentId.trim().isEmpty()) {
             agentId = "1001";
         }
 
-        // 2. 查询数据
         List<BindingVO> list = bindingService.listBindingsByAgent(agentId);
 
-        // 3. 按照契约包装 total 和 list
         Map<String, Object> data = new HashMap<>();
         data.put("total", list.size());
         data.put("list", list);

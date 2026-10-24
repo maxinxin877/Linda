@@ -43,9 +43,9 @@ public class PluginController {
         // 1. 查询数据
         List<PluginVO> list = pluginService.listPlugins(keyword);
 
-        // 2. 组装契约规定的格式 { total, page, pageSize, list }
+        // 2. 组装契约规定的格式
         Map<String, Object> data = new HashMap<>();
-        data.put("total", list.size()); // 一期简单实现：当前查出的数量就是总数
+        data.put("total", list.size());
         data.put("page", page);
         data.put("pageSize", pageSize);
         data.put("list", list);

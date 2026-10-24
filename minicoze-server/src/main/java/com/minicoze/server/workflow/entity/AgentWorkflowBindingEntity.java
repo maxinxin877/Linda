@@ -1,14 +1,17 @@
 package com.minicoze.server.workflow.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDateTime;
 
 /**
  * Agent-工作流绑定表（agent_workflow_binding）
  */
-@TableName("agent_workflow_binding")
+@TableName(value = "agent_workflow_binding", autoResultMap = true)
 public class AgentWorkflowBindingEntity {
 
     @TableId(type = IdType.ASSIGN_ID)
@@ -17,7 +20,8 @@ public class AgentWorkflowBindingEntity {
     private Long agentId;
     private Long workflowId;
     private Boolean enabled;
-    private String configJson;
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private JsonNode configJson;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private LocalDateTime deletedAt;
@@ -31,8 +35,8 @@ public class AgentWorkflowBindingEntity {
     public void setWorkflowId(Long workflowId) { this.workflowId = workflowId; }
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }
-    public String getConfigJson() { return configJson; }
-    public void setConfigJson(String configJson) { this.configJson = configJson; }
+    public JsonNode getConfigJson() { return configJson; }
+    public void setConfigJson(JsonNode configJson) { this.configJson = configJson; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

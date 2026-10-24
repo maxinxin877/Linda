@@ -26,14 +26,10 @@ public class WorkflowEngine {
         this.nodeMapper = nodeMapper;
     }
 
-    // 🌟 接收 5 个参数
     public String runWorkflow(CanvasGraphDTO graph, JsonNode initialInput, String traceId, Long runId, String agentId) {
         List<String> executionOrder = DagParser.getExecutionOrder(graph);
-
         Map<String, String> context = new HashMap<>();
         String currentInput = initialInput != null ? initialInput.toString() : "{}";
-
-        // （如果你后面要让插件节点拿到真实 agentId，可以放进 context）
 
         if (!executionOrder.isEmpty()) {
             context.put(executionOrder.get(0), currentInput);
@@ -52,7 +48,8 @@ public class WorkflowEngine {
             nodeEntity.setRunId(runId);
             nodeEntity.setNodeId(nodeId);
             nodeEntity.setNodeType(currentNode.getType());
-            nodeEntity.setInput(currentInput);
+            nodeEntity.setInput(objectMapper.valueToTree(currentInput));
+
             nodeEntity.setStatus("running");
             nodeEntity.setStartedAt(LocalDateTime.now());
             nodeMapper.insert(nodeEntity);
@@ -63,16 +60,12 @@ public class WorkflowEngine {
                 if (currentNode.getData() != null) {
                     String nodeDataStr = currentNode.getData().toString();
                     String resolvedDataStr = VariableResolver.resolve(nodeDataStr, context);
-                    try {
-                        currentNode.setData(objectMapper.readTree(resolvedDataStr));
-                    } catch (Exception e) {
-                        throw new BusinessException(50000, "节点变量解析失败");
-                    }
+                    currentNode.setData(objectMapper.readTree(resolvedDataStr));
                 }
 
                 String output = executor.execute(currentNode, currentInput, traceId);
 
-                nodeEntity.setOutput(output);
+                nodeEntity.setOutput(objectMapper.valueToTree(output));
                 nodeEntity.setStatus("success");
                 nodeEntity.setDurationMs((int)(System.currentTimeMillis() - startTime));
                 nodeEntity.setEndedAt(LocalDateTime.now());
