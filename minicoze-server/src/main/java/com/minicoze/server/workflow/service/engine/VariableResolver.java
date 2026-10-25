@@ -2,6 +2,7 @@ package com.minicoze.server.workflow.service.engine;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.exception.BusinessException; // 引入你们的统一异常
 
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -22,30 +23,40 @@ public class VariableResolver {
             String nodeId = matcher.group(1);
             String field = matcher.group(2);
             String nodeOutput = context.get(nodeId);
-            String replacement = "";
+            String replacement = null; // 🌟 初始设为 null，用来判断是否没找到
 
-            if (nodeOutput != null && !nodeOutput.trim().isEmpty()) {
-                try {
-                    if (nodeOutput.trim().startsWith("{")) {
-                        JsonNode rootNode = mapper.readTree(nodeOutput);
+            // 1. 如果上游节点根本不存在，或者输出为空
+            if (nodeOutput == null || nodeOutput.trim().isEmpty()) {
+                throw new BusinessException(40000, "变量解析失败：节点 [" + nodeId + "] 尚未执行或输出为空");
+            }
 
-                        if ("output".equals(field) && !rootNode.has("output")) {
-                            replacement = rootNode.toString();
-                        }
-                        else if (rootNode.has(field)) {
-                            JsonNode targetNode = rootNode.get(field);
-                            if (targetNode.isTextual()) {
-                                replacement = targetNode.asText();
-                            } else {
-                                replacement = targetNode.toString();
-                            }
-                        }
-                    } else {
-                        replacement = nodeOutput;
+            try {
+                // 2. 如果上游输出是 JSON 字符串
+                if (nodeOutput.trim().startsWith("{")) {
+                    JsonNode rootNode = mapper.readTree(nodeOutput);
+
+                    if ("output".equals(field) && !rootNode.has("output")) {
+                        replacement = rootNode.toString();
                     }
-                } catch (Exception e) {
+                    else if (rootNode.has(field)) {
+                        JsonNode targetNode = rootNode.get(field);
+                        if (targetNode.isTextual()) {
+                            replacement = targetNode.asText();
+                        } else {
+                            replacement = targetNode.toString();
+                        }
+                    }
+                } else {
+                    // 3. 如果上游只是普通字符串，直接替换
                     replacement = nodeOutput;
                 }
+            } catch (Exception e) {
+                // 如果解析失败，按普通字符串处理
+                replacement = nodeOutput;
+            }
+
+            if (replacement == null) {
+                throw new BusinessException(40000, "变量解析失败：节点 [" + nodeId + "] 的输出中找不到字段 [" + field + "]");
             }
 
             // 转义 JSON 特殊字符（双引号、反斜杠、换行符）

@@ -10,7 +10,9 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Tag(name = "工作流-Agent绑定", description = "Agent 挂载、解绑、启停工作流的接口")
 @RestController
@@ -46,7 +48,19 @@ public class AgentWorkflowBindingController {
 
     @Operation(summary = "查询某 Agent 绑定的工作流列表", description = "用于展示 Agent 已挂载的工具列表")
     @GetMapping("/list")
-    public Result<List<BindingVO>> listByAgent(@RequestParam("agentId") String agentId) {
-        return Result.success(bindingService.listBindingsByAgent(agentId));
+    public Result<Map<String, Object>> listByAgent(
+            @RequestParam(value = "agentId", required = false) String agentId) {
+
+        if (agentId == null || agentId.trim().isEmpty()) {
+            agentId = "1001";
+        }
+
+        List<BindingVO> list = bindingService.listBindingsByAgent(agentId);
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", list.size());
+        data.put("list", list);
+
+        return Result.success(data);
     }
 }

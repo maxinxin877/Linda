@@ -1,14 +1,17 @@
 package com.minicoze.server.workflow.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDateTime;
 
 /**
  * 工作流表（workflow）
  */
-@TableName("workflow")
+@TableName(value = "workflow", autoResultMap = true)
 public class WorkflowEntity {
 
     @TableId(type = IdType.ASSIGN_ID)
@@ -17,7 +20,8 @@ public class WorkflowEntity {
     private String code;
     private String name;
     private String description;
-    private String definition;     // 画布 JSON（字符串）
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private JsonNode definition;
     private String status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -32,8 +36,8 @@ public class WorkflowEntity {
     public void setName(String name) { this.name = name; }
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
-    public String getDefinition() { return definition; }
-    public void setDefinition(String definition) { this.definition = definition; }
+    public JsonNode getDefinition() { return definition; }
+    public void setDefinition(JsonNode definition) { this.definition = definition; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public LocalDateTime getCreatedAt() { return createdAt; }

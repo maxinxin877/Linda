@@ -11,21 +11,18 @@ load_dotenv()
 
 router = APIRouter(prefix="/chat", tags=["AI 对话"])
 
-DEFAULT_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-v4.1-flash")
-
 client = OpenAI(
     api_key=os.getenv("DEEPSEEK_API_KEY"),
     base_url=os.getenv("DEEPSEEK_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
 )
-DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-v4.1-flash")
+DEFAULT_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-v4.1-flash")
 
-# 定义请求体
 class ChatRequest(BaseModel):
-    message: str   
-    history: List[Dict[str, Any]] = [] # 支持多轮对话
-    system_prompt: str = " "
+    message: str
+    history: List[Dict[str, Any]] = []
+    system_prompt: str = ""
     model: str = DEFAULT_MODEL
-# 定义响应体
+
 class ChatResponse(BaseModel):
     reply: str
     tool_used: str | None = None
@@ -34,19 +31,18 @@ class ChatResponse(BaseModel):
 def chat_with_tools(request: ChatRequest):
     print(f"👤 收到用户提问: {request.message}")
     print(f"🧠 接收到的 Model: {request.model}, SystemPrompt: {request.system_prompt}")
+    
     tools = [tool.to_openai_schema() for tool in AVAILABLE_TOOLS.values()]
     
-    # 组装历史消息和系统提示词
     messages = []
     if request.system_prompt:
         messages.append({"role": "system", "content": request.system_prompt})
     
     messages.extend(request.history)
-    messages.append({'role': 'user', 'content': request.message}) 
+    messages.append({'role': 'user', 'content': request.message})
     
-    # 第一次请求模型
     response = client.chat.completions.create(
-        model=DEEPSEEK_MODEL,
+        model=request.model,
         messages=messages,
         tools=tools,
         tool_choice="auto"
@@ -55,7 +51,6 @@ def chat_with_tools(request: ChatRequest):
     response_message = response.choices[0].message
     tool_used = None
     
-    # 如果决定调工具
     if response_message.tool_calls:
         tool_call = response_message.tool_calls[0]
         tool_name = tool_call.function.name
@@ -64,11 +59,19 @@ def chat_with_tools(request: ChatRequest):
         
         print(f"🤖 模型决定调用工具: {tool_name}")
         
-        # 执行工具
+        
+        if tool_name not in AVAILABLE_TOOLS:
+            for key in AVAILABLE_TOOLS.keys():
+                if key.endswith(f"__{tool_name}"):
+                    tool_name = key
+                    break
+        
+        if tool_name not in AVAILABLE_TOOLS:
+            return ChatResponse(reply=f"系统错误：未找到工具 {tool_name}", tool_used=tool_name)
+        
         tool_instance = AVAILABLE_TOOLS[tool_name]
         tool_result = tool_instance.invoke(tool_args)
         
-        # 回灌结果
         messages.append(response_message)
         messages.append({
             "role": "tool",
@@ -76,9 +79,8 @@ def chat_with_tools(request: ChatRequest):
             "content": json.dumps(tool_result, ensure_ascii=False)
         })
         
-        # 第二次请求模型生成最终回复
         second_response = client.chat.completions.create(
-            model=DEEPSEEK_MODEL,
+            model=request.model,
             messages=messages
         )
         final_reply = second_response.choices[0].message.content

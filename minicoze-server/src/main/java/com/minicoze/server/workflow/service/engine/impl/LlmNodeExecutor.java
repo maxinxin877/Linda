@@ -2,7 +2,7 @@ package com.minicoze.server.workflow.service.engine.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.BizException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.service.engine.NodeExecutor;
 import org.springframework.http.HttpEntity;
@@ -29,10 +29,9 @@ public class LlmNodeExecutor implements NodeExecutor {
     @Override
     public String execute(CanvasGraphDTO.Node node, String inputData, String traceId) {
         try {
-            // 🌟 核心修复：配置从 node.getData() 读取，而不是从 inputData 读取
             String prompt = "";
             String systemPrompt = "";
-            String modelName = "deepseek-v4-flash";
+            String modelName = "deepseek-v4.1-flash";
 
             if (node.getData() != null) {
                 if (node.getData().has("userPrompt")) prompt = node.getData().get("userPrompt").asText();
@@ -67,7 +66,7 @@ public class LlmNodeExecutor implements NodeExecutor {
             Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
 
             if (response == null || !response.containsKey("reply")) {
-                throw new BizException(50000, "Python 服务返回格式错误，缺少 reply 字段");
+                throw new BusinessException(50000, "Python 服务返回格式错误，缺少 reply 字段");
             }
 
             String reply = (String) response.get("reply");
@@ -79,7 +78,7 @@ public class LlmNodeExecutor implements NodeExecutor {
             return objectMapper.writeValueAsString(output);
 
         } catch (Exception e) {
-            throw new BizException(50000, "LLM 节点执行失败: " + e.getMessage());
+            throw new BusinessException(50000, "LLM 节点执行失败: " + e.getMessage());
         }
     }
 

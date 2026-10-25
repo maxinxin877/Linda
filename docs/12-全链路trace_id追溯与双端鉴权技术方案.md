@@ -440,8 +440,8 @@ public AgentTracePrincipal resolveByTraceId(String traceId) {
     // ① 格式校验：TraceConstants.HEX32
     // ② SELECT trace_id, user_id, conversation_id, agent_version_id, status
     //      FROM agent_trace WHERE trace_id = ? AND deleted_at IS NULL
-    // ③ 查不到 → throw BizException(ErrorCode.PARAM_INVALID)   // 40001
-    // ④ status = ABORTED → throw BizException(ErrorCode.CONVERSATION_DELETED)  // 40900
+    // ③ 查不到 → throw BusinessException(ErrorCode.PARAM_INVALID)   // 40001
+    // ④ status = ABORTED → throw BusinessException(ErrorCode.CONVERSATION_DELETED)  // 40900
     // ⑤ 返回 Principal(userId, conversationId, status)
 }
 ```

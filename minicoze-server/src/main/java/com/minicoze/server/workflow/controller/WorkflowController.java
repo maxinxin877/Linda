@@ -1,6 +1,7 @@
 package com.minicoze.server.workflow.controller;
 
 import com.minicoze.server.common.Result;
+import com.minicoze.server.security.TraceIdContext;
 import com.minicoze.server.workflow.vo.BindingVO;
 import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
@@ -14,7 +15,9 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Tag(name = "工作流-画布管理", description = "工作流画布的增删改查接口")
 @RestController
@@ -37,10 +40,13 @@ public class WorkflowController {
 
     @Operation(summary = "获取工作流列表", description = "按更新时间倒序排列")
     @GetMapping
-    public Result<List<WorkflowVO>> list() {
-        return Result.success(workflowService.listWorkflows());
+    public Result<Map<String, Object>> list() {
+        List<WorkflowVO> list = workflowService.listWorkflows();
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", list.size());
+        data.put("list", list);
+        return Result.success(data);
     }
-
     @Operation(summary = "获取工作流详情", description = "包含画布 definition")
     @GetMapping("/{workflowId}")
     public Result<WorkflowDetailVO> detail(@PathVariable String workflowId) {
@@ -64,22 +70,29 @@ public class WorkflowController {
 
     @Operation(summary = "查询工作流被哪些 Agent 绑定", description = "删除工作流前置校验，做删除保护")
     @GetMapping("/{workflowId}/bind-agents")
-    public Result<List<BindingVO>> listAgentsByWorkflow(@PathVariable String workflowId) {
-        return Result.success(bindingService.listAgentsByWorkflow(workflowId));
+    public Result<Map<String, Object>> listAgentsByWorkflow(@PathVariable String workflowId) {
+
+        List<BindingVO> list = bindingService.listAgentsByWorkflow(workflowId);
+
+        // 包装成契约格式
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", list.size());
+        data.put("list", list);
+
+        return Result.success(data);
     }
 
     @Operation(summary = "执行工作流", description = "核心 E 或测试调用此接口运行工作流")
     @PostMapping("/run")
     public Result<String> run(@Valid @RequestBody RunWorkflowRequestDTO request) {
-
-        String traceId = com.minicoze.server.security.TraceIdContext.get();
-        System.out.println(">>> 当前工作流真实的 TraceId: " + traceId);
+        String traceId = TraceIdContext.get();
 
         String result = workflowService.runWorkflow(
                 request.getWorkflowId(),
                 request.getInputParams(),
                 traceId,
-                request.getToolCallId()
+                request.getToolCallId(),
+                request.getAgentId()
         );
         return Result.success(result);
     }
