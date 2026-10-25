@@ -7,8 +7,8 @@ import com.minicoze.server.common.model.agent.AgentMetaBundle;
 /**
  * 装配 {@link AgentRuntimeContext}。
  *
- * 模型连接信息按 Agent 动态取（baseUrl / apiKey / modelName 来自核心 D 的 model_config，
- * API Key 由核心 D 解密后给出）——不同 Agent 可挂不同服务商，固定配置会把全平台锁死成一家。
+ * 模型连接信息按 Agent 动态取（baseUrl / apiKey / modelName 来自基础 D 的 model_config，
+ * API Key 由基础 D 解密后给出）——不同 Agent 可挂不同服务商，固定配置会把全平台锁死成一家。
  *
  * 方法一律收 {@link AgentInfo} 而非 agentId：一次对话只查一次核心 A，查好后放进
  * {@code ChatPrepare} 供后续复用。

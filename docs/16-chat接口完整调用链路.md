@@ -161,7 +161,7 @@ List<Integer> seqs = seqAllocator.nextSeqs(conversationId, 2);  // 一次分配�
 | `agentId` | 入参 | ✓ |
 | `versionId` | 核心 A | `null`（未接入） |
 | `modelId` | `resolved.modelConfigId()` | = `model_config.id` |
-| `modelName` / `baseUrl` / `apiKey` | `ModelConnectionProvider.get()` | 核心 D |
+| `modelName` / `baseUrl` / `apiKey` | `ModelConnectionProvider.get()` | 基础 D |
 | `systemPrompt` | 核心 A | `""`（**未接入**） |
 | `temperature` | 核心 A | `0.7` |
 | `maxTokens` | 核心 A | `8192`（推理模型思考 token 也占配额） |
@@ -172,7 +172,7 @@ List<Integer> seqs = seqAllocator.nextSeqs(conversationId, 2);  // 一次分配�
 | 情况 | Provider 行为 | 本类处理 | 用户看到 |
 |---|---|---|---|
 | 核心 A 未接入 | 无 Bean | `ResolvedModel(null, null)` | 「模型服务地址未配置」 |
-| 核心 D 未接入 | 无 Bean | `ResolvedModel(id, null)` | 同上 |
+| 基础 D 未接入 | 无 Bean | `ResolvedModel(id, null)` | 同上 |
 | **模型不可用**（停用/软删） | `get()` 返回 null | **抛 40401** | 「模型配置不存在或已停用」 |
 
 🔴 第三种不能静默降级——混进「还没接」会让人排查找错方向。

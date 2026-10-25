@@ -7,7 +7,7 @@
 
 🔴 **连接信息按 Agent 动态下发，不读固定配置**：
 ``base_url`` / ``api_key`` / ``model_name`` 全部来自
-``context.agent_config``（核心 E 装配、核心 D 解密后给出）——
+``context.agent_config``（核心 E 装配、基础 D 解密后给出）——
 不同 Agent 可以挂不同服务商（百炼 / DeepSeek / Kimi…），
 用固定配置项就锁死成一家了。
 

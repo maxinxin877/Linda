@@ -35,7 +35,7 @@ public record AgentRuntimeContext(
      * @param modelName    实际调用模型标识，如 qwen-plus / deepseek-chat
      * @param baseUrl      OpenAI 兼容端点（不含 /chat/completions）。
      *                     🔴 由 Agent 配置动态下发——不同 Agent 可挂不同服务商
-     * @param apiKey       上游 API Key 明文（核心 D 解密后给出）。
+     * @param apiKey       上游 API Key 明文（基础 D 解密后给出）。
      *                     ⚠️ 内部契约字段，禁止进出参 / 日志，落库只记 model_config.id
      * @param topP         核采样阈值。与 temperature 同级，不做进 extra——
      *                     extra 是 Map，类型不安全，且语义上是「其余透传参数」。

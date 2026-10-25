@@ -35,7 +35,7 @@ import com.minicoze.server.security.TraceIdContext;
  * {@link AgentConfigService} 实现：把 Agent 配置、模型连接、工具元数据装配成
  * 可下发给 Python 的运行时上下文。
  *
- * 数据源分属不同模块：Agent 配置取核心 A 的 {@link AgentInfo}，模型连接取核心 D 的
+ * 数据源分属不同模块：Agent 配置取核心 A 的 {@link AgentInfo}，模型连接取基础 D 的
  * {@link ModelConnectionProvider}，工具元数据取本模块声明的三个端口
  * （{@link PluginToolPort} / {@link WorkflowPort} / {@link KnowledgeBasePort}）。
  * 端口由后续的适配器实现，本类不依赖也不修改队友模块的接口。
@@ -75,7 +75,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
     /** Agent 配置（核心 A） */
     private final ObjectProvider<AgentInfoProvider> agentInfoProvider;
 
-    /** 模型连接（核心 D）：baseUrl / apiKey / modelName */
+    /** 模型连接（基础 D）：baseUrl / apiKey / modelName */
     private final ObjectProvider<ModelConnectionProvider> modelConnectionProvider;
 
     /** 插件工具元数据（核心 F，经本模块端口） */
@@ -122,7 +122,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                     "", null, null, 8192, null, Map.of());
         }
 
-        // baseUrl / apiKey 是密文，必须由核心 D 解密
+        // baseUrl / apiKey 是密文，必须由基础 D 解密
         ModelConnectionProvider.ModelConnection conn = resolveConnection(info.modelConfigId());
 
         return new AgentRuntimeContext.AgentConfig(
@@ -189,7 +189,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
      * 取模型连接信息。三种「拿不到」处理方式不同：
      * 
      *   -{@code modelConfigId == null} → 空连接（草稿态可空）；-
-     *   -核心 D 未接入 → 空连接（占位态，Python 会报「模型服务地址未配置」）；-
+     *   -基础 D 未接入 → 空连接（占位态，Python 会报「模型服务地址未配置」）；-
      *   -模型不可用（不存在/停用/软删）→ 抛 40401。这是明确业务错误，
      *       静默降级会让人排查找错方向。-
      * 
@@ -202,7 +202,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
 
         ModelConnectionProvider provider = modelConnectionProvider.getIfAvailable();
         if (provider == null) {
-            log.info("[model-connection] 核心 D 未接入，返回空连接 modelConfigId={}", modelConfigId);
+            log.info("[model-connection] 基础 D 未接入，返回空连接 modelConfigId={}", modelConfigId);
             return null;
         }
 

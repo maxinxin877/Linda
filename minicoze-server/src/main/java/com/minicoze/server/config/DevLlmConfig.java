@@ -14,11 +14,11 @@ import com.minicoze.server.conversation.service.AgentInfoProvider;
 import com.minicoze.server.conversation.service.ModelConnectionProvider;
 
 /**
- * 本地开发用的模型连接占位实现（核心 A / 核心 D 未接入时的临时通道）。
+ * 本地开发用的模型连接占位实现（核心 A / 基础 D 未接入时的临时通道）。
  *
  * <p>🔴 <b>这是临时通道，队友的实现合并后必须关掉</b>：
  * 核心 A 负责 {@code agent_version.model_config_id} 与绑定表，
- * 核心 D 负责 {@code model_config} 的 baseUrl / apiKey / modelName。
+ * 基础 D 负责 {@code model_config} 的 baseUrl / apiKey / modelName。
  * 这两件事现在都还没有，本类用配置项直接顶替，好让对话链路先跑起来。
  *
  * <p>🔴 <b>必须靠 {@code minicoze.dev.llm.enabled} 开关隔离</b>：
@@ -42,7 +42,7 @@ public class DevLlmConfig {
     /**
      * 开发用模型连接。
      *
-     * <p>🔴 忽略入参 {@code modelConfigId}：核心 D 的 model_config 表还不存在，
+     * <p>🔴 忽略入参 {@code modelConfigId}：基础 D 的 model_config 表还不存在，
      * 没有真正的 id 可查，直接返回配置项里的连接信息。
      */
     @Bean

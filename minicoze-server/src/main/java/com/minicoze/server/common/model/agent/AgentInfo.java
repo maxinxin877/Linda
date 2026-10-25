@@ -18,9 +18,9 @@ import java.util.List;
  * @param versionId     agent_version.id，落 message.agent_version_id
  * @param modelConfigId model_config.id，落 agent_trace.model_id
  * @param modelProvider 模型供应商标识（如 deepseek / bailian）。仅作展示与
- *                      排障，不参与调用；baseUrl / apiKey 仍由核心 D 按
+ *                      排障，不参与调用；baseUrl / apiKey 仍由基础 D 按
  *                      modelConfigId 提供
- * @param modelName     Agent 配置的模型标识，如 qwen-plus。与核心 D 的
+ * @param modelName     Agent 配置的模型标识，如 qwen-plus。与基础 D 的
  *                      model_name 冲突时以本字段为准，因为 agent_trace
  *                      落的是这个值
  * @param historyTurns  上下文历史轮数。1 轮 = 一问一答 = 2 条消息。

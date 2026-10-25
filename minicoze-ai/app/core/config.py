@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     # ---- 大模型 ----
     # 🔴 **连接信息（base_url / api_key / model_name）不再走配置项**：
     #    它们按 Agent 动态下发 —— 来自 context.agent_config（核心 E 装配、
-    #    核心 D 解密后给出）。不同 Agent 可挂不同服务商（百炼 / DeepSeek / Kimi…），
+    #    基础 D 解密后给出）。不同 Agent 可挂不同服务商（百炼 / DeepSeek / Kimi…），
     #    用固定配置项就锁死成一家了。
     #    这里只留与服务商无关的通用参数。
     llm_timeout_seconds: float = 120.0  # 单次模型请求；整体超时由 body.timeoutSeconds 控制

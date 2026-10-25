@@ -63,11 +63,11 @@ class AgentConfig(BaseModel):
 
     :param agent_id:      核心 A 的 agent.id
     :param version_id:    本次使用的版本 id
-    :param model_id:      核心 D 的 model_config.id
+    :param model_id:      基础 D 的 model_config.id
     :param model_name:    实际调用模型标识（如 ``qwen-plus``）
     :param base_url:      模型服务商的 OpenAI 兼容端点（不含 ``/chat/completions``）。
                           🔴 **按 Agent 动态下发**，不同 Agent 可挂不同服务商
-    :param api_key:       上游 API Key 明文（核心 D 解密后给出）。
+    :param api_key:       上游 API Key 明文（基础 D 解密后给出）。
                           ⚠️ 内部契约字段，**禁止进日志**；Python 只用于
                           拼 ``Authorization: Bearer``
     :param system_prompt: 系统提示词

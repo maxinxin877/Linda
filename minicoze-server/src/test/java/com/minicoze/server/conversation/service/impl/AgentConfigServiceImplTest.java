@@ -132,7 +132,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("核心 D 未接入：返回空连接，不抛异常")
+    @DisplayName("基础 D 未接入：返回空连接，不抛异常")
     void coreDNotConnectedReturnsEmpty() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -210,7 +210,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("modelName 以 AgentInfo 为准，不是核心 D 的")
+    @DisplayName("modelName 以 AgentInfo 为准，不是基础 D 的")
     void modelNamePrefersAgentInfo() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -225,7 +225,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("modelName 为空时兜底到核心 D 的 modelName")
+    @DisplayName("modelName 为空时兜底到基础 D 的 modelName")
     void modelNameFallsBackToCoreD() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
