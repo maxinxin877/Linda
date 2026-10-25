@@ -462,9 +462,11 @@ return parsed if isinstance(parsed, dict) else {}
 |---|---|---|---|---|
 | **知识库** | `tool_name == "knowledge_search"` | `knowledge/service.py` → `client/knowledge.py` | `POST /api/knowledge/retrieve` body `{query, kbIds?/agentId?, topK?, conversationId?}` | `data.hits` |
 | **工作流** | `tool_name.startswith("__workflow__")` | `client/tool.py:WorkflowClient` | `POST /api/workflows/run` body `{agentId, workflowId, toolCallId, inputParams, messageId?}` | `data.result` |
-| **插件** | 其余 | `client/tool.py:PluginClient` | `POST /api/tools/{toolName}/invoke` body `{agentId, toolCallId, args}` | `data.data` |
+| **插件** | 其余 | `client/tool.py:PluginClient` | `POST /api/tools/{pluginId}/{toolCode}/invoke` body `{agentId, toolCallId, args}` | `data.data` |
 
 **工作流 ID 的来源**（`runtime.py:470-496`）：唯一来源是 Java 传入的 `refId`（= `workflow.id`）。🔴 工具名后缀只是 `workflow.code`——不是 id，核心 C 按 id 查。缺失直接报错，不猜。
+
+**插件 ID 的来源**：同样只有 `refId`（= `plugin.id`）。2026-10-25 核心 F 把 invoke 路径改成两级 `/tools/{pluginId}/{toolCode}/invoke`，`pluginId` 是雪花主键无法从工具名（只含 `plugin.code`/`tool.code`）推导，只能靠 Java 组装工具时下发。顺带关掉旧接口按裸 `code` 查表的歧义（两个插件各有一个 `echo` 会命中多行）。
 
 **插件/工作流的 ID 类型**：`agentId`/`workflowId`/`messageId` 是 BIGINT，用**数值**下发（内部链路不过浏览器，无 JS 精度问题）。
 
