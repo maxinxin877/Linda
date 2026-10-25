@@ -1,5 +1,11 @@
+import EmptyState from "@/components/status/EmptyState"
+
  function KnowledgePage (){
-    return <div>待开发</div>
+    return (
+        <div>
+            <EmptyState type="upload"/>
+        </div>
+    ) 
 }
 
 export default KnowledgePage

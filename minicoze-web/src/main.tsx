@@ -1,6 +1,5 @@
 // minicoze-web/src/main.tsx
 
-
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App as AntdApp, ConfigProvider } from 'antd';
@@ -42,7 +41,7 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
       }}
     >
       <AntdApp>
-        <RouterProvider router={router} />
+          <RouterProvider router={router} />
       </AntdApp>
     </ConfigProvider>
   </React.StrictMode>
