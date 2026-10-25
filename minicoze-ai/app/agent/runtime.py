@@ -150,6 +150,7 @@ class AgentRuntime:
                 model=self.config.model_name or None,
                 tools=allow_tools or None,
                 temperature=self.config.temperature,
+                top_p=self.config.top_p,
                 max_tokens=self.config.max_tokens,
             ):
                 if delta.content:
@@ -311,10 +312,7 @@ class AgentRuntime:
                 "type": "function",
                 "function": {
                     "name": KNOWLEDGE_TOOL_NAME,
-                    "description": (
-                        "检索企业知识库以回答事实性问题。"
-                        "参数 query 为检索词。"
-                    ),
+                    "description": self._knowledge_description(),
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -327,6 +325,42 @@ class AgentRuntime:
             })
 
         return definitions
+
+    def _knowledge_description(self) -> str:
+        """生成知识库工具的 description。
+
+        🔴 **必须把「有哪些库」写进描述**：模型靠这个判断「这个问题要不要
+        查库、查哪个范围」。只写「检索企业知识库」等于让模型盲猜 query，
+        跨库结果也分不清哪条权威。
+
+        数据来源：Java 在 ``extra.kbInfos`` 里带下来的
+        ``[{name, description}, ...]``。拿不到就退回通用文案，
+        不让描述变成空串——空 description 会让模型完全不知道该工具干嘛。
+        """
+        base = "检索企业知识库以回答事实性问题。"
+        extra = self.config.extra or {}
+        infos = extra.get("kbInfos")
+        if not isinstance(infos, (list, tuple)) or not infos:
+            return base + "参数 query 为检索词。"
+
+        lines: List[str] = []
+        for info in infos:
+            if not isinstance(info, dict):
+                continue
+            name = (info.get("name") or "").strip()
+            description = (info.get("description") or "").strip()
+            if not name:
+                continue
+            lines.append(f"- {name}：{description}" if description else f"- {name}")
+
+        if not lines:
+            return base + "参数 query 为检索词。"
+        return (
+            base
+            + "当前可检索的知识库：\n"
+            + "\n".join(lines)
+            + "\n参数 query 为检索词。"
+        )
 
     def _knowledge_enabled(self) -> bool:
         """该 Agent 是否绑定了知识库。
@@ -458,9 +492,10 @@ class AgentRuntime:
             #    （Python 不查库；工具名后缀只是 code，不是 id）
             workflow_id = self._workflow_id_of(tool_name, tool_specs, arguments)
             try:
+                # 🔴 不传 agentId：核心 C 的 workflow_run 表没有 agent_id 列，
+                #    传过去也落不了库。「哪个 Agent 跑的」靠 trace_id 反查 agent_trace。
                 data = await client.run(
                     workflow_id=workflow_id,
-                    agent_id=agent_id,
                     tool_call_id=tool_call_id,
                     input_params=arguments,
                     message_id=self._message_id_hint(),
@@ -475,10 +510,14 @@ class AgentRuntime:
             }
 
         # 插件：${plugin.code}__${tool.code}
+        # 🔴 pluginId = plugin.id，由 Java 组装工具时通过 refId 传下来
+        #    （Python 不查库；工具名里只有 code，没有 id）
+        plugin_id = self._ref_id_of(tool_name, tool_specs, what="插件")
         client = PluginClient()
         try:
             data = await client.invoke(
                 tool_name=tool_name,
+                plugin_id=plugin_id,
                 agent_id=agent_id,
                 tool_call_id=tool_call_id,
                 args=arguments,
@@ -496,21 +535,26 @@ class AgentRuntime:
 
     def _workflow_id_of(self, tool_name: str, tool_specs: Dict[str, AgentTool],
                         arguments: Dict[str, Any]) -> int:
-        """取工作流业务主键（核心 C 的 ``workflowId``）。
+        """取工作流业务主键（核心 C 的 ``workflowId``）。"""
+        return self._ref_id_of(tool_name, tool_specs, what="工作流")
 
-        🔴 **唯一来源是 Java 传入的 ``refId``**：核心 C 的接口要的是
-        ``workflow.id``（雪花），而工具名后缀只是 ``workflow.code``——
-        code 不是 id，直接把工具名当 workflowId 发过去，对面按 id 查必然查不到。
+    def _ref_id_of(self, tool_name: str, tool_specs: Dict[str, AgentTool],
+                   *, what: str) -> int:
+        """取工具指向的业务主键（插件 → plugin.id，工作流 → workflow.id）。
 
-        🔴 **不再从模型入参里取 workflowId**：那是让模型生成雪花 ID，
-        模型只会瞎编一个数字，比查不到更糟（错的工作流被执行）。
+        🔴 **唯一来源是 Java 传入的 ``refId``**：两边的接口要的都是雪花主键
+        （``plugin.id`` / ``workflow.id``），而工具名里只有 ``code``——
+        code 不是 id，把工具名当 id 发过去对面必然查不到。
+
+        🔴 **不从模型入参里取**：那是让模型生成雪花 ID，模型只会瞎编一个数字，
+        比查不到更糟（错的对象被执行）。
         """
         spec = tool_specs.get(tool_name)
         ref_id = getattr(spec, "ref_id", None) if spec else None
         if not ref_id:
             raise ValueError(
-                f"工作流工具缺少 refId（workflow.id）: {tool_name}。"
-                "Java 侧组装 tools 时必须带上工作流 id。")
+                f"{what}工具缺少 refId: {tool_name}。"
+                f"Java 侧组装 tools 时必须带上{'插件 id' if what == '插件' else '工作流 id'}。")
         return int(ref_id)
 
     def _message_id_hint(self) -> Optional[int]:

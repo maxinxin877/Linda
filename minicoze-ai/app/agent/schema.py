@@ -72,8 +72,10 @@ class AgentConfig(BaseModel):
                           拼 ``Authorization: Bearer``
     :param system_prompt: 系统提示词
     :param temperature:   采样温度
+    :param top_p:         核采样阈值。与 temperature 同级，**不是**放进 ``extra``
     :param max_tokens:    单次生成上限
-    :param extra:         其余透传参数（如 topP）
+    :param model_provider: 模型供应商标识（仅展示与排障，不参与调用）
+    :param extra:         其余透传参数（如 knowledgeEnabled / kbIds / kbInfos）
     """
 
     agent_id: Optional[int] = Field(default=None, alias="agentId")
@@ -84,10 +86,23 @@ class AgentConfig(BaseModel):
     api_key: Optional[str] = Field(default=None, alias="apiKey")
     system_prompt: Optional[str] = Field(default=None, alias="systemPrompt")
     temperature: Optional[float] = Field(default=None)
+    # 🔴 不加这个字段不会报错，只会被下面的 extra="allow" 静默吞掉，
+    #    表现为「Java 配了 topP 但上游请求里没有」——极难排查。
+    top_p: Optional[float] = Field(default=None, alias="topP")
     max_tokens: Optional[int] = Field(default=None, alias="maxTokens")
+    model_provider: Optional[str] = Field(default=None, alias="modelProvider")
     extra: Optional[Dict[str, Any]] = Field(default=None)
 
-    model_config = {"populate_by_name": True, "extra": "allow"}
+    # 🔴 protected_namespaces 必须置空：pydantic 默认把 ``model_`` 前缀视为
+    #    受保护命名空间，而本类是**跨语言契约**，字段名注定是 model_id /
+    #    model_name / model_provider（与 Java 的 modelId/modelName/modelProvider
+    #    一一对应），改不了。不置空只是刷 3 条 UserWarning，不影响行为，
+    #    但会淹没真正有价值的告警。
+    model_config = {
+        "populate_by_name": True,
+        "extra": "allow",
+        "protected_namespaces": (),
+    }
 
 
 class AgentMessage(BaseModel):
@@ -118,9 +133,12 @@ class AgentTool(BaseModel):
     :param name:        编码后的工具名
     :param description: 描述，供 LLM 判断何时调用
     :param parameters:  JSON Schema 形式的参数定义
-    :param ref_id:      工具指向的业务主键（工作流 = workflow.id）。
-                        🔴 BIGINT，用数值承载（团队已对齐口径）。
-                        插件工具留空——插件按 ``toolName`` 定位，不需要 id。
+    :param ref_id:      工具指向的业务主键。🔴 BIGINT，用数值承载。
+                        - 插件 = ``plugin.id``：invoke 路径
+                          ``/tools/{pluginId}/{toolCode}/invoke`` 的第一级就是它，
+                          而工具名里只有 ``code``，**推不出 id**；
+                        - 工作流 = ``workflow.id``：run 接口按 id 查，不按 code。
+                        🔴 **两类工具都必须带**，缺了直接报错，不猜。
     """
 
     name: str

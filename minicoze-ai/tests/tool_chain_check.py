@@ -61,13 +61,14 @@ def check(label: str, ok: bool, detail: str = "") -> None:
 mock_app = FastAPI(title="mock-core-f-c")
 
 
-@mock_app.post("/api/tools/{tool_name}/invoke")
-async def invoke_tool(tool_name: str, request: Request) -> JSONResponse:
-    """核心 F v0.3 §分组2-6：POST /api/tools/{toolName}/invoke"""
+@mock_app.post("/api/tools/{plugin_id}/{tool_code}/invoke")
+async def invoke_tool(plugin_id: str, tool_code: str, request: Request) -> JSONResponse:
+    """核心 F：POST /api/tools/{pluginId}/{toolCode}/invoke"""
     body = await request.json()
     RECEIVED["tool"] = {
-        "path": f"/api/tools/{tool_name}/invoke",
-        "toolName": tool_name,
+        "path": f"/api/tools/{plugin_id}/{tool_code}/invoke",
+        "pluginId": plugin_id,
+        "toolCode": tool_code,
         "body": body,
         "authorization": request.headers.get("authorization", ""),
         "serviceToken": request.headers.get("x-service-token", ""),
@@ -144,6 +145,7 @@ async def check_plugin_client() -> None:
     try:
         await client.invoke(
             tool_name="weather__get_weather",
+            plugin_id=1900000000000000301,
             agent_id=1900000000000000101,
             tool_call_id="call_abc123",
             args={"city": "北京"},
@@ -155,8 +157,8 @@ async def check_plugin_client() -> None:
         await client.aclose()
 
     got = RECEIVED.get("tool", {})
-    check("路径是 /api/tools/{toolName}/invoke",
-          got.get("path") == "/api/tools/weather__get_weather/invoke",
+    check("🔴 路径两级：pluginId 来自 refId，第二级是裸 tool.code（不是编码名）",
+          got.get("path") == "/api/tools/1900000000000000301/get_weather/invoke",
           f"path={got.get('path')}")
     body = got.get("body", {})
     check("请求体含 agentId/toolCallId/args",
@@ -179,9 +181,9 @@ async def check_workflow_client() -> None:
     print("\n[2] 工作流运行：路径与请求体对齐核心 C 文档")
     client = WorkflowClient()
     try:
+        # 🔴 不传 agentId：核心 C 的 workflow_run 表无 agent_id 列
         await client.run(
-            workflow_id="1900000000000000001",
-            agent_id=1900000000000000101,
+            workflow_id=1900000000000000001,
             tool_call_id="call_abc123",
             input_params={"content": "长文本"},
         )
@@ -195,9 +197,11 @@ async def check_workflow_client() -> None:
     check("路径是 /api/workflows/run", got.get("path") == "/api/workflows/run",
           f"path={got.get('path')}")
     body = got.get("body", {})
-    check("请求体含 agentId/workflowId/toolCallId/inputParams",
-          all(k in body for k in ("agentId", "workflowId", "toolCallId", "inputParams")),
+    check("请求体含 workflowId/toolCallId/inputParams（**不含** agentId）",
+          all(k in body for k in ("workflowId", "toolCallId", "inputParams")),
           f"keys={sorted(body.keys())}")
+    check("🔴 不再发送 agentId（workflow_run 表无此列）",
+          "agentId" not in body, f"keys={sorted(body.keys())}")
     check("workflowId 正确", body.get("workflowId") == 1900000000000000001,
           f"got={body.get('workflowId')}")
 
@@ -272,7 +276,8 @@ def check_java_does_not_own_them() -> None:
     headers = {"X-Service-Token": "local-debug-token"}
     try:
         with httpx.Client(timeout=3.0, trust_env=False) as c:
-            r = c.post(f"{java}/tools/weather__get_weather/invoke", headers=headers,
+            r = c.post(f"{java}/tools/1900000000000000301/get_weather/invoke",
+                       headers=headers,
                        json={"agentId": "1", "toolCallId": "c1", "args": {}})
             r2 = c.post(f"{java}/workflows/run", headers=headers,
                         json={"agentId": "1", "workflowId": "1",

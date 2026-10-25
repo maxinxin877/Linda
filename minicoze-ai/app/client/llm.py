@@ -147,6 +147,7 @@ class LlmClient:
         model: Optional[str] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
         temperature: Optional[float] = None,
+        top_p: Optional[float] = None,
         max_tokens: Optional[int] = None,
     ) -> AsyncIterator[LlmDelta]:
         """发起一次流式对话，逐块 yield :class:`LlmDelta`。
@@ -156,6 +157,8 @@ class LlmClient:
                             ``context.agent_config.model_name``，不读配置项
         :param tools:       OpenAI 格式的函数定义列表；为空则不带 tools 参数
         :param temperature: 采样温度
+        :param top_p:       核采样阈值。与 temperature 不同，**工具模式下照常生效**：
+                            top_p 只截断概率分布尾部，不影响函数调用的确定性
         :param max_tokens:  单次生成上限
         :raises LLMNotConfiguredError: 未配置 baseUrl / apiKey
         :raises LLMTimeoutError:      请求超时
@@ -185,6 +188,13 @@ class LlmClient:
             payload["temperature"] = (
                 temperature if temperature is not None else settings.llm_temperature
             )
+
+        # 🔴 top_p 与 temperature 不同：工具模式下**照常生效**。
+        #    top_p 只截断概率分布尾部，不影响函数调用的确定性，
+        #    没必要跟着 temperature 一起被清零。
+        if top_p is not None:
+            payload["top_p"] = top_p
+
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
         elif settings.llm_max_tokens:

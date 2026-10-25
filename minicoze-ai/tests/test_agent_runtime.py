@@ -180,12 +180,13 @@ def _patch_tool_client(monkeypatch):
     class FakePluginClient:
         def __init__(self, **kwargs):
             pass
-        async def invoke(self, *, tool_name, agent_id, tool_call_id, args):
+        async def invoke(self, *, tool_name, plugin_id, agent_id, tool_call_id, args):
             if state["should_fail"]:
                 raise tool_module.ToolExecutionUnavailable("模拟工具服务不可用")
             executed.append({
                 "kind": "plugin",
                 "tool_name": tool_name,
+                "plugin_id": plugin_id,
                 "agent_id": agent_id,
                 "tool_call_id": tool_call_id,
                 "args": args,
@@ -206,14 +207,15 @@ def _patch_tool_client(monkeypatch):
         def __init__(self, **kwargs):
             pass
 
-        async def run(self, *, workflow_id, agent_id, tool_call_id,
+        # 🔴 签名里没有 agent_id：核心 C 的 workflow_run 表没有 agent_id 列，
+        #    「哪个 Agent 跑的」靠 trace_id 反查 agent_trace。
+        async def run(self, *, workflow_id, tool_call_id,
                       input_params, message_id=None):
             if state["should_fail"]:
                 raise tool_module.ToolExecutionUnavailable("模拟工作流服务不可用")
             executed.append({
                 "kind": "workflow",
                 "workflow_id": workflow_id,
-                "agent_id": agent_id,
                 "tool_call_id": tool_call_id,
                 "input_params": input_params,
             })
@@ -295,6 +297,7 @@ async def test_tool_call_emits_events_and_reinjects():
             "name": "weather__get",
             "description": "查天气",
             "parameters": {"type": "object", "properties": {"city": {"type": "string"}}},
+            "refId": 200,
         }],
         extra={"kbIds": ["kb-1"]},
     )
@@ -352,6 +355,7 @@ async def test_tool_failure_does_not_break_the_turn(_patch_tool_client):
         "name": "weather__get",
         "description": "查天气",
         "parameters": {"type": "object", "properties": {}},
+    "refId": 200,
     }])
 
     llm = FakeLlm([
@@ -399,6 +403,7 @@ async def test_tool_limit_degrades_to_direct_answer():
         "name": "weather__get",
         "description": "查天气",
         "parameters": {"type": "object", "properties": {}},
+    "refId": 200,
     }])
     request.tool_call_limit = 1
 
@@ -431,6 +436,7 @@ async def test_streaming_tool_call_fragments_are_merged():
         "name": "weather__get",
         "description": "查天气",
         "parameters": {"type": "object", "properties": {}},
+    "refId": 200,
     }])
 
     llm = FakeLlm([
@@ -503,6 +509,7 @@ async def test_tool_result_carries_tool_call_id():
         "name": "weather__get_weather",
         "description": "查天气",
         "parameters": {"type": "object", "properties": {}},
+    "refId": 200,
     }])
     llm = FakeLlm([
         [LlmDelta(tool_calls=[ToolCallDelta(id="call_xyz", name="weather__get_weather",
@@ -760,7 +767,57 @@ async def test_workflow_without_ref_id_fails_loudly():
     assert "refId" in tool_result["data"]["error"]
 
 
-# ---------------- 模型连接信息按 Agent 动态下发（2026-10-21）----------------
+@pytest.mark.asyncio
+async def test_plugin_without_ref_id_fails_loudly():
+    """🔴 插件工具缺 ``refId``（plugin.id）必须报错，不能拼出 ``/tools/None/xxx/invoke``。
+
+    2026-10-25 核心 F 把 invoke 路径改成 ``/tools/{pluginId}/{toolCode}/invoke``，
+    pluginId 只能来自 refId —— 工具名里只有 code，Python 也不查库。
+    缺了若静默拼路径，会打到一个 404 且日志看不出为何。
+    """
+    request = build_request_with_tools([{
+        "name": "weather__get_weather",
+        "description": "查天气",
+        "parameters": {"type": "object", "properties": {}},
+        # 故意不给 refId
+    }])
+    llm = FakeLlm([
+        [LlmDelta(tool_calls=[ToolCallDelta(id="c1", name="weather__get_weather",
+                                            arguments='{"city":"北京"}', index=0)],
+                  finish_reason="tool_calls")],
+        [LlmDelta(content="晴 25℃", finish_reason="stop")],
+    ])
+
+    events = await collect(request, llm)
+
+    tool_result = next(e for e in events if e["type"] == SseEventType.TOOL_RESULT)
+    assert tool_result["data"]["status"] == "FAILED"
+    assert "refId" in tool_result["data"]["error"]
+
+
+@pytest.mark.asyncio
+async def test_plugin_invoke_passes_plugin_id_from_ref_id(_patch_tool_client):
+    """🔴 插件执行必须把 refId 当 plugin_id 传给 PluginClient（路径第一级）。"""
+    request = build_request_with_tools([{
+        "name": "weather__get_weather",
+        "description": "查天气",
+        "parameters": {"type": "object", "properties": {}},
+        "refId": 200,
+    }])
+    llm = FakeLlm([
+        [LlmDelta(tool_calls=[ToolCallDelta(id="call_xyz", name="weather__get_weather",
+                                            arguments='{"city":"北京"}', index=0)],
+                  finish_reason="tool_calls")],
+        [LlmDelta(content="晴 25℃", finish_reason="stop")],
+    ])
+
+    await collect(request, llm)
+
+    executed = _patch_tool_client["executed"]
+    plugin_calls = [e for e in executed if e["kind"] == "plugin"]
+    assert plugin_calls, "应有一次插件调用"
+    assert plugin_calls[0]["plugin_id"] == 200, \
+        f"pluginId 应来自 refId，实际 {plugin_calls[0].get('plugin_id')}"
 
 
 @pytest.mark.asyncio

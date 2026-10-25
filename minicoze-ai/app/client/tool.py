@@ -7,16 +7,19 @@ Python 只做编排（决定调哪个工具），不实现任何工具逻辑。
 接口路径、入参、返回结构（``toolCallId``/``data`` vs ``runId``/``result``）、
 落库时序都不同，合并会让两个 ID 都无处安放。
 
-🔴 **路径严格对齐队友文档，不加 ``/internal`` 前缀**：
-插件 ``POST /api/tools/{toolName}/invoke``（核心 F v0.3 §分组2-6）、
+🔴 **路径严格对齐队友实现，不加 ``/internal`` 前缀**：
+插件 ``POST /api/tools/{pluginId}/{toolCode}/invoke``（核心 F）、
 工作流 ``POST /api/workflows/run``（核心 C §三-1）。
-队友会按文档实现，加前缀就会打到一个不存在的地址。
+加前缀就会打到一个不存在的地址。
 
 工具名编码（Java 侧规则）：插件 ``${plugin.code}__${tool.code}``；
 工作流 ``__workflow__${workflow.code}``（一期无版本表，code 全局唯一）。
 
 ⚠️ Python **不解析**插件前缀做路由，只原样回传——前缀规则是 Java 侧约定。
 工作流前缀需要识别，但**只用于选 client**，``workflow.code`` 本身原样回传。
+
+🔴 **pluginId / workflowId 都来自 Java 下发的 ``refId``**，Python 不查库也不从
+工具名推导——``plugin.id`` 与 ``workflow.id`` 是雪花主键，工具名里没有它们。
 
 鉴权走 ``X-Service-Token``（核心 F/C 的接口是「正式业务调用」，
 按文档用 JWT，但核心 E 按方案 A 不能携带用户 JWT，故走服务间令牌）；
@@ -46,8 +49,10 @@ __all__ = [
     "PluginClient",
     "WorkflowClient",
     "WORKFLOW_PREFIX",
+    "PLUGIN_SEPARATOR",
     "is_workflow_tool",
     "split_workflow_code",
+    "plugin_tool_code",
     "SERVICE_TOKEN_HEADER",
 ]
 
@@ -57,15 +62,18 @@ SERVICE_TOKEN_HEADER = "X-Service-Token"
 #: 工作流工具名前缀
 WORKFLOW_PREFIX = "__workflow__"
 
-#: 插件工具名分隔符
+#: 插件工具名分隔符。Java 侧拼给模型的工具名是 ``${plugin.code}__${tool.code}``，
+#: 但核心 F 的 invoke **按 ``plugin_tool.code`` 定位工具**，
+#: 所以发出去之前必须剥掉 ``${plugin.code}__`` 前缀。
 PLUGIN_SEPARATOR = "__"
 
-#: 插件执行接口路径前缀（不含 context-path，由 :func:`java_url` 统一拼接）。
-#: 🔴 toolName 走**路径**而非请求体（2026-10-20 团队定案，对齐核心 F 文档）。
-#: 🔴 路径**不带** ``/internal`` 前缀：核心 F 文档已定稿
-#:    ``POST /api/tools/{toolName}/invoke``，队友会按文档实现，
-#:    加前缀会导致 Python 回调打到一个不存在的地址。
-PLUGIN_INVOKE_PATH_PREFIX = "/tools/"
+#: 插件执行接口路径模板（不含 context-path，由 :func:`java_url` 统一拼接）。
+#: 🔴 2026-10-25 核心 F 将路径改为 ``{pluginId}/{toolCode}`` 两级：
+#: ``POST /api/tools/{pluginId}/{toolCode}/invoke``。
+#: 用 pluginId 而非 pluginCode，是为了让核心 F 能**唯一定位**工具——
+#: ``plugin_tool`` 的唯一约束是 ``UNIQUE (plugin_id, code)``，code 只在插件内唯一，
+#: 两个插件各有一个 ``echo`` 时按裸 code 查会命中多行（此前审查报告 Q2 的问题）。
+PLUGIN_INVOKE_PATH_TEMPLATE = "/tools/{plugin_id}/{tool_code}/invoke"
 
 #: 工作流运行接口路径（不含 context-path），对齐核心 C 文档 ``POST /api/workflows/run``
 WORKFLOW_RUN_PATH = "/workflows/run"
@@ -92,6 +100,26 @@ def split_workflow_code(tool_name: str) -> str:
     if not is_workflow_tool(tool_name):
         raise ValueError(f"不是工作流工具名: {tool_name}")
     return tool_name[len(WORKFLOW_PREFIX):]
+
+
+def plugin_tool_code(tool_name: str) -> str:
+    """从 ``${plugin.code}__${tool.code}`` 取出**工具侧认的** ``tool.code``。
+
+    模型看到的工具名是带插件前缀的（保证跨插件不重名），但核心 F 的 invoke
+    路径里放的是**裸 ``plugin_tool.code``**，直接把编码名发过去会命中 0 行。
+
+    🔴 按**第一个**分隔符切：约定是 ``${plugin.code}__${tool.code}``，
+    即 ``plugin.code`` 不含 ``__``、``tool.code`` 可以含。
+    切不出来（本身就是裸 code）则原样返回——兼容 Java 只下发裸 code 的场景。
+
+    ✅ 曾经的「code 只在插件内唯一」歧义已由路径带 ``pluginId`` 消除：
+    核心 F 按 ``(plugin_id, code)`` 定位，两个插件各有一个 ``echo`` 也不会串。
+    """
+    if not tool_name:
+        return tool_name
+    if PLUGIN_SEPARATOR not in tool_name:
+        return tool_name
+    return tool_name.split(PLUGIN_SEPARATOR, 1)[1]
 
 
 def _build_headers() -> Dict[str, str]:
@@ -185,20 +213,31 @@ class _BaseToolClient(TraceAsyncClient):
 class PluginClient(_BaseToolClient):
     """插件工具执行客户端（核心 F）。
 
-    接口：``POST /api/tools/{toolName}/invoke``，
-    body ``{agentId, toolCallId, args}``（对齐核心 F 文档 §分组2-6）。
+    接口：``POST /api/tools/{pluginId}/{toolCode}/invoke``，
+    body ``{agentId, toolCallId, args}``。
+
+    🔴 **路径里的 ``{toolCode}`` 是裸 ``plugin_tool.code``，不是编码名**：
+    把 ``${plugin.code}__${tool.code}`` 整个发过去会命中 0 行。
+    见 :func:`plugin_tool_code`。
+
+    🔴 **``{pluginId}`` 只能来自 Java 下发的 ``refId``**：它是雪花主键，
+    工具名里没有，Python 也不查库，凭空推导不出来。
     """
 
     client_name = "plugin"
 
-    async def invoke(self, *, tool_name: str, agent_id: Optional[int],
-                     tool_call_id: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    async def invoke(self, *, tool_name: str, plugin_id: int,
+                     agent_id: Optional[int], tool_call_id: str,
+                     args: Dict[str, Any]) -> Dict[str, Any]:
         """执行一个插件工具。
 
         Args:
-            tool_name:    编码后的插件工具名（``${plugin.code}__${tool.code}``）
+            tool_name:    模型看到的工具名（``${plugin.code}__${tool.code}``）。
+                          本方法内部剥前缀，只把 ``tool.code`` 放进 URL。
+            plugin_id:    所属插件（``plugin.id``，雪花）。🔴 来自
+                          ``AgentTool.refId``，是 invoke 路径的第一级
             agent_id:     归属 Agent（``plugin_invocation.agent_id`` NOT NULL）。
-                           🔴 BIGINT，用数值承载
+                          🔴 BIGINT，用数值承载
             tool_call_id: 模型生成的调用 ID（``plugin_invocation.tool_call_id`` NOT NULL）
             args:         参数（来自 LLM function calling，已解析成 dict）
 
@@ -210,13 +249,23 @@ class PluginClient(_BaseToolClient):
         """
         if not tool_name or not tool_name.strip():
             raise ToolExecutionUnavailable("工具名为空")
+        if not plugin_id:
+            # 不静默放过：路径第一级就是 pluginId，缺了必然 404 且现场离这里很远
+            raise ToolExecutionUnavailable(
+                f"pluginId 为空（缺 AgentTool.refId），无法定位插件: {tool_name}")
         if not agent_id:
             # 不静默放过：agentId 是 NOT NULL 列，缺了会在核心 F 插流水时炸，
             # 且错误现场离这里很远。
             raise ToolExecutionUnavailable("agentId 为空，无法归属调用流水")
 
-        # 🔴 toolName 走路径，需 URL 编码（工具名含 __ 与可能的非 ASCII）
-        url = java_url(f"{PLUGIN_INVOKE_PATH_PREFIX}{quote(tool_name, safe='')}/invoke")
+        # 🔴 路径用**裸 tool.code**（核心 F 按 code 定位），不是模型看到的编码名
+        tool_code = plugin_tool_code(tool_name)
+        if not tool_code:
+            raise ToolExecutionUnavailable(f"工具名无法解析出 tool.code: {tool_name}")
+
+        # 🔴 两段路径参数都要 URL 编码（code 可能含非 ASCII）
+        url = java_url(PLUGIN_INVOKE_PATH_TEMPLATE.format(
+            plugin_id=int(plugin_id), tool_code=quote(tool_code, safe="")))
         payload = {
             # 🔴 agentId 是 BIGINT，用数值承载（DB 层是 BIGINT，团队已对齐口径）
             "agentId": int(agent_id),
@@ -224,8 +273,9 @@ class PluginClient(_BaseToolClient):
             "args": args or {},
         }
 
-        logger.info("[plugin] 执行插件工具 toolName=%s agentId=%s toolCallId=%s argKeys=%s",
-                    tool_name, agent_id, tool_call_id, list((args or {}).keys()))
+        logger.info("[plugin] 执行插件工具 toolName=%s pluginId=%s toolCode=%s agentId=%s toolCallId=%s argKeys=%s",
+                    tool_name, plugin_id, tool_code, agent_id, tool_call_id,
+                    list((args or {}).keys()))
 
         return await self._post(url, payload, what="插件执行")
 
@@ -234,20 +284,24 @@ class WorkflowClient(_BaseToolClient):
     """工作流运行客户端（核心 C）。
 
     接口：``POST /api/workflows/run``，
-    body ``{agentId, workflowId, toolCallId, messageId, inputParams}``。
+    body ``{workflowId, toolCallId, messageId, inputParams}``。
+
+    🔴 **不传 ``agentId``**：核心 C 的 ``workflow_run`` 表**没有 ``agent_id`` 列**
+    （V1.2 DDL 实查确认），传过去只会被 Jackson 静默丢弃，属于无效字段。
+    「哪个 Agent 跑了这个工作流」由 ``trace_id`` 反查核心 E 的 ``agent_trace``
+    得到，不走这条链路。少一个字段就少一处"以为生效其实没生效"的误解。
     """
 
     client_name = "workflow"
 
-    async def run(self, *, workflow_id: int, agent_id: Optional[int],
-                  tool_call_id: str, input_params: Dict[str, Any],
+    async def run(self, *, workflow_id: int, tool_call_id: str,
+                  input_params: Dict[str, Any],
                   message_id: Optional[int] = None) -> Dict[str, Any]:
         """运行一个工作流。
 
         Args:
             workflow_id:  工作流 ID（雪花，BIGINT）。🔴 是 ``workflow.id`` 不是 code——
                            code 只是工具名后缀，对面按 id 查
-            agent_id:     归属 Agent（BIGINT）
             tool_call_id: 配对 tool_call/tool_result 的调用 ID
             input_params: 工作流输入参数
             message_id:   关联对话消息 ID（可选，用于历史回放定位）
@@ -255,15 +309,14 @@ class WorkflowClient(_BaseToolClient):
         Returns:
             ``data`` 内容，形状 ``{runId, success, result}``。
         """
-        if not workflow_id or not workflow_id.strip():
+        # 🔴 workflow_id 是 int：判空用真值判断即可，不能调 .strip()
+        #    （int 没有该方法，历史代码在此抛过 AttributeError）
+        if not workflow_id:
             raise ToolExecutionUnavailable("workflowId 为空")
-        if not agent_id:
-            raise ToolExecutionUnavailable("agentId 为空，无法归属运行流水")
 
         url = java_url(WORKFLOW_RUN_PATH)
         payload: Dict[str, Any] = {
-            # 🔴 agentId / workflowId 都是 BIGINT，用数值承载
-            "agentId": int(agent_id),
+            # 🔴 workflowId 是 BIGINT，用数值承载
             "workflowId": int(workflow_id),
             "toolCallId": tool_call_id,
             "inputParams": input_params or {},
@@ -272,7 +325,7 @@ class WorkflowClient(_BaseToolClient):
         if message_id:
             payload["messageId"] = int(message_id)
 
-        logger.info("[workflow] 运行工作流 workflowId=%s agentId=%s toolCallId=%s argKeys=%s",
-                    workflow_id, agent_id, tool_call_id, list((input_params or {}).keys()))
+        logger.info("[workflow] 运行工作流 workflowId=%s toolCallId=%s argKeys=%s",
+                    workflow_id, tool_call_id, list((input_params or {}).keys()))
 
         return await self._post(url, payload, what="工作流运行")
