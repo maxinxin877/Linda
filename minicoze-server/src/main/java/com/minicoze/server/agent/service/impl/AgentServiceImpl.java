@@ -13,6 +13,8 @@ import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
 import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
 import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
+import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
+import com.minicoze.server.agent.client.ModelConfigClient;
 import com.minicoze.server.agent.dto.AgentConfigQueryDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.entity.AgentEntity;
@@ -28,6 +30,7 @@ import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
 import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
+import com.minicoze.server.agent.vo.PluginBindingVO;
 import com.minicoze.server.agent.mapper.AgentKbBindingMapper;
 import com.minicoze.server.agent.mapper.AgentWorkflowBindingMapper;
 import com.minicoze.server.agent.entity.AgentKbBindingEntity;
@@ -49,18 +52,20 @@ public class AgentServiceImpl implements AgentService {
     private final AgentKbBindingMapper kbBindingMapper;
     private final AgentWorkflowBindingMapper workflowBindingMapper;
     private final Executor traceExecutor;
+    private final ModelConfigClient modelConfigClient;
 
     public AgentServiceImpl(AgentMapper agentMapper, AgentVersionMapper agentVersionMapper,
                             AgentPluginBindingMapper agentPluginBindingMapper,
                             AgentKbBindingMapper kbBindingMapper,
                             AgentWorkflowBindingMapper workflowBindingMapper,
-                            @Qualifier("traceExecutor") Executor traceExecutor) {
+                            @Qualifier("traceExecutor") Executor traceExecutor, ModelConfigClient modelConfigClient) {
         this.agentMapper = agentMapper;
         this.agentVersionMapper = agentVersionMapper;
         this.agentPluginBindingMapper = agentPluginBindingMapper;
         this.kbBindingMapper = kbBindingMapper;
         this.workflowBindingMapper = workflowBindingMapper;
         this.traceExecutor = traceExecutor;
+        this.modelConfigClient = modelConfigClient;
     }
 
     @Override
@@ -157,6 +162,11 @@ public class AgentServiceImpl implements AgentService {
         draft.setSystemPrompt(trimToNull(request.systemPrompt()));
         draft.setWelcomeMessage(trimToNull(request.welcomeMessage()));
         draft.setModelConfigId(request.modelConfigId());
+        if (request.modelConfigId() != null) {
+            var model = modelConfigClient.getActive(request.modelConfigId());
+            draft.setModelProvider(model.path("providerCode").asText(null));
+            draft.setModelName(model.path("modelName").asText(null));
+        } else { draft.setModelProvider(null); draft.setModelName(null); }
         draft.setTemperature(request.temperature());
         draft.setTopP(request.topP());
         draft.setMaxTokens(request.maxTokens());
@@ -239,6 +249,10 @@ public class AgentServiceImpl implements AgentService {
     private void requireAgent(Long userId, Long agentId) {
         if (agentMapper.selectOwnedActive(userId, agentId) == null) throw new BusinessException(ErrorCode.NOT_FOUND);
     }
+
+    @Override public List<PluginBindingVO> getPluginBindings(Long userId, Long agentId) { requireAgent(userId,agentId); return agentPluginBindingMapper.selectAllActiveByAgentId(agentId).stream().map(e->new PluginBindingVO(e.getId().toString(),agentId.toString(),e.getPluginId().toString(),e.getEnabled(),e.getConfigJson(),e.getSortOrder(),e.getCreatedAt())).toList(); }
+    @Override @Transactional public void savePluginBindings(Long userId, Long agentId, SavePluginBindingsRequestDTO request) { requireAgent(userId,agentId); agentPluginBindingMapper.softDeleteActiveByAgentId(agentId); for(var item:request.items()){Long pid=Long.valueOf(item.pluginId());var e=agentPluginBindingMapper.selectAny(agentId,pid);if(e==null){e=new com.minicoze.server.agent.entity.AgentPluginBindingEntity();e.setAgentId(agentId);e.setPluginId(pid);}e.setEnabled(item.enabled()==null||item.enabled());e.setConfigJson(item.configJson());e.setSortOrder(item.sortOrder()==null?0:item.sortOrder());if(e.getId()==null)agentPluginBindingMapper.insert(e);else agentPluginBindingMapper.revive(e);}}
+    @Override public void deletePluginBinding(Long userId, Long agentId, Long pluginId) { requireAgent(userId,agentId); agentPluginBindingMapper.softDeleteOne(agentId,pluginId); }
 
     @Override
     public AgentRuntimeConfigVO getRuntimeConfig(AgentConfigQueryDTO request) {

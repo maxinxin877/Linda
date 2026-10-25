@@ -5,12 +5,14 @@ import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
 import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
 import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
+import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.vo.AgentDetailVO;
 import com.minicoze.server.agent.vo.AgentDraftVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
+import com.minicoze.server.agent.vo.PluginBindingVO;
 import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
 import com.minicoze.server.agent.dto.AgentConfigQueryDTO;
 import java.util.List;
@@ -40,5 +42,8 @@ public interface AgentService {
     void deleteWorkflowBinding(Long userId, Long agentId, Long bindId);
 
     void delete(Long userId, Long agentId);
+    List<PluginBindingVO> getPluginBindings(Long userId, Long agentId);
+    void savePluginBindings(Long userId, Long agentId, SavePluginBindingsRequestDTO request);
+    void deletePluginBinding(Long userId, Long agentId, Long pluginId);
     AgentRuntimeConfigVO getRuntimeConfig(AgentConfigQueryDTO request);
 }

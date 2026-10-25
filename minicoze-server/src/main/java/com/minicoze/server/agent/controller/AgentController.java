@@ -16,6 +16,7 @@ import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
 import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
 import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
+import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentDetailVO;
@@ -23,6 +24,7 @@ import com.minicoze.server.agent.vo.AgentDraftVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
+import com.minicoze.server.agent.vo.PluginBindingVO;
 import java.util.List;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
@@ -117,6 +119,13 @@ public class AgentController {
         agentService.deleteWorkflowBinding(CurrentUserHolder.requireUserId(), parseId(agentId), parseId(bindId));
         return Result.success(null);
     }
+
+    @GetMapping("/{agentId}/plugins")
+    public Result<List<PluginBindingVO>> getPluginBindings(@PathVariable String agentId) { return Result.success(agentService.getPluginBindings(CurrentUserHolder.requireUserId(), parseId(agentId))); }
+    @PutMapping("/{agentId}/plugins")
+    public Result<Void> savePluginBindings(@PathVariable String agentId, @RequestBody @Valid SavePluginBindingsRequestDTO request) { agentService.savePluginBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request); return Result.success(null); }
+    @DeleteMapping("/{agentId}/plugins/{pluginId}")
+    public Result<Void> deletePluginBinding(@PathVariable String agentId, @PathVariable String pluginId) { agentService.deletePluginBinding(CurrentUserHolder.requireUserId(), parseId(agentId), parseId(pluginId)); return Result.success(null); }
 
     @Operation(summary = "删除 Agent", description = "软删除 Agent 及其插件绑定，删除后不可再访问")
     @DeleteMapping("/{agentId}")
