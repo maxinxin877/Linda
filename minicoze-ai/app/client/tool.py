@@ -88,7 +88,7 @@ class ToolExecutionUnavailable(RuntimeError):
 
 
 def is_workflow_tool(tool_name: str) -> bool:
-    """是否工作流工具。前缀匹配，与 Java 侧 {@code PluginToolServiceImpl} 同规则。"""
+    """是否工作流工具。前缀匹配，与 Java 侧 ``AgentConfigServiceImpl.WORKFLOW_PREFIX`` 同规则。"""
     return bool(tool_name) and tool_name.startswith(WORKFLOW_PREFIX)
 
 

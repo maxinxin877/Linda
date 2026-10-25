@@ -44,7 +44,7 @@ function parseFrame(raw: string): SseFrame | null {
 
 /**
  * POST + SSE 流式请求。
- * @param url 请求地址，如 `${API_BASE_URL}/chat/stream`
+ * @param url 请求地址，如 `${API_BASE_URL}/conversations/chat`
  * @param body 请求体（JSON 序列化）
  * @param handlers 事件回调
  */
