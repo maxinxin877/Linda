@@ -2,7 +2,7 @@ package com.minicoze.server.conversation.vo;
 
 import java.util.List;
 
- /**
+/**
  * 会话列表出参（含分页信息）。
  *
  * @param list     当前页会话

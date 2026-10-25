@@ -42,7 +42,7 @@ public class TraceServiceImpl implements TraceService {
 
     @Override
     public void initRunning(AgentTraceEntity entity) {
-        // 主键冲突会抛 DuplicateKeyException，由调用方转40901
+        // 主键冲突会抛 DuplicateKeyException，由调用方转 40901
         agentTraceMapper.insert(entity);
     }
 

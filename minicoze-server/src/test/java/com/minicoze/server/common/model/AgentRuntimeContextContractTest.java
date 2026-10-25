@@ -45,7 +45,9 @@ class AgentRuntimeContextContractTest {
                 "sk-xxx",         // apiKey
                 "你是助手",        // systemPrompt
                 0.7,
+                0.9,              // topP
                 1024,
+                "bailian",        // modelProvider
                 Map.of());
 
         String json = objectMapper.writeValueAsString(config);
@@ -60,7 +62,7 @@ class AgentRuntimeContextContractTest {
     @DisplayName("🔴 字段名必须与 Python 侧 alias 一致（baseUrl / apiKey，不是 base_url / api_key）")
     void fieldNamesMatchPythonAlias() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
-                1L, null, null, "m", "http://x/v1", "k", "", 0.7, 1024, Map.of());
+                1L, null, null, "m", "http://x/v1", "k", "", 0.7, null, 1024, null, Map.of());
 
         String json = objectMapper.writeValueAsString(config);
 
@@ -76,11 +78,25 @@ class AgentRuntimeContextContractTest {
     @DisplayName("AgentConfig 为空时各连接字段都是 null（不报异常）")
     void nullConnectionFieldsAreSafe() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
-                1L, null, null, null, null, null, null, null, null, Map.of());
+                1L, null, null, null, null, null, null, null, null, null, null, Map.of());
 
         String json = objectMapper.writeValueAsString(config);
 
         assertTrue(json.contains("agentId"), "应含 agentId：" + json);
+    }
+
+    @Test
+    @DisplayName("🔴 topP 必须在顶层字段（不是塞在 extra 里），Python 靠它读模型参数")
+    void topPIsTopLevelField() throws Exception {
+        AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
+                1L, null, null, "m", "http://x/v1", "k", "", 0.7, 0.9, 1024, "deepseek", Map.of());
+
+        String json = objectMapper.writeValueAsString(config);
+
+        // Python 侧 pydantic 是 alias="topP"，下划线形式读不到 → 静默不生效
+        assertTrue(json.contains("\"topP\""), "缺顶层 topP 字段：" + json);
+        assertFalse(json.contains("top_p"), "不应出现下划线形式 top_p：" + json);
+        assertTrue(json.contains("\"modelProvider\""), "缺 modelProvider 字段：" + json);
     }
 
     @Test
@@ -114,7 +130,7 @@ class AgentRuntimeContextContractTest {
     }
 
     @Test
-    @DisplayName("AgentTool 的 refId 为 null 时正常序列化（插件工具留空）")
+    @DisplayName("refId 为 null 时正常序列化（仅为容错，实际装配不会给 null）")
     void nullRefIdIsSafe() throws Exception {
         AgentRuntimeContext.AgentTool tool = new AgentRuntimeContext.AgentTool(
                 "weather__get_weather", "查天气", Map.of(), null);

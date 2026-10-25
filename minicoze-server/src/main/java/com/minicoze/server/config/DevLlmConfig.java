@@ -1,26 +1,31 @@
 package com.minicoze.server.config;
 
+import java.util.List;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import com.minicoze.server.conversation.service.AgentVersionProvider;
+import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.conversation.service.AgentInfoProvider;
 import com.minicoze.server.conversation.service.ModelConnectionProvider;
 
 /**
  * 本地开发用的模型连接占位实现（核心 A / 核心 D 未接入时的临时通道）。
  *
- * <p>🔴 <b>这是临时通道，队友的实现合并后必须删掉本类</b>：
- * 核心 A 负责 {@code agent_version.model_config_id}，
+ * <p>🔴 <b>这是临时通道，队友的实现合并后必须关掉</b>：
+ * 核心 A 负责 {@code agent_version.model_config_id} 与绑定表，
  * 核心 D 负责 {@code model_config} 的 baseUrl / apiKey / modelName。
  * 这两件事现在都还没有，本类用配置项直接顶替，好让对话链路先跑起来。
  *
  * <p>🔴 <b>必须靠 {@code minicoze.dev.llm.enabled} 开关隔离</b>：
  * {@code AgentConfigServiceImpl} 用的是 {@code ObjectProvider.getIfAvailable()}，
- * 容器里一旦有**两个** {@link ModelConnectionProvider} 实现，
- * 它会抛 {@code NoUniqueBeanDefinitionException}，应用直接起不来。
- * 所以队友的实现进来后，本类靠这个开关自动退场，不会撞车。
+ * 容器里一旦有<b>两个</b> {@link ModelConnectionProvider} 或两个
+ * {@link AgentInfoProvider} 实现，它会抛 {@code NoUniqueBeanDefinitionException}，
+ * 应用直接起不来。所以队友的实现进来后，本类靠这个开关自动退场，不会撞车。
  *
  * <p>🔴 <b>API Key 不写死在代码里</b>：从环境变量读。配置项缺失时
  * {@code @ConditionalOnProperty} 直接不装配本类，应用照常启动。
@@ -31,6 +36,8 @@ import com.minicoze.server.conversation.service.ModelConnectionProvider;
 @Configuration
 @ConditionalOnProperty(prefix = "minicoze.dev.llm", name = "enabled", havingValue = "true")
 public class DevLlmConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(DevLlmConfig.class);
 
     /**
      * 开发用模型连接。
@@ -48,40 +55,55 @@ public class DevLlmConfig {
     }
 
     /**
-     * 开发用版本信息。
+     * 开发用 Agent 配置。
      *
-     * <p>🔴 返回固定值：核心 A 的 agent / agent_version 表还不存在，
-     * 随便给一个非 null 的 id，让 {@code AgentConfigServiceImpl} 能往下走。
-     * 返回 null 会被判成「该 Agent 未关联模型配置」，直接短路成空连接。
+     * <p>🔴 用 lambda 而不是匿名类：{@link AgentInfoProvider} 只有一个方法，
+     * 是函数式接口（原 {@code AgentVersionProvider} 有两个方法，必须写匿名类）。
      *
-     * <p>🔴 用匿名类而不是 lambda：{@code AgentVersionProvider} 有两个方法，
-     * 不是函数式接口，lambda 编译不过。
+     * <p>🔴 三个绑定列表都返回空：本地没有绑定表，返回空就走「无工具」分支，
+     * 与真实环境「Agent 没绑任何工具」的表现一致，不会掩盖问题。
      *
-     * @param historyTurns 本地调试用的历史轮数。核心 A 接入后这个值来自
+     * @param modelConfigId 与上面 ModelConnectionProvider 忽略的是同一个值，
+     *                      两边只要都非 null 就能走通链路
+     * @param modelName     实际调用模型标识，落 agent_trace.model_name
+     * @param historyTurns  本地调试用的历史轮数。核心 A 接入后来自
      *                      {@code agent_version.history_turns}，本项失效。
-     *                      留空 = 用服务端默认 10 轮。
+     *                      留空 = 用服务端默认 10 轮
      */
     @Bean
-    public AgentVersionProvider devAgentVersionProvider(
+    public AgentInfoProvider devAgentInfoProvider(
             @Value("${minicoze.dev.llm.model-config-id:1}") Long modelConfigId,
+            @Value("${minicoze.dev.llm.model-name:}") String modelName,
             @Value("${minicoze.dev.llm.history-turns:}") String historyTurns) {
         // 🔴 配置项留空时转成 null（= 字段未配置，走服务端默认 10 轮）。
         //    不用 Integer 直接注入：空串转 Integer 会抛转换异常，
         //    而「没配」和「配了 0」在语义上完全不同（0 = 明确不带历史）。
-        final Integer turns = historyTurns == null || historyTurns.isBlank()
-                ? null
-                : Integer.valueOf(historyTurns.trim());
-        return new AgentVersionProvider() {
-            @Override
-            public Long findModelConfigId(Long agentId, boolean isPreview) {
-                return modelConfigId;
+        //
+        // 🔴 解析失败也不能让应用起不来：本类是本地调试通道，
+        //    为了一个可选配置把整个上下文拖垮不值得。写错就降级成 null
+        //    （= 未配置 → 默认 10 轮），并明确告警告知实际生效值。
+        Integer parsed = null;
+        String raw = historyTurns == null ? "" : historyTurns.trim();
+        if (!raw.isEmpty()) {
+            try {
+                parsed = Integer.valueOf(raw);
+            } catch (NumberFormatException e) {
+                log.warn("[dev-llm] minicoze.dev.llm.history-turns 不是整数，忽略并按默认值处理 raw={}", raw);
             }
-
-            @Override
-            public Integer findHistoryTurns(Long agentId, boolean isPreview) {
-                // null = 「字段未配置」，由 AgentConfigServiceImpl 走默认值
-                return turns;
-            }
-        };
+        }
+        // 🔴 必须再赋给一个 final 局部变量：lambda 只能捕获 effectively final 变量，
+        //    而 parsed 在 try 里被重新赋值，编译期不认它是 final。
+        final Integer turns = parsed;
+        return (agentId, isPreview) -> new AgentInfo(
+                null,                       // versionId：本地没有 agent_version 表
+                "",                         // systemPrompt
+                modelConfigId,
+                null,                       // modelProvider：仅展示用
+                modelName,
+                0.7,                        // temperature
+                null,                       // topP：留空 = 不传，用上游默认
+                8192,                       // maxTokens
+                turns,                      // historyTurns
+                List.of(), List.of(), List.of());   // workflows / kbs / plugins
     }
 }

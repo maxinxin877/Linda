@@ -2,12 +2,11 @@ package com.minicoze.server.conversation.vo;
 
 import java.util.Map;
 
- /**
+/**
  * SSE 帧外壳 {code, message, data}。
  *
- * 与 common.model.AgentStreamEvent 的区别：后者是跨端报文契约，
- * 本类是 Java 对前端的封装——额外带 code/message 让前端统一处理错误，
- * 不必自己解析 type=error 帧的内容。
+ * 与 {@code AgentStreamEvent} 的区别：后者是跨端报文契约，本类是 Java 对前端的封装——
+ * 额外带 code/message 让前端统一处理错误，不必自己解析 type=error 帧的内容。
  *
  * @param type 事件类型，取 SseEventType 常量
  * @param data 事件载荷

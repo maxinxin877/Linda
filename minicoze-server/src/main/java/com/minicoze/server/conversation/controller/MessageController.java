@@ -12,10 +12,10 @@ import com.minicoze.server.conversation.service.MessageService;
 import com.minicoze.server.conversation.vo.MessagePageVO;
 import com.minicoze.server.security.CurrentUserHolder;
 
- /**
+/**
  * 历史消息分页。
  *
- * 🔴 先校验会话归属再查消息：否则改一下 URL 里的 id 就能读别人会话的历史。
+ * 🔴 必须先校验会话归属再查消息，否则改 URL 里的 id 就能读别人会话。
  */
 @RestController
 @RequestMapping("/conversations")
@@ -29,7 +29,7 @@ public class MessageController {
         this.conversationService = conversationService;
     }
 
-     /**
+    /**
      * GET /api/conversations/{id}/messages 历史分页。
      *
      * @param cursor 游标：只返回 seq 小于它的记录；首页不传
@@ -39,7 +39,7 @@ public class MessageController {
                                       @RequestParam(required = false) Integer cursor,
                                       @RequestParam(required = false) Integer limit) {
         Long userId = CurrentUserHolder.requireUserId();
-        // 🔴 归属校验先行：会话不存在或不属于该用户都抛 40400
+        // 归属校验先行：会话不存在或不属于该用户都抛 40400
         conversationService.requireActive(id, userId);
 
         int size = (limit == null || limit < 1) ? 50 : Math.min(limit, 200);

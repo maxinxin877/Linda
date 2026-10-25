@@ -24,8 +24,7 @@ public class SseEventPublisherImpl implements SseEventPublisher {
     public void sendStart(SseEmitter emitter, Long conversationId, Long userMessageId,
                           Long assistantMessageId, int assistantSeq, String traceId) {
         Map<String, Object> data = new LinkedHashMap<>();
-        // 🔴 id 直接放 Long：JacksonConfig 全局把 Long 序列化成字符串，
-        //    JSON 形态与之前（手工 String.valueOf）完全一致，前端无感。
+        // 🔴 id 直接放 Long：JacksonConfig 全局把 Long 序列化成字符串，前端形态不变
         data.put("conversationId", conversationId);
         data.put("userMessageId", userMessageId);
         data.put("assistantMessageId", assistantMessageId);
@@ -70,12 +69,11 @@ public class SseEventPublisherImpl implements SseEventPublisher {
         send(emitter, SseEventVO.fail(code, message));
     }
 
-     /**
+    /**
      * 底层发送。
      *
-     * 🔴 所有异常都吞掉：SSE 响应一旦提交，抛异常对用户没有意义，
-     * 只会让日志出现一条看不懂的栈。典型场景：用户刷新页面/ 关掉标签，
-     * 此时客户端已断开，写入必然抛 IOException ——这是正常现象不是错误。
+     * 🔴 所有异常都吞掉：SSE 响应一旦提交，抛异常对用户没有意义，只会留一条看不懂的栈。
+     * 典型场景：用户刷新页面 / 关标签，客户端已断开，写入必然抛 IOException——正常现象。
      */
     private void send(SseEmitter emitter, SseEventVO event) {
         if (emitter == null) {

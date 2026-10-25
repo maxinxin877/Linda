@@ -25,6 +25,7 @@ import com.minicoze.server.conversation.entity.AgentTraceEntity;
 import com.minicoze.server.conversation.entity.ConversationEntity;
 import com.minicoze.server.conversation.entity.MessageEntity;
 import com.minicoze.server.conversation.service.AgentConfigService;
+import com.minicoze.server.conversation.service.AgentInfoProvider;
 import com.minicoze.server.conversation.service.ConversationService;
 import com.minicoze.server.conversation.service.MessageService;
 import com.minicoze.server.conversation.service.SeqAllocatorService;
@@ -51,6 +52,10 @@ class ChatServiceImplTest {
     @Mock
     private AgentConfigService agentConfigService;
 
+    /** 核心 A 未接入 → provider 为 null，prepare 里会走占位分支 */
+    @Mock
+    private org.springframework.beans.factory.ObjectProvider<AgentInfoProvider> agentInfoProvider;
+
     @InjectMocks
     private ChatServiceImpl service;
 
@@ -61,10 +66,13 @@ class ChatServiceImplTest {
     private void stubPrepareDeps() {
         when(seqAllocator.nextSeqs(anyLong(), org.mockito.ArgumentMatchers.eq(2)))
                 .thenReturn(java.util.List.of(1, 2));
-        // 核心 A 未接入时 versionId 为 null，这里给一个空壳配置即可
-        when(agentConfigService.build(anyLong(), org.mockito.ArgumentMatchers.anyBoolean()))
+        // 核心 A 未接入时 versionId 为 null，这里给一个空壳配置即可。
+        // 🔴 签名已改为 build(AgentInfo, AgentMetaBundle)
+        when(agentConfigService.build(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new com.minicoze.server.common.model.AgentRuntimeContext.AgentConfig(
-                        1L, 7L, null, null, null, null, "", 0.7, 4096, Map.of()));
+                        1L, 7L, null, null, null, null, "", 0.7, null, 4096, null, Map.of()));
     }
 
     @Test

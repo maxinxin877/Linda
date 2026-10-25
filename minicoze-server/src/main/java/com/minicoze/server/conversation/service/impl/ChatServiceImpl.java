@@ -6,6 +6,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,11 +17,14 @@ import com.minicoze.server.common.constant.TraceConstants;
 import com.minicoze.server.common.constant.TraceStatus;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.model.agent.AgentMetaBundle;
 import com.minicoze.server.conversation.dto.ChatRequestDTO;
 import com.minicoze.server.conversation.entity.AgentTraceEntity;
 import com.minicoze.server.conversation.entity.ConversationEntity;
 import com.minicoze.server.conversation.entity.MessageEntity;
 import com.minicoze.server.conversation.service.AgentConfigService;
+import com.minicoze.server.conversation.service.AgentInfoProvider;
 import com.minicoze.server.conversation.service.AgentRunSummary;
 import com.minicoze.server.conversation.service.ChatPrepare;
 import com.minicoze.server.conversation.service.ChatService;
@@ -48,23 +52,27 @@ public class ChatServiceImpl implements ChatService {
     private final TraceService traceService;
     private final AgentConfigService agentConfigService;
 
+    /** Agent 配置提供者（核心 A 实现）。🔴 用 ObjectProvider：核心 A 未接入时应用仍要能启动 */
+    private final ObjectProvider<AgentInfoProvider> agentInfoProvider;
+
     public ChatServiceImpl(ConversationService conversationService,
                            MessageService messageService,
                            SeqAllocatorService seqAllocator,
                            TraceService traceService,
-                           AgentConfigService agentConfigService) {
+                           AgentConfigService agentConfigService,
+                           ObjectProvider<AgentInfoProvider> agentInfoProvider) {
         this.conversationService = conversationService;
         this.messageService = messageService;
         this.seqAllocator = seqAllocator;
         this.traceService = traceService;
         this.agentConfigService = agentConfigService;
+        this.agentInfoProvider = agentInfoProvider;
     }
 
-     /**
+    /**
      * 🔴 铁律①：准备阶段单事务。
      *
-     * Propagation.REQUIRES_NEW 是为了在 SSE 场景下不被外层事务牵连 ——
-     * 本方法由 Controller 直接调用（无外层事务），显式声明是为了让意图明确，
+     * REQUIRES_NEW：本方法由 Controller 直接调用（无外层事务），显式声明是为让意图明确，
      * 并防止将来有人在事务里调它时意外加入外层。
      */
     @Override
@@ -80,8 +88,7 @@ public class ChatServiceImpl implements ChatService {
         String content = truncate(req.content(), CONTENT_MAX);
         Long agentId = req.agentId();
 
-        // 分支 A：有 conversationId → 校验归属与Agent 一致性
-        // 分支 B：无 conversationId → 新建会话（延迟创建，项目没有「创建会话」接口）
+        // 有 conversationId → 校验归属与 Agent 一致性；无 → 新建会话（延迟创建，没有「创建会话」接口）
         boolean isNew = req.conversationId() == null;
         Long conversationId;
         if (isNew) {
@@ -109,12 +116,18 @@ public class ChatServiceImpl implements ChatService {
             conversationId = cid;
         }
 
-        // Agent 配置装配（含 40903「未发布」校验）
-        AgentRuntimeContext.AgentConfig config =
-                agentConfigService.build(agentId, req.isPreviewFlag());
+        // 🔴 Agent 配置只查一次：后续 historyTurns / buildContext 全部复用
+        AgentInfoProvider infoProvider = agentInfoProvider.getIfAvailable();
+        AgentInfo agentInfo = infoProvider == null
+                ? null
+                : infoProvider.find(agentId, req.isPreviewFlag());
 
-        // seq 由 SeqAllocator 一次分配两个（核心 E 唯一出口）：
-        // 分两次调用会各自 SELECT MAX(seq)，同一事务内可能拿到同一个值 → 自撞号
+        // ⚠️ 传空 bundle：prepare 全程在事务 + 会话行锁内，绝不能在此发起工具元数据查询——
+        //    等 500ms 等于把行锁多握 500ms，同会话并发请求会全堵在 FOR UPDATE 上。
+        AgentRuntimeContext.AgentConfig config =
+                agentConfigService.build(agentInfo, AgentMetaBundle.empty());
+
+        // seq 一次分配两个：分两次调用各自 SELECT MAX(seq)，同事务内可能拿到同一个值 → 自撞号
         List<Integer> seqs = seqAllocator.nextSeqs(conversationId, 2);
         int userSeq = seqs.get(0);
         int assistantSeq = seqs.get(1);
@@ -173,18 +186,18 @@ public class ChatServiceImpl implements ChatService {
         }
 
         return new ChatPrepare(conversationId, agentId, userId, userMsg.getId(), assistMsg.getId(),
-                assistantSeq, config.versionId(), traceId, isNew, truncate(content, TITLE_MAX));
+                assistantSeq, config.versionId(), traceId, isNew, truncate(content, TITLE_MAX),
+                agentInfo);
     }
 
-    /** 🔴 铁律②：终态成功（单事务） */
+    /** 🔴 铁律③：终态成功（单事务） */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary) {
         AgentRunSummary s = (summary == null) ? AgentRunSummary.empty() : summary;
 
-        // 🔴 completeAssistant 带 WHERE status='STREAMING'，
-        // 返回 false 说明被中断接口抢先写过——此时【必须放弃本次写入】，
-        // 否则用户点停止的结果会被 SUCCEEDED 覆盖
+        // 🔴 completeAssistant 带 WHERE status='STREAMING'，返回 false 说明被中断接口抢先写过——
+        //    此时必须放弃本次写入，否则用户点停止的结果会被 SUCCEEDED 覆盖
         boolean won = messageService.completeAssistant(prep.assistantMessageId(),
                 aggregatedText == null ? "" : aggregatedText,
                 s.modelName(), s.tokenUsage(),
@@ -203,11 +216,11 @@ public class ChatServiceImpl implements ChatService {
         conversationService.touch(prep.conversationId(), prep.traceId());
     }
 
-    /** 🔴 铁律②：终态失败（单事务）。中断、异常、超时统一走这里 */
+    /** 🔴 铁律③：终态失败（单事务）。中断、异常、超时统一走这里 */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void fail(ChatPrepare prep, String partialText, Integer code, String errorMessage) {
-        // 部分内容也要落库：用户能看到「已经生成到一半」比什么都没有强
+        // 部分内容也落库：用户看到「已生成到一半」比什么都没有强
         boolean won = messageService.completeAssistant(prep.assistantMessageId(),
                 partialText == null ? "" : partialText,
                 null, null, MessageStatus.FAILED, null, null, errorMessage);

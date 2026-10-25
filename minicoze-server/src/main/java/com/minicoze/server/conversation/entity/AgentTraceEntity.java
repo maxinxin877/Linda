@@ -6,18 +6,13 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
- /**
- * 链路运行记录（agent_trace）。
+/**
+ * 链路运行记录（agent_trace），核心 E 建表 V1.4。
  *
- * 表结构关键点（核心 E 建，V1.4）：主键就是
- * trace_id VARCHAR(32) 而非 id 列 → 反查走主键零额外索引；已含
- * user_id → 方案 A 反查身份零 DDL 零 JOIN；
- * 无 deleted_at（流水表，团队规范 §5）→ 反查不要加该条件。
- *
- * ⚠️ 反查（方案 A）依赖的三个前提，改动前必读：① 主键必须是
- * trace_id VARCHAR(32)，不能换成自增 id；② 必须含 user_id——
- * Python 回调时只带 X-Trace-Id，userId 由此列反查；③ 不要加 deleted_at，
- * 真加了反查 SQL 必须同步去掉该条件。
+ * ⚠️ 方案 A 身份反查依赖三个前提，改动前必读：
+ * ① 主键必须是 {@code trace_id VARCHAR(32)}，不能换成自增 id → 反查走主键零额外索引；
+ * ② 必须含 {@code user_id}——Python 回调只带 X-Trace-Id，userId 由此列反查；
+ * ③ 不要加 {@code deleted_at}（流水表，团队规范 §5）→ 真加了反查 SQL 必须同步去掉该条件。
  *
  * @see com.minicoze.server.conversation.service.AgentTraceQueryService
  */
@@ -37,7 +32,7 @@ public class AgentTraceEntity {
     /** 会话归属用户 id —— 方案 A 反查的目标字段，Python 无法影响 */
     private Long userId;
 
-    /** 嵌套调用时使用，一期恒null（保留列避免二期改表） */
+    /** 嵌套调用时使用，一期恒 null（保留列避免二期改表） */
     private String parentTraceId;
 
     /** 调用来源：WEB_UI / SDK_API / API_DEBUG */

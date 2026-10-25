@@ -9,7 +9,7 @@ public interface MessageService {
     /** 插入一条消息。seq 由 {@link SeqAllocatorService} 分配好一并传入 */
     void insert(MessageEntity message);
 
-     /**
+    /**
      * assistant 占位消息收尾：STREAMING → 终态。
      *
      * @return true 表示写入成功；false 表示已被中断接口抢先写过终态，本次放弃
@@ -24,11 +24,10 @@ public interface MessageService {
     MessagePageVO pageByConversation(Long conversationId, Integer cursor, int limit);
 
     /**
-     * 取会话中最近的若干条消息，**按 seq 正序返回**（组装模型上下文用）。
+     * 取会话中最近若干条消息，按 seq 正序返回（组装模型上下文用）。
      *
-     * 🔴 与 {@link #pageByConversation} 的区别：那个是 DESC（分页给前端看，
-     * 最新的在前）；这个是 ASC —— 上下文必须按时间正序，
-     * 倒序会让模型看到「答完再问」的对话。
+     * 🔴 与 {@link #pageByConversation} 的区别：那个是 DESC（分页给前端，最新在前）；
+     * 这个必须 ASC——倒序会让模型看到「答完再问」的对话。
      *
      * @param limit 取最近多少条（按 seq 从大到小取）
      */

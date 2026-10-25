@@ -1,13 +1,11 @@
 package com.minicoze.server.conversation.dto;
 
- /**
+/**
  * GET /conversations 查询入参。
  *
- * 🔴 userId 不在这里：一律从 JWT 解析，绝不允许前端传。
- * 放到入参等于把越权查询的口子开给客户端。
+ * 🔴 userId 不在这里：一律从 JWT 解析，绝不允许前端传——放到入参等于把越权口子开给客户端。
  *
- * @param agentId 按 Agent 筛选，可空；为空表示该用户的全部会话。
- *                用 Long：DB 层是 BIGINT
+ * @param agentId 按 Agent 筛选，可空；为空表示该用户全部会话
  * @param page    页码，从 1 开始
  * @param size    每页条数，服务端夹到 1~100（防止 size=100000 拖垮 DB）
  */
@@ -18,7 +16,7 @@ public record ConversationQueryDTO(Long agentId, Integer page, Integer size) {
         return page == null || page < 1 ? 1 : page;
     }
 
-     /**
+    /**
      * 每页条数兜底 + 夹紧。
      * 🔴 必须夹紧：不夹的话一个 size=999999 就能把全表拉进内存。
      */

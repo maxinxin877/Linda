@@ -1,28 +1,47 @@
 package com.minicoze.server.conversation.service.impl;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.model.agent.AgentMetaBundle;
+import com.minicoze.server.common.model.agent.KnowledgeBaseMeta;
+import com.minicoze.server.common.model.agent.PluginToolMeta;
+import com.minicoze.server.common.model.agent.WorkflowMeta;
+import com.minicoze.server.config.TraceExecutorConfig;
 import com.minicoze.server.conversation.service.AgentConfigService;
-import com.minicoze.server.conversation.service.AgentVersionProvider;
+import com.minicoze.server.conversation.service.AgentInfoProvider;
+import com.minicoze.server.conversation.service.KnowledgeBasePort;
 import com.minicoze.server.conversation.service.ModelConnectionProvider;
+import com.minicoze.server.conversation.service.PluginToolPort;
+import com.minicoze.server.conversation.service.WorkflowPort;
 import com.minicoze.server.security.TraceIdContext;
 
- /**
- * {@link AgentConfigService} 实现。
+/**
+ * {@link AgentConfigService} 实现：把 Agent 配置、模型连接、工具元数据装配成
+ * 可下发给 Python 的运行时上下文。
  *
- * ⚠️ 当前是占位实现：核心 A（Agent 持久层）与核心 D（模型配置）尚未提供，
- * 故模型连接信息取不到。两个占位契约（{@link AgentVersionProvider} 归核心 A、
- * {@link ModelConnectionProvider} 归核心 D）对方一实现就自动生效，
- * 本类与调用方都不必改。
+ * 数据源分属不同模块：Agent 配置取核心 A 的 {@link AgentInfo}，模型连接取核心 D 的
+ * {@link ModelConnectionProvider}，工具元数据取本模块声明的三个端口
+ * （{@link PluginToolPort} / {@link WorkflowPort} / {@link KnowledgeBasePort}）。
+ * 端口由后续的适配器实现，本类不依赖也不修改队友模块的接口。
+ *
+ * 工具三路查询并行（总耗时取 max）；模型连接不并行——它是
+ * {@code AgentInfo → modelConfigId → conn} 的链式依赖，且要在 prepare 事务内落库。
  */
 @Service
 public class AgentConfigServiceImpl implements AgentConfigService {
@@ -30,219 +49,376 @@ public class AgentConfigServiceImpl implements AgentConfigService {
     private static final Logger log = LoggerFactory.getLogger(AgentConfigServiceImpl.class);
 
     /**
-     * 历史对话轮数的默认值（核心 A 未接入 / history_turns 未配置时用）。
-     *
-     * 🔴 <b>取 10 是为了保持改动前的行为不变</b>：
-     * 改动前 {@code historyOf} 硬编码查 20 条消息 = 10 轮。
-     * 换了默认值就等于悄悄改了线上行为。
+     * 历史轮数默认值。取 10 是为保持改造前行为不变（旧代码硬编码查 20 条 = 10 轮）。
      */
     private static final int DEFAULT_HISTORY_TURNS = 10;
 
-    /**
-     * 历史轮数的上限，防止配置写错把整个会话历史塞进 prompt。
-     *
-     * 🔴 上限按「条数」算：100 轮 = 200 条消息，按每条几百字算
-     * 大约几万 token——已经超出多数模型的舒适区，再多就是纯烧钱。
-     */
+    /** 历史轮数上限，防止配置写错把全部会话历史塞进 prompt。100 轮 ≈ 200 条消息。 */
     private static final int MAX_HISTORY_TURNS = 100;
 
-     /**
-     * Agent 版本信息（核心 A 实现）—— 取 agent_version.model_config_id。
-     *
-     * 🔴 用 {@link ObjectProvider} 而非直接注入：对方还没实现时，
-     * 直接注入会因找不到 Bean 导致整个应用启动失败。
-     */
-    private final ObjectProvider<AgentVersionProvider> agentVersionProvider;
+    /** 工具名分隔符：{@code pluginCode + "__" + toolCode}，与 Python 侧一致 */
+    private static final String PLUGIN_SEPARATOR = "__";
 
-     /**
-     * 模型连接信息（核心 D 实现）—— 取 baseUrl / apiKey / modelName。
-     */
+    /** 工作流工具名前缀，与 Python 侧一致 */
+    private static final String WORKFLOW_PREFIX = "__workflow__";
+
+    /** 元数据并行查询超时。主键批量查询正常 10ms 内返回，500ms 未回即视为对端异常。 */
+    private static final long META_TIMEOUT_MS = 500L;
+
+    /** 工具无入参时的空 schema。给 {} 而非 null：null 会让模型的函数定义不合法 */
+    private static final Map<String, Object> EMPTY_PARAMETERS =
+            Map.of("type", "object", "properties", Map.of());
+
+    // 以下五个依赖统一用 ObjectProvider：对方模块尚未接入时容器里没有对应 Bean，
+    // 直接注入会导致应用启动失败，故全部走 getIfAvailable() 判空降级。
+
+    /** Agent 配置（核心 A） */
+    private final ObjectProvider<AgentInfoProvider> agentInfoProvider;
+
+    /** 模型连接（核心 D）：baseUrl / apiKey / modelName */
     private final ObjectProvider<ModelConnectionProvider> modelConnectionProvider;
 
-    public AgentConfigServiceImpl(ObjectProvider<AgentVersionProvider> agentVersionProvider,
-                                  ObjectProvider<ModelConnectionProvider> modelConnectionProvider) {
-        this.agentVersionProvider = agentVersionProvider;
+    /** 插件工具元数据（核心 F，经本模块端口） */
+    private final ObjectProvider<PluginToolPort> pluginToolPortProvider;
+
+    /** 工作流元数据（核心 C，经本模块端口） */
+    private final ObjectProvider<WorkflowPort> workflowPortProvider;
+
+    /** 知识库元数据（核心 B，经本模块端口）。knowledge_base 表未落地，当前无实现 */
+    private final ObjectProvider<KnowledgeBasePort> knowledgeBasePortProvider;
+
+    /**
+     * 承载 traceId 的线程池。必须用这个 Bean：单参
+     * {@code supplyAsync(fn)} 走 commonPool 不经过 MDC 装饰器，会丢 traceId。
+     */
+    private final Executor traceExecutor;
+
+    public AgentConfigServiceImpl(
+            ObjectProvider<AgentInfoProvider> agentInfoProvider,
+            ObjectProvider<ModelConnectionProvider> modelConnectionProvider,
+            ObjectProvider<PluginToolPort> pluginToolPortProvider,
+            ObjectProvider<WorkflowPort> workflowPortProvider,
+            ObjectProvider<KnowledgeBasePort> knowledgeBasePortProvider,
+            @Qualifier(TraceExecutorConfig.EXECUTOR_NAME) Executor traceExecutor) {
+        this.agentInfoProvider = agentInfoProvider;
         this.modelConnectionProvider = modelConnectionProvider;
+        this.pluginToolPortProvider = pluginToolPortProvider;
+        this.workflowPortProvider = workflowPortProvider;
+        this.knowledgeBasePortProvider = knowledgeBasePortProvider;
+        this.traceExecutor = traceExecutor;
     }
 
+    // ============================================================
+    // ① 配置装配
+    // ============================================================
+
     @Override
-    public AgentRuntimeContext.AgentConfig build(Long agentId, boolean isPreview) {
-        // 🔴 占位期无法判断发布状态，先放行并 WARN；
-        //    接入核心 A 后：取 publishedVersionId，为 null → 40903（isPreview 取 draft 绕过）
-        if (!isPreview) {
-            log.info("[agent-config] 占位实现跳过发布校验（核心 A 未接入）agentId={} traceId={}",
-                    agentId, TraceIdContext.get());
+    public AgentRuntimeContext.AgentConfig build(AgentInfo info, AgentMetaBundle bundle) {
+        if (info == null) {
+            // 核心 A 未接入 → 全空配置（占位，与改造前行为一致）
+            log.info("[agent-config] 核心 A 未接入，返回空配置 traceId={}", TraceIdContext.get());
+            return new AgentRuntimeContext.AgentConfig(
+                    null, null, null, null, null, null,
+                    "", null, null, 8192, null, Map.of());
         }
 
-        // 🔴 模型连接信息按 Agent 动态取，不再用固定配置项：
-        //    不同 Agent 可挂不同服务商（百炼 / DeepSeek / Kimi…），
-        //    base_url 与 api_key 都由核心 D 的 model_config 决定。
-        ResolvedModel resolved = resolveConnection(agentId, isPreview);
-        ModelConnectionProvider.ModelConnection conn = resolved.conn();
+        // baseUrl / apiKey 是密文，必须由核心 D 解密
+        ModelConnectionProvider.ModelConnection conn = resolveConnection(info.modelConfigId());
 
         return new AgentRuntimeContext.AgentConfig(
-                agentId,
-                null,                       // versionId：接入核心 A 后填
-                // modelId = model_config.id。落 agent_trace.model_id 用它，
-                // 之前恒为 null 导致链路表查不出「这次用的是哪个模型」。
-                resolved.modelConfigId(),
-                conn == null ? null : conn.modelName(),
+                // agentId 不在此填：agent_trace.agent_id 用调用方入参，AgentInfo 不回传
+                null,
+                info.versionId(),
+                info.modelConfigId(),
+                // modelName 以 A 为准、D 兜底：A 体现 Agent 意图，且要落 agent_trace
+                info.modelName() != null
+                        ? info.modelName()
+                        : (conn == null ? null : conn.modelName()),
                 conn == null ? null : conn.baseUrl(),
                 conn == null ? null : conn.apiKey(),
-                "",                          // systemPrompt：接入核心 A 后填
-                0.7,
-                // 🔴 推理模型的思考 token 也占 max_tokens 配额，
-                //    4096 在长推理时可能把答案截断（finish_reason=length）。
-                //    8192 留足余量。
-                8192,
-                buildExtra(agentId));
+                info.systemPrompt() == null ? "" : info.systemPrompt(),
+                info.temperature(),
+                info.topP(),
+                // 推理模型的思考 token 也占 max_tokens，4096 长推理时易被截断，故 8192 兜底
+                info.maxTokens() != null ? info.maxTokens() : 8192,
+                info.modelProvider(),
+                buildExtra(bundle));
     }
 
+    // ============================================================
+    // ② 历史轮数
+    // ============================================================
+
     @Override
-    public int historyTurns(Long agentId, boolean isPreview) {
-        AgentVersionProvider versionProvider = agentVersionProvider.getIfAvailable();
-        if (versionProvider == null) {
-            // 核心 A 未接入 → 用默认值（保持改动前的行为）
-            log.info("[agent-config] 核心 A 未接入，历史轮数用默认值 {} agentId={}",
-                    DEFAULT_HISTORY_TURNS, agentId);
+    public int historyTurns(AgentInfo info) {
+        if (info == null) {
+            log.info("[agent-config] 核心 A 未接入，历史轮数用默认值 {}", DEFAULT_HISTORY_TURNS);
             return DEFAULT_HISTORY_TURNS;
         }
 
-        Integer turns = versionProvider.findHistoryTurns(agentId, isPreview);
+        Integer turns = info.historyTurns();
+        // null = 字段未配置，用默认值；0 才是「明确不带历史」，不能混为一谈
         if (turns == null) {
-            // 🔴 null 的语义是「字段未配置」，不是「不带历史」。
-            //    核心 A 的 agent_version 表加了 history_turns 列，但老行可能是 NULL。
-            log.info("[agent-config] history_turns 未配置，用默认值 {} agentId={}",
-                    DEFAULT_HISTORY_TURNS, agentId);
+            log.info("[agent-config] history_turns 未配置，用默认值 {}", DEFAULT_HISTORY_TURNS);
             return DEFAULT_HISTORY_TURNS;
         }
 
         if (turns < 0) {
-            // 脏数据：负数轮数没有意义。当成「未配置」用默认值，
-            // 不能直接当 0（0 = 明确不带历史，会让多轮对话能力凭空消失）
-            log.warn("[agent-config] history_turns 非法（负数），用默认值 {} agentId={} raw={}",
-                    DEFAULT_HISTORY_TURNS, agentId, turns);
+            // 脏数据：负数无意义，当作未配置
+            log.warn("[agent-config] history_turns 非法（负数），用默认值 {} raw={}",
+                    DEFAULT_HISTORY_TURNS, turns);
             return DEFAULT_HISTORY_TURNS;
         }
 
         if (turns > MAX_HISTORY_TURNS) {
-            // 配置写大了。截到上限而不是照单全收——
-            // 一条脏配置能把整个会话历史塞进 prompt，直接烧掉几万 token。
-            log.warn("[agent-config] history_turns 超过上限，截断到 {} agentId={} raw={}",
-                    MAX_HISTORY_TURNS, agentId, turns);
+            // 截断而非照单全收：一条脏配置能烧掉几万 token
+            log.warn("[agent-config] history_turns 超过上限，截断到 {} raw={}",
+                    MAX_HISTORY_TURNS, turns);
             return MAX_HISTORY_TURNS;
         }
 
-        // 0 是合法值：明确表示「不带历史」
+        // 0 是合法值：明确不带历史
         return turns;
     }
 
+    // ============================================================
+    // ③ 模型连接
+    // ============================================================
+
     /**
-     * 模型连接解析结果。
-     *
-     * @param modelConfigId model_config.id（= AgentConfig.modelId）
-     * @param conn          连接信息；拿不到时为 null（占位状态）
+     * 取模型连接信息。三种「拿不到」处理方式不同：
+     * 
+     *   -{@code modelConfigId == null} → 空连接（草稿态可空）；-
+     *   -核心 D 未接入 → 空连接（占位态，Python 会报「模型服务地址未配置」）；-
+     *   -模型不可用（不存在/停用/软删）→ 抛 40401。这是明确业务错误，
+     *       静默降级会让人排查找错方向。-
+     * 
      */
-    private record ResolvedModel(Long modelConfigId,
-                                 ModelConnectionProvider.ModelConnection conn) {
-    }
-
-     /**
-     * 取模型连接信息。
-     *
-     * 🔴 三种「拿不到」要分清，处理方式不同：
-     *
-     * 核心 A 未接入 → 返回 null，Python 报「模型服务地址未配置」；
-       * 这是「还没接」的占位状态；
-     * 核心 D 未接入 → 同上，返回 null；
-     * 模型不可用（Provider 说了没有这个模型 / 已停用 / 已软删）
-     *       → 抛 40401，因为这是明确的业务错误，
-       * 静默降级成「没配置」会让人排查时找错方向。
-     *
-     */
-    private ResolvedModel resolveConnection(Long agentId, boolean isPreview) {
-        // 🔴 核心 A 未接入 → 拿不到 model_config_id → 空连接（占位状态）
-        AgentVersionProvider versionProvider = agentVersionProvider.getIfAvailable();
-        if (versionProvider == null) {
-            log.info("[agent-config] 核心 A 未接入，跳过模型配置装配 agentId={}", agentId);
-            return new ResolvedModel(null, null);
-        }
-
-        Long modelConfigId = versionProvider.findModelConfigId(agentId, isPreview);
+    private ModelConnectionProvider.ModelConnection resolveConnection(Long modelConfigId) {
         if (modelConfigId == null) {
-            // 草稿态的 model_config_id 可空（文档：草稿可空，发布时必填）
-            log.info("[agent-config] 该 Agent 版本未关联模型配置 agentId={}", agentId);
-            return new ResolvedModel(null, null);
+            log.info("[agent-config] 该 Agent 版本未关联模型配置");
+            return null;
         }
 
-        // 🔴 核心 D 未接入 → 空连接（占位状态）
         ModelConnectionProvider provider = modelConnectionProvider.getIfAvailable();
         if (provider == null) {
-            log.info("[model-connection] 核心 D 未接入，返回空连接 agentId={}", agentId);
-            return new ResolvedModel(modelConfigId, null);
+            log.info("[model-connection] 核心 D 未接入，返回空连接 modelConfigId={}", modelConfigId);
+            return null;
         }
 
         ModelConnectionProvider.ModelConnection conn = provider.get(modelConfigId);
         if (conn == null) {
-            // 模型不存在 / 已停用 / 已软删 —— 明确的业务错误，不能静默降级
-            log.warn("[model-connection] 模型不可用 modelConfigId={} agentId={}",
-                    modelConfigId, agentId);
+            // 模型不存在/停用/软删 —— 业务错误，不能静默降级
+            log.warn("[model-connection] 模型不可用 modelConfigId={}", modelConfigId);
             throw new BusinessException(ErrorCode.MODEL_CONFIG_NOT_FOUND,
                     "模型配置不存在或已停用: " + modelConfigId);
         }
-        return new ResolvedModel(modelConfigId, conn);
+        return conn;
     }
 
-     /**
-     * 组装 extra 透传字段。
-     *
-     * 🔴 knowledgeEnabled 决定 Python 侧是否给模型暴露知识库检索工具——
-     * 不暴露是因为简单寒暄也去检索 = 每次都花钱的向量库调用 + 一轮模型往返。
-     *
-     * ⚠️ 当前恒为 false：核心 A 的绑定表（kb_agent_binding）未落地，
-     * 接入后查绑定表，非空才置 true 并带上 kbIds。
+    // ============================================================
+    // ④ 工具元数据：三路并行
+    // ============================================================
+
+    /**
+     * 并行拉取三路工具元数据。三条纪律：
+     * 
+     *   -必须传 {@code traceExecutor}（否则丢 traceId）；-
+     *   -必须 {@code get(timeout)} 而非 {@code join()}（join 无超时，慢查询会拖住整个对话）；-
+     *   -任何一路失败/超时只降级该路为空，不影响其他路，也不让对话失败——
+     *       工具与知识库是增强能力，缺了对话仍应正常进行。-
+     * 
      */
-    private Map<String, Object> buildExtra(Long agentId) {
-        Map<String, Object> extra = new java.util.LinkedHashMap<>();
-        // TODO 核心 A 接入后：查 kb_agent_binding，非空时 extra.put("kbIds", ids)
-        extra.put("knowledgeEnabled", false);
-        return extra;
+    private AgentMetaBundle loadMetaInParallel(AgentInfo info) {
+        // 快路径：一个都没绑，不必起线程
+        if (!hasIds(info.plugins()) && !hasIds(info.workflows()) && !hasIds(info.kbs())) {
+            return AgentMetaBundle.empty();
+        }
+
+        long startNanos = System.nanoTime();
+
+        // ---- ① 插件工具（核心 F，经本模块端口）----
+        CompletableFuture<List<PluginToolMeta>> pluginFuture = hasIds(info.plugins())
+                ? CompletableFuture.supplyAsync(() -> {
+                    PluginToolPort port = pluginToolPortProvider.getIfAvailable();
+                    if (port == null) {
+                        log.warn("[agent-config] 插件工具端口未接实现，跳过插件工具装配"
+                                + "（等核心 F 代码到位后加适配器）");
+                        return List.<PluginToolMeta>of();
+                    }
+                    return port.listAvailableTools(info.plugins());
+                }, traceExecutor)
+                : CompletableFuture.completedFuture(List.of());
+
+        // ---- ② 工作流（核心 C，经本模块端口）----
+        CompletableFuture<List<WorkflowMeta>> workflowFuture = hasIds(info.workflows())
+                ? CompletableFuture.supplyAsync(() -> {
+                    WorkflowPort port = workflowPortProvider.getIfAvailable();
+                    if (port == null) {
+                        log.warn("[agent-config] 工作流端口未接实现，跳过工作流工具装配"
+                                + "（等核心 C 代码到位后加适配器）");
+                        return List.<WorkflowMeta>of();
+                    }
+                    return port.listAvailable(info.workflows());
+                }, traceExecutor)
+                : CompletableFuture.completedFuture(List.of());
+
+        // ---- ③ 知识库（核心 B，经本模块端口）----
+        CompletableFuture<List<KnowledgeBaseMeta>> kbFuture = hasIds(info.kbs())
+                ? CompletableFuture.supplyAsync(() -> {
+                    KnowledgeBasePort port = knowledgeBasePortProvider.getIfAvailable();
+                    if (port == null) {
+                        log.warn("[agent-config] 知识库端口未接实现，知识库绑定无法生效"
+                                + "（knowledge_base 表未落地）");
+                        return List.<KnowledgeBaseMeta>of();
+                    }
+                    return port.listBases(info.kbs());
+                }, traceExecutor)
+                : CompletableFuture.completedFuture(List.of());
+
+        // 🔴 必须三个独立 try，不能用 allOf().join()：allOf 任一异常即整体抛
+        //    CompletionException，另两路的成功结果全丢，比串行还差
+        List<PluginToolMeta> pluginTools = List.of();
+        List<WorkflowMeta> workflows = List.of();
+        List<KnowledgeBaseMeta> bases = List.of();
+        try {
+            pluginTools = pluginFuture.get(META_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();   // 恢复中断标志
+            log.warn("[agent-config] 插件工具元数据查询被中断，本次不暴露插件工具");
+        } catch (Exception ex) {
+            log.warn("[agent-config] 插件工具元数据查询失败/超时，本次不暴露插件工具", ex);
+        }
+        try {
+            workflows = workflowFuture.get(META_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            log.warn("[agent-config] 工作流元数据查询被中断，本次不暴露工作流工具");
+        } catch (Exception ex) {
+            log.warn("[agent-config] 工作流元数据查询失败/超时，本次不暴露工作流工具", ex);
+        }
+        try {
+            bases = kbFuture.get(META_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            log.warn("[agent-config] 知识库元数据查询被中断，本次不启用知识库");
+        } catch (Exception ex) {
+            log.warn("[agent-config] 知识库元数据查询失败/超时，本次不启用知识库", ex);
+        }
+
+        long costMs = (System.nanoTime() - startNanos) / 1_000_000L;
+        log.info("[agent-config] 元数据装配耗时 {}ms（三路并行，串行写法会是三者之和）"
+                        + " plugins={} workflows={} bases={} traceId={}",
+                costMs, pluginTools.size(), workflows.size(), bases.size(), TraceIdContext.get());
+
+        return new AgentMetaBundle(pluginTools, workflows, bases);
+    }
+
+    private static boolean hasIds(List<Long> ids) {
+        return ids != null && !ids.isEmpty();
+    }
+
+    // ============================================================
+    // ⑤ 工具清单 / extra
+    // ============================================================
+
+    /**
+     * 组装可用工具清单。工具名编码是跨模块硬契约，改一个字符对面就 404：
+     *
+     *   -插件 {@code {pluginCode}__{toolCode}}，refId = pluginId——
+     *       核心 F 的 invoke 路径是 {@code /tools/{pluginId}/{toolCode}/invoke}，
+     *       pluginId 无法从工具名推导，必须靠 refId 下传；
+     *   -工作流 {@code __workflow__{code}}，refId = workflow.id——核心 C 的 run 接口按 id 查。
+     */
+    private List<AgentRuntimeContext.AgentTool> buildTools(AgentMetaBundle bundle) {
+        List<AgentRuntimeContext.AgentTool> tools = new ArrayList<>();
+
+        // ---- 插件 ----
+        for (PluginToolMeta t : bundle.pluginTools()) {
+            if (t.pluginCode() == null || t.toolCode() == null || t.pluginId() == null) {
+                // 拼不出工具名或定位不到插件就等于调不通，跳过而不是拼出 "null__xxx"
+                log.warn("[agent-config] 插件工具缺 code/pluginId，跳过 pluginId={} toolId={}",
+                        t.pluginId(), t.toolId());
+                continue;
+            }
+            tools.add(new AgentRuntimeContext.AgentTool(
+                    t.pluginCode() + PLUGIN_SEPARATOR + t.toolCode(),
+                    t.description(),
+                    t.parameters() == null || t.parameters().isEmpty()
+                            ? EMPTY_PARAMETERS : t.parameters(),
+                    t.pluginId()));   // 🔴 refId 必填：invoke 路径要 pluginId
+        }
+
+        // ---- 工作流 ----
+        for (WorkflowMeta w : bundle.workflows()) {
+            if (w.code() == null) {
+                log.warn("[agent-config] 工作流缺 code，跳过 id={}", w.id());
+                continue;
+            }
+            tools.add(new AgentRuntimeContext.AgentTool(
+                    WORKFLOW_PREFIX + w.code(),
+                    // description 建表时未加 @NotBlank，可空，空时兜底成 name
+                    w.description() != null && !w.description().isBlank()
+                            ? w.description()
+                            : w.name(),
+                    w.parameters() == null || w.parameters().isEmpty()
+                            ? EMPTY_PARAMETERS : w.parameters(),
+                    w.id()));   // 🔴 refId 必填：Python 靠它定位工作流
+        }
+
+        log.info("[agent-config] 工具装配完成 plugins={} workflows={} total={}",
+                bundle.pluginTools().size(), bundle.workflows().size(), tools.size());
+        return tools;
     }
 
     /**
-     * 组装可用工具清单。
+     * 组装 extra 透传字段。
      *
-     * 🔴 **工具的绑定关系归核心 A**（agent_plugin_binding / agent_workflow_binding），
-     * 工具元数据归核心 F（plugin_tool.parameters）与核心 C（workflow）。
-     * 核心 E 只做编排，不建表、不查队友的表。
-     *
-     * ⚠️ 当前恒为空：核心 A 的绑定表未落地，模型看不到任何工具。
+     * knowledgeEnabled 决定 Python 是否暴露知识库检索工具——不暴露是因为寒暄也去检索
+     * 等于每次都花钱的向量库调用。kbInfos 把「有哪些库」写进工具描述，否则模型只能盲猜 query。
      */
-    private List<AgentRuntimeContext.AgentTool> buildTools(Long agentId) {
-        // TODO 核心 A 接入后：查绑定表 → 调核心 F/C 的元数据接口 → 组装 AgentTool
-        //      工作流工具必须带 refId（workflow.id）：工具名后缀只是 code，
-        //      核心 C 的 /api/workflows/run 要的是 id，按 code 查不到。
-        return List.of();
+    private Map<String, Object> buildExtra(AgentMetaBundle bundle) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        if (bundle.bases() == null || bundle.bases().isEmpty()) {
+            extra.put("knowledgeEnabled", false);
+            return extra;
+        }
+        extra.put("knowledgeEnabled", true);
+        // kbIds：核心 B 检索的显式库范围（与 agentId 二选一）
+        extra.put("kbIds", bundle.bases().stream().map(KnowledgeBaseMeta::id).toList());
+        // kbInfos：[{name, description}]，Python 用来生成工具描述
+        extra.put("kbInfos", bundle.bases().stream()
+                .map(b -> Map.of("name", b.name() == null ? "" : b.name(),
+                        "description", b.description() == null ? "" : b.description()))
+                .toList());
+        return extra;
     }
 
+    // ============================================================
+    // ⑥ 完整上下文
+    // ============================================================
+
     @Override
-    public AgentRuntimeContext buildContext(Long agentId, boolean isPreview,
+    public AgentRuntimeContext buildContext(AgentInfo info,
                                             List<AgentRuntimeContext.AgentMessage> history,
                                             String content,
                                             Map<String, Object> variables,
                                             Long conversationId) {
-        java.util.List<AgentRuntimeContext.AgentMessage> messages = new java.util.ArrayList<>();
+        List<AgentRuntimeContext.AgentMessage> messages = new ArrayList<>();
         if (history != null) {
             messages.addAll(history);
         }
         messages.add(new AgentRuntimeContext.AgentMessage("USER", content, null));
 
-        // 🔴 traceId 不进报文体，只放日志兜底；HTTP 头会自动带 X-Trace-Id
+        // 先拉元数据再装配：build 的 extra 与 buildTools 都依赖它
+        AgentMetaBundle bundle = info == null ? AgentMetaBundle.empty() : loadMetaInParallel(info);
+
+        // traceId 不进报文体，只放日志兜底；HTTP 头会自动带 X-Trace-Id
         String traceId = TraceIdContext.get();
         return new AgentRuntimeContext(
-                build(agentId, isPreview),
+                build(info, bundle),
                 messages,
-                buildTools(agentId),
+                buildTools(bundle),
                 variables == null ? Map.of() : variables,
                 conversationId,
                 traceId);

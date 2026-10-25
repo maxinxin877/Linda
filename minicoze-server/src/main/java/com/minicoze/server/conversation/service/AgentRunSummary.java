@@ -2,11 +2,11 @@ package com.minicoze.server.conversation.service;
 
 import java.util.Map;
 
- /**
+/**
  * 一次执行的汇总结果（来自 done 帧）。
  *
- * 刻意不建20 个字段的 record：核心 E 只关心落库所需的几个，其余字段
- * （如每个 tool 的耗时）由各自模块的表负责，不在本表重复存。
+ * 刻意不建 20 个字段的 record：核心 E 只关心落库所需的几个，其余（如每个 tool 的耗时）
+ * 由各自模块的表负责，不在本表重复存。
  *
  * @param tokenUsage token 明细（JSON 字符串，直接存 message.token_usage）
  */
@@ -63,7 +63,7 @@ public record AgentRunSummary(
         }
     }
 
-     /**
+    /**
      * 宽松取整数：Python 侧可能给字符串或数字，直接强转会 ClassCastException。
      * 🔴 不能抛异常——done 帧的统计字段缺失不该让整个对话失败。
      */

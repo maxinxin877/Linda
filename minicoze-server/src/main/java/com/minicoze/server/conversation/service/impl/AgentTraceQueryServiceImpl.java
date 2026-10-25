@@ -16,9 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * {@link AgentTraceQueryService} 实现（方案 A）。
  *
- * <p>实现刻意保持<b>极薄</b>：一次主键等值查询 + 两次语义化拒绝。
- * 任何「顺手加的优化」（缓存、模糊匹配、按时间就近找一条）都会削弱方案 A 的安全前提，
- * 需要时请先回到 {@code docs/12} 重新评估。
+ * 刻意保持极薄：一次主键等值查询 + 两次语义化拒绝。任何「顺手加的优化」
+ * （缓存、模糊匹配、按时间就近找一条）都会削弱方案 A 的安全前提。
  */
 @Service
 public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
@@ -34,9 +33,9 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
     /**
      * {@inheritDoc}
      *
-     * <p>四步：① 格式校验放最前（零成本，且伪造请求不落 DB）→ ② 主键反查
-     * → ③ 查不到行按参数错误拒（不区分「不存在」与「已过期」，两者对 Python 处置相同）
-     * → ④ {@code ABORTED} 按 40900拒，拒绝执行残留工具调用。
+     * 四步：① 格式校验放最前（零成本，伪造请求不落 DB）② 主键反查
+     * ③ 查不到行按参数错误拒（不区分「不存在」与「已过期」，两者对 Python 处置相同）
+     * ④ {@code ABORTED} 按 40900 拒，拒绝执行残留工具调用。
      */
     @Override
     @Transactional(readOnly = true, propagation = Propagation.SUPPORTS)
@@ -83,9 +82,8 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
 
     /**
      * 只做格式判断、不生成也不兜底。
-     * <p>刻意<b>不</b>复用 {@code TraceIdContext.resolve()}：那个是给「请求入口」用的
-     * （缺失时兜底生成），而这里是「查一个已存在的运行」—— <b>缺失就是缺失</b>，
-     * 凭空造一个去查必然查不到，还会在日志里留下误导性记录。
+     * 刻意不复用 {@code TraceIdContext.resolve()}：那个给「请求入口」用（缺失时兜底生成），
+     * 而这里是「查一个已存在的运行」——缺失就是缺失，凭空造一个必然查不到。
      */
     private static final class TraceIdContextHolder {
         private TraceIdContextHolder() {

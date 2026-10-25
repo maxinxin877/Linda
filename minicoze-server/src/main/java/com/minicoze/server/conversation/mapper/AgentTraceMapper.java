@@ -10,23 +10,20 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
- /**
- * agent_trace 数据访问（核心 E）。
- *
- * 🔴 禁止被其他模块直接引用：跨模块只许调对方 Service 或走 HTTP，
- * 禁止引 Mapper / Entity / ServiceImpl。外部需要身份反查请调
+/**
+ * agent_trace 数据访问（核心 E）。禁止被其他模块直接引用。
+ * 外部需要身份反查请调
  * {@link com.minicoze.server.conversation.service.AgentTraceQueryService}。
  */
 @Mapper
 public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
 
-     /**
-     * 按 traceId 反查身份（方案 A 核心），刻意不加归属条件：
-     * user_id 正是要查出来的东西；也不加 deleted_at IS NULL
-     * （agent_trace 是流水表，无软删列，加了直接 SQL 报错）。
+    /**
+     * 按 traceId 反查身份（方案 A 核心）。刻意不加归属条件：user_id 正是要查的东西；
+     * 也无 deleted_at 条件（流水表，无软删列）。
      *
-     * 🔴 只允许内部回调（已过 X-Service-Token）用。
-     * 对外必须用 {@link #selectByTraceIdAndUser}——复用本方法等于越权。
+     * 🔴 只允许内部回调（已过 X-Service-Token）使用。对外必须用
+     * {@link #selectByTraceIdAndUser}——复用本方法等于越权。
      *
      * @return 命中返回单行，未命中返回 null
      */
@@ -34,20 +31,18 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
             + "FROM agent_trace WHERE trace_id = #{traceId}")
     AgentTraceEntity selectIdentityByTraceId(String traceId);
 
-    // ===== 以下是【对外】查询，与上方内部反查形成对照 =====
+    // ===== 以下为【对外】查询，与上方内部反查形成对照 =====
 
-     /**
-     * 🔴 对外链路详情：必须带 AND user_id = ?，漏掉即为越权。
-     */
+    /** 🔴 对外链路详情：必须带 {@code AND user_id = ?}，漏掉即为越权 */
     @Select("SELECT * FROM agent_trace WHERE trace_id = #{traceId} AND user_id = #{userId}")
     AgentTraceEntity selectByTraceIdAndUser(@Param("traceId") String traceId,
                                             @Param("userId") Long userId);
 
-     /**
+    /**
      * 对外链路列表。归属条件同样写进 SQL。
      *
-     * 🔴 status 必须显式 CAST：占位符 JDBC 不带类型信息，
-     * PG 报 could not determine data type of parameter $2。
+     * 🔴 {@code status} 必须显式 CAST：JDBC 占位符不带类型，PG 报
+     * {@code could not determine data type of parameter $2}。
      */
     @Select("""
             SELECT * FROM agent_trace
@@ -65,11 +60,11 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
     @Select("SELECT * FROM agent_trace WHERE trace_id = #{traceId}")
     AgentTraceEntity selectByTraceId(@Param("traceId") String traceId);
 
-     /**
+    /**
      * 链路收尾：RUNNING → 终态。
      *
-     * 🔴 AND status = 'RUNNING' 必需：流式与中断可能同时到达同一 traceId，
-     * 不加会出现「后写覆盖先写」——用户点了停止后流刚好正常结束。
+     * 🔴 {@code AND status = 'RUNNING'} 必需：流式与中断可能同时到达同一 traceId，
+     * 不加会出现「后写覆盖先写」——用户点了停止但流刚好正常结束。
      *
      * @return 影响行数；0 表示已被中断抢先写过
      */
@@ -108,9 +103,10 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                @Param("errorMessage") String errorMessage,
                @Param("finishedAt") LocalDateTime finishedAt);
 
-     /**
+    /**
      * 中断链路 RUNNING → ABORTED。
-     * 🔴 带 user_id：不能只凭 traceId 让任何人中断他人的链路。
+     *
+     * 🔴 带 user_id：不能只凭 traceId 让任何人中断他人链路。
      */
     @Update("""
             UPDATE agent_trace

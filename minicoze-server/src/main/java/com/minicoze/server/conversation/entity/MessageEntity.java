@@ -7,11 +7,10 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
 /**
- * 消息表（15 字段）。<b>无 deleted_at</b>——流水表，团队规范明确流水表无软删列。
+ * 消息表（15 字段）。无 deleted_at——流水表，团队规范明确流水表无软删列。
  *
- * <p>🔴 <b>seq 是排序的唯一依据</b>：一次发送要写三行（user → assistant 占位 → 流末 UPDATE），
- * 三步在几百毫秒内完成，TIMESTAMP 不写精度导致 created_at 极易撞时刻，
- * 用created_at 排序会乱序。详见 DDL 中的注释。
+ * 🔴 seq 是排序的唯一依据：一次发送写三行（user → assistant 占位 → 流末 UPDATE）
+ * 在几百毫秒内完成，PG TIMESTAMP 撞时钟分辨率 → created_at 极易相同，按它排序会乱序。
  */
 @TableName("message")
 public class MessageEntity {

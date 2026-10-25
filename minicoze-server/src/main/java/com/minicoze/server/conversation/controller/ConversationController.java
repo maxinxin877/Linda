@@ -19,13 +19,11 @@ import com.minicoze.server.security.CurrentUserHolder;
 
 import jakarta.validation.Valid;
 
- /**
+/**
  * 会话 CRUD。
  *
- * 🔴 @RequestMapping 绝不能写 /api 前缀：
- * context-path=/api 会自动拼接，写了就成了 /api/api/conversations。
- *
- * 🔴 路径不带版本号：统一 /api/xxx，不写 /api/v1/xxx。
+ * 🔴 {@code @RequestMapping} 不能写 /api 前缀（context-path 已是 /api，
+ * 再写就成 /api/api/conversations）；路径也不带版本号。
  */
 @RestController
 @RequestMapping("/conversations")
@@ -58,7 +56,7 @@ public class ConversationController {
     public Result<Void> rename(@PathVariable Long id,
                               @RequestBody @Valid RenameConversationDTO dto) {
         Long userId = CurrentUserHolder.requireUserId();
-        // 🔴 不存在与无权都返回 40400，不区分——否则泄露会话是否存在
+        // 不存在与无权都返 40400，不区分——否则泄露会话是否存在
         boolean ok = conversationService.rename(id, userId, dto.title());
         if (!ok) {
             conversationService.detail(id, userId);   // 会抛 40400

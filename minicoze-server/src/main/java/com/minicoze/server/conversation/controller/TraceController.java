@@ -13,13 +13,13 @@ import com.minicoze.server.conversation.service.TraceService;
 import com.minicoze.server.conversation.vo.TraceVO;
 import com.minicoze.server.security.CurrentUserHolder;
 
- /**
+/**
  * 链路查询。
  *
- * 🔴 详情必须校验 user_id：TraceService#detail 把 AND user_id = ?
- * 写进了 SQL，不匹配与不存在返回同一个 40400。若图省事复用
- * AgentTraceMapper#selectIdentityByTraceId（那条刻意不带归属条件），
- * 任何登录用户改一下 URL 里的 traceId 就能看别人的链路详情。
+ * 🔴 详情必须校验 user_id：{@code TraceService#detail} 的 SQL 带
+ * {@code AND user_id = ?}，不匹配与不存在同返 40400。不要复用
+ * {@code AgentTraceMapper#selectIdentityByTraceId}（那条刻意不带归属条件），
+ * 否则任何登录用户改 traceId 就能看别人的链路详情。
  */
 @RestController
 @RequestMapping("/traces")

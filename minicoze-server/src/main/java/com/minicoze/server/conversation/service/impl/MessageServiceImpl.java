@@ -29,7 +29,7 @@ public class MessageServiceImpl implements MessageService {
     @Override
     public boolean completeAssistant(Long messageId, String content, String model, String tokenUsageJson,
                                     String status, Integer latencyMs, Integer ttftMs, String errorMessage) {
-        // 🔴 Mapper 里带 WHERE status='STREAMING' 乐观校验，返回 0 表示被中断接口抢先写过
+        // 🔴 Mapper 带 WHERE status='STREAMING' 乐观校验，返回 0 表示被中断接口抢先写过
         return messageMapper.completeAssistant(messageId, content, model, tokenUsageJson,
                 status, latencyMs, ttftMs, errorMessage) > 0;
     }

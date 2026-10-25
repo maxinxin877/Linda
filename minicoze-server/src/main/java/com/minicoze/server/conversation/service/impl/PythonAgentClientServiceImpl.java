@@ -40,8 +40,8 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
     public void run(AgentRunRequestDTO request, Consumer<AgentStreamEvent> onEvent) {
         Duration timeout = Duration.ofSeconds(request.timeoutSecondsOrDefault());
 
-        // 🔴 NDJSON（一行一个 JSON），不是 SSE（无 event:/data: 前缀）。
-        // bodyToFlux(String.class) 按行切分，混淆两种格式会导致解析全失败且日志看不出原因。
+        // 🔴 NDJSON（一行一个 JSON），不是 SSE（无 event:/data: 前缀）。bodyToFlux(String.class)
+        // 按行切分，混淆两种格式会导致解析全失败且日志看不出原因。
         try {
             webClient.post()
                     .uri(HttpClientConfig.AI_AGENT_RUN_PATH)
@@ -65,9 +65,8 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
             log.error("[chat] Python 不可达 traceId={}", TraceIdContext.get(), ex);
             throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "Agent 服务不可达");
         } catch (RuntimeException ex) {
-            // 🔴 Reactor 的 timeout() 与流中断都抛 RuntimeException（前者是
-            // IllegalStateException 包裹的 TimeoutException），从类型上无法区分，
-            // 故统一按「超时或中断」处理，原异常完整留在日志里供排查
+            // 🔴 Reactor 的 timeout() 与流中断都抛 RuntimeException（前者是 IllegalStateException
+            // 包裹的 TimeoutException），类型上无法区分，故统一按「超时或中断」处理
             log.error("[chat] Python 流式超时或中断（上限 {}s）traceId={}",
                     request.timeoutSecondsOrDefault(), TraceIdContext.get(), ex);
             throw new BusinessException(ErrorCode.AGENT_TIMEOUT);
@@ -89,8 +88,7 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
         try {
             onEvent.accept(event);
         } catch (Exception ex) {
-            // 🔴 推 SSE 失败不能中断流——用户已经看到的内容会突然断掉，
-            // 且日志里是一条看不懂的栈
+            // 🔴 推 SSE 失败不能中断流——用户已看到的内容会突然断掉
             log.warn("[chat] SSE 帧推送失败 traceId={} type={}", TraceIdContext.get(), type, ex);
         }
     }

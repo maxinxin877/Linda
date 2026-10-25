@@ -9,10 +9,10 @@ import com.baomidou.mybatisplus.annotation.TableName;
 /**
  * 会话表（9 字段）。
  *
- * <p>🔴 <b>三态而非两态</b>：ACTIVE（{@code deleted_at IS NULL}）/ DELETED（非空）/ 行不存在。
- * 没有独立 status 列——两列表达同一状态必然出现不一致。
+ * 🔴 三态而非两态：ACTIVE（{@code deleted_at IS NULL}）/ DELETED（非空）/ 行不存在。
+ * 不设独立 status 列——两列表达同一状态必然出现不一致。
  *
- * <p>手工 getter/setter（团队禁用 Lombok）。主键雪花ID 由应用层生成，{@code IdType.INPUT}。
+ * 手工 getter/setter（团队禁用 Lombok）。主键雪花 ID 由应用层生成，{@code IdType.INPUT}。
  */
 @TableName("conversation")
 public class ConversationEntity {
