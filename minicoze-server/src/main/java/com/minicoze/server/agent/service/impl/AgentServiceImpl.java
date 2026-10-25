@@ -8,10 +8,13 @@ import org.springframework.transaction.annotation.Transactional;
 import com.minicoze.server.agent.dto.AgentQueryDTO;
 import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
 import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
+import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
+import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.entity.AgentEntity;
 import com.minicoze.server.agent.entity.AgentVersionEntity;
 import com.minicoze.server.agent.mapper.AgentMapper;
+import com.minicoze.server.agent.mapper.AgentPluginBindingMapper;
 import com.minicoze.server.agent.mapper.AgentVersionMapper;
 import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentDetailVO;
@@ -19,8 +22,15 @@ import com.minicoze.server.agent.vo.AgentDraftVO;
 import com.minicoze.server.agent.vo.AgentListItemVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
+import com.minicoze.server.agent.vo.ResourceBindingVO;
+import com.minicoze.server.agent.mapper.AgentKbBindingMapper;
+import com.minicoze.server.agent.mapper.AgentWorkflowBindingMapper;
+import com.minicoze.server.agent.entity.AgentKbBindingEntity;
+import com.minicoze.server.agent.entity.AgentWorkflowBindingEntity;
+import java.util.List;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+
 
 @Service
 public class AgentServiceImpl implements AgentService {
@@ -30,10 +40,19 @@ public class AgentServiceImpl implements AgentService {
 
     private final AgentMapper agentMapper;
     private final AgentVersionMapper agentVersionMapper;
+    private final AgentPluginBindingMapper agentPluginBindingMapper;
+    private final AgentKbBindingMapper kbBindingMapper;
+    private final AgentWorkflowBindingMapper workflowBindingMapper;
 
-    public AgentServiceImpl(AgentMapper agentMapper, AgentVersionMapper agentVersionMapper) {
+    public AgentServiceImpl(AgentMapper agentMapper, AgentVersionMapper agentVersionMapper,
+                            AgentPluginBindingMapper agentPluginBindingMapper,
+                            AgentKbBindingMapper kbBindingMapper,
+                            AgentWorkflowBindingMapper workflowBindingMapper) {
         this.agentMapper = agentMapper;
         this.agentVersionMapper = agentVersionMapper;
+        this.agentPluginBindingMapper = agentPluginBindingMapper;
+        this.kbBindingMapper = kbBindingMapper;
+        this.workflowBindingMapper = workflowBindingMapper;
     }
 
     @Override
@@ -133,9 +152,97 @@ public class AgentServiceImpl implements AgentService {
         draft.setTemperature(request.temperature());
         draft.setTopP(request.topP());
         draft.setMaxTokens(request.maxTokens());
+        draft.setHistoryTurns(request.historyTurns());
         agentVersionMapper.updateById(draft);
         if (agentMapper.bumpRevision(userId, agentId, request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
         return new SaveDraftVO(agentId.toString(), draft.getId().toString(), Long.toString(request.revision() + 1));
+    }
+
+    @Override
+    public boolean existsModelConfigReference(Long modelConfigId) {
+        return modelConfigId != null && agentVersionMapper.existsModelConfigReference(modelConfigId);
+    }
+
+    @Override
+    @Transactional
+    public void saveKnowledgeBindings(Long userId, Long agentId, SaveKnowledgeBindingsRequestDTO request) {
+        // 知识库绑定归核心 B，核心 A 只校验归属后原样转发；items 即完整列表，空列表表示清空
+        if (agentMapper.selectOwnedActive(userId, agentId) == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        kbBindingMapper.softDeleteByAgent(agentId);
+        for (var item : request.items()) {
+            Long kbId = Long.valueOf(item.knowledgeBaseId());
+            AgentKbBindingEntity binding = kbBindingMapper.selectAny(agentId, kbId);
+            if (binding == null) {
+                binding = new AgentKbBindingEntity();
+                binding.setAgentId(agentId);
+                binding.setKnowledgeBaseId(kbId);
+            }
+            binding.setEnabled(item.enabled() == null || item.enabled());
+            binding.setTopK(item.topK());
+            binding.setScoreThreshold(item.scoreThreshold());
+            if (binding.getId() == null) kbBindingMapper.insert(binding); else kbBindingMapper.revive(binding);
+        }
+    }
+
+    @Override
+    public List<ResourceBindingVO> getKnowledgeBindings(Long userId, Long agentId) {
+        requireAgent(userId, agentId);
+        return kbBindingMapper.selectActive(agentId).stream().map(e -> new ResourceBindingVO(
+                e.getId().toString(), agentId.toString(), e.getKnowledgeBaseId().toString(), e.getEnabled(),
+                e.getTopK(), e.getScoreThreshold(), null, e.getCreatedAt())).toList();
+    }
+
+    @Override
+    public void deleteKnowledgeBinding(Long userId, Long agentId, Long knowledgeBaseId) {
+        requireAgent(userId, agentId);
+        kbBindingMapper.softDeleteOne(agentId, knowledgeBaseId);
+    }
+
+    @Override
+    @Transactional
+    public void saveWorkflowBindings(Long userId, Long agentId, SaveWorkflowBindingsRequestDTO request) {
+        requireAgent(userId, agentId);
+        workflowBindingMapper.softDeleteByAgent(agentId);
+        for (var item : request.items()) {
+            Long workflowId = Long.valueOf(item.workflowId());
+            AgentWorkflowBindingEntity binding = workflowBindingMapper.selectAny(agentId, workflowId);
+            if (binding == null) { binding = new AgentWorkflowBindingEntity(); binding.setAgentId(agentId); binding.setWorkflowId(workflowId); }
+            binding.setEnabled(item.enabled() == null || item.enabled()); binding.setConfigJson(item.configJson());
+            if (binding.getId() == null) workflowBindingMapper.insert(binding); else workflowBindingMapper.revive(binding);
+        }
+    }
+
+    @Override
+    public List<ResourceBindingVO> getWorkflowBindings(Long userId, Long agentId) {
+        requireAgent(userId, agentId);
+        return workflowBindingMapper.selectActive(agentId).stream().map(e -> new ResourceBindingVO(
+                e.getId().toString(), agentId.toString(), e.getWorkflowId().toString(), e.getEnabled(),
+                null, null, e.getConfigJson(), e.getCreatedAt())).toList();
+    }
+
+    @Override
+    public void deleteWorkflowBinding(Long userId, Long agentId, Long bindId) {
+        requireAgent(userId, agentId);
+        workflowBindingMapper.softDeleteOne(agentId, bindId);
+    }
+
+    private void requireAgent(Long userId, Long agentId) {
+        if (agentMapper.selectOwnedActive(userId, agentId) == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+    }
+
+    @Override
+    @Transactional
+    public void delete(Long userId, Long agentId) {
+        // 条件更新同时完成归属校验与软删除，影响行数为 0 表示不存在、不属于当前用户或已删除
+        if (agentMapper.softDeleteOwned(userId, agentId) != 1) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        // 插件绑定随 Agent 一起软删除，删除后运行链路按 agent_id 取不到有效绑定
+        agentPluginBindingMapper.softDeleteActiveByAgentId(agentId);
+        kbBindingMapper.softDeleteByAgent(agentId);
+        workflowBindingMapper.softDeleteByAgent(agentId);
     }
 
     private AgentDetailVO toDetail(AgentEntity agent) {

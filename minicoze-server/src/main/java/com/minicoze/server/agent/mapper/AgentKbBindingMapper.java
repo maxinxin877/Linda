@@ -1,0 +1,9 @@
+package com.minicoze.server.agent.mapper;
+import java.util.List; import org.apache.ibatis.annotations.*; import com.baomidou.mybatisplus.core.mapper.BaseMapper; import com.minicoze.server.agent.entity.AgentKbBindingEntity;
+@Mapper public interface AgentKbBindingMapper extends BaseMapper<AgentKbBindingEntity> {
+ @Select("SELECT * FROM agent_kb_binding WHERE agent_id=#{agentId} AND deleted_at IS NULL ORDER BY id") List<AgentKbBindingEntity> selectActive(@Param("agentId") Long agentId);
+ @Select("SELECT * FROM agent_kb_binding WHERE agent_id=#{agentId} AND knowledge_base_id=#{kbId} ORDER BY id DESC LIMIT 1") AgentKbBindingEntity selectAny(@Param("agentId") Long agentId,@Param("kbId") Long kbId);
+ @Update("UPDATE agent_kb_binding SET enabled=#{enabled}, top_k=#{topK}, score_threshold=#{scoreThreshold}, deleted_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=#{id}") int revive(AgentKbBindingEntity e);
+ @Update("UPDATE agent_kb_binding SET deleted_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE agent_id=#{agentId} AND deleted_at IS NULL") int softDeleteByAgent(@Param("agentId") Long agentId);
+ @Update("UPDATE agent_kb_binding SET deleted_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE agent_id=#{agentId} AND knowledge_base_id=#{kbId} AND deleted_at IS NULL") int softDeleteOne(@Param("agentId") Long agentId,@Param("kbId") Long kbId);
+}

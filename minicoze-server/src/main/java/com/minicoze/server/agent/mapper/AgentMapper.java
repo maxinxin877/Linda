@@ -23,6 +23,9 @@ public interface AgentMapper extends BaseMapper<AgentEntity> {
     @Select("SELECT * FROM agent WHERE id = #{agentId} AND created_by = #{userId} AND deleted_at IS NULL")
     AgentEntity selectOwnedActive(@Param("userId") Long userId, @Param("agentId") Long agentId);
 
+    @Update("UPDATE agent SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = #{agentId} AND created_by = #{userId} AND deleted_at IS NULL")
+    int softDeleteOwned(@Param("userId") Long userId, @Param("agentId") Long agentId);
+
     @Select("""
             <script>
             SELECT * FROM agent

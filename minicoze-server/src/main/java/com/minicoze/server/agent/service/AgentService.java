@@ -3,11 +3,15 @@ package com.minicoze.server.agent.service;
 import com.minicoze.server.agent.dto.AgentQueryDTO;
 import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
 import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
+import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
+import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.vo.AgentDetailVO;
 import com.minicoze.server.agent.vo.AgentDraftVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
+import com.minicoze.server.agent.vo.ResourceBindingVO;
+import java.util.List;
 
 public interface AgentService {
 
@@ -22,4 +26,16 @@ public interface AgentService {
     AgentDraftVO getDraft(Long userId, Long agentId);
 
     SaveDraftVO saveDraft(Long userId, Long agentId, SaveDraftRequestDTO request);
+
+    /** 判断模型是否被未删除 Agent 的任一版本引用，不查询配置快照表。 */
+    boolean existsModelConfigReference(Long modelConfigId);
+
+    void saveKnowledgeBindings(Long userId, Long agentId, SaveKnowledgeBindingsRequestDTO request);
+    List<ResourceBindingVO> getKnowledgeBindings(Long userId, Long agentId);
+    void deleteKnowledgeBinding(Long userId, Long agentId, Long knowledgeBaseId);
+    void saveWorkflowBindings(Long userId, Long agentId, SaveWorkflowBindingsRequestDTO request);
+    List<ResourceBindingVO> getWorkflowBindings(Long userId, Long agentId);
+    void deleteWorkflowBinding(Long userId, Long agentId, Long bindId);
+
+    void delete(Long userId, Long agentId);
 }
