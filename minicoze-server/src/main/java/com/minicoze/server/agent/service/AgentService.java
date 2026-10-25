@@ -11,6 +11,8 @@ import com.minicoze.server.agent.vo.AgentDraftVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
+import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
+import com.minicoze.server.agent.dto.AgentConfigQueryDTO;
 import java.util.List;
 
 public interface AgentService {
@@ -38,4 +40,5 @@ public interface AgentService {
     void deleteWorkflowBinding(Long userId, Long agentId, Long bindId);
 
     void delete(Long userId, Long agentId);
+    AgentRuntimeConfigVO getRuntimeConfig(AgentConfigQueryDTO request);
 }

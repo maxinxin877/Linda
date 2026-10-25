@@ -13,7 +13,7 @@ import com.minicoze.server.agent.entity.AgentPluginBindingEntity;
 @Mapper
 public interface AgentPluginBindingMapper extends BaseMapper<AgentPluginBindingEntity> {
 
-    @Select("SELECT * FROM agent_plugin_binding WHERE agent_id = #{agentId} AND deleted_at IS NULL ORDER BY sort_order, id")
+    @Select("SELECT * FROM agent_plugin_binding WHERE agent_id = #{agentId} AND enabled = TRUE AND deleted_at IS NULL ORDER BY sort_order, id")
     List<AgentPluginBindingEntity> selectActiveByAgentId(@Param("agentId") Long agentId);
 
     @Update("UPDATE agent_plugin_binding SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE agent_id = #{agentId} AND deleted_at IS NULL")

@@ -9,6 +9,8 @@ import com.minicoze.server.agent.entity.AgentVersionEntity;
 
 @Mapper
 public interface AgentVersionMapper extends BaseMapper<AgentVersionEntity> {
+    @Select("SELECT * FROM agent_version WHERE id = #{versionId} AND agent_id = #{agentId}")
+    AgentVersionEntity selectByVersionId(@Param("agentId") Long agentId, @Param("versionId") Long versionId);
 
     @Select("SELECT EXISTS (SELECT 1 FROM agent_version av JOIN agent a ON a.id = av.agent_id WHERE av.model_config_id = #{modelConfigId} AND a.deleted_at IS NULL)")
     boolean existsModelConfigReference(@Param("modelConfigId") Long modelConfigId);

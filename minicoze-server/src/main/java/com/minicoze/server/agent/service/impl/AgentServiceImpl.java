@@ -1,6 +1,9 @@
 package com.minicoze.server.agent.service.impl;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import org.springframework.beans.factory.annotation.Qualifier;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -10,6 +13,7 @@ import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
 import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
 import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
+import com.minicoze.server.agent.dto.AgentConfigQueryDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.entity.AgentEntity;
 import com.minicoze.server.agent.entity.AgentVersionEntity;
@@ -23,6 +27,7 @@ import com.minicoze.server.agent.vo.AgentListItemVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
+import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
 import com.minicoze.server.agent.mapper.AgentKbBindingMapper;
 import com.minicoze.server.agent.mapper.AgentWorkflowBindingMapper;
 import com.minicoze.server.agent.entity.AgentKbBindingEntity;
@@ -43,16 +48,19 @@ public class AgentServiceImpl implements AgentService {
     private final AgentPluginBindingMapper agentPluginBindingMapper;
     private final AgentKbBindingMapper kbBindingMapper;
     private final AgentWorkflowBindingMapper workflowBindingMapper;
+    private final Executor traceExecutor;
 
     public AgentServiceImpl(AgentMapper agentMapper, AgentVersionMapper agentVersionMapper,
                             AgentPluginBindingMapper agentPluginBindingMapper,
                             AgentKbBindingMapper kbBindingMapper,
-                            AgentWorkflowBindingMapper workflowBindingMapper) {
+                            AgentWorkflowBindingMapper workflowBindingMapper,
+                            @Qualifier("traceExecutor") Executor traceExecutor) {
         this.agentMapper = agentMapper;
         this.agentVersionMapper = agentVersionMapper;
         this.agentPluginBindingMapper = agentPluginBindingMapper;
         this.kbBindingMapper = kbBindingMapper;
         this.workflowBindingMapper = workflowBindingMapper;
+        this.traceExecutor = traceExecutor;
     }
 
     @Override
@@ -230,6 +238,28 @@ public class AgentServiceImpl implements AgentService {
 
     private void requireAgent(Long userId, Long agentId) {
         if (agentMapper.selectOwnedActive(userId, agentId) == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+    }
+
+    @Override
+    public AgentRuntimeConfigVO getRuntimeConfig(AgentConfigQueryDTO request) {
+        Long agentId = Long.valueOf(request.agentId());
+        AgentEntity agent = agentMapper.selectActiveById(agentId);
+        if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        Long versionId = request.isPreview() ? agent.getCurrentDraftId() : agent.getPublishedVersionId();
+        if (versionId == null) throw new BusinessException(ErrorCode.AGENT_NOT_PUBLISHED);
+        AgentVersionEntity version = agentVersionMapper.selectByVersionId(agentId, versionId);
+        if (version == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        CompletableFuture<List<Long>> plugins = CompletableFuture.supplyAsync(() -> agentPluginBindingMapper.selectActiveByAgentId(agentId).stream().map(e -> e.getPluginId()).toList(), traceExecutor);
+        CompletableFuture<List<Long>> kbs = CompletableFuture.supplyAsync(() -> kbBindingMapper.selectActive(agentId).stream().map(e -> e.getKnowledgeBaseId()).toList(), traceExecutor);
+        CompletableFuture<List<Long>> workflows = CompletableFuture.supplyAsync(() -> workflowBindingMapper.selectActive(agentId).stream().map(e -> e.getWorkflowId()).toList(), traceExecutor);
+        try {
+            return new AgentRuntimeConfigVO(request.agentId(), versionId.toString(), version.getSystemPrompt(),
+                    version.getModelConfigId() == null ? null : version.getModelConfigId().toString(), version.getModelProvider(), version.getModelName(),
+                    version.getTemperature(), version.getTopP(), version.getMaxTokens(), version.getHistoryTurns(),
+                    workflows.join(), kbs.join(), plugins.join());
+        } catch (RuntimeException ex) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "查询 Agent 运行配置失败");
+        }
     }
 
     @Override
