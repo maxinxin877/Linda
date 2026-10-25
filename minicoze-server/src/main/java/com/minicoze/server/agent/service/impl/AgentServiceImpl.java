@@ -17,7 +17,6 @@ import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
 import com.minicoze.server.agent.dto.PublishAgentRequestDTO;
 import com.minicoze.server.agent.client.ModelConfigClient;
-import com.minicoze.server.agent.dto.AgentConfigQueryDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.entity.AgentEntity;
 import com.minicoze.server.agent.entity.AgentVersionEntity;
@@ -44,6 +43,7 @@ import com.minicoze.server.agent.mapper.AgentKbBindingMapper;
 import com.minicoze.server.agent.mapper.AgentWorkflowBindingMapper;
 import com.minicoze.server.agent.entity.AgentKbBindingEntity;
 import com.minicoze.server.agent.entity.AgentWorkflowBindingEntity;
+import com.minicoze.server.agent.entity.AgentPluginBindingEntity;
 import java.util.List;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
@@ -267,11 +267,10 @@ public class AgentServiceImpl implements AgentService {
     @Override public void deletePluginBinding(Long userId, Long agentId, Long pluginId) { requireAgent(userId,agentId); agentPluginBindingMapper.softDeleteOne(agentId,pluginId); }
 
     @Override
-    public AgentRuntimeConfigVO getRuntimeConfig(AgentConfigQueryDTO request) {
-        Long agentId = Long.valueOf(request.agentId());
+    public AgentRuntimeConfigVO getRuntimeConfig(Long agentId, boolean isPreview) {
         AgentEntity agent = agentMapper.selectActiveById(agentId);
         if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
-        Long versionId = request.isPreview() ? agent.getCurrentDraftId() : agent.getPublishedVersionId();
+        Long versionId = isPreview ? agent.getCurrentDraftId() : agent.getPublishedVersionId();
         if (versionId == null) throw new BusinessException(ErrorCode.AGENT_NOT_PUBLISHED);
         AgentVersionEntity version = agentVersionMapper.selectByVersionId(agentId, versionId);
         if (version == null) throw new BusinessException(ErrorCode.NOT_FOUND);
@@ -279,12 +278,39 @@ public class AgentServiceImpl implements AgentService {
         CompletableFuture<List<Long>> kbs = CompletableFuture.supplyAsync(() -> kbBindingMapper.selectActive(agentId).stream().map(e -> e.getKnowledgeBaseId()).toList(), traceExecutor);
         CompletableFuture<List<Long>> workflows = CompletableFuture.supplyAsync(() -> workflowBindingMapper.selectActive(agentId).stream().map(e -> e.getWorkflowId()).toList(), traceExecutor);
         try {
-            return new AgentRuntimeConfigVO(request.agentId(), versionId.toString(), version.getSystemPrompt(),
+            return new AgentRuntimeConfigVO(agentId.toString(), versionId.toString(), version.getSystemPrompt(),
                     version.getModelConfigId() == null ? null : version.getModelConfigId().toString(), version.getModelProvider(), version.getModelName(),
                     version.getTemperature(), version.getTopP(), version.getMaxTokens(), version.getHistoryTurns(),
                     workflows.join(), kbs.join(), plugins.join());
         } catch (RuntimeException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "查询 Agent 运行配置失败");
+        }
+    }
+
+    @Override
+    public List<Long> getEnabledPluginIds(Long agentId) {
+        requireActiveAgent(agentId);
+        return agentPluginBindingMapper.selectActiveByAgentId(agentId).stream()
+                .map(AgentPluginBindingEntity::getPluginId).toList();
+    }
+
+    @Override
+    public List<Long> getEnabledKnowledgeBaseIds(Long agentId) {
+        requireActiveAgent(agentId);
+        return kbBindingMapper.selectActive(agentId).stream()
+                .map(AgentKbBindingEntity::getKnowledgeBaseId).toList();
+    }
+
+    @Override
+    public List<Long> getEnabledWorkflowIds(Long agentId) {
+        requireActiveAgent(agentId);
+        return workflowBindingMapper.selectActive(agentId).stream()
+                .map(AgentWorkflowBindingEntity::getWorkflowId).toList();
+    }
+
+    private void requireActiveAgent(Long agentId) {
+        if (agentMapper.selectActiveById(agentId) == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
         }
     }
 
