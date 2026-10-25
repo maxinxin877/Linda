@@ -1,11 +1,38 @@
-# miniCoze 接口协议示例
+# miniCoze 接口协议
 
-本文件只描述**占位协议骨架**：本阶段不实现用户、权限、智能体、工作流、插件、知识库、模型接入等业务逻辑，也不含任何数据库表设计。
+> ⚠️ **文档定位（2026-10-18）**
+>
+> 本文档已从「纯占位骨架」升级为**正式接口契约**。分两部分：
+>
+> | 章节 | 状态 | 说明 |
+> | --- | --- | --- |
+> | §0 ~ §0.3、§1、§2 | ✅ 现行 | 统一响应、鉴权、健康检查，骨架已实现 |
+> | §3 ~ §5 | 🚫 已删除 | 仅作协议风格参考，**不要照此开发** |
+> | **§6、§7** | ✅ **定稿契约** | 核心 E 链路 A：对话与会话接口 |
+> | **§8** | ✅ **定稿契约** | 链路 B：Java↔Python 内部接口 |
+>
+> 骨架重构（commit `a7afddb`）已删除的占位接口：
+> `GET /api/agents`、`GET /api/agents/{id}`、`GET /api/workflows`、
+> `POST /api/chat`、`POST /api/chat/stream`，以及承载它们的
+> `com.minicoze.server.dto.ChatRequestDTO`。
+>
+> 原因：这些接口零业务且包路径已随模块化调整变更；原 `ChatController` 的 SSE 事件名
+> `message`/`done` 也与定稿契约的 7 类事件不一致，保留会误导接入方。
+>
+> **当前后端已实现的对外接口**：
+>
+> | 方法 | 路径 | 说明 |
+> | --- | --- | --- |
+> | GET | `/api/health` | 健康检查（免鉴权） |
+> | POST | `/api/auth/login` | 占位登录，签发 JWT（免鉴权，不校验口令） |
+> | GET | `/api/auth/me` | 当前登录用户，需令牌 |
+>
+> **核心 E（对话后端链路）待实现接口**见 §6、§7，实现于 `conversation` 模块。
 
 ## 接口文档（Knife4j）
 
 - Knife4j UI：`http://<host>:<port>/api/doc.html`（容器内经网关为 `http://localhost:${NGINX_PORT}/api/doc.html`）
-- OpenAPI JSON：`/api/v3/api-docs`；分组 JSON：`/api/v3/api-docs/minicoze-server`（分组定义见 `application.yml` 的 `springdoc.group-configs`）
+- OpenAPI JSON：`/api/v3/api-docs`；分组 JSON：按模块分组（`system`、`auth` 等，定义见 `application.yml` 的 `springdoc.group-configs`）
 - 开关：`DOC_ENABLED`（默认 `true`；生产置 `false`，或在 Nginx 放开 `deploy/nginx/nginx.conf` 中注释掉的文档屏蔽规则）
 - 注解约定：Controller 用 `@Tag` / `@Operation`，DTO 用 `@Schema`；本阶段只描述占位接口，不含业务字段
 
@@ -101,6 +128,9 @@ Authorization: Bearer <accessToken>
 
 ## 3. GET /api/agents（列表类占位）
 
+> 🚫 **已删除（commit `a7afddb`）**。本节内容仅作协议风格参考，**不要照此开发**。
+> 列表类接口将由核心 A（单 Agent 搭建）在 `agent` 模块实现。
+
 响应 200：
 
 ```json
@@ -108,6 +138,9 @@ Authorization: Bearer <accessToken>
 ```
 
 ## 4. GET /api/agents/{agentId}（单对象占位）
+
+> 🚫 **已删除（commit `a7afddb`）**。同第 3 节，仅作风格参考。
+> 由核心 A 在 `agent` 模块实现。
 
 响应 200：
 
@@ -117,32 +150,59 @@ Authorization: Bearer <accessToken>
 
 ## 5. GET /api/workflows（列表类占位）
 
+> 🚫 **已删除（commit `a7afddb`）**。同第 3 节，仅作风格参考。
+> 由核心 C（工作流）在 `workflow` 模块实现。
+
 响应 200：
 
 ```json
 { "code": 0, "message": "ok", "data": [] }
 ```
 
-## 6. POST /api/chat（同步占位）
+## 6. POST /api/conversations/chat（链路 A · 核心 E · 定稿契约）
 
-请求：
+>✅ **这是链路 A 的正式契约**，与旧占位 `POST /api/chat` 无关。
+> 实现位置：`conversation` 模块（核心 E），命名遵循
+> [`docs/08-后端包结构与命名规范.md`](08-后端包结构与命名规范.md)。
 
-```json
-{ "message": "你好", "sessionId": "s-001" }
+⚠️ **无独立「创建会话」接口（v10 延迟创建）**：点「新建对话」不落库，
+`conversationId` 在请求体且**可选**，不传即新会话，服务端在本次请求内创建。
+
+⚠️ **路径不带版本号**：统一 `/api/xxx`，**不要写 `/api/v1/xxx`**。
+且`server.servlet.context-path` 已是 `/api`，故 Controller 的
+`@RequestMapping("/conversations/chat")` **不能再写 `/api` 前缀**，
+否则拼成 `/api/api/conversations/chat` 直接 404。
+
+### 6.1 请求
+
+请求头：
+
+```
+Authorization: Bearer <accessToken>
+Content-Type: application/json
+X-Trace-Id: <32 位小写 hex>
 ```
 
-后端承载类：`com.minicoze.server.dto.ChatRequestDTO`（字段 `message`、`sessionId`），命名遵循 `docs/08-后端分层目录与命名规范.md`。
-前端 TS 类型（`minicoze-web/src/types/api.ts` 的 `ChatRequest`）与 Python 模型（`minicoze-ai/app/schemas/chat.py` 的 `ChatRequest`）属各自模块，不在后端分层规范约束内，字段与本契约保持一致。
+`X-Trace-Id` 由**前端生成**（32 位小写 hex，正则 `^[0-9a-f]{32}$`），Java 侧只校验，
+缺失或非法则兜底重生成并记 WARN；Python 与 B/C/F 模块**只透传不生成**。
+断网重试时**复用同一 traceId**。
 
-响应 200（单对象占位，本阶段固定 null）：
+请求体：
 
 ```json
-{ "code": 0, "message": "ok", "data": null }
+{
+  "conversationId": "1857394857386752000",
+  "agentId": "1857394857386752001",
+  "content": "你好",
+  "variables": {}
+}
 ```
 
-## 7. POST /api/chat/stream（SSE 流式占位）
+- `conversationId`：**可选**。不传 = 新会话（服务端延迟创建）。
+- `variables{}`：变量透传给运行时，由 `AgentRuntimeContext` 带往 Python。
+- BIGINT ID 一律以**字符串**出现（避免 JS 大数精度丢失）。
 
-请求：同 POST /api/chat（同样由 `ChatRequestDTO` 承载）
+### 6.2 SSE 响应
 
 响应头：
 
@@ -152,21 +212,45 @@ Cache-Control: no-cache
 X-Accel-Buffering: no
 ```
 
-响应体帧序列（3 帧 message + 1 帧 done，不调用任何模型）：
+⚠️ **必须用 POST + fetch + ReadableStream，不要用 `EventSource`**
+（`EventSource` 只支持 GET，无法带请求体与自定义头）。
+骨架已提供 `minicoze-web/src/utils/sse.ts` 的 `postSSE`，直接复用。
+
+### 6.3 七类事件
+
+| 事件 | 触发时机 | 关键字段 | 来源 |
+| --- | --- | --- | --- |
+| `start` | 流开始 | `conversationId`、`messageId`、`seq` | **Java 发** |
+| `token` | 增量文本 | `delta` | Python |
+| `tool_call` | 模型请求调工具 | `toolName`、`arguments` | Python |
+| `tool_result` | 工具执行完 | `toolName`、`status`、`output` | Python |
+| `reference` | 知识库引用 | `chunkId`、`documentName`、`score` | Python |
+| `done` | 正常结束 | `finishReason`、各类 token 计数 | Python |
+| `error` | 异常 | `code`、`message` | Python |
+
+⚠️ **`start` 帧由 Java 侧下发**，不经 Python：conversationId / messageId / seq 只有落库后才确定。
+Python 只发 6 类，Java 侧负责把链路 B 的NDJSON **映射**为链路 A 的 SSE（协议转换发生在 Java）。
+
+帧序列示意：
 
 ```
-event: message
-data: {"code":0,"message":"ok","data":{"delta":"占位文本 1"}}
+event: start
+data: {"code":0,"message":"ok","data":{"conversationId":"1857394857386752000","messageId":"1857394857386752010","seq":2,"traceId":"a1b2c3d4e5f60718293a4b5c6d7e8f90"}}
 
-event: message
-data: {"code":0,"message":"ok","data":{"delta":"占位文本 2"}}
+event: token
+data: {"code":0,"message":"ok","data":{"delta":"你好"}}
 
-event: message
-data: {"code":0,"message":"ok","data":{"delta":"占位文本 3"}}
+event: tool_call
+data: {"code":0,"message":"ok","data":{"toolName":"knowledge_search","arguments":{"query":"..."}}}
+
+event: tool_result
+data: {"code":0,"message":"ok","data":{"toolName":"knowledge_search","status":"SUCCESS","output":"..."}}
+
+event: reference
+data: {"code":0,"message":"ok","data":{"chunkId":"c-001","documentName":"手册.pdf","score":0.87}}
 
 event: done
-data: {"code":0,"message":"ok","data":{"finishReason":"stop"}}
-
+data: {"code":0,"message":"ok","data":{"finishReason":"stop","messageId":"1857394857386752010"}}
 ```
 
 错误帧：
@@ -174,15 +258,46 @@ data: {"code":0,"message":"ok","data":{"finishReason":"stop"}}
 ```
 event: error
 data: {"code":50000,"message":"internal error","data":null}
-
 ```
 
-心跳：Python 侧真实实现每 15s 发送注释帧 `: ping\n\n`，占位实现不发。
+心跳：Java 侧每 15s 发送注释帧 `: ping\n\n`（SSE 注释行，客户端须忽略）。
 
-## 8. POST /ai/chat、POST /ai/chat/stream（Python 侧，路径前缀 /ai）
+⚠️ **`reference` 事件顺序不固定**：v10.1 起知识库从「预注入」改为「工具调用」，
+`reference` 从「首 token 之前」变为「夹在 `tool_call` / `tool_result` 之间」，
+客户端不得假设它出现在固定位置。
 
-- `POST /ai/chat` → `{ "code": 0, "message": "ok", "data": null }`
-- `POST /ai/chat/stream` → 帧序列与第 7 节完全一致。
+⚠️ **无 `content_type` 字段**（v10.2 删除）：大模型统一返回纯文本流，
+`delta` 只有字符不携带格式标记。基础 C 统一用 Markdown 渲染器处理。
 
-调用链：`前端 /api/chat/stream` → `Spring Boot` → `POST http://ai-service:8000/ai/chat/stream`。
-注意：`AI_SERVICE_URL` 不含 `/ai`，`/ai` 由代码内固定拼接，严禁出现 `/ai/ai/...` 或 `/api/api/...`。
+### 6.4 落库与排序（客户端需知）
+
+- 本次「发送」会写三行：插 user message → 插 assistant 占位（`STREAMING`）→ 流结束后 UPDATE。
+- 对话顺序按 `message.seq`（**会话内单调递增**）排序，**不是** `created_at`。
+- `seq` 由核心 E 统一分配；删除会话后行不存在（三态：ACTIVE / DELETED / 无行）。
+
+## 7. 会话与消息查询（核心 E 提供）
+
+> 供基础 C（对话页 UI）接入使用，落库与历史展示归基础 C，查询接口由核心 E 提供。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/conversations` | 会话列表（按 `last_trace_id` / 更新时间倒序） |
+| GET | `/api/conversations/{conversationId}/messages` | 消息列表，**按 `seq` 升序** |
+| DELETE | `/api/conversations/{conversationId}` | 软删（写 `deleted_at`），非物理删除 |
+| GET | `/api/traces/{traceId}` | 单次链路明细（替代幂等键的查历史方式）
+
+## 8. Java↔Python 内部链路（路径前缀 /internal，仅容器内网可达）
+
+链路 B 与链路 A 是两套独立协议，**对外不暴露**。
+
+- `POST /internal/agent/run` → 请求体 `AgentRuntimeContext`，响应为 **NDJSON**（一行一个事件）
+- Python 只发 6 类事件（`token` / `tool_call` / `tool_result` / `reference` / `done` / `error`），
+  `start` 帧由 Java 侧生成后随链路 A 的 SSE 下发（conversationId / messageId / seq 落库后才确定）
+
+调用链：`前端 --SSE--> Spring Boot --NDJSON--> http://ai-service:8000/internal/agent/run`。
+
+路由约束：
+- `AI_SERVICE_URL` 不含任何路径前缀（形如 `http://localhost:8000`），路径由代码内用常量拼接
+  （见 `HttpClientConfig.AI_AGENT_RUN_PATH`），严禁出现 `/ai/ai/...` 或 `/api/api/...`
+- Nginx 只透出 `location = /ai/health` 这一个精确路径；`/ai/` 下其余路径一律 `return 404`
+- 原 `POST /ai/chat`、`POST /ai/chat/stream` 占位接口**已随目录重构删除**，请勿再参照
