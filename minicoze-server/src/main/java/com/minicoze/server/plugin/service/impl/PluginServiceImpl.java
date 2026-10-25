@@ -22,9 +22,11 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,9 +50,12 @@ public class PluginServiceImpl implements PluginService {
         this.restTemplate = new RestTemplate();
     }
 
+    // ==================== 插件管理 ====================
+
     @Override
     public PluginDetailVO createPlugin(CreatePluginRequestDTO request) {
-        Long count = pluginMapper.selectCount(new LambdaQueryWrapper<PluginEntity>().eq(PluginEntity::getCode, request.getCode()));
+        Long count = pluginMapper.selectCount(new LambdaQueryWrapper<PluginEntity>()
+                .eq(PluginEntity::getCode, request.getCode()));
         if (count > 0) throw new BusinessException(40901, "插件 code 已存在");
 
         PluginEntity entity = new PluginEntity();
@@ -68,8 +73,12 @@ public class PluginServiceImpl implements PluginService {
 
     @Override
     public List<PluginVO> listPlugins(String keyword) {
-        LambdaQueryWrapper<PluginEntity> wrapper = new LambdaQueryWrapper<PluginEntity>().isNull(PluginEntity::getDeletedAt).orderByDesc(PluginEntity::getCreatedAt);
-        if (keyword != null && !keyword.trim().isEmpty()) wrapper.like(PluginEntity::getName, keyword.trim());
+        LambdaQueryWrapper<PluginEntity> wrapper = new LambdaQueryWrapper<PluginEntity>()
+                .isNull(PluginEntity::getDeletedAt)
+                .orderByDesc(PluginEntity::getCreatedAt);
+        if (keyword != null && !keyword.trim().isEmpty()) {
+            wrapper.like(PluginEntity::getName, keyword.trim());
+        }
         return pluginMapper.selectList(wrapper).stream().map(this::toVO).collect(Collectors.toList());
     }
 
@@ -77,7 +86,8 @@ public class PluginServiceImpl implements PluginService {
     public PluginDetailVO getPluginDetail(String pluginId) {
         PluginEntity entity = getPluginOrThrow(pluginId);
         List<PluginToolEntity> tools = toolMapper.selectList(new LambdaQueryWrapper<PluginToolEntity>()
-                .eq(PluginToolEntity::getPluginId, entity.getId()).isNull(PluginToolEntity::getDeletedAt));
+                .eq(PluginToolEntity::getPluginId, entity.getId())
+                .isNull(PluginToolEntity::getDeletedAt));
         return toDetailVO(entity, tools);
     }
 
@@ -85,7 +95,8 @@ public class PluginServiceImpl implements PluginService {
     public PluginDetailVO addTool(String pluginId, CreatePluginToolRequestDTO request) {
         PluginEntity plugin = getPluginOrThrow(pluginId);
         Long count = toolMapper.selectCount(new LambdaQueryWrapper<PluginToolEntity>()
-                .eq(PluginToolEntity::getPluginId, plugin.getId()).eq(PluginToolEntity::getCode, request.getCode()));
+                .eq(PluginToolEntity::getPluginId, plugin.getId())
+                .eq(PluginToolEntity::getCode, request.getCode()));
         if (count > 0) throw new BusinessException(40901, "该插件下工具 code 已存在");
 
         PluginToolEntity tool = new PluginToolEntity();
@@ -94,7 +105,7 @@ public class PluginServiceImpl implements PluginService {
         tool.setCode(request.getCode());
         tool.setDescription(request.getDescription());
         tool.setParameters(request.getParameters());
-        tool.setOutputSchema(request.getOutputSchema() != null ? request.getOutputSchema() : null);
+        tool.setOutputSchema(request.getOutputSchema());
         tool.setStatus("active");
         tool.setCreatedAt(LocalDateTime.now());
         tool.setUpdatedAt(LocalDateTime.now());
@@ -104,12 +115,17 @@ public class PluginServiceImpl implements PluginService {
 
     @Override
     public Map<String, Object> testTool(String pluginId, String toolId, TestToolRequestDTO request) {
+        PluginToolEntity tool = requireTool(pluginId, toolId);
+        validateArgs(tool, request.getArgs());
+
         Map<String, Object> mockResult = new HashMap<>();
         mockResult.put("toolCallId", "tc_test_" + System.currentTimeMillis());
         mockResult.put("success", true);
+
         Map<String, Object> data = new HashMap<>();
-        if (request.getArgs() != null && request.getArgs().has("city")) {
-            data.put("city", request.getArgs().get("city").asText());
+        JsonNode args = request.getArgs();
+        if (args != null && args.has("city")) {
+            data.put("city", args.get("city").asText());
             data.put("temp", 22);
             data.put("condition", "晴天");
         } else {
@@ -121,21 +137,29 @@ public class PluginServiceImpl implements PluginService {
         return mockResult;
     }
 
+    // ==================== 正式执行（写流水） ====================
     @Override
-    public ToolInvokeVO invokeTool(String pluginId, String toolCode, JsonNode args, String traceId, String toolCallId, String agentId) {
-        // 🌟 联合查询，绝对安全
+    public ToolInvokeVO invokeTool(String pluginId, String toolCode, JsonNode args,
+                                   String traceId, String toolCallId, String agentId) {
         PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
                 .eq(PluginToolEntity::getPluginId, Long.valueOf(pluginId))
                 .eq(PluginToolEntity::getCode, toolCode)
-                .isNull(PluginToolEntity::getDeletedAt)
-        );
-
+                .isNull(PluginToolEntity::getDeletedAt));
         if (tool == null) throw new BusinessException(40400, "该插件下工具不存在");
+
+        Long agentIdVal = null;
+        if (agentId != null && !agentId.isBlank()) {
+            try {
+                agentIdVal = Long.valueOf(agentId);
+            } catch (NumberFormatException e) {
+                throw new BusinessException(40000, "agentId 格式非法: " + agentId);
+            }
+        }
 
         long startTime = System.currentTimeMillis();
         PluginInvocationEntity invocation = new PluginInvocationEntity();
         invocation.setPluginId(tool.getPluginId());
-        invocation.setAgentId(Long.valueOf(agentId));
+        invocation.setAgentId(agentIdVal);
         invocation.setTraceId(traceId);
         invocation.setToolCallId(toolCallId);
         invocation.setToolCode(toolCode);
@@ -145,9 +169,12 @@ public class PluginServiceImpl implements PluginService {
         invocationMapper.insert(invocation);
 
         try {
+            validateArgs(tool, args);
+
             String pythonUrl = "http://localhost:8000/ai/tools/" + toolCode + "/invoke";
             Map<String, Object> requestBody = new HashMap<>();
             requestBody.put("args", objectMapper.convertValue(args, Map.class));
+
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("X-Trace-Id", traceId);
@@ -169,6 +196,14 @@ public class PluginServiceImpl implements PluginService {
                 return new ToolInvokeVO(toolCallId, vo.success(), vo.data(), vo.error(), (int) duration);
             }
             return new ToolInvokeVO(toolCallId, false, null, "Python 返回为空", 0);
+        } catch (BusinessException e) {
+            long duration = System.currentTimeMillis() - startTime;
+            invocation.setStatus("failed");
+            invocation.setDurationMs((int) duration);
+            invocation.setErrorSummary(e.getMessage());
+            invocation.setFinishedAt(LocalDateTime.now());
+            invocationMapper.updateById(invocation);
+            throw e;
         } catch (Exception e) {
             long duration = System.currentTimeMillis() - startTime;
             invocation.setStatus("failed");
@@ -176,11 +211,55 @@ public class PluginServiceImpl implements PluginService {
             invocation.setErrorSummary(e.getMessage());
             invocation.setFinishedAt(LocalDateTime.now());
             invocationMapper.updateById(invocation);
-            return new ToolInvokeVO(toolCallId, false, null, "Java调Python失败: " + e.getMessage(), (int) duration);
+            return new ToolInvokeVO(toolCallId, false, null, "Java调Python失败: " + e.getMessage(), 0);
         }
     }
 
-    // 核心实现：不管画布传什么 toolCode，直接反查出它真实的 pluginId
+    // ==================== 工具 code 解析 ====================
+    @Override
+    public Long getPluginIdByCode(String pluginCode) {
+        if (pluginCode == null || pluginCode.isBlank()) {
+            throw new BusinessException(40000, "plugin_code 不能为空");
+        }
+        PluginEntity plugin = pluginMapper.selectOne(new LambdaQueryWrapper<PluginEntity>()
+                .eq(PluginEntity::getCode, pluginCode)
+                .isNull(PluginEntity::getDeletedAt)
+                .last("LIMIT 1"));
+        if (plugin == null) {
+            throw new BusinessException(40400, "插件不存在: " + pluginCode);
+        }
+        return plugin.getId();
+    }
+
+    @Override
+    public String getToolCodeByPluginAndCode(Long pluginId, String toolCode, String fullToolCode) {
+        if (pluginId == null) throw new BusinessException(40000, "pluginId 不能为空");
+        if (toolCode == null || toolCode.isBlank()) {
+            throw new BusinessException(40000, "tool_code 不能为空");
+        }
+
+        PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
+                .eq(PluginToolEntity::getPluginId, pluginId)
+                .eq(PluginToolEntity::getCode, fullToolCode)
+                .isNull(PluginToolEntity::getDeletedAt)
+                .last("LIMIT 1"));
+
+        if (tool == null && !toolCode.contains("__")) {
+            tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
+                    .eq(PluginToolEntity::getPluginId, pluginId)
+                    .isNull(PluginToolEntity::getDeletedAt)
+                    .and(w -> w.eq(PluginToolEntity::getCode, toolCode)
+                            .or()
+                            .likeRight(PluginToolEntity::getCode, toolCode + "__"))
+                    .last("LIMIT 1"));
+        }
+
+        if (tool == null) {
+            throw new BusinessException(40400, "该插件下工具不存在: " + toolCode);
+        }
+        return tool.getCode();
+    }
+
     @Override
     public Long getPluginIdByToolCode(String toolCode) {
         PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
@@ -191,15 +270,111 @@ public class PluginServiceImpl implements PluginService {
         return tool.getPluginId();
     }
 
+    // ==================== 【核心E Agent调度内部调用】 ====================
+    @Override
+    public List<Map<String, Object>> getToolsByPluginIds(List<Long> pluginIds) {
+        if (CollectionUtils.isEmpty(pluginIds)) {
+            return new ArrayList<>();
+        }
+
+        LambdaQueryWrapper<PluginToolEntity> wrapper = new LambdaQueryWrapper<PluginToolEntity>();
+        wrapper.in(PluginToolEntity::getPluginId, pluginIds)
+                .eq(PluginToolEntity::getStatus, "active")
+                .isNull(PluginToolEntity::getDeletedAt);
+
+        List<PluginToolEntity> toolList = toolMapper.selectList(wrapper);
+        if (CollectionUtils.isEmpty(toolList)) {
+            return new ArrayList<>();
+        }
+
+        List<Long> realPluginIdList = toolList.stream()
+                .map(PluginToolEntity::getPluginId)
+                .distinct()
+                .collect(Collectors.toList());
+
+        Map<Long, PluginEntity> pluginMap = pluginMapper.selectBatchIds(realPluginIdList)
+                .stream()
+                .filter(p -> "active".equals(p.getStatus()) && p.getDeletedAt() == null)
+                .collect(Collectors.toMap(PluginEntity::getId, p -> p));
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (PluginToolEntity tool : toolList) {
+            PluginEntity plugin = pluginMap.get(tool.getPluginId());
+            if (plugin == null) {
+                continue;
+            }
+
+            Map<String, Object> map = new HashMap<>();
+            map.put("pluginId", plugin.getId());
+            map.put("pluginCode", plugin.getCode());
+            map.put("pluginName", plugin.getName());
+            map.put("toolId", tool.getId());
+            map.put("toolCode", tool.getCode());
+            map.put("toolName", tool.getName());
+
+            // 防大模型空指针崩溃
+            map.put("description", tool.getDescription() != null ? tool.getDescription() : "");
+            map.put("parameters", tool.getParameters() != null ? tool.getParameters() : new HashMap<>());
+
+            result.add(map);
+        }
+        return result;
+    }
+
+    // ==================== 私有工具方法 ====================
+
+    private PluginToolEntity requireTool(String pluginId, String toolId) {
+        if (pluginId == null || pluginId.isBlank()) throw new BusinessException(40000, "pluginId 不能为空");
+        if (toolId == null || toolId.isBlank()) throw new BusinessException(40000, "toolId 不能为空");
+
+        PluginToolEntity tool;
+        try {
+            tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
+                    .eq(PluginToolEntity::getPluginId, Long.valueOf(pluginId))
+                    .eq(PluginToolEntity::getId, Long.valueOf(toolId))
+                    .isNull(PluginToolEntity::getDeletedAt));
+        } catch (NumberFormatException e) {
+            throw new BusinessException(40000, "pluginId 或 toolId 格式非法");
+        }
+        if (tool == null) throw new BusinessException(40400, "工具不存在或不属于该插件");
+        return tool;
+    }
+
+    private void validateArgs(PluginToolEntity tool, JsonNode args) {
+        JsonNode parameters = tool.getParameters();
+        if (parameters == null || parameters.isNull()) return;
+
+        JsonNode required = parameters.get("required");
+        if (required == null || !required.isArray() || required.isEmpty()) return;
+
+        for (JsonNode field : required) {
+            String fieldName = field.asText();
+            JsonNode value = (args == null) ? null : args.get(fieldName);
+            if (value == null || value.isNull() || value.asText().isBlank()) {
+                throw new BusinessException(40000, "缺少必填参数: " + fieldName);
+            }
+        }
+    }
+
     private PluginEntity getPluginOrThrow(String idStr) {
-        Long id = Long.valueOf(idStr);
+        if (idStr == null || idStr.isBlank()) throw new BusinessException(40000, "pluginId 不能为空");
+        Long id;
+        try {
+            id = Long.valueOf(idStr);
+        } catch (NumberFormatException e) {
+            throw new BusinessException(40000, "pluginId 格式非法");
+        }
         PluginEntity entity = pluginMapper.selectById(id);
-        if (entity == null || entity.getDeletedAt() != null) throw new BusinessException(40400, "插件不存在");
+        if (entity == null || entity.getDeletedAt() != null) {
+            throw new BusinessException(40400, "插件不存在");
+        }
         return entity;
     }
 
     private PluginVO toVO(PluginEntity entity) {
-        return new PluginVO(entity.getId(), entity.getName(), entity.getCode(), entity.getDescription(), entity.getIcon(), entity.getType(), entity.getStatus(), entity.getCreatedAt());
+        return new PluginVO(entity.getId(), entity.getName(), entity.getCode(),
+                entity.getDescription(), entity.getIcon(), entity.getType(),
+                entity.getStatus(), entity.getCreatedAt());
     }
 
     private PluginDetailVO toDetailVO(PluginEntity entity, List<PluginToolEntity> tools) {

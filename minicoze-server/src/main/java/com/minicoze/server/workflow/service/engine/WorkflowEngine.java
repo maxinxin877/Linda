@@ -74,6 +74,8 @@ public class WorkflowEngine {
                 context.put(nodeId, output);
                 currentInput = output;
 
+            } catch (BusinessException e) {
+                throw e;
             } catch (Exception e) {
                 nodeEntity.setStatus("failed");
                 nodeEntity.setErrorMessage(e.getMessage());

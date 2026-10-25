@@ -18,7 +18,10 @@ import com.minicoze.server.workflow.vo.WorkflowVO;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Service
@@ -93,7 +96,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         WorkflowEntity workflow = getEntityOrThrow(workflowId);
         CanvasGraphDTO graph;
         try {
-            // 🌟 核心修复：用 treeToValue 解析 JsonNode
+            // 用 treeToValue 解析 JsonNode
             graph = objectMapper.treeToValue(workflow.getDefinition(), CanvasGraphDTO.class);
         } catch (Exception e) {
             throw new BusinessException(50000, "画布 JSON 格式错误");
@@ -103,7 +106,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         runEntity.setWorkflowId(workflow.getId());
         runEntity.setTraceId(traceId);
         runEntity.setToolCallId(toolCallId != null ? toolCallId : "call_" + System.currentTimeMillis());
-        runEntity.setInput(inputParams); // 🌟 直接传 JsonNode
+        runEntity.setInput(inputParams);
         runEntity.setStatus("running");
         runEntity.setStartedAt(LocalDateTime.now());
         workflowRunMapper.insert(runEntity);
@@ -112,14 +115,21 @@ public class WorkflowServiceImpl implements WorkflowService {
             String result = workflowEngine.runWorkflow(graph, inputParams, traceId, runEntity.getId(), agentId);
 
             runEntity.setStatus("success");
-            // 🌟 核心修复：引擎返回的是 String，需要转成 JsonNode 存入
             if (result != null) {
                 runEntity.setOutput(objectMapper.valueToTree(result));
             }
             runEntity.setEndedAt(LocalDateTime.now());
             workflowRunMapper.updateById(runEntity);
             return result;
+        } catch (BusinessException e) {
+            // ✅ 业务异常（如环检测失败、缺少配置）：流水记为 failed，并且把 40000 原样抛出
+            runEntity.setStatus("failed");
+            runEntity.setErrorMessage(e.getMessage());
+            runEntity.setEndedAt(LocalDateTime.now());
+            workflowRunMapper.updateById(runEntity);
+            throw e;  // 前端会收到 code: 40000
         } catch (Exception e) {
+            // ✅ 系统异常（如空指针、断网）：流水记为 failed，包成 50000 抛出
             runEntity.setStatus("failed");
             runEntity.setErrorMessage(e.getMessage());
             runEntity.setEndedAt(LocalDateTime.now());
@@ -127,6 +137,33 @@ public class WorkflowServiceImpl implements WorkflowService {
             throw new BusinessException(50000, "工作流执行失败: " + e.getMessage());
         }
     }
+
+    // ==================== 【核心E Agent调度内部调用】 ====================
+    @Override
+    public List<Map<String, Object>> getWorkflowsByIds(List<Long> workflowIds) {
+        if (workflowIds == null || workflowIds.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        // 批量查询
+        List<WorkflowEntity> workflows = workflowMapper.selectBatchIds(workflowIds);
+
+        // 组装并返回
+        return workflows.stream()
+                .filter(w -> w.getDeletedAt() == null) // 过滤已删除的
+                .map(w -> {
+                    Map<String, Object> map = new HashMap<>();
+                    // 直接放 Long，全局 JsonSerialize 注解会自动帮你转 String
+                    map.put("id", w.getId());
+                    map.put("code", w.getCode());
+                    map.put("name", w.getName());
+                    // 防御大模型遇到 null 崩溃
+                    map.put("description", w.getDescription() != null ? w.getDescription() : "");
+                    return map;
+                }).collect(Collectors.toList());
+    }
+
+    // ==================== 私有工具方法 ====================
 
     private WorkflowEntity getEntityOrThrow(String workflowId) {
         Long id;
@@ -145,13 +182,12 @@ public class WorkflowServiceImpl implements WorkflowService {
     }
 
     private WorkflowDetailVO toDetailVO(WorkflowEntity entity) {
-        // 🌟 核心修复：不用再 readTree 解析了，直接传！
         return new WorkflowDetailVO(
                 entity.getId(),
                 entity.getName(),
                 entity.getCode(),
                 entity.getDescription(),
-                entity.getDefinition(), // 直接传 JsonNode
+                entity.getDefinition(),
                 entity.getStatus(),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()

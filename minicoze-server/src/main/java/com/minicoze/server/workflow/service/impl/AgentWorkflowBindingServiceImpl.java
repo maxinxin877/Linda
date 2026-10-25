@@ -170,7 +170,6 @@ public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingServ
             } catch (Exception ignored) {}
         }
 
-        // 🌟 修改点：去掉所有的 String.valueOf
         return new BindingVO(
                 entity.getId(),
                 entity.getAgentId(),

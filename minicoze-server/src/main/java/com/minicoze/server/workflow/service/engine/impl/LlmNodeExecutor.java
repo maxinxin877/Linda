@@ -29,10 +29,9 @@ public class LlmNodeExecutor implements NodeExecutor {
     @Override
     public String execute(CanvasGraphDTO.Node node, String inputData, String traceId) {
         try {
-            // 🌟 核心修复：配置从 node.getData() 读取，而不是从 inputData 读取
             String prompt = "";
             String systemPrompt = "";
-            String modelName = "deepseek-v4-flash";
+            String modelName = "deepseek-v4.1-flash";
 
             if (node.getData() != null) {
                 if (node.getData().has("userPrompt")) prompt = node.getData().get("userPrompt").asText();
