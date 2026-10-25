@@ -11,6 +11,8 @@ import com.minicoze.server.agent.entity.AgentEntity;
 
 @Mapper
 public interface AgentMapper extends BaseMapper<AgentEntity> {
+    @Update("UPDATE agent SET published_version_id=#{versionId}, status='PUBLISHED', revision=revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=#{agentId} AND created_by=#{userId} AND deleted_at IS NULL AND revision=#{revision}")
+    int publish(@Param("userId") Long userId, @Param("agentId") Long agentId, @Param("versionId") Long versionId, @Param("revision") Long revision);
     @Select("SELECT * FROM agent WHERE id = #{agentId} AND deleted_at IS NULL")
     AgentEntity selectActiveById(@Param("agentId") Long agentId);
 

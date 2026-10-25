@@ -9,6 +9,8 @@ import com.minicoze.server.agent.entity.AgentVersionEntity;
 
 @Mapper
 public interface AgentVersionMapper extends BaseMapper<AgentVersionEntity> {
+    @Select("SELECT COALESCE(MAX(version_no), 0) FROM agent_version WHERE agent_id = #{agentId}")
+    int maxVersionNo(@Param("agentId") Long agentId);
     @Select("SELECT * FROM agent_version WHERE id = #{versionId} AND agent_id = #{agentId}")
     AgentVersionEntity selectByVersionId(@Param("agentId") Long agentId, @Param("versionId") Long versionId);
 

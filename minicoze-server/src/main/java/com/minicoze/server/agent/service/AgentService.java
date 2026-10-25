@@ -11,6 +11,8 @@ import com.minicoze.server.agent.vo.AgentDetailVO;
 import com.minicoze.server.agent.vo.AgentDraftVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
+import com.minicoze.server.agent.dto.PublishAgentRequestDTO;
+import com.minicoze.server.agent.vo.PublishAgentVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
 import com.minicoze.server.agent.vo.PluginBindingVO;
 import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
@@ -46,4 +48,5 @@ public interface AgentService {
     void savePluginBindings(Long userId, Long agentId, SavePluginBindingsRequestDTO request);
     void deletePluginBinding(Long userId, Long agentId, Long pluginId);
     AgentRuntimeConfigVO getRuntimeConfig(AgentConfigQueryDTO request);
+    PublishAgentVO publish(Long userId, Long agentId, PublishAgentRequestDTO request);
 }

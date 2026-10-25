@@ -17,6 +17,7 @@ import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
 import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
+import com.minicoze.server.agent.dto.PublishAgentRequestDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentDetailVO;
@@ -25,6 +26,7 @@ import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
 import com.minicoze.server.agent.vo.PluginBindingVO;
+import com.minicoze.server.agent.vo.PublishAgentVO;
 import java.util.List;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
@@ -126,6 +128,11 @@ public class AgentController {
     public Result<Void> savePluginBindings(@PathVariable String agentId, @RequestBody @Valid SavePluginBindingsRequestDTO request) { agentService.savePluginBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request); return Result.success(null); }
     @DeleteMapping("/{agentId}/plugins/{pluginId}")
     public Result<Void> deletePluginBinding(@PathVariable String agentId, @PathVariable String pluginId) { agentService.deletePluginBinding(CurrentUserHolder.requireUserId(), parseId(agentId), parseId(pluginId)); return Result.success(null); }
+
+    @PostMapping("/{agentId}/publish")
+    public Result<PublishAgentVO> publish(@PathVariable String agentId, @RequestBody @Valid PublishAgentRequestDTO request) {
+        return Result.success(agentService.publish(CurrentUserHolder.requireUserId(), parseId(agentId), request));
+    }
 
     @Operation(summary = "删除 Agent", description = "软删除 Agent 及其插件绑定，删除后不可再访问")
     @DeleteMapping("/{agentId}")

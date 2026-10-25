@@ -1,6 +1,7 @@
 package com.minicoze.server.agent.service.impl;
 
 import java.util.List;
+import java.time.LocalDateTime;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -14,6 +15,7 @@ import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
 import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
+import com.minicoze.server.agent.dto.PublishAgentRequestDTO;
 import com.minicoze.server.agent.client.ModelConfigClient;
 import com.minicoze.server.agent.dto.AgentConfigQueryDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
@@ -31,6 +33,13 @@ import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
 import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
 import com.minicoze.server.agent.vo.PluginBindingVO;
+import com.minicoze.server.agent.vo.PublishAgentVO;
+import com.minicoze.server.agent.mapper.AgentConfigSnapshotMapper;
+import com.minicoze.server.agent.entity.AgentConfigSnapshotEntity;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import com.minicoze.server.agent.mapper.AgentKbBindingMapper;
 import com.minicoze.server.agent.mapper.AgentWorkflowBindingMapper;
 import com.minicoze.server.agent.entity.AgentKbBindingEntity;
@@ -53,12 +62,14 @@ public class AgentServiceImpl implements AgentService {
     private final AgentWorkflowBindingMapper workflowBindingMapper;
     private final Executor traceExecutor;
     private final ModelConfigClient modelConfigClient;
+    private final AgentConfigSnapshotMapper snapshotMapper;
 
     public AgentServiceImpl(AgentMapper agentMapper, AgentVersionMapper agentVersionMapper,
                             AgentPluginBindingMapper agentPluginBindingMapper,
                             AgentKbBindingMapper kbBindingMapper,
                             AgentWorkflowBindingMapper workflowBindingMapper,
-                            @Qualifier("traceExecutor") Executor traceExecutor, ModelConfigClient modelConfigClient) {
+                            @Qualifier("traceExecutor") Executor traceExecutor, ModelConfigClient modelConfigClient,
+                            AgentConfigSnapshotMapper snapshotMapper) {
         this.agentMapper = agentMapper;
         this.agentVersionMapper = agentVersionMapper;
         this.agentPluginBindingMapper = agentPluginBindingMapper;
@@ -66,6 +77,7 @@ public class AgentServiceImpl implements AgentService {
         this.workflowBindingMapper = workflowBindingMapper;
         this.traceExecutor = traceExecutor;
         this.modelConfigClient = modelConfigClient;
+        this.snapshotMapper = snapshotMapper;
     }
 
     @Override
@@ -275,6 +287,35 @@ public class AgentServiceImpl implements AgentService {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "查询 Agent 运行配置失败");
         }
     }
+
+    @Override
+    @Transactional
+    public PublishAgentVO publish(Long userId, Long agentId, PublishAgentRequestDTO request) {
+        AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+        if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        if (!agent.getRevision().equals(request.revision())) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        AgentVersionEntity draft = agentVersionMapper.selectDraft(agent.getCurrentDraftId(), agentId);
+        if (draft == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        if (draft.getSystemPrompt() == null || draft.getSystemPrompt().isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "systemPrompt 不能为空");
+        if (draft.getModelConfigId() == null) throw new BusinessException(ErrorCode.PARAM_INVALID, "modelConfigId 不能为空");
+        var model = modelConfigClient.getActive(draft.getModelConfigId());
+        draft.setModelProvider(model.path("providerCode").asText(null));
+        draft.setModelName(model.path("modelName").asText(null));
+        int versionNo = agentVersionMapper.maxVersionNo(agentId) + 1;
+        LocalDateTime publishedAt = java.time.LocalDateTime.now();
+        AgentVersionEntity published = new AgentVersionEntity();
+        published.setAgentId(agentId); published.setVersionNo(versionNo); published.setVersionType("PUBLISHED");
+        published.setSystemPrompt(draft.getSystemPrompt()); published.setWelcomeMessage(draft.getWelcomeMessage());
+        published.setModelConfigId(draft.getModelConfigId()); published.setModelProvider(draft.getModelProvider()); published.setModelName(draft.getModelName());
+        published.setTemperature(draft.getTemperature()); published.setTopP(draft.getTopP()); published.setMaxTokens(draft.getMaxTokens()); published.setHistoryTurns(draft.getHistoryTurns());
+        published.setCreatedBy(userId); published.setPublishedAt(publishedAt); agentVersionMapper.insert(published);
+        Map<String,Object> config = new LinkedHashMap<>(); config.put("systemPrompt", published.getSystemPrompt()); config.put("welcomeMessage", published.getWelcomeMessage()); config.put("modelConfigId", published.getModelConfigId()); config.put("modelProvider", published.getModelProvider()); config.put("modelName", published.getModelName()); config.put("temperature", published.getTemperature()); config.put("topP", published.getTopP()); config.put("maxTokens", published.getMaxTokens()); config.put("historyTurns", published.getHistoryTurns());
+        AgentConfigSnapshotEntity snapshot = new AgentConfigSnapshotEntity(); snapshot.setAgentId(agentId); snapshot.setAgentVersionId(published.getId()); snapshot.setConfigJson(config); snapshot.setConfigHash(sha256(config.toString())); snapshotMapper.insert(snapshot);
+        if (agentMapper.publish(userId, agentId, published.getId(), request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        return new PublishAgentVO(agentId.toString(), published.getId().toString(), versionNo, "PUBLISHED", publishedAt);
+    }
+
+    private String sha256(String value) { try { byte[] hash=MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)); StringBuilder out=new StringBuilder(); for(byte b:hash) out.append(String.format("%02x", b)); return out.toString(); } catch(Exception ex) { throw new IllegalStateException("无法生成配置哈希", ex); } }
 
     @Override
     @Transactional
