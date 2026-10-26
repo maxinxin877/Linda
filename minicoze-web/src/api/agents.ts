@@ -1,0 +1,27 @@
+import { http } from '../utils/request';
+
+export interface AgentItem {
+  id: string;
+  name: string;
+  description?: string | null;
+  avatarUrl?: string | null;
+  status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+  revision: string;
+  currentDraftId?: string | null;
+  publishedVersionId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AgentPage { list: AgentItem[]; total: number; page: number; pageSize: number; }
+
+export interface AgentInput { name: string; description?: string; avatarUrl?: string | null; }
+
+export const getAgents = (params?: Record<string, string | number>) => http.get<AgentPage>('/agents', { params });
+export const getAgent = (id: string) => http.get<AgentItem>(`/agents/${id}`);
+export const createAgent = (data: AgentInput) => http.post<AgentItem>('/agents', data);
+export const updateAgent = (id: string, data: AgentInput & { revision: string }) => http.put<AgentItem>(`/agents/${id}`, data);
+export interface AgentDraft { agentId: string; draftVersionId: string; revision: string; systemPrompt?: string; welcomeMessage?: string; modelConfigId?: string | null; temperature?: number; topP?: number; maxTokens?: number; historyTurns?: number; }
+export const getDraft = (id: string) => http.get<AgentDraft>(`/agents/${id}/draft`);
+export const saveDraft = (id: string, data: Omit<AgentDraft, 'agentId' | 'draftVersionId'>) => http.put<AgentDraft>(`/agents/${id}/draft`, data);
+export const getBindings = (id: string, type: 'plugins' | 'knowledge-bases' | 'workflows') => http.get<unknown[]>(`/agents/${id}/${type}`);

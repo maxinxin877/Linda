@@ -17,13 +17,16 @@ export default function AppLayout() {
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Header>
+      <Header style={{ display: 'flex', alignItems: 'center', paddingInline: 24, background: '#1f1f1f' }}>
+        <div style={{ color: '#fff', fontSize: 18, fontWeight: 650, marginRight: 28, letterSpacing: '.3px' }}>miniCoze</div>
         <Menu
           theme="dark"
           mode="horizontal"
+          style={{ flex: 1, minWidth: 0 }}
           selectedKeys={[location.pathname]}
           items={[
             { key: '/', label: <Link to="/">首页</Link> },
+            { key: '/agents', label: <Link to="/agents">Agent</Link> },
             { key: '/chat', label: <Link to="/chat">对话</Link> }
           ]}
         />
