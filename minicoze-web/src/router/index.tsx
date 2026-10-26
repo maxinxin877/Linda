@@ -26,12 +26,15 @@ const SettingPage = lazy(() => import('../pages/SettingPage'));
 // 个人中心（基础 A）
 const ProfilePage = lazy(() => import('../pages/ProfilePage'));
 
+// 欢迎页（独立全屏布局，不套 AppLayout）
+const WelcomePage = lazy(() => import('../pages/AppWelcomePage'));
+
 // 404
 const NotFoundPage = lazy(() => import('../pages/NoFoundPage'));
 
-/** 路由守卫：未登录时跳转到登录页 */
+/** 路由守卫：未登录时跳转到欢迎页 */
 function ProtectedRoute() {
-  return isAuthenticated() ? <Outlet /> : <Navigate to="/login" replace />;
+  return isAuthenticated() ? <Outlet /> : <Navigate to="/" replace />;
 }
 
 /** 反向守卫：已登录用户访问登录/注册页时自动回首页 */
@@ -45,31 +48,9 @@ function withSuspense(element: React.ReactNode) {
 }
 
 const router = createBrowserRouter([
-  // 根路径：已登录直接进 /app，未登录去登录页
-  {
-    path: '/',
-    element: withSuspense(<ProtectedRoute />),
-    children: [
-      { index: true, element: <Navigate to="/app" replace /> },
-      {
-        path: 'app',
-        element: withSuspense(<AppLayout />),
-        children: [
-          { index: true, element: <Navigate to="/app/home" replace /> },
-          { path: 'home', element: withSuspense(<HomePage />) },
-          { path: 'chat', element: withSuspense(<ChatPage />) },
-          { path: 'agent', element: withSuspense(<AgentPage />) },
-          { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
-          { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
-          { path: 'workflow', element: withSuspense(<WorkflowPage />) },
-          { path: 'plugin', element: withSuspense(<PluginPage />) },
-          { path: 'sdk', element: withSuspense(<SdkPage />) },
-          { path: 'settings', element: withSuspense(<SettingPage />) },
-          { path: 'profile', element: withSuspense(<ProfilePage />) }
-        ]
-      }
-    ]
-  },
+  // 根路径 + 欢迎页：打开网站先落地到这里
+  { path: '/', element: withSuspense(<WelcomePage />) },
+
   // 登录 / 注册（访客守卫）
   {
     path: '/',
@@ -77,6 +58,25 @@ const router = createBrowserRouter([
     children: [
       { path: 'login', element: withSuspense(<LoginPage />) },
       { path: 'register', element: withSuspense(<RegisterPage />) }
+    ]
+  },
+
+  // 需要登录的业务区（/app 体系）
+  {
+    path: '/app',
+    element: withSuspense(<ProtectedRoute />),
+    children: [
+      { index: true, element: <Navigate to="/app/home" replace /> },
+      { path: 'home', element: withSuspense(<HomePage />) },
+      { path: 'chat', element: withSuspense(<ChatPage />) },
+      { path: 'agent', element: withSuspense(<AgentPage />) },
+      { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
+      { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
+      { path: 'workflow', element: withSuspense(<WorkflowPage />) },
+      { path: 'plugin', element: withSuspense(<PluginPage />) },
+      { path: 'sdk', element: withSuspense(<SdkPage />) },
+      { path: 'settings', element: withSuspense(<SettingPage />) },
+      { path: 'profile', element: withSuspense(<ProfilePage />) }
     ]
   },
   // OAuth 回调
