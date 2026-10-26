@@ -32,7 +32,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     private static final String STATUS_ACTIVE = "ACTIVE";
 
-    /** 库名唯一索引名（V1_1__kb_tables.sql）：只有撞它才映射成 44004 */
+    /** 库名唯一索引名（V1.1__kb_tables.sql）：只有撞它才映射成 44004 */
     private static final String NAME_UNIQUE_INDEX = "uq_kb_name_active";
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeBaseServiceImpl.class);

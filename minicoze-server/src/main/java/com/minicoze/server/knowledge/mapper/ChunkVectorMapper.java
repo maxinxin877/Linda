@@ -77,7 +77,7 @@ public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
      *   <li>{@code cv.dim = #{dim}} 过滤掉其它维度的行 —— 不加会报
      *       {@code different vector dimensions}，混合维度的库放一起查直接崩；</li>
      *   <li>{@code embedding::vector(${dim})} 里的维度必须与 ANN 索引表达式一致
-     *       （索引建在表达式上，见 V1_1_3 迁移），否则退化成顺序扫描；</li>
+     *       （索引建在表达式上，见 V1.1.3 迁移），否则退化成顺序扫描；</li>
      *   <li>dim 来自知识库冻结值（DB 里的 int），调用方须先校验 1..2000 再传入，
      *       {@code ${}} 是字符串替换，不能拼用户输入。</li>
      * </ul>
