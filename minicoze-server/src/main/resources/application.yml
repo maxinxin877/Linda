@@ -62,6 +62,9 @@ mybatis-plus:
   # 各业务模块的 Mapper / Entity 由模块负责人在自己的包下创建
   configuration:
     map-underscore-to-camel-case: true
+  # XML 映射位置：MP 默认值恰好相同，但显式写出来才算契约（改目录时不会被静默忽略）
+  # 按模块分子目录：resources/mapper/<module>/XxxMapper.xml
+  mapper-locations: classpath*:/mapper/**/*.xml
   global-config:
     banner: false
 
@@ -84,6 +87,10 @@ springdoc:
     - group: auth
       display-name: 认证与用户
       packages-to-scan: com.minicoze.server.auth
+      paths-to-match: /**
+    - group: model
+      display-name: 模型管理
+      packages-to-scan: com.minicoze.server.modelmanagement
       paths-to-match: /**
 
 knife4j:
@@ -118,6 +125,25 @@ minicoze:
     #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
     #    轮换期可同时配置 primary + previous，服务端暂不接受双值（待 B7 收敛）。
     token: ${AGENT_INTERNAL_TOKEN:}
+  # ===== 基础 D：模型管理（docs/13-模型管理模块接口与数据库开发稿.md）=====
+  model:
+    api-key:
+      # AES-256-GCM 主密钥：Base64(32 字节)。生成：openssl rand -base64 32
+      # 🔴 不入库、不进仓库、不进日志；未配置时 ApiKeyCryptoServiceImpl 构造器直接抛异常（应用起不来）。
+      #    绝不允许"没配密钥就存明文"。
+      aes-key: ${MODEL_API_KEY_AES_KEY:}
+      # 指纹盐：只用于"重复 Key 提示"，不是加密密钥
+      fingerprint-salt: ${MODEL_API_KEY_FP_SALT:minicoze-model-fp-v1}
+    security:
+      # 仅本地用 mock 模型服务联调时置 true：放行 http 与内网 / 回环地址（默认 false，防 SSRF）
+      allow-private-base-url: ${MODEL_ALLOW_PRIVATE_BASE_URL:false}
+    # 连通性探活（POST /api/models/{id}/test）
+    probe:
+      connect-timeout-ms: ${MODEL_PROBE_CONNECT_TIMEOUT_MS:3000}
+      # 探活读超时：10s（独立于业务调用；本模块已不再代调上游）
+      read-timeout-ms: ${MODEL_PROBE_READ_TIMEOUT_MS:10000}
+      # 同一模型探活最小间隔，防狂点把 Key 打爆
+      min-interval-ms: ${MODEL_PROBE_MIN_INTERVAL_MS:5000}
   security:
     # 鉴权总开关：false 时所有接口放行（仅限联调/压测），生产必须 true
     enabled: ${AUTH_ENABLED:true}
