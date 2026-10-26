@@ -148,4 +148,38 @@ class BindingTableContractTest {
         assertThat(violations).hasSize(1);
         assertThat(violations.get(0)).contains("knowledge_base_id").contains("检索 JOIN");
     }
+
+    @Test
+    @DisplayName("归属声明：DDL 归 Agent 模块，RAG 只消费")
+    void ownershipIsDeclared() {
+        assertThat(BindingTableContract.OWNER_MODULE).contains("Agent");
+        assertThat(BindingTableContract.OWNERSHIP_NOTE)
+                .contains("DDL")
+                .contains("只消费")
+                .contains("IF NOT EXISTS");
+    }
+
+    @Test
+    @DisplayName("迁移要求必须覆盖三个致命点：版本号、42P07、42P10")
+    void migrationRequirementsCoverTheFatalCases() {
+        assertThat(BindingTableContract.MIGRATION_REQUIREMENTS)
+                .anyMatch(r -> r.contains("V1.1.3") && r.contains("outOfOrder"))
+                .anyMatch(r -> r.contains("42P07") && r.contains("IF NOT EXISTS"))
+                .anyMatch(r -> r.contains("42P10") && r.contains("uk_agent_kb_active"))
+                .anyMatch(r -> r.contains("软删"));
+    }
+
+    @Test
+    @DisplayName("校验失败文案必须自带：表归谁、坏了会怎样、迁移该怎么写")
+    void failureMessageIsSelfContained() {
+        String message = BindingTableContractVerifier.buildFailureMessage(
+                List.of("列 enabled 缺失 —— 检索恒 0 命中"));
+
+        assertThat(message)
+                .contains(BindingTableContract.TABLE)
+                .contains(BindingTableContract.OWNER_MODULE)
+                .contains("列 enabled 缺失")
+                .contains("42P07")
+                .contains("42P10");
+    }
 }

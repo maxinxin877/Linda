@@ -10,7 +10,7 @@ import java.util.Map;
  * {@code agent_kb_binding} 表结构契约。
  *
  * <p>这张表的<b>读</b>（RAG 检索按 agent 过滤绑定）与<b>写</b>（RAG 挂库/解绑、删库时软删绑定行）
- * 都在 RAG 模块里，而表本身即将交给核心 A（Agent 模块）负责改。
+ * 都在 RAG 模块里，而表的<b>DDL 已归核心 A（Agent 模块）</b>负责搭建与演进，RAG 只消费。
  * 一旦列名、类型或唯一索引被改动，RAG 侧会出现两类后果：
  *
  * <ul>
@@ -31,6 +31,38 @@ public final class BindingTableContract {
 
     /** 表名 */
     public static final String TABLE = "agent_kb_binding";
+
+    /** 表的归属模块：DDL 由 Agent 模块（核心 A）负责搭建与演进 */
+    public static final String OWNER_MODULE = "Agent 模块（核心 A）";
+
+    /**
+     * 归属说明。
+     *
+     * <p>🔴 RAG <b>不拥有</b>这张表的 DDL：RAG 迁移链（{@code V1.1__kb_tables.sql}）里那段
+     * {@code CREATE TABLE IF NOT EXISTS} 是历史遗留的 no-op 兜底（RAG 独立起库时自建表用），
+     * 新库上 core A 的迁移排在前面，语句会被自动跳过；存量库上表已存在，同样是 no-op。
+     * 表结构的任何演进由 core A 负责，RAG 只<b>消费</b>：读（按 agent 过滤绑定库）
+     * 与写（挂库/解绑、删库时软删绑定行）。
+     */
+    public static final String OWNERSHIP_NOTE = "DDL 由 " + OWNER_MODULE + " 负责搭建与演进；"
+            + "RAG 只消费这张表（挂库/解绑写入、按 agent 过滤的检索读取），"
+            + "RAG 迁移链里的建表语句只是历史遗留的 IF NOT EXISTS no-op 兜底，不构成表结构的所有权。";
+
+    /**
+     * core A 迁移这张表时必须遵守的写法要求。
+     *
+     * <p>校验失败时随报错一起打印：让改表的人当场看到「怎么写才不会把 RAG 弄坏」。
+     */
+    public static final List<String> MIGRATION_REQUIREMENTS = List.of(
+            "版本号必须晚于 RAG 的 V1.1.3：项目 Flyway 未开 outOfOrder，用 V1.0 会被 validate 直接拒绝"
+                    + "（Detected resolved migration not applied to database: 1.0），应用起不来",
+            "存量库（dev/test/prod 已跑到 V1.1.3）的 agent_kb_binding 已由 RAG 的 V1.1 建好，"
+                    + "core A 的迁移必须写 CREATE TABLE IF NOT EXISTS 或只写 ALTER，"
+                    + "否则报 42P07 relation already exists，应用起不来",
+            "唯一索引必须叫 uk_agent_kb_active，且列与谓词逐字保持 "
+                    + "UNIQUE (agent_id, knowledge_base_id) WHERE deleted_at IS NULL —— "
+                    + "否则 RAG 的 ON CONFLICT 报 42P10，挂库接口每次 500",
+            "解绑必须软删（写 deleted_at），不能物理删 —— RAG 所有查询都带 deleted_at IS NULL 谓词");
 
     /**
      * RAG 挂库写入使用的 ON CONFLICT 目标。

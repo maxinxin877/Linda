@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 /**
  * 启动期校验 {@code agent_kb_binding} 表结构是否仍满足 RAG 的依赖契约。
  *
- * <p>这张表即将由核心 A 负责改动，而 RAG 的检索与挂库都直接依赖它的列与唯一索引。
+ * <p>这张表由核心 A（Agent 模块）拥有，RAG 的检索与挂库都直接依赖它的列与唯一索引。
  * 契约被破坏时，后果分两类：
  *
  * <ul>
@@ -67,16 +67,34 @@ public class BindingTableContractVerifier {
         BindingTableContract.Snapshot snapshot = readSnapshot();
         List<String> violations = BindingTableContract.verify(snapshot);
         if (!violations.isEmpty()) {
-            throw new IllegalStateException("知识库绑定表契约校验失败（RAG 依赖 "
-                    + BindingTableContract.TABLE + " 的列与唯一索引）：\n  - "
-                    + String.join("\n  - ", violations)
-                    + "\n详见 docs/knowledge-binding-table-contract.md");
+            throw new IllegalStateException(buildFailureMessage(violations));
         }
         for (String warning : BindingTableContract.semanticWarnings(snapshot)) {
             log.warn("[rag] 绑定表契约提醒：{}", warning);
         }
-        log.info("[rag] 绑定表契约校验通过：{} 的列与唯一索引满足 RAG 依赖",
-                BindingTableContract.TABLE);
+        log.info("[rag] 绑定表契约校验通过：{} 的列与唯一索引满足 RAG 依赖（该表由 {} 拥有，RAG 只消费）",
+                BindingTableContract.TABLE, BindingTableContract.OWNER_MODULE);
+    }
+
+    /**
+     * 契约被破坏时的报错文案。
+     *
+     * <p>🔴 这条消息是给<b>改表的人</b>（core A）看的，不是给运维看的：
+     * 必须当场说清「表归谁」「你改了什么会让 RAG 怎么坏」「你的迁移该怎么写」，
+     * 否则对方只能去翻文档或直接问人，故障就会卡在这里。
+     */
+    static String buildFailureMessage(List<String> violations) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("知识库绑定表契约校验失败\n");
+        sb.append("表 ").append(BindingTableContract.TABLE).append(" 由 ")
+                .append(BindingTableContract.OWNER_MODULE).append(" 拥有。")
+                .append(BindingTableContract.OWNERSHIP_NOTE).append('\n');
+        sb.append("以下改动会让 RAG 侧出问题：\n  - ")
+                .append(String.join("\n  - ", violations)).append('\n');
+        sb.append("迁移这张表时必须遵守：\n  - ")
+                .append(String.join("\n  - ", BindingTableContract.MIGRATION_REQUIREMENTS)).append('\n');
+        sb.append("详见 docs/knowledge-binding-table-contract.md");
+        return sb.toString();
     }
 
     /**
