@@ -238,6 +238,11 @@ class ChatControllerHistoryTest {
         }
 
         @Override
+        public int abortAssistantByTraceId(String traceId, String partialText) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public com.minicoze.server.conversation.vo.MessagePageVO pageByConversation(
                 Long conversationId, Integer cursor, int limit) {
             throw new UnsupportedOperationException();

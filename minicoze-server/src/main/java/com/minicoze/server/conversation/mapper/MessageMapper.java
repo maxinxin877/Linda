@@ -138,11 +138,35 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
     @Update("""
             UPDATE message
             SET status = #{status},
-                content = ''
+                content = COALESCE(NULLIF(#{content}, ''), content)
             WHERE trace_id = #{traceId}
               AND role = 'ASSISTANT'
               AND status = 'STREAMING'
             """)
     int abortAssistantByTraceId(@Param("traceId") String traceId,
-                                @Param("status") String status);
+                                @Param("status") String status,
+                                @Param("content") String content);
+
+    /**
+     * 中断后补写已生成的部分内容。
+     *
+     * <p>🔴 与上面的区别：这里<b>不能</b>再要求 {@code status='STREAMING'}。
+     * stop 线程先把 message 改成了 ABORTED，流线程随后才带着聚合内容来补写；
+     * 若仍带 STREAMING 条件，这次更新永远匹配不到，用户点了停止就丢失已生成内容。
+     *
+     * <p>🔴 {@code content = ''} 作为哨兵：只有「中断态且内容为空」才覆盖，
+     * 不碰已经写入的内容，重复调用也安全。
+     *
+     * @return 影响行数。0 表示已有内容或消息不是中断态
+     */
+    @Update("""
+            UPDATE message
+            SET content = #{content}
+            WHERE trace_id = #{traceId}
+              AND role = 'ASSISTANT'
+              AND status = 'ABORTED'
+              AND content = ''
+            """)
+    int fillAbortedContent(@Param("traceId") String traceId,
+                           @Param("content") String content);
 }

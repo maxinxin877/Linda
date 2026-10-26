@@ -42,7 +42,20 @@ public class MessageServiceImpl implements MessageService {
 
     @Override
     public int abortAssistantByTraceId(String traceId) {
-        return messageMapper.abortAssistantByTraceId(traceId, MessageStatus.ABORTED);
+        // 不带内容：stop 线程没有聚合缓冲，传空串走「不覆盖」分支
+        return messageMapper.abortAssistantByTraceId(traceId, MessageStatus.ABORTED, "");
+    }
+
+    @Override
+    public int abortAssistantByTraceId(String traceId, String partialText) {
+        // 两步：先把状态收尾（幂等，可能已被 stop 线程做过），再补内容。
+        // 不能合成一条 SQL —— stop 已把状态改成 ABORTED，带 STREAMING 条件会失效；
+        // 而不带条件又会把 COMPLETED 的正常回答改成 ABORTED。
+        messageMapper.abortAssistantByTraceId(traceId, MessageStatus.ABORTED, "");
+        if (partialText == null || partialText.isEmpty()) {
+            return 0;
+        }
+        return messageMapper.fillAbortedContent(traceId, partialText);
     }
 
     @Override

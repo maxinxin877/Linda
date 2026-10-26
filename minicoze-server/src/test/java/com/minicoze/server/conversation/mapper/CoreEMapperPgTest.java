@@ -105,7 +105,16 @@ class CoreEMapperPgTest {
         // 影响 0 行是正常的（不存在的 traceId）。
         // 这里只验证 SQL 语法与 status 列的类型匹配——漏 CAST 或列名写错会在此抛。
         int n = messageMapper.abortAssistantByTraceId(
-                "00000000000000000000000000000000", "ABORTED");
+                "00000000000000000000000000000000", "ABORTED", "");
+        assertEquals(0, n, "不存在的 traceId 应影响 0 行");
+    }
+
+    @Test
+    @DisplayName("MessageMapper.fillAbortedContent：中断后补写内容语句能执行")
+    void fillAbortedContent() {
+        // 依赖 content='' AND status='ABORTED' 两个条件，纯粹验证 SQL 可执行
+        int n = messageMapper.fillAbortedContent(
+                "00000000000000000000000000000000", "partial text");
         assertEquals(0, n, "不存在的 traceId 应影响 0 行");
     }
 

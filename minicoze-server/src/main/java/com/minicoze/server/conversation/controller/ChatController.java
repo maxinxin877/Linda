@@ -30,6 +30,7 @@ import com.minicoze.server.conversation.service.ChatService;
 import com.minicoze.server.conversation.service.MessageService;
 import com.minicoze.server.conversation.service.PythonAgentClientService;
 import com.minicoze.server.conversation.service.SseEventPublisher;
+import com.minicoze.server.conversation.service.StreamCancelHandle;
 import com.minicoze.server.security.CurrentUserHolder;
 
 import jakarta.validation.Valid;
@@ -142,6 +143,10 @@ public class ChatController {
         StringBuilder buffer = new StringBuilder();
         AgentRunSummary[] summary = {AgentRunSummary.empty()};
 
+        // 🔴 取消句柄必须在外层持有：abort 从另一个线程打断流后，
+        //    这里要靠它区分「用户主动停止」与「上游故障」，处理方式完全不同
+        StreamCancelHandle[] handle = {StreamCancelHandle.NONE};
+
         try {
             // 先取轮数再查历史（顺序不可换）。轮数来自 prepare 阶段查好的
             // agent_version.history_turns，此处不回查核心 A。
@@ -159,7 +164,7 @@ public class ChatController {
 
             AgentRunRequestDTO runReq = new AgentRunRequestDTO(ctx, null, null);
 
-            pythonAgentClient.run(runReq, event -> {
+            handle[0] = pythonAgentClient.run(runReq, event -> {
                 switch (event.type()) {
                     case SseEventType.TOKEN -> {
                         String text = str(event.data(), "text");
@@ -200,17 +205,32 @@ public class ChatController {
                     default -> log.debug("[chat] 忽略未知事件类型 type={}", event.type());
                 }
             });
+
+            // 🔴 取消后 run() 可能「正常返回」而不是抛异常（dispose 直接结束流）,
+            //    这条路径走不到下面的 catch，必须在这里补一次收尾，
+            //    否则用户点停止后 message 会一直停在 STREAMING
+            if (handle[0].isCancelled()) {
+                persistPartialOnAbort(prep, buffer);
+            }
         } catch (BusinessException ex) {
-            log.warn("[chat] 流式失败 code={} message={} traceId={}", ex.getCode(), ex.getMessage(),
-                    prep.traceId());
-            // 已被回调抢占时不再推帧：连接已断或已关闭，写不出去只会白抛 IOException
-            if (outcome.claim()) {
+            // 🔴 被中断导致的退出不能写 fail：abort() 已把 trace/message 落成 ABORTED，
+            //    这里再写会覆盖成 FAILED，用户明明是自己停的，链路却记成故障
+            if (handle[0].isCancelled()) {
+                persistPartialOnAbort(prep, buffer);
+                // 主动收尾：前端点停止后仍连着这条 SSE，不给结束信号会一直等到超时
+                emitter.complete();
+            } else if (outcome.claim()) {
+                log.warn("[chat] 流式失败 code={} message={} traceId={}", ex.getCode(), ex.getMessage(),
+                        prep.traceId());
                 ssePublisher.sendError(emitter, ex.getCode(), ex.getMessage());
                 chatService.fail(prep, buffer.toString(), ex.getCode(), ex.getMessage());
             }
         } catch (Exception ex) {
-            log.error("[chat] 流式异常 traceId={}", prep.traceId(), ex);
-            if (outcome.claim()) {
+            if (handle[0].isCancelled()) {
+                persistPartialOnAbort(prep, buffer);
+                emitter.complete();
+            } else if (outcome.claim()) {
+                log.error("[chat] 流式异常 traceId={}", prep.traceId(), ex);
                 ssePublisher.sendError(emitter, ErrorCode.INTERNAL_ERROR.getCode(),
                         ErrorCode.INTERNAL_ERROR.getMessage());
                 chatService.fail(prep, buffer.toString(),
@@ -219,6 +239,28 @@ public class ChatController {
         } finally {
             // 幂等：emitter 已关闭时重复 complete() 安全
             emitter.complete();
+        }
+    }
+
+    /**
+     * 用户中断后，把已生成的部分落库。
+     *
+     * <p>stop 线程只改状态、拿不到流线程的聚合缓冲，内容是空的。不管的话，
+     * 用户点了停止再刷新，已看到的那半段回答就消失了。故由流线程收尾时补写一次。
+     */
+    private void persistPartialOnAbort(ChatPrepare prep, StringBuilder buffer) {
+        String partial = buffer.toString();
+        if (partial.isEmpty()) {
+            log.info("[chat] 用户中断，尚无内容可落库 traceId={}", prep.traceId());
+            return;
+        }
+        try {
+            int n = messageService.abortAssistantByTraceId(prep.traceId(), partial);
+            log.info("[chat] 用户中断，已保存部分内容 {} 字符 traceId={} 生效行数={}",
+                    partial.length(), prep.traceId(), n);
+        } catch (Exception ex) {
+            // 🔴 部分内容写失败不能影响中断本身：用户要的是"停"，不是"存"
+            log.warn("[chat] 保存部分内容失败（中断已生效）traceId={}", prep.traceId(), ex);
         }
     }
 
@@ -232,6 +274,13 @@ public class ChatController {
         Long userId = CurrentUserHolder.requireUserId();
         // abort 内部带 user_id 校验，不能只凭 traceId 让人中断他人链路
         boolean won = chatService.abort(dto.traceId(), dto.conversationId(), userId);
+        if (won) {
+            // 🔴 顺序不可反：先落终态再断流。
+            //    反过来的话，流线程可能先收到取消异常、先把 fail() 写完，
+            //    于是「用户主动停止」被记成 FAILED，而 abort 的条件更新因 status≠RUNNING 落空
+            boolean broken = pythonAgentClient.cancelByTraceId(dto.traceId());
+            log.info("[chat] 中断请求已受理 traceId={} 已断流={}", dto.traceId(), broken);
+        }
         return Result.success(null);
     }
 

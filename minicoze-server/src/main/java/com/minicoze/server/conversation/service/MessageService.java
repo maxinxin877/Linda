@@ -32,6 +32,17 @@ public interface MessageService {
      */
     int abortAssistantByTraceId(String traceId);
 
+    /**
+     * 中断收尾，并保留已生成的部分内容。
+     *
+     * <p>供<b>流线程</b>调用：它持有 token 聚合缓冲，能把用户已经看到的那部分留住。
+     * 而 stop 线程拿不到缓冲，只能走上面不带内容的版本（不覆盖已有内容）。
+     *
+     * @param partialText 已生成的部分文本；传空串等价于不覆盖
+     * @return 影响行数。0 表示该 trace 没有 STREAMING 状态的消息
+     */
+    int abortAssistantByTraceId(String traceId, String partialText);
+
     /** 历史分页（游标式，按 seq 倒序） */
     MessagePageVO pageByConversation(Long conversationId, Integer cursor, int limit);
 
