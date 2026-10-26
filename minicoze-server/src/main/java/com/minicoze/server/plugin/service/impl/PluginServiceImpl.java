@@ -3,6 +3,7 @@ package com.minicoze.server.plugin.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
 import com.minicoze.server.plugin.dto.CreatePluginToolRequestDTO;
@@ -314,11 +315,24 @@ public class PluginServiceImpl implements PluginService {
 
             // 防大模型空指针崩溃
             map.put("description", tool.getDescription() != null ? tool.getDescription() : "");
-            map.put("parameters", tool.getParameters() != null ? tool.getParameters() : new HashMap<>());
-
+            map.put("parameters", toParametersMap(tool.getParameters()));
             result.add(map);
         }
         return result;
+    }
+
+    /**
+     * 将 JsonNode 类型的 parameters 转为 Map，确保返回给大模型的类型是纯粹的 Map
+     */
+    private Object toParametersMap(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode() || node.isEmpty()) {
+            return new HashMap<String, Object>(); // 返回空对象，防止大模型解析 null 崩溃
+        }
+        if (!node.isObject()) {
+            return new HashMap<String, Object>(); // 非对象的脏数据也按空对象兜底
+        }
+        // 核心动作：利用 Jackson 把它彻底转成 Map<String, Object>
+        return objectMapper.convertValue(node, new TypeReference<Map<String, Object>>() {});
     }
 
     // ==================== 私有工具方法 ====================

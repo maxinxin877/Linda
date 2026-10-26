@@ -16,6 +16,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * TODO: 待核心 B 的 KnowledgeService 合并进主干后，将当前 RestTemplate HTTP 调用
+ * 改为 @Autowired 注入 KnowledgeService 进行进程内调用，以提升性能。
+ */
 @Component
 public class KnowledgeNodeExecutor implements NodeExecutor {
 

@@ -1,5 +1,6 @@
 package com.minicoze.server.workflow.service.engine;
 
+import com.fasterxml.jackson.core.ObjectCodec;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.exception.BusinessException;
@@ -26,7 +27,7 @@ public class WorkflowEngine {
         this.nodeMapper = nodeMapper;
     }
 
-    public String runWorkflow(CanvasGraphDTO graph, JsonNode initialInput, String traceId, Long runId, String agentId) {
+    public JsonNode runWorkflow(CanvasGraphDTO graph, JsonNode initialInput, String traceId, Long runId, String agentId) {
         List<String> executionOrder = DagParser.getExecutionOrder(graph);
         Map<String, String> context = new HashMap<>();
         String currentInput = initialInput != null ? initialInput.toString() : "{}";
@@ -87,7 +88,42 @@ public class WorkflowEngine {
         }
 
         System.out.println("========== 工作流执行完毕 ==========");
-        return currentInput;
+        return parseToJsonNode(currentInput);
+    }
+    /**
+     * 把节点输出字符串解析成 JsonNode。
+     * 如果解析不了（比如是一段纯文本），就包一层 {"text": "..."}
+     */
+    private JsonNode parseToJsonNode(String output) {
+        if (output == null || output.isBlank()) {
+            return objectMapper.createObjectNode();
+        }
+        try {
+            JsonNode node = objectMapper.readTree(output);
+            if (node != null && node.isObject()) {
+                // 🌟 核心修复：遍历对象的字段，如果发现某个字段的值是 JSON 字符串，自动再解析一次！
+                com.fasterxml.jackson.databind.node.ObjectNode objNode = (com.fasterxml.jackson.databind.node.ObjectNode) node;
+                objNode.fields().forEachRemaining(entry -> {
+                    String val = entry.getValue().asText();
+                    if (val != null && val.trim().startsWith("{") && val.trim().endsWith("}")) {
+                        try {
+                            // 尝试把转义的字符串重新解析成 JSON 对象
+                            objNode.set(entry.getKey(), objectMapper.readTree(val));
+                        } catch (Exception ignored) {}
+                    }
+                });
+                return objNode;
+            }
+            return wrapText(output);
+        } catch (Exception e) {
+            return wrapText(output);
+        }
+    }
+
+    private JsonNode wrapText(String text) {
+        com.fasterxml.jackson.databind.node.ObjectNode node = objectMapper.createObjectNode();
+        node.put("text", text);
+        return node;
     }
 
     private CanvasGraphDTO.Node findNodeById(CanvasGraphDTO graph, String id) {
