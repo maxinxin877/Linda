@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  namespace 必须与 modelmanagement.mapper.ModelProviderMapper 全限定名一致。
+  列顺序与 Base_Column_List 保持一致，便于 diff 时对照。
+-->
+<mapper namespace="com.minicoze.server.modelmanagement.mapper.ModelProviderMapper">
+
+    <!-- 显式列映射：不依赖驼峰自动转换（is_builtin → isBuiltin 这类容易踩坑） -->
+    <resultMap id="ModelProviderMap"
+               type="com.minicoze.server.modelmanagement.entity.ModelProviderEntity">
+        <id     column="id"          property="id"/>
+        <result column="code"        property="code"/>
+        <result column="name"        property="name"/>
+        <result column="protocol"    property="protocol"/>
+        <result column="base_url"    property="baseUrl"/>
+        <result column="icon"        property="icon"/>
+        <result column="description" property="description"/>
+        <result column="is_builtin"  property="isBuiltin"/>
+        <result column="created_by"  property="createdBy"/>
+        <result column="created_at"  property="createdAt"/>
+        <result column="status"      property="status"/>
+        <result column="updated_at"  property="updatedAt"/>
+        <result column="deleted_at"  property="deletedAt"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, code, name, protocol, base_url, icon, description, is_builtin,
+        created_by, created_at, status, updated_at, deleted_at
+    </sql>
+
+    <!-- 列表：默认只查 active（由 Service 传入），keyword 命中名称或编码 -->
+    <select id="selectAliveList" resultMap="ModelProviderMap">
+        SELECT
+        <include refid="Base_Column_List"/>
+        FROM model_provider
+        WHERE deleted_at IS NULL
+        <!-- 租户隔离：内置 / 系统行（created_by = 0 或 NULL）对所有人可见，自定义服务商只看本人创建的 -->
+        <if test="createdBy != null">
+            AND (is_builtin = TRUE OR created_by = #{createdBy} OR created_by = 0 OR created_by IS NULL)
+        </if>
+        <if test="status != null and status != ''">
+            AND status = #{status}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (name ILIKE '%' || #{keyword} || '%' OR code ILIKE '%' || #{keyword} || '%')
+        </if>
+        ORDER BY is_builtin DESC, id ASC
+    </select>
+
+    <select id="selectAllAlive" resultMap="ModelProviderMap">
+        SELECT
+        <include refid="Base_Column_List"/>
+        FROM model_provider
+        WHERE deleted_at IS NULL
+        ORDER BY is_builtin DESC, id ASC
+    </select>
+
+    <select id="selectAliveById" resultMap="ModelProviderMap">
+        SELECT
+        <include refid="Base_Column_List"/>
+        FROM model_provider
+        WHERE id = #{id}
+          AND deleted_at IS NULL
+    </select>
+
+    <select id="selectAliveByCode" resultMap="ModelProviderMap">
+        SELECT
+        <include refid="Base_Column_List"/>
+        FROM model_provider
+        WHERE code = #{code}
+          AND deleted_at IS NULL
+    </select>
+
+    <!-- 唯一性查重：故意不带 deleted_at，uk_model_provider_code 对软删记录同样生效 -->
+    <select id="countByCodeIncludeDeleted" resultType="java.lang.Long">
+        SELECT COUNT(1)
+        FROM model_provider
+        WHERE code = #{code}
+    </select>
+
+</mapper>

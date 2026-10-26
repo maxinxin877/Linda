@@ -62,6 +62,9 @@ mybatis-plus:
   # 各业务模块的 Mapper / Entity 由模块负责人在自己的包下创建
   configuration:
     map-underscore-to-camel-case: true
+  # XML 映射位置：MP 默认值恰好相同，但显式写出来才算契约（改目录时不会被静默忽略）
+  # 按模块分子目录：resources/mapper/<module>/XxxMapper.xml
+  mapper-locations: classpath*:/mapper/**/*.xml
   global-config:
     banner: false
 
@@ -84,6 +87,10 @@ springdoc:
     - group: auth
       display-name: 认证与用户
       packages-to-scan: com.minicoze.server.auth
+      paths-to-match: /**
+    - group: model
+      display-name: 模型管理
+      packages-to-scan: com.minicoze.server.modelmanagement
       paths-to-match: /**
 
 knife4j:

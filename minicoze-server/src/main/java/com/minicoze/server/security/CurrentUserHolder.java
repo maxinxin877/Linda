@@ -42,12 +42,6 @@ public final class CurrentUserHolder {
         }
     }
 
-    /** 是否为内部服务调用（供需要区分通道的场景） */
-    public static boolean isInternalService() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && JwtAuthenticationFilter.SERVICE_PRINCIPAL.equals(auth.getName());
-    }
-
     /** 当前用户名；未登录返回 null。<b>仅用于日志，不要用于业务判断</b> */
     public static String currentUsername() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
