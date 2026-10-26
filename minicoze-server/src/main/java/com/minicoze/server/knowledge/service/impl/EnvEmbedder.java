@@ -170,30 +170,13 @@ public class EnvEmbedder implements Embedder {
     }
 
     /**
-     * ENV 直连上游的失败翻译：语义与「委托路径」不同，不能沿用委托端文案。
+     * ENV 直连上游的失败翻译：与直连路径共用同一套映射，只是文案里的通道名与 Key 出处不同。
      *
-     * <p>ENV 走的是 OpenAI 兼容的 {@code /embeddings}，404 是「上游地址或模型名配错」，
-     * 而委托路径的 404 是「Embedding 委托接口不存在」——两者混用会把排查方向带偏。
+     * <p>ENV 走的是 OpenAI 兼容的 {@code /embeddings}，404 是「上游地址或模型名配错」。
      *
      * <p>可重试口径与全局一致：只有 429/5xx 可重试，403/400/404 一律不可重试。
      */
     static BusinessException envHttpFailure(int status) {
-        if (status == 401) {
-            return new BusinessException(ErrorCode.API_KEY_INVALID,
-                    "ENV embedding 鉴权失败（HTTP 401）：请检查 EMBEDDING_API_KEY");
-        }
-        if (status == 403) {
-            return new BusinessException(ErrorCode.UPSTREAM_ERROR,
-                    "ENV embedding 上游拒绝访问（HTTP 403）");
-        }
-        if (status == 404) {
-            return new BusinessException(ErrorCode.UPSTREAM_ERROR,
-                    "ENV embedding 上游返回 404：上游地址或模型名配置有误");
-        }
-        if (status == 429 || status >= 500) {
-            return new RetryableUpstreamException("ENV embedding 上游不可用（HTTP " + status + "）");
-        }
-        return new BusinessException(ErrorCode.UPSTREAM_ERROR,
-                "ENV embedding 上游返回失败（HTTP " + status + "）");
+        return EmbeddingHttpFailure.of(status, "ENV embedding", "EMBEDDING_API_KEY");
     }
 }

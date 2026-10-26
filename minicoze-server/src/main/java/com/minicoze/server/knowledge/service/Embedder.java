@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * 向量化抽象。
  *
- * <p>DelegateEmbedder：一期正式实现，委托模型管理调用（RAG 零接触 Key）。
+ * <p>DirectEmbedder：一期正式实现，直连模型服务商（凭据由模型管理注入）。
  * EnvEmbedder：仅 local/dev 联调兜底（app.embedding.allow-env-fallback=true）。
  *
  * <p>实现必须：按 inputs 顺序等长返回、校验向量维度（≠ expectedDim → 44003）、不落库。

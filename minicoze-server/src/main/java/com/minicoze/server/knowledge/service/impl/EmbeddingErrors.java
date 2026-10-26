@@ -4,12 +4,15 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.BusinessException;
 
 /**
- * 委托端错误码 → 团队码翻译（review/15 §4 对齐口径）。
+ * 模型管理（基础 D）<b>列表接口</b>的错误码 → 团队码翻译（review/15 §4 对齐口径）。
  *
- * <p>模型管理侧已明确 embed 路径<b>只会</b>返回这 7 个码：
- * {@code 0} 成功、{@code 40000} 参数非法/不是 embedding 类型、{@code 40401} 模型配置不存在、
- * {@code 40400} 服务商不存在或已停用、{@code 44007} 模型已停用、{@code 44003} 维度不符、
- * {@code 50201} 上游失败。RAG 边界一律翻译，绝不把对方的码透给前端或写入 failed_reason。
+ * <p>模型管理侧可能返回的码：
+ * {@code 0} 成功、{@code 40000} 参数非法、{@code 40401} 模型配置不存在、
+ * {@code 40400} 服务商不存在或已停用、{@code 44007} 模型已停用、{@code 50201} 上游失败。
+ * RAG 边界一律翻译，绝不把对方的码透给前端或写入 failed_reason。
+ *
+ * <p>🔴 <b>向量化已不走本类</b>：RAG 改成直连模型服务商后，直连路径的失败翻译在
+ * {@link EmbeddingHttpFailure}（按 HTTP 状态判定），本类只服务列表接口。
  *
  * <p>🔴 旧口径（review/13 阶段 0 的 44006=不存在 / 44008=非 embedding）已<b>删除</b>：
  * 这两个码在团队错误码表里归属基础 D（44006=模型名重复、44008=内置服务商不可改），
@@ -55,21 +58,9 @@ final class EmbeddingErrors {
     }
 
     /**
-     * 响应体业务码不认识时的兜底：按 HTTP 状态决定语义与是否可重试。
+     * 列表接口的业务码翻译：一律不可重试。
      *
-     * <p>HTTP 状态才是「上游是不是临时故障」的第一手证据，业务码可能只是上游自造的。
-     */
-    static BusinessException byUnknownCode(int status, String fallback) {
-        if (status >= 400) {
-            return byHttpStatus(status);
-        }
-        return new BusinessException(ErrorCode.UPSTREAM_ERROR, fallback);
-    }
-
-    /**
-     * 列表接口的业务码翻译：与 embed 路径同码不同语义，且一律不可重试。
-     *
-     * <p>列表只用于建库校验归类，不参与 embed 的重试链路；
+     * <p>列表只用于建库校验归类，不参与向量的重试链路；
      * 把它标成「可重试」会让上层误以为换个时间再试就能拿到模型列表。
      */
     static BusinessException byListCode(int code, String fallback) {
@@ -81,44 +72,14 @@ final class EmbeddingErrors {
     }
 
     /**
-     * 无响应体业务码时按 HTTP 状态兜底（embed 委托路径）。
-     *
-     * <p>「可重试」在此显式成型：只有 429/5xx 才是上游临时故障，
-     * 403/400/404/401 重试没有意义（换个身份也不会变），不该浪费退避时间。
-     *
-     * <p>🔴 HTTP 401 一律归 50201「内部令牌不匹配」，<b>不</b>归 40101 API_KEY_INVALID：
-     * RAG 全程不接触 Key，出错的是<b>服务间令牌</b>，报成「Key 失效请找管理员换 Key」会指错方向。
-     */
-    static BusinessException byHttpStatus(int status) {
-        if (status == 401) {
-            return new BusinessException(ErrorCode.UPSTREAM_ERROR,
-                    "Embedding 服务鉴权未通过（内部令牌不匹配）");
-        }
-        if (status == 404) {
-            // 委托接口本身不存在（路径写错 / base-url 配错），不是「某个模型配置不存在」
-            return new BusinessException(ErrorCode.UPSTREAM_ERROR,
-                    "Embedding 委托接口不存在（HTTP 404）：接口路径或 base-url 配置有误");
-        }
-        if (status == 403) {
-            return new BusinessException(ErrorCode.UPSTREAM_ERROR,
-                    "Embedding 委托服务拒绝访问（HTTP 403）");
-        }
-        if (status == 429 || status >= 500) {
-            return new RetryableUpstreamException("Embedding 委托服务不可用（HTTP " + status + "）");
-        }
-        return new BusinessException(ErrorCode.UPSTREAM_ERROR,
-                "Embedding 委托服务不可用（HTTP " + status + "）");
-    }
-
-    /**
-     * 模型<b>列表</b>接口的状态码兜底，与 {@link #byHttpStatus} 分开。
+     * 模型<b>列表</b>接口的状态码兜底。
      *
      * <p>列表接口的 404 只可能是「模型管理接口不存在」（基础D 未落地、base-url 配错），
      * 不可能是「某个模型配置不存在」——后者要等列表正常返回、逐条比对才有结论。
-     * 401 同理：RAG 零接触 Key，报成「API Key 无效」会把排查方向带偏。
+     * 401 同理：报成「API Key 无效」会把排查方向带偏。
      *
      * <p>列表一律返回普通 BusinessException：列表失败只用于建库校验归类，
-     * 不参与 embed 的重试语义，标成「可重试」反而会让上层误以为重试有意义。
+     * 不参与向量的重试语义，标成「可重试」反而会让上层误以为重试有意义。
      */
     static BusinessException byListHttpStatus(int status) {
         if (status == 404) {

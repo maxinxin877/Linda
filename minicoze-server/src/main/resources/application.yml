@@ -111,7 +111,7 @@ minicoze:
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}
-  # 模型管理（基础D）专用客户端：RAG 建库校验 + Embedding 委托调用
+  # 模型管理（基础D）专用客户端：RAG 建库校验（只读元数据列表）
   # 🔴 禁止复用 aiRestClient（其 base-url 指向 Python AI 服务）
   # 🔴 配置键前缀必须是 model-service 而不是 model：
   #    模型管理侧自己的 ModelProperties 也用 minicoze.model.*（那是它调上游的地址），
@@ -119,13 +119,16 @@ minicoze:
   # 默认值指向本服务 8080 不是笔误：基础D 是同一 Spring Boot 工程内的模块，
   # 按 review/15 §6 方案 B，RAG 直接调用模型管理的正式接口（契约只有一套）：
   #   GET  {base-url}/models?modelType=embedding&onlyAvailable=true&page=1&pageSize=100 （分页，RAG 翻页拉全）
-  #   POST {base-url}/internal/models/{modelConfigId}/embeddings   body {"input":[...]}
+  # 🔴 向量化不再走模型管理：RAG 传 modelConfigId 给模型管理，模型管理回
+  #    (apiKey, baseUrl, modelName)，RAG 直连服务商的 {baseUrl}/embeddings。
+  #    服务商的地址不在本文件配置 —— 它由模型管理按模型配置下发。
   model-service:
     base-url: ${MODEL_SERVICE_URL:http://localhost:8080/api}
     connect-timeout-ms: ${MODEL_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${MODEL_READ_TIMEOUT:30000}
   # 模型管理 mock（本地联调用）：基础 D 落地后整个 mock 包删除
-  # 开启后提供 /mock-model-service/models 与 /mock-model-service/internal/models/{id}/embeddings。
+  # 开启后提供 /mock-model-service/models（模型元数据）与
+  # /mock-model-service/provider/v1/embeddings（服务商侧，OpenAI 兼容）。
   # ⚠️ 必须同时把 MODEL_SERVICE_URL 设成 http://localhost:8080/api/mock-model-service
   #    （默认的 http://localhost:8080/api 不带 /mock-model-service，RAG 调列表会 404；
   #     启动日志会把正确的 base-url 原样打出来，照抄即可）

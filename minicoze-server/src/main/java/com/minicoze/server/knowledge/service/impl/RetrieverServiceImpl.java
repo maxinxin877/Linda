@@ -54,21 +54,21 @@ public class RetrieverServiceImpl implements RetrieverService {
     private final AgentKbBindingMapper bindingMapper;
     private final KnowledgeBaseService knowledgeBaseService;
     private final KnowledgeBaseMapper knowledgeBaseMapper;
-    private final DelegateEmbedder delegateEmbedder;
+    private final DirectEmbedder directEmbedder;
     private final ObjectProvider<EnvEmbedder> envEmbedderProvider;
 
     public RetrieverServiceImpl(ChunkVectorMapper chunkVectorMapper,
                                 RetrieveTraceMapper retrieveTraceMapper,
                                 AgentKbBindingMapper bindingMapper,
                                 KnowledgeBaseService knowledgeBaseService,
-                                DelegateEmbedder delegateEmbedder,
+                                DirectEmbedder directEmbedder,
                                 ObjectProvider<EnvEmbedder> envEmbedderProvider,
                                 KnowledgeBaseMapper knowledgeBaseMapper) {
         this.chunkVectorMapper = chunkVectorMapper;
         this.retrieveTraceMapper = retrieveTraceMapper;
         this.bindingMapper = bindingMapper;
         this.knowledgeBaseService = knowledgeBaseService;
-        this.delegateEmbedder = delegateEmbedder;
+        this.directEmbedder = directEmbedder;
         this.envEmbedderProvider = envEmbedderProvider;
         this.knowledgeBaseMapper = knowledgeBaseMapper;
     }
@@ -269,7 +269,7 @@ public class RetrieverServiceImpl implements RetrieverService {
         }
         Embedder embedder;
         if (key.modelId() != null) {
-            embedder = delegateEmbedder;
+            embedder = directEmbedder;
         } else {
             EnvEmbedder envEmbedder = envEmbedderProvider.getIfAvailable();
             if (envEmbedder == null || !envEmbedder.isEnabled()) {

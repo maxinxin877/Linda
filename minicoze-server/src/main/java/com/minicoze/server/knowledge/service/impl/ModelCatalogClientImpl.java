@@ -5,35 +5,32 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
-import com.minicoze.server.knowledge.vo.EmbeddingProbeVO;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
- * 模型管理客户端实现（列表 / 委托 embed / 2.17 探活）。
+ * 模型管理客户端实现（<b>只管元数据列表</b>）。
  *
- * <p>🔑 按 <b>review/15 §6 方案 B</b>：RAG 直接调用模型管理的<b>正式接口</b>，不再等对方做兼容层。
+ * <p>🔑 按 <b>review/15 §6 方案 B</b>：RAG 直接调用模型管理的<b>正式列表接口</b>。
  * <pre>
  * 列表  GET  {base-url}/models?modelType=embedding&amp;onlyAvailable=true&amp;page=1&amp;pageSize=100
- * 委托  POST {base-url}/internal/models/{modelConfigId}/embeddings   body {"input":[...]}
  * </pre>
  *
  * <p>🔴 <b>列表必须翻页拉全</b>：模型管理的列表接口默认分页（pageSize 上限 100），
  * 而 RAG 建库校验要靠「全量列表里有没有这一条」区分「不存在(40401) / 已停用(44007) / 非 embedding(40000)」。
  * 只取第一页会把「排在第 21 条之后」误判成「模型不存在」——跑得通但结果错。
  *
- * <p>安全约束：只读元数据，本类不接触、不解析、不记录任何 Key 或密文；
- * 日志最多记 modelConfigId 与批次数/字符数。
+ * <p>🔴 <b>向量化不再走这里</b>：RAG 改为直连模型服务商（凭据由模型管理注入），
+ * 模型管理的 {@code POST /internal/models/{id}/embeddings} RAG 不再调用，
+ * 因此本类不再接触任何凭据、也不再解析向量化响应。
  */
 @Service
 public class ModelCatalogClientImpl implements ModelCatalogClient {
@@ -77,6 +74,12 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
     }
 
     @Override
+    public List<EmbeddingModel> listEmbeddingModelsFresh() {
+        cacheExpiresAt = 0L; // 探活不吃缓存，反映真实可用性
+        return listEmbeddingModels();
+    }
+
+    @Override
     public EmbeddingModel requireEmbeddingModel(Long modelConfigId) {
         if (modelConfigId == null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "embeddingModelId 必填");
@@ -100,92 +103,6 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
         }
         // 全量列表里也查不到：模型配置不存在或已删除
         throw new BusinessException(ErrorCode.MODEL_CONFIG_NOT_FOUND, "Embedding 模型配置不存在或已删除");
-    }
-
-    @Override
-    public EmbedResult embed(Long modelConfigId, List<String> inputs) {
-        JsonNode root;
-        try {
-            root = modelRestClient.post()
-                    .uri("/internal/models/{modelConfigId}/embeddings", modelConfigId)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("input", inputs))
-                    .retrieve()
-                    .body(JsonNode.class);
-        } catch (RestClientResponseException e) {
-            throw translateResponse(e.getStatusCode().value(), e.getResponseBodyAsString());
-        } catch (ResourceAccessException e) {
-            // 连接失败/读超时：上游临时故障，值得退避后重试
-            throw new RetryableUpstreamException("Embedding 委托调用超时或不可达");
-        }
-        if (root == null) {
-            throw new RetryableUpstreamException("Embedding 委托返回为空");
-        }
-        int code = root.path("code").asInt(0);
-        if (code != 0) {
-            BusinessException known = EmbeddingErrors.byKnownCode(code);
-            throw known != null ? known
-                    : EmbeddingErrors.byUnknownCode(200, "Embedding 委托调用失败");
-        }
-        JsonNode data = root.path("data");
-        // 正式契约的响应字段是 embeddings / dimensions（不是兼容层的 vectors / dim）
-        JsonNode vectorsNode = data.path("embeddings");
-        if (!vectorsNode.isArray()) {
-            throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "Embedding 委托响应缺少 embeddings");
-        }
-        List<float[]> vectors = new ArrayList<>(vectorsNode.size());
-        for (JsonNode vectorNode : vectorsNode) {
-            float[] vector = new float[vectorNode.size()];
-            for (int i = 0; i < vectorNode.size(); i++) {
-                vector[i] = (float) vectorNode.get(i).asDouble();
-            }
-            vectors.add(vector);
-        }
-        int dim = data.path("dimensions").asInt(0);
-        if (dim <= 0 && !vectors.isEmpty()) {
-            // 响应没带 dimensions 时以实际向量长度兜底（DelegateEmbedder 还会按冻结维度再校验一次）
-            dim = vectors.get(0).length;
-        }
-        // 正式接口不回 modelName，用本地目录里的模型名兜底
-        return new EmbedResult(vectors, dim, resolveModelName(modelConfigId));
-    }
-
-    /** 从已缓存的目录里取模型名；缓存未命中时返回空串（仅用于日志，不影响判定） */
-    private String resolveModelName(Long modelConfigId) {
-        for (EmbeddingModel model : cachedAllModels) {
-            if (modelConfigId != null && modelConfigId.equals(model.id())) {
-                return model.modelName();
-            }
-        }
-        return "";
-    }
-
-    @Override
-    public EmbeddingProbeVO probe() {
-        List<EmbeddingModel> models;
-        boolean listReachable;
-        try {
-            cacheExpiresAt = 0L; // 探活不吃缓存，反映真实可用性
-            models = listEmbeddingModels();
-            listReachable = true;
-        } catch (Exception e) {
-            log.warn("[knowledge] embedding 探活：模型列表不可达：{}", e.getMessage());
-            models = List.of();
-            listReachable = false;
-        }
-        boolean embedReachable = false;
-        if (listReachable && !models.isEmpty()) {
-            try {
-                embed(models.get(0).id(), List.of("ping"));
-                embedReachable = true;
-            } catch (Exception e) {
-                log.warn("[knowledge] embedding 探活：委托 embed 不可达：{}", e.getMessage());
-            }
-        }
-        boolean reachable = listReachable && embedReachable && !models.isEmpty();
-        log.debug("[knowledge] embedding 探活结果 list={} embed={} count={} reachable={}",
-                listReachable, embedReachable, models.size(), reachable);
-        return new EmbeddingProbeVO(listReachable, embedReachable, models.size());
     }
 
     /**
@@ -303,49 +220,10 @@ public class ModelCatalogClientImpl implements ModelCatalogClient {
     }
 
     /**
-     * embed 路径的失败翻译：响应体业务码决定「错误语义」，HTTP 状态决定「能不能重试」。
-     *
-     * <p>为什么要把两者拆开：上游有时用 403/400/404 回一个 44009/50201 这类业务码，
-     * 只看业务码会白跑 2 次退避重试；而 403/400/404 重试多少次都不会变。
-     */
-    BusinessException translateResponse(int status, String body) {
-        if (body != null && !body.isBlank()) {
-            try {
-                JsonNode node = objectMapper.readTree(body);
-                int code = node.path("code").asInt(0);
-                if (code != 0) {
-                    BusinessException known = EmbeddingErrors.byKnownCode(code);
-                    // 业务码不认识时不能直接判死：上游 5xx 常带自造码，
-                    // 按 HTTP 状态兜底才能保留「上游临时故障可重试」语义
-                    BusinessException translated = known != null ? known
-                            : EmbeddingErrors.byUnknownCode(status, "Embedding 委托调用失败");
-                    return demoteOnClientError(translated, status);
-                }
-            } catch (Exception ignored) {
-                // 非 JSON 响应体，走状态码兜底
-            }
-        }
-        return EmbeddingErrors.byHttpStatus(status);
-    }
-
-    /**
-     * 命中「可重试」业务码但 HTTP 是 4xx（429 除外）时降级为不可重试。
-     *
-     * <p>为什么要降级：冻结口径是 403/400/404 一律不可重试；上游用这些状态回 44009/50201
-     * 时按业务码判会白跑退避重试，换个身份重试结果也不会变。
-     */
-    private static BusinessException demoteOnClientError(BusinessException ex, int status) {
-        if (ex instanceof RetryableUpstreamException && status >= 400 && status < 500 && status != 429) {
-            return new BusinessException(ex.getErrorCode(), ex.getMessage());
-        }
-        return ex;
-    }
-
-    /**
      * 模型列表接口的失败翻译：先看响应体里的业务码，再按状态兜底。
      *
-     * <p>与 embed 路径分开：列表接口 404/401 的含义完全不同（接口不存在 / 鉴权未过），
-     * 不能套用「模型配置不存在」「Key 无效」那套委托端语义。
+     * <p>列表接口 404/401 的含义是「模型管理接口不存在 / 鉴权未过」，
+     * 不能套用直连服务商的「Key 无效」那套语义。
      */
     private BusinessException translateListResponse(int status, String body) {
         if (body != null && !body.isBlank()) {

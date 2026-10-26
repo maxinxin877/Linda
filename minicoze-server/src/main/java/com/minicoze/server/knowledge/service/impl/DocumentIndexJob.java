@@ -40,7 +40,7 @@ public class DocumentIndexJob {
     private final KnowledgeBaseMapper knowledgeBaseMapper;
     private final KnowledgeChunkMapper chunkMapper;
     private final ChunkVectorMapper chunkVectorMapper;
-    private final DelegateEmbedder delegateEmbedder;
+    private final DirectEmbedder directEmbedder;
     private final ObjectProvider<EnvEmbedder> envEmbedderProvider;
     private final FileFetcher fileFetcher;
     private final DocumentTextParser parser;
@@ -50,7 +50,7 @@ public class DocumentIndexJob {
                             KnowledgeBaseMapper knowledgeBaseMapper,
                             KnowledgeChunkMapper chunkMapper,
                             ChunkVectorMapper chunkVectorMapper,
-                            DelegateEmbedder delegateEmbedder,
+                            DirectEmbedder directEmbedder,
                             ObjectProvider<EnvEmbedder> envEmbedderProvider,
                             FileFetcher fileFetcher,
                             DocumentTextParser parser,
@@ -59,7 +59,7 @@ public class DocumentIndexJob {
         this.knowledgeBaseMapper = knowledgeBaseMapper;
         this.chunkMapper = chunkMapper;
         this.chunkVectorMapper = chunkVectorMapper;
-        this.delegateEmbedder = delegateEmbedder;
+        this.directEmbedder = directEmbedder;
         this.envEmbedderProvider = envEmbedderProvider;
         this.fileFetcher = fileFetcher;
         this.parser = parser;
@@ -175,7 +175,7 @@ public class DocumentIndexJob {
 
     private Embedder chooseEmbedder(KnowledgeBaseEntity kb) {
         if (kb.getEmbeddingModelId() != null) {
-            return delegateEmbedder;
+            return directEmbedder;
         }
         EnvEmbedder envEmbedder = envEmbedderProvider.getIfAvailable();
         if (envEmbedder == null || !envEmbedder.isEnabled()) {
