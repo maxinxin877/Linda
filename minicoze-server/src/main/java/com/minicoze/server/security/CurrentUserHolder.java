@@ -53,4 +53,14 @@ public final class CurrentUserHolder {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         return (auth == null || !auth.isAuthenticated()) ? null : auth.getName();
     }
+
+    /** 当前请求是否由内部服务令牌认证。 */
+    public static boolean isInternalService() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null
+                && auth.isAuthenticated()
+                && JwtAuthenticationFilter.SERVICE_PRINCIPAL.equals(auth.getName())
+                && auth.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_INTERNAL_SERVICE".equals(authority.getAuthority()));
+    }
 }

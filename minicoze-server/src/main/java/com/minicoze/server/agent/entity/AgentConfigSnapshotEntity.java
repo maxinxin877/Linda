@@ -7,7 +7,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import com.minicoze.server.common.mybatis.JsonbTypeHandler;
 
 @TableName(value = "agent_config_snapshot", autoResultMap = true)
 public class AgentConfigSnapshotEntity {
@@ -16,7 +16,7 @@ public class AgentConfigSnapshotEntity {
     private Long id;
     private Long agentId;
     private Long agentVersionId;
-    @TableField(typeHandler = JacksonTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private Map<String, Object> configJson;
     private String configHash;
     private LocalDateTime createdAt;

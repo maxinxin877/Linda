@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Lazy;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,7 +17,8 @@ import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
 import com.minicoze.server.agent.dto.PublishAgentRequestDTO;
-import com.minicoze.server.agent.client.ModelConfigClient;
+import com.minicoze.server.modelmanagement.service.ModelConfigService;
+import com.minicoze.server.modelmanagement.vo.ModelConfigVO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
 import com.minicoze.server.agent.entity.AgentEntity;
 import com.minicoze.server.agent.entity.AgentVersionEntity;
@@ -61,14 +63,14 @@ public class AgentServiceImpl implements AgentService {
     private final AgentKbBindingMapper kbBindingMapper;
     private final AgentWorkflowBindingMapper workflowBindingMapper;
     private final Executor traceExecutor;
-    private final ModelConfigClient modelConfigClient;
+    private final ModelConfigService modelConfigService;
     private final AgentConfigSnapshotMapper snapshotMapper;
 
     public AgentServiceImpl(AgentMapper agentMapper, AgentVersionMapper agentVersionMapper,
                             AgentPluginBindingMapper agentPluginBindingMapper,
                             AgentKbBindingMapper kbBindingMapper,
                             AgentWorkflowBindingMapper workflowBindingMapper,
-                            @Qualifier("traceExecutor") Executor traceExecutor, ModelConfigClient modelConfigClient,
+                            @Qualifier("traceExecutor") Executor traceExecutor, @Lazy ModelConfigService modelConfigService,
                             AgentConfigSnapshotMapper snapshotMapper) {
         this.agentMapper = agentMapper;
         this.agentVersionMapper = agentVersionMapper;
@@ -76,7 +78,7 @@ public class AgentServiceImpl implements AgentService {
         this.kbBindingMapper = kbBindingMapper;
         this.workflowBindingMapper = workflowBindingMapper;
         this.traceExecutor = traceExecutor;
-        this.modelConfigClient = modelConfigClient;
+        this.modelConfigService = modelConfigService;
         this.snapshotMapper = snapshotMapper;
     }
 
@@ -175,9 +177,9 @@ public class AgentServiceImpl implements AgentService {
         draft.setWelcomeMessage(trimToNull(request.welcomeMessage()));
         draft.setModelConfigId(request.modelConfigId());
         if (request.modelConfigId() != null) {
-            var model = modelConfigClient.getActive(request.modelConfigId());
-            draft.setModelProvider(model.path("providerCode").asText(null));
-            draft.setModelName(model.path("modelName").asText(null));
+            ModelConfigVO model = requireActiveModel(request.modelConfigId(), userId);
+            draft.setModelProvider(model.providerCode());
+            draft.setModelName(model.modelName());
         } else { draft.setModelProvider(null); draft.setModelName(null); }
         draft.setTemperature(request.temperature());
         draft.setTopP(request.topP());
@@ -324,9 +326,9 @@ public class AgentServiceImpl implements AgentService {
         if (draft == null) throw new BusinessException(ErrorCode.NOT_FOUND);
         if (draft.getSystemPrompt() == null || draft.getSystemPrompt().isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "systemPrompt 不能为空");
         if (draft.getModelConfigId() == null) throw new BusinessException(ErrorCode.PARAM_INVALID, "modelConfigId 不能为空");
-        var model = modelConfigClient.getActive(draft.getModelConfigId());
-        draft.setModelProvider(model.path("providerCode").asText(null));
-        draft.setModelName(model.path("modelName").asText(null));
+        ModelConfigVO model = requireActiveModel(draft.getModelConfigId(), userId);
+        draft.setModelProvider(model.providerCode());
+        draft.setModelName(model.modelName());
         int versionNo = agentVersionMapper.maxVersionNo(agentId) + 1;
         LocalDateTime publishedAt = java.time.LocalDateTime.now();
         AgentVersionEntity published = new AgentVersionEntity();
@@ -342,6 +344,14 @@ public class AgentServiceImpl implements AgentService {
     }
 
     private String sha256(String value) { try { byte[] hash=MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)); StringBuilder out=new StringBuilder(); for(byte b:hash) out.append(String.format("%02x", b)); return out.toString(); } catch(Exception ex) { throw new IllegalStateException("无法生成配置哈希", ex); } }
+
+    private ModelConfigVO requireActiveModel(Long modelConfigId, Long viewerId) {
+        ModelConfigVO model = modelConfigService.detail(modelConfigId, viewerId);
+        if (model == null || !"active".equalsIgnoreCase(model.status())) {
+            throw new BusinessException(ErrorCode.MODEL_STATUS_ILLEGAL);
+        }
+        return model;
+    }
 
     @Override
     @Transactional
