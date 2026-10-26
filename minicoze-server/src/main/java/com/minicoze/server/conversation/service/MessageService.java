@@ -20,6 +20,18 @@ public interface MessageService {
     /** 标记失败终态 */
     boolean failAssistant(Long messageId, String errorMessage);
 
+    /**
+     * 把某条 trace 下的 assistant 消息从 STREAMING 收尾为 ABORTED。
+     *
+     * <p>供中断接口使用：{@code agent_trace} 与 {@code message} 的终态必须同步写，
+     * 只改一边会出现「trace=ABORTED 但 message=COMPLETED」的矛盾状态。
+     *
+     * <p>🔴 带 {@code AND status='STREAMING'} 乐观校验：已完成的消息不能被改写成中断。
+     *
+     * @return 影响行数。0 表示该 trace 没有 STREAMING 状态的消息（已终态或不存在）
+     */
+    int abortAssistantByTraceId(String traceId);
+
     /** 历史分页（游标式，按 seq 倒序） */
     MessagePageVO pageByConversation(Long conversationId, Integer cursor, int limit);
 

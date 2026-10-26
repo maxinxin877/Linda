@@ -21,8 +21,15 @@ public interface TraceService {
      */
     TraceVO detail(String traceId, Long userId);
 
-    /** 链路列表（当前用户，按时间倒序） */
-    List<TraceVO> page(Long userId, String status, int limit, long offset);
+    /**
+     * 链路列表（当前用户，按时间倒序）。
+     *
+     * @param status         可选，链路状态；null / 空串表示不过滤
+     * @param conversationId 可选，按会话筛选；null 表示不过滤
+     * @param agentId        可选，按 Agent 筛选；null 表示不过滤
+     */
+    List<TraceVO> page(Long userId, String status, Long conversationId, Long agentId,
+                       int limit, long offset);
 
     /**
      * 初始化一条 RUNNING 链路，准备阶段事务内调用。

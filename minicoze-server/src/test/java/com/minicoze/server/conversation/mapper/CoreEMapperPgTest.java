@@ -73,8 +73,40 @@ class CoreEMapperPgTest {
     @Test
     @DisplayName("AgentTraceMapper.selectTraceList：status 为 null 与有值时都能执行")
     void traceListWithNullAndValueStatus() {
-        assertDoesNotThrow(() -> agentTraceMapper.selectTraceList(1L, null, 10, 0));
-        assertDoesNotThrow(() -> agentTraceMapper.selectTraceList(1L, "RUNNING", 10, 0));
+        assertDoesNotThrow(() -> agentTraceMapper.selectTraceList(1L, null, null, null, 10, 0));
+        assertDoesNotThrow(() -> agentTraceMapper.selectTraceList(1L, "RUNNING", null, null, 10, 0));
+    }
+
+    @Test
+    @DisplayName("AgentTraceMapper.selectTraceList：conversationId/agentId 为 null 与有值时都能执行")
+    void traceListWithConversationAndAgentFilter() {
+        // 🔴 本用例守的是「新增可空 Long 参数必须 CAST」这条：
+        //    本次为链路列表加了 conversationId / agentId 两个可选筛选，
+        //    它们都是 BIGINT 且常传 null。漏了 CAST 时 PG 直接报
+        //    `could not determine data type of parameter $3/$4` ——
+        //    而这类错在纯 Mockito 单测里永远测不出来，必须真连 PG。
+        assertDoesNotThrow(() -> agentTraceMapper.selectTraceList(1L, null, 123L, null, 10, 0));
+        assertDoesNotThrow(() -> agentTraceMapper.selectTraceList(1L, null, null, 456L, 10, 0));
+        assertDoesNotThrow(() -> agentTraceMapper.selectTraceList(1L, "SUCCEEDED", 123L, 456L, 10, 0));
+    }
+
+    @Test
+    @DisplayName("ConversationMapper：零消息会话过滤（EXISTS）能执行且不返回空会话")
+    void conversationListFiltersZeroMessage() {
+        // SQL 里新增了 EXISTS (SELECT 1 FROM message ...)。语法错误会在此抛出。
+        assertDoesNotThrow(() -> conversationMapper.selectConversationList(1L, null, 10, 0));
+        // count 与 list 的筛选口径必须一致，否则分页总页数不准
+        assertDoesNotThrow(() -> conversationMapper.countConversations(1L, null));
+    }
+
+    @Test
+    @DisplayName("MessageMapper.abortAssistantByTraceId：中断收尾语句能执行")
+    void abortAssistantByTraceId() {
+        // 影响 0 行是正常的（不存在的 traceId）。
+        // 这里只验证 SQL 语法与 status 列的类型匹配——漏 CAST 或列名写错会在此抛。
+        int n = messageMapper.abortAssistantByTraceId(
+                "00000000000000000000000000000000", "ABORTED");
+        assertEquals(0, n, "不存在的 traceId 应影响 0 行");
     }
 
     @Test

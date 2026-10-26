@@ -226,6 +226,17 @@ class ChatControllerHistoryTest {
             throw new UnsupportedOperationException();
         }
 
+        /**
+         * 中断收尾，被测的历史组装逻辑不碰它。
+         *
+         * <p>必须实现（哪怕抛异常）：接口新增抽象方法后，所有手写桩都要跟上，
+         * 否则整个测试模块编译不过——这也是「改接口要顺带 grep 所有 implements」的提醒。
+         */
+        @Override
+        public int abortAssistantByTraceId(String traceId) {
+            throw new UnsupportedOperationException();
+        }
+
         @Override
         public com.minicoze.server.conversation.vo.MessagePageVO pageByConversation(
                 Long conversationId, Integer cursor, int limit) {

@@ -36,6 +36,17 @@ public interface ChatService {
     void fail(ChatPrepare prep, String partialText, Integer code, String errorMessage);
 
     /**
+     * 铁律③：终态超时（单事务）。
+     *
+     * <p>与 {@link #fail} 的区别只在落库的状态值：trace 写 {@code TIMEOUT}、message 写 {@code FAILED}。
+     * 不能复用 {@code fail} —— 那样 {@code TIMEOUT} 这个状态永远不会出现在库里，
+     * 排障时分不清「模型报错」与「链路卡住超过上限」。
+     *
+     * @param partialText 已聚合的部分内容；超时场景拿不到流线程的缓冲，通常传空串
+     */
+    void timeout(ChatPrepare prep, String partialText);
+
+    /**
      * 中断：RUNNING → ABORTED，assistant 占位转 ABORTED。
      *
      * @return true 表示本次中断抢在终态之前生效（调用方应尝试断开流）

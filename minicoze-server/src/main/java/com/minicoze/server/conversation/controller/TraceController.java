@@ -34,11 +34,14 @@ public class TraceController {
     /** GET /api/traces 链路列表（当前用户） */
     @GetMapping
     public Result<List<TraceVO>> page(@RequestParam(required = false) String status,
+                                      @RequestParam(required = false) Long conversationId,
+                                      @RequestParam(required = false) Long agentId,
                                       @RequestParam(required = false, defaultValue = "20") int limit,
                                       @RequestParam(required = false, defaultValue = "0") long offset) {
         Long userId = CurrentUserHolder.requireUserId();
         int size = Math.min(Math.max(limit, 1), 100);
-        return Result.success(traceService.page(userId, status, size, Math.max(offset, 0)));
+        return Result.success(traceService.page(userId, status, conversationId, agentId,
+                size, Math.max(offset, 0)));
     }
 
     /** GET /api/traces/{traceId} 链路详情 */

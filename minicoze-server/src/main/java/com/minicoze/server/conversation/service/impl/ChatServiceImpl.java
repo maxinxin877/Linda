@@ -46,6 +46,14 @@ public class ChatServiceImpl implements ChatService {
     /** 输入落库上限（message.content 与 agent_trace.input_text 同为 TEXT，统一截断） */
     private static final int CONTENT_MAX = 4000;
 
+    /**
+     * 流式总时长上限（秒）。
+     *
+     * <p>🔴 必须与 {@code ChatController.SSE_TIMEOUT_MS}（300s）保持一致。两处分开放是
+     * 因为 Service 不依赖 Controller；不同步会让错误文案里的秒数与实际超时时间不符。
+     */
+    private static final int STREAM_TIMEOUT_SECONDS = 300;
+
     private final ConversationService conversationService;
     private final MessageService messageService;
     private final SeqAllocatorService seqAllocator;
@@ -216,7 +224,7 @@ public class ChatServiceImpl implements ChatService {
         conversationService.touch(prep.conversationId(), prep.traceId());
     }
 
-    /** 🔴 铁律③：终态失败（单事务）。中断、异常、超时统一走这里 */
+    /** 🔴 铁律③：终态失败（单事务）。中断、异常走这里；超时走 {@link #timeout} */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void fail(ChatPrepare prep, String partialText, Integer code, String errorMessage) {
@@ -233,12 +241,44 @@ public class ChatServiceImpl implements ChatService {
         conversationService.touch(prep.conversationId(), prep.traceId());
     }
 
+    /** 🔴 铁律③：终态超时（单事务）。与 fail 的唯一差别是 trace 写 TIMEOUT */
     @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public void timeout(ChatPrepare prep, String partialText) {
+        // message 用 FAILED：message 的 CHECK 约束只有 STREAMING/COMPLETED/FAILED/ABORTED 四态，
+        // 没有 TIMEOUT。超时对「这条消息」而言就是失败，对「这条链路」才是 TIMEOUT。
+        boolean won = messageService.completeAssistant(prep.assistantMessageId(),
+                partialText == null ? "" : partialText,
+                null, null, MessageStatus.FAILED, null, null,
+                "生成超时（超过 " + (STREAM_TIMEOUT_SECONDS) + "s）");
+        if (!won) {
+            return;   // 已被别的路径抢先写过，不覆盖
+        }
+        traceService.finish(prep.traceId(), TraceStatus.TIMEOUT,
+                null, null, null, null, null, null, null, null,
+                null, null, String.valueOf(ErrorCode.AGENT_TIMEOUT.getCode()),
+                ErrorCode.AGENT_TIMEOUT.getMessage());
+        conversationService.touch(prep.conversationId(), prep.traceId());
+    }
+
+    /**
+     * 中断：链路 RUNNING → ABORTED，同时把 assistant 占位消息收尾为 ABORTED。
+     *
+     * <p>🔴 两处都必须写。只改 trace 不改 message，message 会停在 STREAMING 直到流线程
+     * 自然结束再被写成 COMPLETED —— 变成「trace=ABORTED 但 message=COMPLETED」，
+     * 前端按 message 状态渲染就看不到"已中止"。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public boolean abort(String traceId, Long conversationId, Long userId) {
-        // 先抢链路终态：返回 true 说明是本次中断生效，流应被断开
+        // 先抢链路终态：返回 true 说明是本次中断生效
         boolean won = traceService.abort(traceId, userId);
         if (won) {
             log.info("[chat] 链路已中断 traceId={} conversationId={}", traceId, conversationId);
+            // 该 trace 下的 assistant 消息收尾。用影响行数判断是否存在，
+            // 不再额外查一次库（走 idx_msg_trace，开销可忽略）
+            int n = messageService.abortAssistantByTraceId(traceId);
+            log.info("[chat] 中断收尾 assistant 消息 {} 条 traceId={}", n, traceId);
         } else {
             log.info("[chat] 链路已终态，中断无效（可能已完成）traceId={}", traceId);
         }

@@ -126,4 +126,23 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
             FROM message WHERE trace_id = #{traceId} ORDER BY seq
             """)
     List<MessageEntity> selectByTraceId(@Param("traceId") String traceId);
+
+    /**
+     * 中断收尾：把某条 trace 下仍处于 STREAMING 的 assistant 消息置为 ABORTED。
+     *
+     * <p>🔴 {@code AND status = 'STREAMING'} 不可省：中断接口与流线程可能同时到达，
+     * 少了会把已 COMPLETED 的消息改写成 ABORTED（完整回答被标成已中止）。
+     *
+     * @return 影响行数。0 表示已无 STREAMING 消息（流已自然结束或不存在）
+     */
+    @Update("""
+            UPDATE message
+            SET status = #{status},
+                content = ''
+            WHERE trace_id = #{traceId}
+              AND role = 'ASSISTANT'
+              AND status = 'STREAMING'
+            """)
+    int abortAssistantByTraceId(@Param("traceId") String traceId,
+                                @Param("status") String status);
 }

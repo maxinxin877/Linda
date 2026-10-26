@@ -20,11 +20,14 @@ import com.minicoze.server.conversation.entity.ConversationEntity;
 public interface ConversationMapper extends BaseMapper<ConversationEntity> {
 
     /**
-     * 会话列表：排除软删与预览态，按最近更新倒序。
+     * 会话列表：排除软删、预览态与零消息会话，按最近更新倒序。
      *
-     * 🔴 带 {@code is_preview = FALSE}：预览会话不出现在列表里。但按 id 查详情
+     * <p>🔴 带 {@code is_preview = FALSE}：预览会话不出现在列表里。但按 id 查详情
      * （{@link #selectActiveByIdAndUser}）刻意不带该条件——预览前端靠 start 帧下发的
-     * conversationId 做停止与回显，加了过滤会让这些功能失效。「不出现在列表」≠「按 id 不可访问」。
+     * conversationId 做停止与回显。「不出现在列表」≠「按 id 不可访问」。
+     *
+     * <p>🔴 带 {@code EXISTS}：过滤零消息会话。已有延迟创建，理论上不该有空会话；
+     * 但 prepare 阶段若「会话已插、后续步骤异常」且回滚不彻底，仍会留下只有标题的空行。
      *
      * @param userId  当前用户（必带，归属校验）
      * @param agentId 按 Agent 筛选，可空
@@ -34,12 +37,13 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
     @Select("""
             SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
                    last_trace_id, deleted_at
-            FROM conversation
-            WHERE user_id = #{userId}
-              AND deleted_at IS NULL
-              AND is_preview = FALSE
-              AND (CAST(#{agentId} AS BIGINT) IS NULL OR agent_id = CAST(#{agentId} AS BIGINT))
-            ORDER BY updated_at DESC
+            FROM conversation c
+            WHERE c.user_id = #{userId}
+              AND c.deleted_at IS NULL
+              AND c.is_preview = FALSE
+              AND (CAST(#{agentId} AS BIGINT) IS NULL OR c.agent_id = CAST(#{agentId} AS BIGINT))
+              AND EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id)
+            ORDER BY c.updated_at DESC
             LIMIT #{limit} OFFSET #{offset}
             """)
     List<ConversationEntity> selectConversationList(@Param("userId") Long userId,
@@ -50,14 +54,18 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
     /**
      * 活跃会话总数，供分页总页数计算。
      *
-     * 🔴 {@code agentId} 占位符必须显式 CAST：PG 推断不出 null 比较的类型。
+     * <p>🔴 {@code agentId} 占位符必须显式 CAST：PG 推断不出 null 比较的类型。
+     *
+     * <p>🔴 条件必须与 {@link #selectConversationList} <b>逐条一致</b>，尤其不能漏
+     * {@code EXISTS}。口径不同步会出现「total 说有 3 页、翻到第 3 页是空的」。
      */
     @Select("""
-            SELECT COUNT(*) FROM conversation
-            WHERE user_id = #{userId}
-              AND deleted_at IS NULL
-              AND is_preview = FALSE
-              AND (CAST(#{agentId} AS BIGINT) IS NULL OR agent_id = CAST(#{agentId} AS BIGINT))
+            SELECT COUNT(*) FROM conversation c
+            WHERE c.user_id = #{userId}
+              AND c.deleted_at IS NULL
+              AND c.is_preview = FALSE
+              AND (CAST(#{agentId} AS BIGINT) IS NULL OR c.agent_id = CAST(#{agentId} AS BIGINT))
+              AND EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id)
             """)
     long countConversations(@Param("userId") Long userId, @Param("agentId") Long agentId);
 

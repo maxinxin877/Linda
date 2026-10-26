@@ -95,14 +95,49 @@ public class ChatController {
         ssePublisher.sendStart(emitter, prep.conversationId(), prep.userMessageId(),
                 prep.assistantMessageId(), prep.assistantSeq(), prep.traceId());
 
+        // 抢占权：整条流只能有一个责任方写终态，否则会留下 trace=RUNNING /
+        // message=STREAMING 的残留，且没有任何定时任务清理它们
+        StreamOutcome outcome = new StreamOutcome();
+
+        // 三个回调缺一个就有一条路径漏写终态。回调里 partialText 传空串：
+        // 聚合缓冲在流线程内，回调线程取不到；此时连接已断，内容也无人可见
+        emitter.onError(ex -> {
+            if (outcome.claim()) {
+                log.warn("[chat] SSE 连接异常，补写终态 traceId={} reason={}",
+                        prep.traceId(), ex.toString());
+                chatService.fail(prep, "", ErrorCode.UPSTREAM_ERROR.getCode(),
+                        "SSE 连接异常：" + ex.getMessage());
+            }
+        });
+        emitter.onTimeout(() -> {
+            if (outcome.claim()) {
+                log.warn("[chat] SSE 超时（{}ms），补写终态 traceId={}",
+                        SSE_TIMEOUT_MS, prep.traceId());
+                chatService.timeout(prep, "");
+            }
+        });
+        emitter.onCompletion(() -> {
+            // 正常结束时流线程已 claim，此处空转；只有「emitter 未经流线程收尾」才生效
+            if (outcome.claim()) {
+                log.warn("[chat] SSE 已关闭但未写终态，补写 traceId={}", prep.traceId());
+                chatService.fail(prep, "", ErrorCode.UPSTREAM_ERROR.getCode(),
+                        "SSE 连接已关闭，流未正常结束");
+            }
+        });
+
         // 铁律②：流式期间【绝不开事务】，整段在异步线程里做 token 内存聚合
-        traceExecutor.execute(() -> streamTo(emitter, prep, req));
+        traceExecutor.execute(() -> streamTo(emitter, prep, req, outcome));
 
         return emitter;
     }
 
-    /** 流式主循环：在异步线程执行，不占用请求线程 */
-    private void streamTo(SseEmitter emitter, ChatPrepare prep, ChatRequestDTO req) {
+    /**
+     * 流式主循环：在异步线程执行，不占用请求线程
+     *
+     * @param outcome 终态抢占权，与三个 SSE 回调共享。谁先 claim 谁负责写终态
+     */
+    private void streamTo(SseEmitter emitter, ChatPrepare prep, ChatRequestDTO req,
+                          StreamOutcome outcome) {
         // 内存聚合，绝不逐帧落库——逐 token 写库会把一次流式变成上千次写
         StringBuilder buffer = new StringBuilder();
         AgentRunSummary[] summary = {AgentRunSummary.empty()};
@@ -145,15 +180,22 @@ public class ChatController {
                     case SseEventType.DONE -> {
                         summary[0] = AgentRunSummary.from(event.data());
                         ssePublisher.sendDone(emitter, event.data());
-                        // 铁律③：终态单事务
-                        chatService.finish(prep, buffer.toString(), summary[0]);
+                        // 铁律③：终态单事务。可能已被 onError/onTimeout 抢先写过终态，
+                        // 此时再写会把 ABORTED/FAILED 覆盖成 SUCCEEDED
+                        if (outcome.claim()) {
+                            chatService.finish(prep, buffer.toString(), summary[0]);
+                        } else {
+                            log.info("[chat] 终态已被回调抢先写入，跳过 finish traceId={}", prep.traceId());
+                        }
                     }
                     case SseEventType.ERROR -> {
                         ssePublisher.sendError(emitter, ErrorCode.UPSTREAM_ERROR.getCode(),
                                 str(event.data(), "message"));
-                        chatService.fail(prep, buffer.toString(),
-                                ErrorCode.UPSTREAM_ERROR.getCode(),
-                                str(event.data(), "message"));
+                        if (outcome.claim()) {
+                            chatService.fail(prep, buffer.toString(),
+                                    ErrorCode.UPSTREAM_ERROR.getCode(),
+                                    str(event.data(), "message"));
+                        }
                     }
                     default -> log.debug("[chat] 忽略未知事件类型 type={}", event.type());
                 }
@@ -161,15 +203,21 @@ public class ChatController {
         } catch (BusinessException ex) {
             log.warn("[chat] 流式失败 code={} message={} traceId={}", ex.getCode(), ex.getMessage(),
                     prep.traceId());
-            ssePublisher.sendError(emitter, ex.getCode(), ex.getMessage());
-            chatService.fail(prep, buffer.toString(), ex.getCode(), ex.getMessage());
+            // 已被回调抢占时不再推帧：连接已断或已关闭，写不出去只会白抛 IOException
+            if (outcome.claim()) {
+                ssePublisher.sendError(emitter, ex.getCode(), ex.getMessage());
+                chatService.fail(prep, buffer.toString(), ex.getCode(), ex.getMessage());
+            }
         } catch (Exception ex) {
             log.error("[chat] 流式异常 traceId={}", prep.traceId(), ex);
-            ssePublisher.sendError(emitter, ErrorCode.INTERNAL_ERROR.getCode(),
-                    ErrorCode.INTERNAL_ERROR.getMessage());
-            chatService.fail(prep, buffer.toString(),
-                    ErrorCode.INTERNAL_ERROR.getCode(), ex.getMessage());
+            if (outcome.claim()) {
+                ssePublisher.sendError(emitter, ErrorCode.INTERNAL_ERROR.getCode(),
+                        ErrorCode.INTERNAL_ERROR.getMessage());
+                chatService.fail(prep, buffer.toString(),
+                        ErrorCode.INTERNAL_ERROR.getCode(), ex.getMessage());
+            }
         } finally {
+            // 幂等：emitter 已关闭时重复 complete() 安全
             emitter.complete();
         }
     }

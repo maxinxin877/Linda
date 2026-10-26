@@ -41,6 +41,11 @@ public class MessageServiceImpl implements MessageService {
     }
 
     @Override
+    public int abortAssistantByTraceId(String traceId) {
+        return messageMapper.abortAssistantByTraceId(traceId, MessageStatus.ABORTED);
+    }
+
+    @Override
     public MessagePageVO pageByConversation(Long conversationId, Integer cursor, int limit) {
         long total = messageMapper.countByConversation(conversationId);
         // 🔴 多取一条用于判断「还有下一页」，但只返回 limit 条给前端

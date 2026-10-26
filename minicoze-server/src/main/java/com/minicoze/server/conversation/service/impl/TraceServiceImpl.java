@@ -34,9 +34,12 @@ public class TraceServiceImpl implements TraceService {
     }
 
     @Override
-    public List<TraceVO> page(Long userId, String status, int limit, long offset) {
+    public List<TraceVO> page(Long userId, String status, Long conversationId, Long agentId,
+                              int limit, long offset) {
+        // 空串归一成 null：前端把未选中的下拉框传成空串很常见，
+        // 空串 != null 会让 SQL 的 `IS NULL` 判断失效 → 条件变成 `status = ''` → 恒空集
         String st = (status == null || status.isBlank()) ? null : status.trim();
-        return agentTraceMapper.selectTraceList(userId, st, limit, offset)
+        return agentTraceMapper.selectTraceList(userId, st, conversationId, agentId, limit, offset)
                 .stream().map(TraceVO::from).toList();
     }
 

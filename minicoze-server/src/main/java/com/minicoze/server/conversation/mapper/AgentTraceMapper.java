@@ -41,18 +41,31 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
     /**
      * 对外链路列表。归属条件同样写进 SQL。
      *
-     * 🔴 {@code status} 必须显式 CAST：JDBC 占位符不带类型，PG 报
+     * <p>🔴 三个筛选占位符都必须显式 CAST：JDBC 占位符不带类型，PG 报
      * {@code could not determine data type of parameter $2}。
+     *
+     * <p>🔴 {@code conversationId} / {@code agentId} 是可选筛选，不能直接写
+     * {@code conversation_id = #{conversationId}} —— 传 null 时条件恒为 unknown，
+     * 结果为空集（不是"不过滤"，是"查不到"）。
+     *
+     * <p>索引（V1.4 / V1.4.1）：无筛选走 idx_trace_user_time；传 conversationId 走
+     * idx_trace_conv_time；传 agentId 走 idx_trace_agent_time。
      */
     @Select("""
             SELECT * FROM agent_trace
             WHERE user_id = #{userId}
               AND (CAST(#{status} AS VARCHAR) IS NULL OR status = CAST(#{status} AS VARCHAR))
+              AND (CAST(#{conversationId} AS BIGINT) IS NULL
+                   OR conversation_id = CAST(#{conversationId} AS BIGINT))
+              AND (CAST(#{agentId} AS BIGINT) IS NULL
+                   OR agent_id = CAST(#{agentId} AS BIGINT))
             ORDER BY created_at DESC
             LIMIT #{limit} OFFSET #{offset}
             """)
     List<AgentTraceEntity> selectTraceList(@Param("userId") Long userId,
                                            @Param("status") String status,
+                                           @Param("conversationId") Long conversationId,
+                                           @Param("agentId") Long agentId,
                                            @Param("limit") int limit,
                                            @Param("offset") long offset);
 
