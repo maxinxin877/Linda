@@ -64,13 +64,13 @@ class RetrieverOwnershipTest {
     @Mock
     private KnowledgeBaseMapper knowledgeBaseMapper;
     @Mock
-    private DelegateEmbedder delegateEmbedder;
+    private DirectEmbedder directEmbedder;
     @Mock
     private ObjectProvider<EnvEmbedder> envEmbedderProvider;
 
     private RetrieverServiceImpl service() {
         return new RetrieverServiceImpl(chunkVectorMapper, retrieveTraceMapper, bindingMapper,
-                knowledgeBaseService, delegateEmbedder, envEmbedderProvider, knowledgeBaseMapper);
+                knowledgeBaseService, directEmbedder, envEmbedderProvider, knowledgeBaseMapper);
     }
 
     @AfterEach
@@ -106,7 +106,7 @@ class RetrieverOwnershipTest {
 
     /** 下游桩：向量化成功、检索无命中 */
     private void stubNoHit() {
-        when(delegateEmbedder.embed(anyLong(), anyInt(), anyList()))
+        when(directEmbedder.embed(anyLong(), anyInt(), anyList()))
                 .thenReturn(List.of(new float[]{0.1f, 0.2f, 0.3f}));
         when(chunkVectorMapper.search(any(), anyList(), any(), anyDouble(), anyInt(), anyInt()))
                 .thenReturn(List.of());

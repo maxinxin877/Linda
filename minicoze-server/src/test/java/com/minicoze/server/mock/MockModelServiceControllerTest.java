@@ -1,7 +1,6 @@
 package com.minicoze.server.mock;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -9,7 +8,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -17,13 +15,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.GlobalExceptionHandler;
 
 /**
- * mock 模型服务接口契约测试（standalone MockMvc，不起 Spring 上下文、不连数据库）。
+ * mock 模型管理接口契约测试（standalone MockMvc，不起 Spring 上下文、不连数据库）。
  *
- * <p>契约照模型管理的<b>正式接口</b>（review/15 §2、§6 方案 B）：
- * {@code GET /models}（分页）+ {@code POST /internal/models/{id}/embeddings}。
- * 出参不含任何 Key 字段，id 为字符串。
+ * <p>契约照模型管理的<b>正式列表接口</b>（review/15 §2、§6 方案 B）：
+ * {@code GET /models}（分页）。出参不含任何 Key 字段，id 为字符串。
+ *
+ * <p>🔴 向量化不在这里：RAG 改成直连模型服务商后，走的是
+ * {@link MockEmbeddingProviderController}（OpenAI 兼容协议）。
  */
-@DisplayName("Mock 模型服务接口")
+@DisplayName("Mock 模型管理接口")
 class MockModelServiceControllerTest {
 
     private MockMvc mvc;
@@ -145,113 +145,6 @@ class MockModelServiceControllerTest {
     }
 
     @Test
-    @DisplayName("embed：code=0、dimensions=1024、向量条数与 input 一致、每条 1024 维")
-    void embed() throws Exception {
-        String body = """
-                {"input":["退货政策怎么申请","退款到账时间"]}
-                """;
-        mvc.perform(post("/mock-model-service/internal/models/1900000000000000001/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.dimensions").value(1024))
-                .andExpect(jsonPath("$.data.embeddings.length()").value(2))
-                .andExpect(jsonPath("$.data.embeddings[0].length()").value(1024))
-                .andExpect(jsonPath("$.data.embeddings[1].length()").value(1024));
-    }
-
-    @Test
-    @DisplayName("embed：1536 维模型返回 1536 维向量（维度校验路径可被触发）")
-    void embed1536() throws Exception {
-        String body = """
-                {"input":["退货政策"]}
-                """;
-        mvc.perform(post("/mock-model-service/internal/models/1900000000000000003/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.dimensions").value(1536))
-                .andExpect(jsonPath("$.data.embeddings[0].length()").value(1536));
-    }
-
-    @Test
-    @DisplayName("embed：未知模型 → 40401")
-    void embedUnknownModel() throws Exception {
-        String body = """
-                {"input":["退货政策"]}
-                """;
-        mvc.perform(post("/mock-model-service/internal/models/1900000000000009999/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(jsonPath("$.code").value(40401));
-    }
-
-    @Test
-    @DisplayName("embed：停用模型 → 44007")
-    void embedDisabledModel() throws Exception {
-        String body = """
-                {"input":["退货政策"]}
-                """;
-        mvc.perform(post("/mock-model-service/internal/models/1900000000000000002/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(jsonPath("$.code").value(44007));
-    }
-
-    @Test
-    @DisplayName("embed：服务商与模型同时停用 → 40400（优先于 44007）")
-    void embedProviderDisabled() throws Exception {
-        String body = """
-                {"input":["退货政策"]}
-                """;
-        mvc.perform(post("/mock-model-service/internal/models/1900000000000000005/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(jsonPath("$.code").value(40400))
-                .andExpect(jsonPath("$.code").value(org.hamcrest.Matchers.not(44007)));
-    }
-
-    @Test
-    @DisplayName("embed：非 embedding 模型 → 40000")
-    void embedChatModel() throws Exception {
-        String body = """
-                {"input":["你好"]}
-                """;
-        mvc.perform(post("/mock-model-service/internal/models/1900000000000000004/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(jsonPath("$.code").value(40000));
-    }
-
-    @Test
-    @DisplayName("embed：input 条数超过上限（256）→ 40000，且不超过上限时正常返回")
-    void embedBatchSizeIsCapped() throws Exception {
-        StringBuilder tooMany = new StringBuilder("{\"input\":[");
-        for (int i = 0; i < MockModelServiceController.MAX_BATCH_SIZE + 1; i++) {
-            tooMany.append(i == 0 ? "" : ",").append("\"退货政策").append(i).append("\"");
-        }
-        tooMany.append("]}");
-        mvc.perform(post("/mock-model-service/internal/models/1900000000000000001/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(tooMany.toString()))
-                .andExpect(jsonPath("$.code").value(40000))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("256")));
-
-        StringBuilder atLimit = new StringBuilder("{\"input\":[");
-        for (int i = 0; i < MockModelServiceController.MAX_BATCH_SIZE; i++) {
-            atLimit.append(i == 0 ? "" : ",").append("\"退货政策").append(i).append("\"");
-        }
-        atLimit.append("]}");
-        mvc.perform(post("/mock-model-service/internal/models/1900000000000000001/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(atLimit.toString()))
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.embeddings.length()").value(MockModelServiceController.MAX_BATCH_SIZE));
-    }
-
-    @Test
     @DisplayName("开关默认关：未开 minicoze.mock.model-service.enabled 时不注册 mock 端点")
     void switchIsOffByDefault() {
         new ApplicationContextRunner()
@@ -264,28 +157,5 @@ class MockModelServiceControllerTest {
                 .withPropertyValues("minicoze.mock.model-service.enabled=true")
                 .run(context -> org.assertj.core.api.Assertions.assertThat(context)
                         .hasSingleBean(MockModelServiceController.class));
-    }
-
-    @Test
-    @DisplayName("embed：modelConfigId 非法 / input 缺失 → 40000")
-    void embedInvalidParams() throws Exception {
-        mvc.perform(post("/mock-model-service/internal/models/not-a-number/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"input":["x"]}
-                                """))
-                .andExpect(jsonPath("$.code").value(40000));
-
-        mvc.perform(post("/mock-model-service/internal/models/1900000000000000001/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"input":[]}
-                                """))
-                .andExpect(jsonPath("$.code").value(40000));
-
-        mvc.perform(post("/mock-model-service/internal/models/1900000000000000001/embeddings")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
-                .andExpect(jsonPath("$.code").value(40000));
     }
 }

@@ -7,7 +7,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -18,32 +17,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 模型管理（基础 D）正式接口的最小替身：
- * {@code GET /api/models}（分页）与 {@code POST /api/internal/models/{id}/embeddings}。
+ * 模型管理（基础 D）列表接口的最小替身：{@code GET /api/models}（分页）。
  *
- * <p>让 EmbeddingDelegateAcceptanceTest 驱动<b>真实的</b> ModelCatalogClientImpl +
- * DelegateEmbedder 走真实 HTTP，覆盖重试、维度校验与错误码翻译，不依赖模型管理模块。
+ * <p>让 EmbeddingDirectCallAcceptanceTest 驱动<b>真实的</b> ModelCatalogClientImpl
+ * 走真实 HTTP，覆盖建库校验归类与翻页拉全，不依赖模型管理模块。
  *
- * <p>契约照 review/15 §2（方案 B）：
- * <ul>
- *   <li>列表：{@code ?modelType=&onlyAvailable=&page=&pageSize=}，信封 {@code data:{total,page,pageSize,list}}；</li>
- *   <li>委托：path 带模型 id，body {@code {"input":[...]}}，出参 {@code data:{dimensions,embeddings}}。</li>
- * </ul>
+ * <p>🔴 <b>向量化不在这里</b>：RAG 改成直连模型服务商后，向量由
+ * {@link FakeEmbeddingProviderServer} 出（OpenAI 兼容协议），两个上游各归各家。
  */
 public final class FakeModelServer {
-
-    public enum EmbedMode {
-        /** 正常：按被调模型的自身维度返回向量 */
-        OK,
-        /** 故意返回 1536 维（与 1024 维知识库不符），用来触发 44003 */
-        WRONG_DIM_1536,
-        HTTP_500,
-        HTTP_401,
-        CODE_44009
-    }
 
     public static final long ACTIVE_MODEL_ID = 7001L;
     public static final long DISABLED_MODEL_ID = 7002L;
@@ -53,9 +37,7 @@ public final class FakeModelServer {
     private final ObjectMapper json = new ObjectMapper();
     private final HttpServer server;
     private final int port;
-    private final AtomicReference<EmbedMode> embedMode = new AtomicReference<>(EmbedMode.OK);
     private final AtomicBoolean listFails = new AtomicBoolean(false);
-    private final AtomicInteger embedCalls = new AtomicInteger();
     private final AtomicInteger listCalls = new AtomicInteger();
     /** pageSize 上限（真实接口是 100；测试里调小用来验证 RAG 确实翻页拉全） */
     private final AtomicInteger pageSizeCap = new AtomicInteger(100);
@@ -64,7 +46,6 @@ public final class FakeModelServer {
         try {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/api/models", this::handleModels);
-            server.createContext("/api/internal/models", this::handleEmbed);
             server.start();
             port = server.getAddress().getPort();
         } catch (IOException e) {
@@ -76,10 +57,6 @@ public final class FakeModelServer {
         return "http://127.0.0.1:" + port + "/api";
     }
 
-    public void embedMode(EmbedMode mode) {
-        embedMode.set(mode);
-    }
-
     public void listFails(boolean fails) {
         listFails.set(fails);
     }
@@ -87,10 +64,6 @@ public final class FakeModelServer {
     /** 调整 pageSize 上限，用来逼出「列表跨页」场景（默认与真实接口一致 = 100） */
     public void pageSizeCap(int cap) {
         pageSizeCap.set(cap);
-    }
-
-    public int embedCalls() {
-        return embedCalls.get();
     }
 
     public int listCalls() {
@@ -132,57 +105,6 @@ public final class FakeModelServer {
         data.put("pageSize", pageSize);
         data.set("list", list);
         write(exchange, 200, envelope(0, "ok", data));
-    }
-
-    private void handleEmbed(HttpExchange exchange) throws IOException {
-        embedCalls.incrementAndGet();
-        String path = exchange.getRequestURI().getPath();
-        // /api/internal/models/{modelConfigId}/embeddings
-        String[] parts = path.split("/");
-        String modelConfigId = parts.length >= 5 ? parts[4] : "";
-        int inputCount = readInputCount(exchange.getRequestBody());
-        switch (embedMode.get()) {
-            case WRONG_DIM_1536 -> write(exchange, 200, embedPayload(inputCount, 1536));
-            case HTTP_500 -> write(exchange, 500, envelope(50000, "internal error", null));
-            case HTTP_401 -> write(exchange, 401, envelope(40101, "api key invalid", null));
-            case CODE_44009 -> write(exchange, 200, envelope(44009, "legacy upstream code", null));
-            // 正常路径：按被调模型自身的维度出向量（不同维度的模型各出各的）
-            case OK -> write(exchange, 200, embedPayload(inputCount, dimOf(modelConfigId)));
-            default -> write(exchange, 500, envelope(50000, "unknown mode", null));
-        }
-    }
-
-    /** 模型 id → 该模型的维度；找不到按 1024 处理 */
-    private int dimOf(String modelConfigId) {
-        for (ObjectNode model : allModels()) {
-            if (model.path("id").asText().equals(modelConfigId)) {
-                return model.path("embeddingDim").asInt(1024);
-            }
-        }
-        return 1024;
-    }
-
-    private int readInputCount(InputStream in) throws IOException {
-        JsonNode root = json.readTree(in.readAllBytes());
-        JsonNode inputs = root.path("input");
-        return inputs.isArray() ? inputs.size() : 0;
-    }
-
-    private ObjectNode embedPayload(int vectorCount, int dim) {
-        ArrayNode embeddings = json.createArrayNode();
-        int count = Math.max(vectorCount, 1);
-        for (int i = 0; i < count; i++) {
-            ArrayNode vector = embeddings.addArray();
-            vector.add(0.05);
-            for (int d = 1; d < dim; d++) {
-                vector.add(0.0);
-            }
-        }
-        ObjectNode data = json.createObjectNode();
-        data.set("embeddings", embeddings);
-        data.put("dimensions", dim);
-        data.put("promptTokens", 0);
-        return envelope(0, "ok", data);
     }
 
     private List<ObjectNode> allModels() {

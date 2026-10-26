@@ -21,7 +21,7 @@ import org.springframework.test.context.DynamicPropertySource;
  * </ul>
  *
  * <p>建库需要模型管理侧可查：用 {@link FakeModelServer} 起一个假的模型服务
- * （与 {@link EmbeddingDelegateAcceptanceTest} 同一套夹具），本用例只关心归属口径，
+ * （与 {@link EmbeddingDirectCallAcceptanceTest} 同一套夹具），本用例只关心归属口径，
  * 不关心模型管理本身。
  *
  * <p>🔴 <b>本用例需要 Docker</b>：{@link RagInfraTestBase} 用 Testcontainers 起真实

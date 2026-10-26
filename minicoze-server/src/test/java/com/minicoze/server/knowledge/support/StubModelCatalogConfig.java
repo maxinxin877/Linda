@@ -2,19 +2,27 @@ package com.minicoze.server.knowledge.support;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.knowledge.service.EmbeddingCredentialProvider;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
-import com.minicoze.server.knowledge.vo.EmbeddingProbeVO;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 
 /**
- * Deterministic in-process ModelCatalogClient for acceptance tests.
+ * Deterministic in-process stand-ins for acceptance tests.
  *
- * <p>The real HTTP client is exercised separately in EmbeddingDelegateAcceptanceTest;
- * every other stage test uses this stub so ingest/retrieval run offline and deterministically.
+ * <p>Two upstreams are faked, mirroring the production split:
+ * <ul>
+ *   <li>model management — {@link ModelCatalogClient} stub (metadata only);</li>
+ *   <li>model provider — {@link FakeEmbeddingProviderServer} behind a stub
+ *       {@link EmbeddingCredentialProvider} (the credential hand-off RAG uses).</li>
+ * </ul>
+ *
+ * <p>The real HTTP clients are exercised separately in EmbeddingDirectCallAcceptanceTest;
+ * every other stage test uses these stubs so ingest/retrieval run offline and deterministically.
  *
  * <p>Vectors are keyword bags: dim 0 is a small base value (avoids zero vectors /
  * NaN cosine distance in pgvector), dims 1..n fire when the text contains a keyword.
@@ -40,10 +48,54 @@ public class StubModelCatalogConfig {
 
     private static final List<String> KEYWORDS = List.of("return", "refund", "policy");
 
+    /** stub 的假 Key：只在本进程内流转 */
+    private static final String STUB_API_KEY = "stub-key";
+
+    /** 模型 id → 模型名（凭据下发时用） */
+    private static final Map<String, String> MODEL_NAMES = Map.of(
+            ACTIVE_1024, "stub-embed-1024",
+            ACTIVE_1536, "stub-embed-1536",
+            ACTIVE_4096, "stub-embed-4096");
+
+    /** 模型名 → 维度（服务商按模型名出向量） */
+    private static final Map<String, Integer> MODEL_DIMS = Map.of(
+            "stub-embed-1024", 1024,
+            "stub-embed-1536", 1536,
+            "stub-embed-4096", 4096);
+
+    /** 进程内唯一的服务商替身（测试类之间共享，故不随上下文重建） */
+    private static final FakeEmbeddingProviderServer PROVIDER = new FakeEmbeddingProviderServer(
+            StubModelCatalogConfig::vectorOf,
+            FakeEmbeddingProviderServer.dimOf(MODEL_DIMS));
+
+    static {
+        PROVIDER.failMarker(TRIGGER_EMBED_FAIL);
+        PROVIDER.wrongDimMarker(TRIGGER_DIM_MISMATCH);
+    }
+
     @Bean
     @Primary
     public ModelCatalogClient stubModelCatalogClient() {
         return new StubCatalogClient();
+    }
+
+    /** 凭据下发通道：RAG 传 modelConfigId，这里回 (apiKey, baseUrl, modelName) */
+    @Bean
+    @Primary
+    public EmbeddingCredentialProvider stubEmbeddingCredentialProvider() {
+        return modelConfigId -> {
+            if (modelConfigId == null) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "modelConfigId is required");
+            }
+            String modelName = MODEL_NAMES.get(String.valueOf(modelConfigId));
+            if (modelName == null) {
+                // 与 requireEmbeddingModel 保持同一套归类
+                new StubCatalogClient().requireEmbeddingModel(modelConfigId);
+                throw new BusinessException(ErrorCode.MODEL_CONFIG_NOT_FOUND, "embedding model not found");
+            }
+            return new EmbeddingCredentialProvider.EmbeddingCredential(
+                    STUB_API_KEY, PROVIDER.baseUrl(), modelName);
+        };
     }
 
     /** Same deterministic mapping is reused by query and chunk vectors. */
@@ -90,6 +142,11 @@ public class StubModelCatalogConfig {
         }
 
         @Override
+        public List<EmbeddingModel> listEmbeddingModelsFresh() {
+            return listEmbeddingModels();
+        }
+
+        @Override
         public EmbeddingModel requireEmbeddingModel(Long modelConfigId) {
             if (modelConfigId == null) {
                 throw new BusinessException(ErrorCode.PARAM_INVALID, "embeddingModelId is required");
@@ -105,42 +162,6 @@ public class StubModelCatalogConfig {
                 default -> throw new BusinessException(
                         ErrorCode.MODEL_CONFIG_NOT_FOUND, "embedding model not found");
             };
-        }
-
-        @Override
-        public EmbedResult embed(Long modelConfigId, List<String> inputs) {
-            for (String input : inputs) {
-                if (input != null && input.contains(TRIGGER_DIM_MISMATCH)) {
-                    throw new BusinessException(ErrorCode.VECTOR_DIM_MISMATCH,
-                            "embedding dim mismatch: expect 1024 got 1536");
-                }
-                if (input != null && input.contains(TRIGGER_EMBED_FAIL)) {
-                    throw new BusinessException(ErrorCode.UPSTREAM_ERROR,
-                            "stub upstream failure");
-                }
-            }
-            // 维度按被调模型走：不同维度的模型各出各的向量空间
-            int dim = dimOf(modelConfigId);
-            return new EmbedResult(
-                    inputs.stream().map(input -> vectorOf(input, dim)).toList(),
-                    dim, "stub-embed-" + dim);
-        }
-
-        /** 模型 id → 维度；未知模型按 1024 处理 */
-        private int dimOf(Long modelConfigId) {
-            if (modelConfigId == null) {
-                return 1024;
-            }
-            return switch (String.valueOf(modelConfigId)) {
-                case ACTIVE_1536 -> 1536;
-                case ACTIVE_4096 -> 4096;
-                default -> 1024;
-            };
-        }
-
-        @Override
-        public EmbeddingProbeVO probe() {
-            return new EmbeddingProbeVO(true, true, 1);
         }
     }
 }

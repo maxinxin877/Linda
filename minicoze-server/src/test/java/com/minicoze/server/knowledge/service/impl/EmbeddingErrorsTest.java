@@ -8,13 +8,17 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * 委托端错误码 → 团队码翻译的回归测试（review/15 §4 对齐口径）。
+ * 错误码翻译的回归测试（review/15 §4 对齐口径）。
  *
  * <p>🔴 这层翻译是「RAG 不把对方码透给前端」的唯一保障：
  * 一旦漏掉某个码位，40400/50201 这类码会直接出现在接口响应和
  * {@code knowledge_document.failed_reason} 里，前端与运维都无从解读。
+ *
+ * <p>两条路径各有各的翻译：模型管理<b>列表接口</b>按业务码翻译
+ * （{@link EmbeddingErrors}），直连<b>模型服务商</b>按 HTTP 状态翻译
+ * （{@link EmbeddingHttpFailure}）。
  */
-@DisplayName("Embedding 委托错误码翻译")
+@DisplayName("Embedding 错误码翻译")
 class EmbeddingErrorsTest {
 
     @Test
@@ -67,7 +71,7 @@ class EmbeddingErrorsTest {
     }
 
     @Test
-    @DisplayName("40101 → 50201「内部令牌不匹配」，不再报 API_KEY_INVALID")
+    @DisplayName("列表接口 40101 → 50201「内部令牌不匹配」，不报 API_KEY_INVALID")
     void authFailureIsNotApiKeyInvalid() {
         BusinessException ex = EmbeddingErrors.byCode(40101, "x");
         assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
@@ -97,38 +101,39 @@ class EmbeddingErrorsTest {
     }
 
     @Test
-    @DisplayName("HTTP 状态兜底：401→令牌不匹配、404→接口不存在、5xx→可重试")
+    @DisplayName("直连路径 HTTP 状态兜底：401→Key 无效、404→地址/模型名配错、5xx→可重试")
     void httpStatusFallback() {
-        assertThat(EmbeddingErrors.byHttpStatus(401).getErrorCode())
+        assertThat(EmbeddingHttpFailure.of(401, "Embedding 直连", "模型管理下发的 apiKey").getErrorCode())
+                .isEqualTo(ErrorCode.API_KEY_INVALID);
+        assertThat(EmbeddingHttpFailure.of(404, "Embedding 直连", "模型管理下发的 apiKey").getErrorCode())
                 .isEqualTo(ErrorCode.UPSTREAM_ERROR);
-        assertThat(EmbeddingErrors.byHttpStatus(401).getMessage()).contains("令牌");
-        assertThat(EmbeddingErrors.byHttpStatus(404).getErrorCode())
-                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
-        assertThat(EmbeddingErrors.byHttpStatus(500).getErrorCode())
+        assertThat(EmbeddingHttpFailure.of(500, "Embedding 直连", "模型管理下发的 apiKey").getErrorCode())
                 .isEqualTo(ErrorCode.UPSTREAM_ERROR);
     }
 
     @Test
-    @DisplayName("embed 路径 404 → 上游接口不可用（不再是「配置不存在」）")
-    void embedHttp404IsUpstreamInterfaceMissing() {
-        assertThat(EmbeddingErrors.byHttpStatus(404).getErrorCode())
-                .isEqualTo(ErrorCode.UPSTREAM_ERROR);
-        assertThat(EmbeddingErrors.byHttpStatus(404).getMessage()).contains("接口不存在");
+    @DisplayName("直连路径 404 → 上游地址或模型名配错（不是「委托接口不存在」）")
+    void directHttp404IsAddressOrModelName() {
+        BusinessException ex = EmbeddingHttpFailure.of(404, "Embedding 直连", "模型管理下发的 apiKey");
+        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
+        assertThat(ex.getMessage()).contains("上游地址或模型名");
     }
 
     @Test
-    @DisplayName("403 → 上游不可用，但不可重试")
+    @DisplayName("直连路径 403 → 上游不可用，但不可重试")
     void forbiddenIsNotRetryable() {
-        BusinessException ex = EmbeddingErrors.byHttpStatus(403);
+        BusinessException ex = EmbeddingHttpFailure.of(403, "Embedding 直连", "模型管理下发的 apiKey");
         assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR);
         assertThat(ex).isNotInstanceOf(RetryableUpstreamException.class);
     }
 
     @Test
-    @DisplayName("5xx / 429 → 可重试的上游失败")
+    @DisplayName("直连路径 5xx / 429 → 可重试的上游失败")
     void serverErrorsAreRetryable() {
-        assertThat(EmbeddingErrors.byHttpStatus(500)).isInstanceOf(RetryableUpstreamException.class);
-        assertThat(EmbeddingErrors.byHttpStatus(429)).isInstanceOf(RetryableUpstreamException.class);
+        assertThat(EmbeddingHttpFailure.of(500, "Embedding 直连", "k"))
+                .isInstanceOf(RetryableUpstreamException.class);
+        assertThat(EmbeddingHttpFailure.of(429, "Embedding 直连", "k"))
+                .isInstanceOf(RetryableUpstreamException.class);
         assertThat(EmbeddingErrors.byCode(50201, "x")).isInstanceOf(RetryableUpstreamException.class);
     }
 

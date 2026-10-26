@@ -16,9 +16,10 @@ import org.springframework.test.context.DynamicPropertySource;
  * 模型管理 mock（{@code com.minicoze.server.mock}）端到端验收。
  *
  * <p>跑通真实链路：<b>建库 → 登记文档 → 异步索引（向量来自 mock）→ 检索测试</b>，
- * 其中模型目录与 embedding 委托都打到本进程内的 mock 服务
- * （{@code /api/mock-model-service}），RAG 侧走的是真实的
- * {@code ModelCatalogClientImpl} + {@code DelegateEmbedder}，不是测试夹具里的 stub。
+ * 其中模型目录打到本进程内的 mock 服务（{@code /api/mock-model-service/models}），
+ * 向量则由 mock 的<b>服务商</b>端点出（{@code /api/mock-model-service/provider/v1/embeddings}），
+ * RAG 侧走的是真实的 {@code ModelCatalogClientImpl} + {@code DirectEmbedder}，
+ * 不是测试夹具里的 stub。
  *
  * <p>🔴 <b>为什么端口是固定的</b>：mock 与被测应用是同一个进程，
  * {@code minicoze.model-service.base-url} 必须在上下文启动时就指向 mock 的端口；

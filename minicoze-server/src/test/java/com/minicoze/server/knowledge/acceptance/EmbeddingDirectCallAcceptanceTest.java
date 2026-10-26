@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.BusinessException;
-import com.minicoze.server.knowledge.service.impl.DelegateEmbedder;
+import com.minicoze.server.knowledge.service.EmbeddingCredentialProvider;
+import com.minicoze.server.knowledge.service.impl.DirectEmbedder;
+import com.minicoze.server.knowledge.support.FakeEmbeddingProviderServer;
 import com.minicoze.server.knowledge.support.FakeModelServer;
 import com.minicoze.server.knowledge.support.RagInfraTestBase;
 import java.util.List;
@@ -13,17 +15,36 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * Stage 2 acceptance (review/13): real ModelCatalogClientImpl + DelegateEmbedder
- * against a fake model service over real HTTP.
+ * Stage 2 acceptance: real ModelCatalogClientImpl（模型管理列表）+ real DirectEmbedder
+ * （直连模型服务商）against two fake upstreams over real HTTP.
+ *
+ * <p>🔴 两个上游各由一个替身顶着，协议各不相同：
+ * <ul>
+ *   <li>模型管理：{@code GET {base-url}/models} → {@code FakeModelServer}</li>
+ *   <li>服务商：{@code POST {baseUrl}/embeddings}（OpenAI 兼容）→ {@code FakeEmbeddingProviderServer}</li>
+ * </ul>
  */
-@DisplayName("Stage 2 - embedding delegation acceptance")
-class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
+@DisplayName("Stage 2 - embedding 直连服务商验收")
+@Import(EmbeddingDirectCallAcceptanceTest.CredentialConfig.class)
+class EmbeddingDirectCallAcceptanceTest extends RagInfraTestBase {
 
     private static final FakeModelServer MODEL = new FakeModelServer();
+    private static final FakeEmbeddingProviderServer PROVIDER = new FakeEmbeddingProviderServer(
+            (text, dim) -> {
+                float[] vector = new float[dim];
+                vector[0] = 0.05f;
+                return vector;
+            },
+            FakeEmbeddingProviderServer.dimOf(Map.of(
+                    "fake-embed-1024", 1024,
+                    "fake-embed-1536", 1536)));
 
     @DynamicPropertySource
     static void modelProperties(DynamicPropertyRegistry registry) {
@@ -33,7 +54,7 @@ class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
     }
 
     @Autowired
-    private DelegateEmbedder delegateEmbedder;
+    private DirectEmbedder directEmbedder;
 
     @Test
     @DisplayName("create KB through the real catalog: 1024/1536 ok; disabled 44007; chat 40000; unknown 40401")
@@ -62,66 +83,61 @@ class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
     }
 
     @Test
-    @DisplayName("delegate batches (size 2) and accepts 1024-dim; 1536-dim response -> 44003")
+    @DisplayName("直连分批（size 2）并接受 1024 维；1536 维响应 -> 44003")
     void batchingAndDimensionGuard() {
-        int before = MODEL.embedCalls();
-        List<float[]> vectors = delegateEmbedder.embed(7001L, 1024,
+        int before = PROVIDER.calls();
+        List<float[]> vectors = directEmbedder.embed(7001L, 1024,
                 List.of("return policy", "refund policy", "invoice"));
         assertThat(vectors).hasSize(3);
         assertThat(vectors).allSatisfy(v -> assertThat(v.length).isEqualTo(1024));
-        assertThat(MODEL.embedCalls() - before).isEqualTo(2);
+        assertThat(PROVIDER.calls() - before).isEqualTo(2);
 
-        MODEL.embedMode(FakeModelServer.EmbedMode.WRONG_DIM_1536);
+        PROVIDER.mode(FakeEmbeddingProviderServer.Mode.WRONG_DIM_1536);
         try {
-            assertThatThrownBy(() -> delegateEmbedder.embed(7001L, 1024, List.of("return policy")))
+            assertThatThrownBy(() -> directEmbedder.embed(7001L, 1024, List.of("return policy")))
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.VECTOR_DIM_MISMATCH));
         } finally {
-            MODEL.embedMode(FakeModelServer.EmbedMode.OK);
+            PROVIDER.mode(FakeEmbeddingProviderServer.Mode.OK);
         }
     }
 
     @Test
     @DisplayName("5xx is retried twice (0.5s + 2s) then surfaces as 50201")
     void retryThenUpstreamError() {
-        int before = MODEL.embedCalls();
-        MODEL.embedMode(FakeModelServer.EmbedMode.HTTP_500);
+        int before = PROVIDER.calls();
+        PROVIDER.mode(FakeEmbeddingProviderServer.Mode.HTTP_500);
         try {
-            assertThatThrownBy(() -> delegateEmbedder.embed(7001L, 1024, List.of("return policy")))
+            assertThatThrownBy(() -> directEmbedder.embed(7001L, 1024, List.of("return policy")))
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR));
-            assertThat(MODEL.embedCalls() - before).isEqualTo(3);
+            assertThat(PROVIDER.calls() - before).isEqualTo(3);
         } finally {
-            MODEL.embedMode(FakeModelServer.EmbedMode.OK);
+            PROVIDER.mode(FakeEmbeddingProviderServer.Mode.OK);
         }
     }
 
     @Test
-    @DisplayName("internal token mismatch (401) is not retried and maps to 50201, never to API_KEY_INVALID")
+    @DisplayName("服务商 401（Key 无效）不重试，报 40101 API_KEY_INVALID")
     void apiKeyInvalidNotRetried() {
-        int before = MODEL.embedCalls();
-        MODEL.embedMode(FakeModelServer.EmbedMode.HTTP_401);
+        int before = PROVIDER.calls();
+        PROVIDER.mode(FakeEmbeddingProviderServer.Mode.HTTP_401);
         try {
-            assertThatThrownBy(() -> delegateEmbedder.embed(7001L, 1024, List.of("x")))
+            assertThatThrownBy(() -> directEmbedder.embed(7001L, 1024, List.of("x")))
                     .isInstanceOfSatisfying(BusinessException.class,
-                            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR));
-            assertThat(MODEL.embedCalls() - before).isEqualTo(1);
+                            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.API_KEY_INVALID));
+            assertThat(PROVIDER.calls() - before).isEqualTo(1);
         } finally {
-            MODEL.embedMode(FakeModelServer.EmbedMode.OK);
+            PROVIDER.mode(FakeEmbeddingProviderServer.Mode.OK);
         }
     }
 
     @Test
-    @DisplayName("legacy 44009 code is translated to 50201 (never leaked) and retried")
-    void legacyCodeTranslated() {
-        MODEL.embedMode(FakeModelServer.EmbedMode.CODE_44009);
-        try {
-            assertThatThrownBy(() -> delegateEmbedder.embed(7001L, 1024, List.of("x")))
-                    .isInstanceOfSatisfying(BusinessException.class,
-                            e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.UPSTREAM_ERROR));
-        } finally {
-            MODEL.embedMode(FakeModelServer.EmbedMode.OK);
-        }
+    @DisplayName("凭据下发对未知模型报错 → 40401，不静默兜底")
+    void unknownModelCredentialFailsLoudly() {
+        assertThatThrownBy(() -> directEmbedder.embed(7999L, 1024, List.of("x")))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MODEL_CONFIG_NOT_FOUND));
     }
 
     @Test
@@ -167,4 +183,26 @@ class EmbeddingDelegateAcceptanceTest extends RagInfraTestBase {
         }
     }
 
+    /** 凭据下发通道的替身：模型管理（基础 D）那一侧 */
+    @TestConfiguration
+    static class CredentialConfig {
+
+        @Bean
+        EmbeddingCredentialProvider fakeCredentialProvider() {
+            return modelConfigId -> {
+                String modelName = switch (String.valueOf(modelConfigId)) {
+                    case "7001" -> "fake-embed-1024";
+                    case "7003" -> "fake-embed-1536";
+                    case "7002" -> throw new BusinessException(ErrorCode.MODEL_STATUS_ILLEGAL,
+                            "Embedding 模型配置已停用");
+                    case "7004" -> throw new BusinessException(ErrorCode.PARAM_INVALID,
+                            "引用的模型不是 Embedding 类型");
+                    default -> throw new BusinessException(ErrorCode.MODEL_CONFIG_NOT_FOUND,
+                            "Embedding 模型配置不存在或已删除");
+                };
+                return new EmbeddingCredentialProvider.EmbeddingCredential(
+                        "fake-api-key", PROVIDER.baseUrl(), modelName);
+            };
+        }
+    }
 }

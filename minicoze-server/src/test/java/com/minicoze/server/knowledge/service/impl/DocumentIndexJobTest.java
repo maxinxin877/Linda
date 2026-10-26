@@ -55,7 +55,7 @@ class DocumentIndexJobTest {
     @Mock
     private ChunkVectorMapper chunkVectorMapper;
     @Mock
-    private DelegateEmbedder delegateEmbedder;
+    private DirectEmbedder directEmbedder;
     @Mock
     private ObjectProvider<EnvEmbedder> envEmbedderProvider;
     @Mock
@@ -67,7 +67,7 @@ class DocumentIndexJobTest {
 
     private DocumentIndexJob job() {
         return new DocumentIndexJob(documentMapper, knowledgeBaseMapper, chunkMapper, chunkVectorMapper,
-                delegateEmbedder, envEmbedderProvider, fileFetcher, parser, chunker);
+                directEmbedder, envEmbedderProvider, fileFetcher, parser, chunker);
     }
 
     private KnowledgeDocumentEntity doc(String status) {
@@ -115,7 +115,7 @@ class DocumentIndexJobTest {
             row.setId(100L + row.getChunkOrd());
             return 1;
         }).when(chunkMapper).insert(any(KnowledgeChunkEntity.class));
-        when(delegateEmbedder.embed(anyLong(), anyInt(), any()))
+        when(directEmbedder.embed(anyLong(), anyInt(), any()))
                 .thenThrow(new BusinessException(ErrorCode.UPSTREAM_ERROR, "boom"));
 
         job().run(7L);
@@ -139,7 +139,7 @@ class DocumentIndexJobTest {
             row.setId(100L + row.getChunkOrd());
             return 1;
         }).when(chunkMapper).insert(any(KnowledgeChunkEntity.class));
-        when(delegateEmbedder.embed(anyLong(), anyInt(), any()))
+        when(directEmbedder.embed(anyLong(), anyInt(), any()))
                 .thenThrow(new BusinessException(ErrorCode.UPSTREAM_ERROR, "boom"));
 
         job().run(7L);
@@ -191,7 +191,7 @@ class DocumentIndexJobTest {
             row.setId(100L + row.getChunkOrd());
             return 1;
         }).when(chunkMapper).insert(any(KnowledgeChunkEntity.class));
-        when(delegateEmbedder.embed(anyLong(), anyInt(), any()))
+        when(directEmbedder.embed(anyLong(), anyInt(), any()))
                 .thenThrow(new BusinessException(ErrorCode.UPSTREAM_ERROR, "boom"));
 
         job().run(7L);
@@ -230,7 +230,7 @@ class DocumentIndexJobTest {
             row.setId(100L + row.getChunkOrd());
             return 1;
         }).when(chunkMapper).insert(any(KnowledgeChunkEntity.class));
-        when(delegateEmbedder.embed(anyLong(), anyInt(), any()))
+        when(directEmbedder.embed(anyLong(), anyInt(), any()))
                 .thenThrow(new BusinessException(ErrorCode.UPSTREAM_ERROR, "boom"));
         // 清理向量时炸掉：不能因此跳过 markFailed
         when(chunkVectorMapper.physicalDeleteByChunkIds(any())).thenThrow(new RuntimeException("cleanup boom"));
