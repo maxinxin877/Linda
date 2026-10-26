@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
  * mock 启用时，在启动日志里把<b>RAG 客户端必须使用的 base-url 原样打出来</b>。
  *
  * <p><b>为什么需要它</b>：mock 的端点挂在 {@code /mock-model-service/**}
- * （刻意不占位基础 D 的 {@code /models}、{@code /internal/models/{id}/embeddings}），
+ * （刻意不占位基础 D 的 {@code /models}），
  * 而 {@code minicoze.model-service.base-url} 的默认值是 {@code http://localhost:8080/api}——
  * 直接用默认值，RAG 客户端会打到 {@code /api/models} 上拿到 404，
  * 报出来的却是「base-url 配错」这种含糊话，联调的人根本想不到还要加 {@code /mock-model-service}。

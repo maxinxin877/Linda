@@ -90,4 +90,13 @@ public final class MockModelCatalog {
         String trimmed = id.trim();
         return MODELS.stream().filter(m -> m.id().equals(trimmed)).findFirst();
     }
+
+    /** 按模型名查找（服务商侧按 model 名路由，mock 用它反查维度） */
+    public static Optional<MockModel> findByModelName(String modelName) {
+        if (modelName == null || modelName.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = modelName.trim();
+        return MODELS.stream().filter(m -> m.modelName().equals(trimmed)).findFirst();
+    }
 }
