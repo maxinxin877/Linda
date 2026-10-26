@@ -53,10 +53,20 @@ services:
       JWT_SECRET: ${JWT_SECRET:-minicoze-dev-only-secret-please-change-me-32bytes}
       JWT_EXPIRE_SECONDS: ${JWT_EXPIRE_SECONDS:-7200}
       JWT_ISSUER: ${JWT_ISSUER:-minicoze-server}
+      # Java↔Python 内部通道令牌（请求头 X-Service-Token）。
+      # ⚠️ 未配置时 minicoze-server 启动失败（fail-fast），这是有意的：
+      #    内部接口没有第二条认证路径，「未配置则放行」等于对全网敞开。
+      #    两端必须一致：minicoze-ai 也读同一个变量。
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:?AGENT_INTERNAL_TOKEN 必须设置（见 .env.example）}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: ${TZ:-Asia/Shanghai}
+      # 日志文件路径。logback 默认是相对路径 logs/minicoze-server.log，
+      # 这里改成绝对路径指向挂载卷，保证容器重建后历史日志仍在宿主机。
+      LOG_FILE: ${SERVER_LOG_FILE:-/app/logs/minicoze-server.log}
     expose:
       - "8080"
+    volumes:
+      - serverlogs:/app/logs
     networks:
       - minicoze-net
     depends_on:
@@ -84,11 +94,34 @@ services:
       AI_SERVICE_PORT: "8000"
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: ${TZ:-Asia/Shanghai}
+      # ---- 回调 Java 所需配置 ----
+      # Java 服务地址：不含 context-path，路径由代码内 java_url() 统一拼接
+      JAVA_BASE_URL: ${JAVA_BASE_URL:-http://minicoze-server:8080}
+      JAVA_CONTEXT_PATH: ${JAVA_CONTEXT_PATH:-/api}
+      # 内部通道令牌，与 minicoze-server 的 AGENT_INTERNAL_TOKEN 同一个变量。
+      # Python 侧只负责发送；校验在 Java 侧 InternalAuthFilter。
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:?AGENT_INTERNAL_TOKEN 必须设置（见 .env.example）}
+      # 🔴 TRACE_GENERATE_WHEN_MISSING 刻意不设置：Python 侧兜底生成 traceId
+      #    会掩盖「Java 没传下来」，联调期必须保持 false。
+      TIMEOUT_SECONDS: ${TIMEOUT_SECONDS:-30}
+      # ---- 日志文件（与 Java 侧 FILE appender 对齐）----
+      # 落盘而非只依赖 stdout：容器重建后 stdout 里的历史日志就没了，
+      # 而跨服务排障要靠 traceId 串起两侧日志。
+      LOG_FILE: ${AI_LOG_FILE:-/app/logs/minicoze-ai.log}
+      LOG_MAX_BYTES: ${LOG_MAX_BYTES:-52428800}
+      LOG_BACKUP_COUNT: ${LOG_BACKUP_COUNT:-14}
+      # 默认 false：日志写不出去不该拖垮 AI 服务（那才影响用户对话）。
+      # 想与 Java 侧行为完全一致（写不出日志即启动失败）就设为 true。
+      LOG_FILE_FAIL_FAST: ${AI_LOG_FILE_FAIL_FAST:-false}
     expose:
       - "8000"
     ports:
       # 仅开发调试需要；生产不发布到宿主机（由 nginx 经内网 /ai 访问）
       - "${AI_SERVICE_PORT:-8000}:8000"
+    volumes:
+      # 日志落宿主机，容器重建不丢。用 named volume 而非 bind mount，
+      # 免得 Windows 宿主机上出现路径分隔符 / 属主混乱问题。
+      - ailogs:/app/logs
     networks:
       - minicoze-net
     restart: unless-stopped
@@ -156,3 +189,8 @@ networks:
 volumes:
   pgdata:
     name: minicoze-pgdata
+  # Java 日志卷：与 ai-service 的 ailogs 同理，容器重建不丢历史日志
+  serverlogs:
+    name: minicoze-serverlogs
+  ailogs:
+    name: minicoze-ailogs

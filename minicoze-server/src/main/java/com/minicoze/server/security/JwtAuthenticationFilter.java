@@ -1,6 +1,8 @@
 package com.minicoze.server.security;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -11,6 +13,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import com.minicoze.server.common.constant.TraceConstants;
+import com.minicoze.server.config.InternalTokenProperties;
 import com.minicoze.server.config.JwtProperties;
 
 import io.jsonwebtoken.Claims;
@@ -22,10 +26,15 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * JWT 认证过滤器：优先从 httpOnly Cookie 读取 access_token，其次解析 Authorization: Bearer <token>。
- * <p>刻意**不**声明为 Spring Bean：Filter 类型的 Bean 会被 Servlet 容器再注册一次，导致执行两遍；
- * 这里由 SecurityConfig 手动实例化后加入安全过滤器链。
- * <p>令牌无效/过期时只清空上下文并继续过滤器链；受保护路径由 Spring Security 统一返回 401。
+ * 认证过滤器，两条独立通道：
+ * <ul>
+ *   <li><b>用户</b>：access_token Cookie 或 {@code Authorization: Bearer} → principal 为 userId</li>
+ *   <li><b>内部服务</b>：{@code X-Service-Token} 头 → principal 为 {@link #SERVICE_PRINCIPAL}</li>
+ * </ul>
+ *
+ * <p>内部调用刻意不传用户 JWT：若透传，Python 被注入攻击后就能以用户身份越权。
+ *
+ * <p>🔴 不声明为 Bean：Filter Bean 会被容器重复注册执行两遍，由 SecurityConfig 手动 new。
  */
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
@@ -33,21 +42,38 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     public static final String ACCESS_TOKEN_COOKIE = "access_token";
 
+    /**
+     * 内部服务的 principal。<b>刻意不用数字</b>：内部调用本就没有用户身份
+     * （靠 traceId 反查），用不可解析的值，误当 userId 用时立即抛异常暴露问题。
+     */
+    public static final String SERVICE_PRINCIPAL = "service:internal";
+
+    private static final String ROLE_SERVICE = "ROLE_INTERNAL_SERVICE";
+
     private final JwtTokenProvider tokenProvider;
     private final JwtProperties properties;
+    private final InternalTokenProperties internalTokenProperties;
 
-    public JwtAuthenticationFilter(JwtTokenProvider tokenProvider, JwtProperties properties) {
+    public JwtAuthenticationFilter(JwtTokenProvider tokenProvider,
+                                   JwtProperties properties,
+                                   InternalTokenProperties internalTokenProperties) {
         this.tokenProvider = tokenProvider;
         this.properties = properties;
+        this.internalTokenProperties = internalTokenProperties;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
-        String token = resolveToken(request);
+        // 内部通道优先：即使带了用户 JWT 也按服务身份处理，
+        // 否则「有效用户令牌 + 错服务令牌」会因前者而被放行
+        if (authenticateInternal(request)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
 
-        // 未携带令牌：交给后续授权规则（白名单放行；受保护路径由 EntryPoint 返回 401）
+        String token = resolveUserToken(request);
         if (token == null || token.isBlank()) {
             filterChain.doFilter(request, response);
             return;
@@ -55,30 +81,62 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
             Claims claims = tokenProvider.parseClaims(token);
-            // 访问令牌必须是 access 类型
+            // 必须校验 type，防止 refresh token 被当 access 用
             if (!"access".equals(claims.get("type"))) {
                 throw new JwtException("令牌类型不匹配");
             }
-            List<SimpleGrantedAuthority> authorities = rolesOf(claims);
-
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken(claims.getSubject(), null, authorities);
+            // principal = sub = userId。取用请走 CurrentUserHolder.requireUserId()
+            var authentication = new UsernamePasswordAuthenticationToken(
+                    claims.getSubject(), null, rolesOf(claims));
             authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
             SecurityContextHolder.getContext().setAuthentication(authentication);
-
             filterChain.doFilter(request, response);
         } catch (JwtException | IllegalArgumentException ex) {
-            // 令牌存在但无效/过期时，只清空上下文并继续交给后续过滤器。
-            // 这样白名单接口（如 /auth/logout）即使带着过期 token 也能正常执行；
-            // 受保护接口没有有效认证信息，Spring Security 的 EntryPoint 会统一返回 401。
+            // 令牌无效时清空上下文继续，让白名单接口（如 /auth/logout）带过期token 也能执行；
+            // 受保护路径没有认证信息，由 EntryPoint 统一返回 401
             SecurityContextHolder.clearContext();
             log.debug("invalid jwt, continue filter chain: {}", ex.getMessage());
             filterChain.doFilter(request, response);
         }
     }
 
-    /** 解析令牌：先读 Cookie，再读 Authorization 头 */
-    private String resolveToken(HttpServletRequest request) {
+    /** 内部令牌校验；通过则建立服务身份。令牌不匹配返回 false，交由Security 链返回 401 */
+    private boolean authenticateInternal(HttpServletRequest request) {
+        String provided = request.getHeader(TraceConstants.SERVICE_TOKEN_HEADER);
+        if (provided == null || provided.isBlank()) {
+            return false;
+        }
+        if (!internalMatches(provided)) {
+            // 不降级为匿名，否则「令牌错了」与「没带令牌」表现相同，无法排查
+            log.warn("[security] 内部令牌不匹配 path={} remote={}",
+                    request.getRequestURI(), request.getRemoteAddr());
+            return false;
+        }
+
+        var authentication = new UsernamePasswordAuthenticationToken(
+                SERVICE_PRINCIPAL, null, List.of(new SimpleGrantedAuthority(ROLE_SERVICE)));
+        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+        return true;
+    }
+
+    /**
+     * 常量时间比较。{@code equals} 逐字节短路，攻击者可据耗时逐位爆破令牌 ——
+     * 内部令牌是 {@code /internal/**} 的唯一防线。
+     */
+    private boolean internalMatches(String provided) {
+        if (!internalTokenProperties.isConfigured()) {
+            // 双保险：万一配置校验被绕过，也不能变成放行
+            log.error("[security] 内部令牌未配置，拒绝所有内部通道请求");
+            return false;
+        }
+        return MessageDigest.isEqual(
+                provided.getBytes(StandardCharsets.UTF_8),
+                internalTokenProperties.getToken().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** 用户令牌来源：先 Cookie，再 Authorization 头 */
+    private String resolveUserToken(HttpServletRequest request) {
         Cookie[] cookies = request.getCookies();
         if (cookies != null) {
             for (Cookie cookie : cookies) {
@@ -87,7 +145,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 }
             }
         }
-
         String headerValue = request.getHeader(properties.getHeader());
         String prefix = properties.getPrefix() + " ";
         if (headerValue != null && headerValue.startsWith(prefix)) {
@@ -96,14 +153,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         return null;
     }
 
-    /** 从 roles 声明还原权限；无声明时给最小权限 */
+    /** 从 roles 还原权限；无声明时给最小权限 */
     private List<SimpleGrantedAuthority> rolesOf(Claims claims) {
         Object roles = claims.get("roles");
         if (roles instanceof List<?> list && !list.isEmpty()) {
-            return list.stream()
-                    .map(String::valueOf)
-                    .map(SimpleGrantedAuthority::new)
-                    .toList();
+            return list.stream().map(String::valueOf).map(SimpleGrantedAuthority::new).toList();
         }
         return List.of(new SimpleGrantedAuthority("ROLE_USER"));
     }

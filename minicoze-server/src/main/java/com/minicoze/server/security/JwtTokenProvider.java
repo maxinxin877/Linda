@@ -52,13 +52,17 @@ public class JwtTokenProvider {
         this.secretKey = Keys.hmacShaKeyFor(secretBytes);
     }
 
-    /** 签发访问令牌；sub 存放用户 ID，username 作为附加声明保留 */
-    public String createToken(Long userId, String username, List<String> roles) {
+    /**
+     * 签发访问令牌，sub 存用户 ID。
+     *
+     * <p>🔴 刻意不签发 username 等可变属性：令牌无过期机制，改了邮箱后旧令牌里的
+     * username 仍是旧值，必然与库不一致。需要用户信息走 {@code GET /api/auth/me}。
+     */
+    public String createToken(Long userId, List<String> roles) {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(userId.toString())
                 .issuer(properties.getIssuer())
-                .claim("username", username)
                 .claim("roles", roles)
                 .claim("type", "access")
                 .issuedAt(Date.from(now))
@@ -68,13 +72,12 @@ public class JwtTokenProvider {
                 .compact();
     }
 
-    /** 签发刷新令牌；sub 存放用户 ID */
-    public String createRefreshToken(Long userId, String username, List<String> roles) {
+    /** 签发刷新令牌；sub 同样存用户 ID，claim 结构与访问令牌一致仅 type 不同 */
+    public String createRefreshToken(Long userId, List<String> roles) {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(userId.toString())
                 .issuer(properties.getIssuer())
-                .claim("username", username)
                 .claim("roles", roles)
                 .claim("type", "refresh")
                 .issuedAt(Date.from(now))

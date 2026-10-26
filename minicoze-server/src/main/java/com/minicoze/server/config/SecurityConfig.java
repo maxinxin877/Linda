@@ -37,11 +37,12 @@ public class SecurityConfig {
                                                    SecurityProperties securityProperties,
                                                    JwtTokenProvider tokenProvider,
                                                    JwtProperties jwtProperties,
+                                                   InternalTokenProperties internalTokenProperties,
                                                    RestAuthenticationEntryPoint authenticationEntryPoint,
                                                    RestAccessDeniedHandler accessDeniedHandler) throws Exception {
         // 手动实例化：Filter 若声明为 Bean 会被 Servlet 容器再注册一次，导致过滤器执行两遍
         JwtAuthenticationFilter jwtAuthenticationFilter =
-                new JwtAuthenticationFilter(tokenProvider, jwtProperties);
+                new JwtAuthenticationFilter(tokenProvider, jwtProperties, internalTokenProperties);
 
         http.csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())

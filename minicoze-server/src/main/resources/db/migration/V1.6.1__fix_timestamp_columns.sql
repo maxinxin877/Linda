@@ -16,7 +16,7 @@ BEGIN
         SELECT c.table_name, c.column_name
         FROM information_schema.columns c
         WHERE c.table_schema = 'public'
-          AND c.table_name IN ('user', 'plugin', 'plugin_tool', 'agent_tool_binding')
+          AND c.table_name IN ('user')
           AND c.column_name IN ('created_at', 'updated_at')
           AND c.data_type = 'timestamp with time zone'
         ORDER BY c.table_name, c.column_name

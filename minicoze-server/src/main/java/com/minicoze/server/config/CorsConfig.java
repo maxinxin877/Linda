@@ -11,6 +11,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
+import com.minicoze.server.common.constant.TraceConstants;
+
 /**
  * 最小 CORS 配置占位：允许来源由 CORS_ALLOWED_ORIGINS 注入，默认 http://localhost:3000。
  * <p>生产环境经 Nginx 同源访问时应收窄 allowlist 或直接关闭本配置。
@@ -29,6 +31,9 @@ public class CorsConfig implements WebMvcConfigurer {
                 .allowedOrigins(allowedOrigins)
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
+                // 🔑 必须显式暴露：浏览器 JS 读不到未 expose 的自定义响应头，
+                // 前端就无法从响应头取 traceId（body 里也有，但排障时抓包更直接）
+                .exposedHeaders(TraceConstants.HEADER)
                 .allowCredentials(false)
                 .maxAge(3600);
     }
@@ -40,6 +45,8 @@ public class CorsConfig implements WebMvcConfigurer {
         configuration.setAllowedOrigins(List.of(allowedOrigins));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
+        // 与 addCorsMappings 保持一致，否则两个入口规则不同
+        configuration.setExposedHeaders(List.of(TraceConstants.HEADER));
         configuration.setAllowCredentials(false);
         configuration.setMaxAge(3600L);
 
