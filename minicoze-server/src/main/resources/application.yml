@@ -151,6 +151,14 @@ minicoze:
     index-timeout-minutes: ${KNOWLEDGE_INDEX_TIMEOUT_MINUTES:30}
     uploaded-timeout-minutes: ${KNOWLEDGE_UPLOADED_TIMEOUT_MINUTES:30}
     retrieve-trace-retention-days: ${KNOWLEDGE_TRACE_RETENTION_DAYS:90}
+    retrieve:
+      # 默认最小相似度：不同 Embedding 模型的分数分布差异很大（实测 top1 常在 0.2~0.6），
+      # 0.7 会让大量正常查询 0 命中。上线前用评测集标定，改这个键即可，不用改代码。
+      default-min-score: ${KNOWLEDGE_RETRIEVE_DEFAULT_MIN_SCORE:0.7}
+    file-fetch:
+      # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，
+      # 生产必须 false —— 打开等于允许 SSRF 打内网与云元数据地址
+      allow-private-addresses: ${KNOWLEDGE_FILE_FETCH_ALLOW_PRIVATE_ADDRESSES:false}
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

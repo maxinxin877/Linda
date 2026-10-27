@@ -34,6 +34,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -67,10 +69,18 @@ class RetrieverOwnershipTest {
     private DirectEmbedder directEmbedder;
     @Mock
     private ObjectProvider<EnvEmbedder> envEmbedderProvider;
+    @Mock
+    private RetrieveTraceWriter traceWriter;
+    @Mock
+    private PlatformTransactionManager transactionManager;
 
     private RetrieverServiceImpl service() {
-        return new RetrieverServiceImpl(chunkVectorMapper, retrieveTraceMapper, bindingMapper,
-                knowledgeBaseService, directEmbedder, envEmbedderProvider, knowledgeBaseMapper);
+        RetrieverServiceImpl service = new RetrieverServiceImpl(chunkVectorMapper, bindingMapper,
+                knowledgeBaseService, knowledgeBaseMapper, directEmbedder, envEmbedderProvider,
+                traceWriter, transactionManager);
+        // @Value 字段在单测里不会注入，默认分数阈值手动给一个与线上一致的值
+        ReflectionTestUtils.setField(service, "defaultMinScore", 0.7D);
+        return service;
     }
 
     @AfterEach

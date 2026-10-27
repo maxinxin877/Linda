@@ -98,15 +98,28 @@ public class DocumentIndexJob {
             updateParsedStats(docId, parsed.pageCount(), (long) parsed.text().length());
 
             stage = "CHUNKING";
-            updateStatus(docId, "CHUNKING", null, null);
+            // 状态推进失败 = 文档已被软删：本次运行到此为止，不再往下写切片
+            if (!updateStatus(docId, "CHUNKING", null, null)) {
+                log.info("[knowledge] 文档已删除，索引中止 docId={}", docId);
+                return;
+            }
             List<String> chunks = chunker.chunk(parsed.text());
             if (chunks.isEmpty()) {
                 throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL, "解析结果为空，无可索引内容");
             }
             insertChunks(doc, chunks, inserted);
+            // 插入期间文档被删：把自己写的切片/向量撤掉，不留孤儿行
+            if (!isAlive(docId)) {
+                log.info("[knowledge] 文档在切片期间被删除，回滚本次写入 docId={}", docId);
+                cleanupPartialWrites(inserted);
+                return;
+            }
 
             stage = "EMBEDDING";
-            updateStatus(docId, "EMBEDDING", null, null);
+            if (!updateStatus(docId, "EMBEDDING", null, null)) {
+                cleanupPartialWrites(inserted);
+                return;
+            }
             Embedder embedder = chooseEmbedder(kb);
             List<String> contents = new ArrayList<>(chunks.size());
             inserted.forEach(row -> contents.add(row.getContent()));
@@ -114,9 +127,21 @@ public class DocumentIndexJob {
             if (vectors.size() != inserted.size()) {
                 throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "Embedding 返回条数与切片数不一致");
             }
+            // 🔴 写向量前再确认一次「这次运行仍然有效」：补偿任务可能已把状态判成 FAILED，
+            //    这时不能再写向量，更不能把状态翻回 READY
+            if (!isStatus(docId, "EMBEDDING")) {
+                log.info("[knowledge] 索引运行已失效（状态被改或已删除），放弃写向量 docId={}", docId);
+                cleanupPartialWrites(inserted);
+                return;
+            }
             writeVectors(inserted, vectors);
 
-            markReady(docId, kb.getId());
+            if (!markReady(docId, kb.getId())) {
+                // 状态已不是 EMBEDDING（被补偿判失败或被并发改动）：不能翻 READY，撤掉本次写入
+                log.warn("[knowledge] 状态已变化，未置 READY，撤销本次写入 docId={}", docId);
+                cleanupPartialWrites(inserted);
+                return;
+            }
             log.info("[knowledge] 文档索引完成 docId={} chunks={}", docId, inserted.size());
         } catch (Exception e) {
             // 只清理本次运行写入的向量与 chunk：绝不按文档删，否则会删掉并发 Job 已写好的向量
@@ -237,7 +262,13 @@ public class DocumentIndexJob {
         return sb.append(']').toString();
     }
 
-    private void updateStatus(Long docId, String status, String failedReason, String errorStage) {
+    /**
+     * 推进状态；返回 false 表示文档已被软删（更新行数为 0），调用方必须就此中止本次运行。
+     *
+     * <p>🔴 状态推进必须是「读-改-写」之外的原子条件更新：更新行数为 0 就说明
+     * 文档在本次运行期间被删了，继续往下写切片只会留下孤儿行。
+     */
+    private boolean updateStatus(Long docId, String status, String failedReason, String errorStage) {
         UpdateWrapper<KnowledgeDocumentEntity> wrapper = new UpdateWrapper<KnowledgeDocumentEntity>()
                 .eq("id", docId)
                 .isNull("deleted_at")
@@ -249,7 +280,19 @@ public class DocumentIndexJob {
         if (errorStage != null) {
             wrapper.set("error_stage", errorStage);
         }
-        documentMapper.update(null, wrapper);
+        return documentMapper.update(null, wrapper) > 0;
+    }
+
+    /** 文档仍在（存在且未软删） */
+    private boolean isAlive(Long docId) {
+        KnowledgeDocumentEntity doc = documentMapper.selectById(docId);
+        return doc != null && doc.getDeletedAt() == null;
+    }
+
+    /** 文档仍是期望状态（用于确认本次运行没有被补偿任务或并发改动打断） */
+    private boolean isStatus(Long docId, String expected) {
+        KnowledgeDocumentEntity doc = documentMapper.selectById(docId);
+        return doc != null && doc.getDeletedAt() == null && expected.equals(doc.getStatus());
     }
 
     private void updateParsedStats(Long docId, int pageCount, long parsedChars) {
@@ -261,11 +304,18 @@ public class DocumentIndexJob {
                 .set("updated_at", LocalDateTime.now()));
     }
 
-    private void markReady(Long docId, Long kbId) {
+    /**
+     * 置 READY：只认「本次运行留下的 EMBEDDING 状态」。
+     *
+     * <p>🔴 不能用 {@code status != READY} 判断：补偿任务把在途文档判成 FAILED 之后，
+     * 这个 Job 跑完仍会把状态翻回 READY，失败原因被抹掉。CAS 到 EMBEDDING 才说明
+     * 「这次运行还活着」。返回 false 表示状态已被别人改过，调用方要撤掉本次写入。
+     */
+    private boolean markReady(Long docId, Long kbId) {
         int updated = documentMapper.update(null, new UpdateWrapper<KnowledgeDocumentEntity>()
                 .eq("id", docId)
                 .isNull("deleted_at")
-                .ne("status", "READY")
+                .eq("status", "EMBEDDING")
                 .set("status", "READY")
                 .set("failed_reason", null)
                 .set("error_stage", null)
@@ -273,14 +323,17 @@ public class DocumentIndexJob {
         if (updated > 0) {
             // document_count 只在文档真正转 READY 时 +1（原子 UPDATE，禁止读改写）
             knowledgeBaseMapper.incrementDocumentCount(kbId);
+            return true;
         }
+        return false;
     }
 
+    /** 置 FAILED：只覆盖在途状态，不动 READY，也不覆盖补偿任务已经写下的失败原因 */
     private void markFailed(Long docId, String stage, String reason) {
         documentMapper.update(null, new UpdateWrapper<KnowledgeDocumentEntity>()
                 .eq("id", docId)
                 .isNull("deleted_at")
-                .ne("status", "READY")
+                .in("status", List.of("PARSING", "CHUNKING", "EMBEDDING"))
                 .set("status", "FAILED")
                 .set("failed_reason", reason)
                 .set("error_stage", stage)

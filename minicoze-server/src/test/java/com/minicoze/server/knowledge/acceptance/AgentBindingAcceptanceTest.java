@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.knowledge.support.Fixtures;
 import com.minicoze.server.knowledge.support.RagIntegrationTestBase;
+import com.minicoze.server.knowledge.support.StubModelCatalogConfig;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -184,6 +185,33 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
         Resp badTopK = post("/agents/" + AGENT_ID + "/knowledge-bases",
                 Map.of("knowledgeBaseId", Long.parseLong(kbId), "topK", 0));
         assertThat(badTopK.code()).isEqualTo(40000);
+    }
+
+    @Test
+    @DisplayName("known risk: RAG does not check agent ownership - binding another user's agent id succeeds")
+    void bindingForeignAgentIsNotBlockedByRag() {
+        // 🔴 已知风险（跨模块）：RAG 侧没有 agent 归属模型（agent_trace 归核心 E），
+        // 挂库时只能校验「知识库属于当前用户」，无法校验「agent 属于当前用户」。
+        // 这条用例把现状锁住：一旦核心侧补上 agent 归属校验，这里必须同步改成期望 403。
+        // 归属口径上 RAG 只认 created_by：绑定行的主人是挂库人，不是 agent 主人。
+        Resp kbResp = post("/knowledge-bases",
+                Map.of("name", "ForeignAgent", "embeddingModelId", StubModelCatalogConfig.ACTIVE_1024),
+                asUser(9002L));
+        assertThat(kbResp.code()).as("create kb: %s", kbResp.body()).isZero();
+        String kbId = kbResp.data().path("kbId").asText();
+        long kbPk = Long.parseLong(kbId);
+
+        Resp bound = post("/agents/" + AGENT_ID + "/knowledge-bases",
+                Map.of("knowledgeBaseId", kbPk), asUser(9002L));
+        assertThat(bound.code()).as("bind to a foreign agent: %s", bound.body()).isZero();
+
+        assertThat(jdbc.queryForObject(
+                "SELECT created_by FROM agent_kb_binding WHERE agent_id = ? AND knowledge_base_id = ? "
+                        + "AND deleted_at IS NULL", Long.class, AGENT_ID, kbPk)).isEqualTo(9002L);
+
+        // 绑定行按 created_by 隔离：另一个用户在自己的通道里看不到这条绑定
+        Resp othersView = get("/agents/" + AGENT_ID + "/knowledge-bases", asUser(9001L));
+        assertThat(othersView.data().size()).isZero();
     }
 
     private int internalRetrieveCount() {
