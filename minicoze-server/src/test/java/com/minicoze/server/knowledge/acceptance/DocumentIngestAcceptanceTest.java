@@ -71,8 +71,24 @@ class DocumentIngestAcceptanceTest extends RagIntegrationTestBase {
     }
 
     @Test
-    @DisplayName("docx registers but fails at PARSING with a clear reason; reparse runs again cleanly")
-    void docxFailsAndReparse() {
+    @DisplayName("docx is parsed by POI and reaches READY with vectors")
+    void docxIsParsed() {
+        String kbId = createKb("Docx");
+        String url = TestFileServer.serve("policy.docx",
+                Fixtures.docx(Fixtures.KEYWORD_TEXT + " Return policy details are documented here."));
+
+        Resp registered = post("/knowledge-bases/" + kbId + "/documents", Map.of(
+                "fileId", "1900000000000000001", "fileName", "policy.docx", "fileUrl", url));
+        String docId = registered.data().path("docId").asText();
+
+        JsonNode ready = awaitDocStatus(docId, "READY", "FAILED");
+        assertThat(ready.path("status").asText()).as("docx should parse: %s", ready).isEqualTo("READY");
+        assertThat(vectorCount(docId)).isGreaterThan(0);
+    }
+
+    @Test
+    @DisplayName("corrupted docx fails at PARSING with a clear reason; reparse runs again cleanly")
+    void brokenDocxFailsAndReparse() {
         String kbId = createKb("Reparse");
         String url = TestFileServer.serve("old.docx", TestFileServer.utf8("fake docx bytes"));
 

@@ -49,6 +49,8 @@ import com.minicoze.server.security.JwtTokenProvider;
         "minicoze.internal.token=test-internal-token-0123456789abcdef",
         "minicoze.embedding.allow-env-fallback=false",
         "minicoze.knowledge.embed-batch-size=2",
+        // 测试用 file server 跑在 127.0.0.1：SSRF 加固默认拦私网，测试里显式放行
+        "minicoze.knowledge.file-fetch.allow-private-addresses=true",
         "springdoc.api-docs.enabled=false",
         "knife4j.enable=false"
 })

@@ -36,7 +36,7 @@ public class DocumentServiceImpl implements DocumentService {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentServiceImpl.class);
 
-    /** 一期无解析器但可登记的格式：doc/docx 在 PARSING 阶段 FAILED */
+    /** 可登记的格式：pdf/md/txt/doc/docx 都有对应解析器（docx=POI XWPF，doc=POI HWPF） */
     private static final Set<String> ALLOWED_TYPES = Set.of("pdf", "md", "txt", "doc", "docx");
     private static final Set<String> STATUSES = Set.of(
             "UPLOADED", "PARSING", "CHUNKING", "EMBEDDING", "READY", "FAILED");
