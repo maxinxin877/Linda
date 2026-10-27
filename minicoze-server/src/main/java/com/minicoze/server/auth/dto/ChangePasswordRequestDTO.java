@@ -1,8 +1,4 @@
-<<<<<<< HEAD:minicoze-server/src/main/java/com/minicoze/server/dto/ChangePasswordRequestDTO.java
-package com.minicoze.server.dto;
-=======
 package com.minicoze.server.auth.dto;
->>>>>>> origin/main:minicoze-server/src/main/java/com/minicoze/server/auth/dto/ChangePasswordRequestDTO.java
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;

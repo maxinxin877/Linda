@@ -1,8 +1,4 @@
-<<<<<<< HEAD:minicoze-server/src/main/java/com/minicoze/server/dto/RegisterRequestDTO.java
-package com.minicoze.server.dto;
-=======
 package com.minicoze.server.auth.dto;
->>>>>>> origin/main:minicoze-server/src/main/java/com/minicoze/server/auth/dto/RegisterRequestDTO.java
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;

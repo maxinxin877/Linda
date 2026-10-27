@@ -26,7 +26,6 @@ import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.JwtTokenProvider;
 import com.minicoze.server.auth.service.UserService;
 import com.minicoze.server.auth.vo.CurrentUserVO;
-import com.minicoze.server.auth.vo.TokenVO;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -126,15 +125,12 @@ public class AuthController {
     @Operation(summary = "当前登录用户", description = "需携带有效 access_token Cookie 或 Authorization 头")
     @GetMapping("/me")
     public Result<CurrentUserVO> me(Authentication authentication) {
-        Long userId;
-        try {
-            userId = CurrentUserHolder.requireUserId();
-        } catch (BusinessException ex) {
-            return Result.fail(ex.getCode(), ex.getMessage());
-        }
+        Long userId = CurrentUserHolder.requireUserId();
         User user = userService.findById(userId);
         if (user == null) {
-            return Result.fail(ErrorCode.UNAUTHORIZED);
+            // 令牌没过期但账号已被删。必须抛出去而不是 return：直接 return 会被序列化成 HTTP 200，
+            // 而前端只在 401 上触发刷新令牌与跳登录，200 会让用户卡在假登录态
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "用户不存在");
         }
         CurrentUserVO vo = userService.toCurrentUserVO(user);
         vo.setAuthorities(authoritiesOf(authentication));

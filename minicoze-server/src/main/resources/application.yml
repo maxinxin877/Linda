@@ -148,7 +148,7 @@ minicoze:
     prefix: ${JWT_PREFIX:Bearer}
   oauth:
     # OAuth 2.0 授权码流程配置；未配置时回调接口返回 OAUTH_NOT_CONFIGURED
-    redirect-uri: ${OAUTH_REDIRECT_URI:http://localhost:3000/oauth/callback}
+    # 回调地址由前端构造并作为 /auth/oauth/callback 的 redirectUri 参数传入，后端不持有该配置
     google:
       client-id: ${GOOGLE_CLIENT_ID:}
       client-secret: ${GOOGLE_CLIENT_SECRET:}

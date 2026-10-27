@@ -1,8 +1,4 @@
-<<<<<<< HEAD:minicoze-server/src/main/java/com/minicoze/server/dto/UpdateProfileRequestDTO.java
-package com.minicoze.server.dto;
-=======
 package com.minicoze.server.auth.dto;
->>>>>>> origin/main:minicoze-server/src/main/java/com/minicoze/server/auth/dto/UpdateProfileRequestDTO.java
 
 import jakarta.validation.constraints.Size;
 

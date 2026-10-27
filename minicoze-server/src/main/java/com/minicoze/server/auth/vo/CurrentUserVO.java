@@ -33,12 +33,18 @@ public class CurrentUserVO {
     @Schema(description = "权限列表", example = "[\"ROLE_USER\"]")
     private List<String> authorities;
 
+    @Schema(description = "个人空间，注册时自动创建")
+    private WorkspaceVO workspace;
+
     public CurrentUserVO() {
     }
 
-    public CurrentUserVO(String username, List<String> authorities) {
-        this.username = username;
-        this.authorities = authorities;
+    public WorkspaceVO getWorkspace() {
+        return workspace;
+    }
+
+    public void setWorkspace(WorkspaceVO workspace) {
+        this.workspace = workspace;
     }
 
     public Long getId() {
