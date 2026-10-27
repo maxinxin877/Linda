@@ -18,10 +18,7 @@ import com.minicoze.server.workflow.vo.WorkflowVO;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
@@ -73,6 +70,11 @@ public class WorkflowServiceImpl implements WorkflowService {
         if (request.getName() != null) entity.setName(request.getName());
         if (request.getDescription() != null) entity.setDescription(request.getDescription());
         if (request.getDefinition() != null) entity.setDefinition(request.getDefinition()); // 🌟 直接传 JsonNode
+        // 🌟 新增：更新状态
+        if (request.getStatus() != null) {
+            entity.setStatus(request.getStatus());
+        }
+
         entity.setUpdatedAt(LocalDateTime.now());
         workflowMapper.updateById(entity);
         return toDetailVO(entity);
@@ -92,7 +94,7 @@ public class WorkflowServiceImpl implements WorkflowService {
     }
 
     @Override
-    public String runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId) {
+    public Map<String,Object> runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId) {
         WorkflowEntity workflow = getEntityOrThrow(workflowId);
         CanvasGraphDTO graph;
         try {
@@ -112,15 +114,20 @@ public class WorkflowServiceImpl implements WorkflowService {
         workflowRunMapper.insert(runEntity);
 
         try {
-            String result = workflowEngine.runWorkflow(graph, inputParams, traceId, runEntity.getId(), agentId);
+            JsonNode result = workflowEngine.runWorkflow(graph, inputParams, traceId, runEntity.getId(), agentId);
 
             runEntity.setStatus("success");
             if (result != null) {
-                runEntity.setOutput(objectMapper.valueToTree(result));
+                runEntity.setOutput(result);
             }
             runEntity.setEndedAt(LocalDateTime.now());
             workflowRunMapper.updateById(runEntity);
-            return result;
+
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("runId", runEntity.getId());
+            data.put("success", true);
+            data.put("result", result != null ? result : objectMapper.createObjectNode());
+            return data;
         } catch (BusinessException e) {
             // ✅ 业务异常（如环检测失败、缺少配置）：流水记为 failed，并且把 40000 原样抛出
             runEntity.setStatus("failed");
@@ -145,19 +152,21 @@ public class WorkflowServiceImpl implements WorkflowService {
             return new ArrayList<>();
         }
 
-        // 批量查询
-        List<WorkflowEntity> workflows = workflowMapper.selectBatchIds(workflowIds);
+        // 🌟 在 SQL 层面直接过滤掉：非 active 的、已软删除的
+        List<WorkflowEntity> workflows = workflowMapper.selectList(
+                new LambdaQueryWrapper<WorkflowEntity>()
+                        .in(WorkflowEntity::getId, workflowIds)
+                        .eq(WorkflowEntity::getStatus, "active")
+                        .isNull(WorkflowEntity::getDeletedAt)
+        );
 
-        // 组装并返回
+        // 组装并返回（不需要再 filter 了，因为查出来的都是干净的）
         return workflows.stream()
-                .filter(w -> w.getDeletedAt() == null) // 过滤已删除的
                 .map(w -> {
                     Map<String, Object> map = new HashMap<>();
-                    // 直接放 Long，全局 JsonSerialize 注解会自动帮你转 String
                     map.put("id", w.getId());
                     map.put("code", w.getCode());
                     map.put("name", w.getName());
-                    // 防御大模型遇到 null 崩溃
                     map.put("description", w.getDescription() != null ? w.getDescription() : "");
                     return map;
                 }).collect(Collectors.toList());

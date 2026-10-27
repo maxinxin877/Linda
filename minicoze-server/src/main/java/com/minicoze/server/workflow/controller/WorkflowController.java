@@ -84,16 +84,15 @@ public class WorkflowController {
 
     @Operation(summary = "执行工作流", description = "核心 E 或测试调用此接口运行工作流")
     @PostMapping("/run")
-    public Result<String> run(@Valid @RequestBody RunWorkflowRequestDTO request) {
+    public Result<Map<String, Object>> run(@Valid @RequestBody RunWorkflowRequestDTO request) {
         String traceId = TraceIdContext.get();
 
-        String result = workflowService.runWorkflow(
+        return Result.success(workflowService.runWorkflow(
                 request.getWorkflowId(),
                 request.getInputParams(),
                 traceId,
                 request.getToolCallId(),
                 request.getAgentId()
-        );
-        return Result.success(result);
+        ));
     }
 }

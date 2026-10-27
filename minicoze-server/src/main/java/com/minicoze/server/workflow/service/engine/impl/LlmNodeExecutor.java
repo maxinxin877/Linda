@@ -15,15 +15,29 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * LLM 大模型节点执行器。
+ *
+ * TODO: 待陈睿的“模型配置管理模块”合并入主干后：
+ * 1. 通过构造函数注入 ModelConfigService。
+ * 2. 调用其接口获取动态的 pythonUrl、modelName 和 apiKey，移除硬编码。
+ */
 @Component
 public class LlmNodeExecutor implements NodeExecutor {
 
-    private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
+    private final RestTemplate restTemplate;
 
-    public LlmNodeExecutor(ObjectMapper objectMapper) {
-        this.restTemplate = new RestTemplate();
+    // TODO: 等陈睿合并代码后，解开下行注释
+    // private final ModelConfigService modelConfigService;
+
+    public LlmNodeExecutor(ObjectMapper objectMapper
+                           // TODO: 等陈睿合并代码后，解开下行参数
+                           // , ModelConfigService modelConfigService
+    ) {
         this.objectMapper = objectMapper;
+        this.restTemplate = new RestTemplate(); // 建议以后换成注入统一的 RestTemplate Bean
+        // this.modelConfigService = modelConfigService;
     }
 
     @Override
@@ -31,13 +45,21 @@ public class LlmNodeExecutor implements NodeExecutor {
         try {
             String prompt = "";
             String systemPrompt = "";
+
+            // 🌟 过渡期的默认值（写死部分，等陈睿模块接进来后动态获取）
             String modelName = "deepseek-v4.1-flash";
+            String pythonUrl = "http://localhost:8000/ai/chat";
 
             if (node.getData() != null) {
                 if (node.getData().has("userPrompt")) prompt = node.getData().get("userPrompt").asText();
                 if (node.getData().has("systemPrompt")) systemPrompt = node.getData().get("systemPrompt").asText();
                 if (node.getData().has("model")) modelName = node.getData().get("model").asText();
             }
+
+            // TODO: 陈睿模块接进来后，应该由这里去拿配置，而不是写死
+            // ModelConfigDTO config = modelConfigService.getConfig(modelName);
+            // String realModel = config.getModelName();
+            // String realUrl = config.getUrl();
 
             // 兜底：如果画布里没配 userPrompt，就把上游传过来的纯文本直接当 prompt
             if (prompt == null || prompt.isEmpty()) {
@@ -59,7 +81,6 @@ public class LlmNodeExecutor implements NodeExecutor {
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
-            String pythonUrl = "http://localhost:8000/ai/chat";
             System.out.println("🧠 LLM 节点正在请求 Python，Model: " + modelName + ", Prompt: " + prompt);
 
             @SuppressWarnings("unchecked")
