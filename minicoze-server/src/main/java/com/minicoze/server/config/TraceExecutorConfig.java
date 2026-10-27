@@ -22,6 +22,11 @@ import com.minicoze.server.security.TraceMdcTaskDecorator;
  * {@code ForkJoinPool.commonPool()}，不经过任何 {@code TaskDecorator}，traceId 必丢。
  * 需要并发时请注入本 Bean（注入名 {@code traceExecutor}）。
  *
+ * <p><b>⚠️ 覆盖范围仅限「经本线程池提交的任务」</b>：Reactor 的
+ * {@code reactor-http-nio-*} / {@code boundedElastic-*} 不经过这里，
+ * 在那里读 traceId 需要自己搬（见 {@code PythonAgentClientServiceImpl#withTrace}）。
+ * 别以为挂了 TaskDecorator 就万事大吉——这个误解导致过流式日志全部 {@code [traceId=-]}。
+ *
  * <p><b>参数取舍</b>：core 4 / max 16 / queue 256，线程名固定前缀 {@code trace-}——
  * 线程名带前缀是排查时 {@code jstack} 能一眼认出这批线程的关键。
  */

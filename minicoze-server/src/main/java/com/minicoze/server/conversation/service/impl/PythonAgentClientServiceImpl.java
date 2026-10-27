@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -12,6 +13,7 @@ import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -82,6 +84,11 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
         // 🔴 用 subscribe + latch 而非 blockLast：后者返回 void，拿不到 Disposable
         //    就无法从别的线程打断——这是「中断不断流」的技术根因。
         //    NDJSON（一行一个 JSON），不是 SSE，混淆会导致解析全失败。
+        //
+        // 🔴 traceId 必须手动搬过线程：不指定 Scheduler 时三个回调都跑在
+        //    reactor-http-nio-* 上，那里没有 MDC 也没有 ThreadLocal，
+        //    TraceMdcTaskDecorator 只装饰 traceExecutor 提交的任务，覆盖不到。
+        //    不搬的后果是流式期间全部日志打成 [traceId=-]——流式链路恰恰最需要 traceId。
         Disposable disposable = webClient.post()
                 .uri(HttpClientConfig.AI_AGENT_RUN_PATH)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -91,7 +98,7 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
                 .bodyToFlux(String.class)
                 .timeout(timeout)
                 .subscribe(
-                        line -> {
+                        line -> withTrace(traceId, () -> {
                             // 🔴 取消后必须立刻停止派发：dispose() 只断开订阅，
                             //    已进入 reactor 缓冲的帧仍会继续回调，用户点了停止还会再冒出 token
                             if (cancelled.get()) {
@@ -102,12 +109,12 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
                                 throw new BusinessException(ErrorCode.STREAM_TOO_LONG);
                             }
                             dispatch(line, onEvent);
-                        },
-                        ex -> {
+                        }),
+                        ex -> withTrace(traceId, () -> {
                             failure.set(ex);
                             done.countDown();
-                        },
-                        done::countDown);
+                        }),
+                        () -> withTrace(traceId, done::countDown));
 
         StreamCancelHandle handle = new DisposableHandle(disposable, done, cancelled);
         register(traceId, handle);
@@ -167,6 +174,47 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
         }
     }
 
+    /**
+     * 在回调线程上临时绑定 traceId，执行完毕立即还原。
+     *
+     * <p>🔴 <b>为什么需要它</b>：{@code webClient...subscribe(...)} 未指定 Scheduler 时，
+     * 三个回调都跑在 {@code reactor-http-nio-*} 线程上。MDC 与
+     * {@link TraceIdContext} 都是 ThreadLocal，不会自动跨线程；而
+     * {@code TraceMdcTaskDecorator} 只装饰 {@code traceExecutor} 提交的任务，
+     * 覆盖不到 Reactor 的事件循环线程。结果就是流式期间所有日志打成 {@code [traceId=-]}。
+     *
+     * <p>🔴 <b>必须用 try/finally 还原快照，而不是简单 clear</b>：Reactor 线程是复用的，
+     * 直接 {@code clear()} 会连带清掉该线程上可能存在的其他上下文；忘记清理则会把本请求的
+     * traceId 泄漏给复用该线程的下一个不相干请求。保存「执行前快照」并在 finally 还原，
+     * 两种风险都规避。
+     *
+     * <p>不用 {@code Hooks.onEachOperator} 或 {@code contextWrite}：前者影响全局所有流、
+     * 埋雷太深；后者只能传 Reactor Context，读不到 {@link TraceIdContext} 这个 ThreadLocal。
+     *
+     * @param traceId 提交线程上捕获的 traceId；为 null 时只执行不绑定（非请求线程的正常情形）
+     */
+    private void withTrace(String traceId, Runnable action) {
+        String previousTraceId = TraceIdContext.get();
+        Map<String, String> previousMdc = MDC.getCopyOfContextMap();
+        try {
+            if (traceId != null) {
+                TraceIdContext.bind(traceId);
+            }
+            action.run();
+        } finally {
+            if (previousMdc != null) {
+                MDC.setContextMap(previousMdc);
+            } else {
+                MDC.clear();
+            }
+            if (previousTraceId != null) {
+                TraceIdContext.bind(previousTraceId);
+            } else {
+                TraceIdContext.clear();
+            }
+        }
+    }
+
     /** 把 Reactor 异常翻译成业务码。取消不在此列，已在上层短路 */
     private RuntimeException translate(Throwable ex, int timeoutSeconds) {
         if (ex instanceof BusinessException be) {
@@ -184,9 +232,15 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
             log.error("[chat] Python 不可达 traceId={}", TraceIdContext.get(), ex);
             return new BusinessException(ErrorCode.UPSTREAM_ERROR, "Agent 服务不可达");
         }
-        // 走到这里基本是 reactor timeout() 抛的 TimeoutException
-        log.error("[chat] Python 流式超时（上限 {}s）traceId={}", timeoutSeconds, TraceIdContext.get(), ex);
-        return new BusinessException(ErrorCode.AGENT_TIMEOUT);
+        if (ex instanceof TimeoutException) {
+            log.error("[chat] Python 流式超时（上限 {}s）traceId={}", timeoutSeconds, TraceIdContext.get(), ex);
+            return new BusinessException(ErrorCode.AGENT_TIMEOUT);
+        }
+        // 🔴 兜底不再当作超时：50401 会把人引去查「下游慢」，而走到这里的异常与超时无关。
+        //    宁可给一个模糊的 50201，也不要给一个明确但错误的诊断方向。
+        log.error("[chat] Python 流式异常（未分类）traceId={}", TraceIdContext.get(), ex);
+        return new BusinessException(ErrorCode.UPSTREAM_ERROR,
+                "Agent 服务流式异常：" + ex.getClass().getSimpleName());
     }
 
     /** 解析一行并回调。解析失败或回调抛异常都不中断流 */

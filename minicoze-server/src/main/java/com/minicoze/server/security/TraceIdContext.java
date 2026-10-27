@@ -16,8 +16,12 @@ import com.minicoze.server.common.constant.TraceConstants;
  * <p>⚠️ <b>必须在 finally 里 {@link #clear()}</b>：Tomcat 线程池复用线程，不清理会把上一个请求的
  * traceId 泄漏给下一个不相干请求，表现为「A 用户日志里出现 B 用户 traceId」——最难查的一类污染。
  *
- * <p>⚠️ <b>跨线程必须显式传递</b>：SSE / 线程池场景 MDC 不自动跨线程，须走
- * {@code TraceMdcTaskDecorator}；直接 {@code CompletableFuture.supplyAsync(...)} 会丢 traceId。
+ * <p>⚠️ <b>跨线程必须显式传递</b>：ThreadLocal / MDC 都不会自动跨线程。两条路——
+ * 线程池任务走 {@code TraceMdcTaskDecorator}（只装饰 {@code traceExecutor}，
+ * 直接 {@code CompletableFuture.supplyAsync(...)} 会丢）；
+ * Reactor 回调走「提交线程取快照 + 回调内 bind + finally 还原」，
+ * 见 {@code PythonAgentClientServiceImpl#withTrace}。新增第三方线程入口时，
+ * 这两套覆盖不到，必须自己搬。
  *
  * @see com.minicoze.server.config.TraceExecutorConfig
  */
