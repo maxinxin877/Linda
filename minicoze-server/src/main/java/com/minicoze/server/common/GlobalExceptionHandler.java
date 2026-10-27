@@ -14,6 +14,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -74,6 +75,19 @@ public class GlobalExceptionHandler {
                                          HttpServletResponse response) throws IOException {
         log.warn("request body not readable: {}", ex.getMessage());
         write(response, ErrorCode.PARAM_INVALID.getHttpStatus(), Result.fail(ErrorCode.PARAM_INVALID));
+    }
+
+    /**
+     * 路径 / 查询参数类型不匹配（如 {@code GET /api/models/abc}）。
+     *
+     * <p>属于参数问题，必须回 40000；不接这一条会落到兜底 {@code Exception} 变成 50000，
+     * 前端会误以为是服务端故障。
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public void handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+                                   HttpServletResponse response) throws IOException {
+        log.warn("argument type mismatch: name={} value={}", ex.getName(), ex.getValue());
+        writeWithCode(response, ErrorCode.PARAM_INVALID, "参数 " + ex.getName() + " 格式非法");
     }
 
     /** Accept 头无法满足（406）：不写 body，且不计入兜底 500 */
