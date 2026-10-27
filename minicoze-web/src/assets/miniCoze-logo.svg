@@ -1,0 +1,20 @@
+<svg width="240" height="80" viewBox="0 0 240 80" xmlns="http://www.w3.org/2000/svg">
+  <!-- 粉色配色：主粉 #f284a1，浅粉 #f8b6c7 -->
+  <!-- 左侧纽扣脸图标，低卡通感，纽扣原型 -->
+  <g fill="#f284a1">
+    <!-- 纽扣外圈 -->
+    <circle cx="40" cy="40" r="28" stroke="#f284a1" stroke-width="3" fill="none"/>
+    <!-- 纽扣中心孔（简约眼睛，克制不萌） -->
+    <circle cx="32" cy="34" r="3.2"/>
+    <circle cx="48" cy="34" r="3.2"/>
+    <!-- 简约细嘴，减少卡通感，平直线条 -->
+    <path d="M33 48 Q40 52 47 48" stroke="#f284a1" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <!-- 纽扣四个小圆孔 -->
+    <circle cx="26" cy="26" r="2.2" fill="#f284a1"/>
+    <circle cx="54" cy="26" r="2.2" fill="#f284a1"/>
+    <circle cx="26" cy="54" r="2.2" fill="#f284a1"/>
+    <circle cx="54" cy="54" r="2.2" fill="#f284a1"/>
+  </g>
+  <!-- 右侧 miniCoze 文字 -->
+  <text x="80" y="48" font-family="system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#f284a1">miniCoze</text>
+</svg>
