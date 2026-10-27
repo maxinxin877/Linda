@@ -132,9 +132,10 @@ services:
       retries: 10
       start_period: 15s
 
-  # 数据库：仅提供空实例，本阶段不含任何表结构设计
+  # 数据库：RAG 知识库依赖 pgvector 扩展，必须使用官方 pgvector 镜像
+  # （postgres:16-alpine 不含 vector 扩展，V1.1.1 迁移会失败）
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     container_name: minicoze-postgres
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-minicoze}

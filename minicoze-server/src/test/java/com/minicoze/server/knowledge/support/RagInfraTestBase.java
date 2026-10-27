@@ -1,0 +1,294 @@
+package com.minicoze.server.knowledge.support;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.awaitility.Awaitility;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+
+import com.minicoze.server.security.JwtTokenProvider;
+
+/**
+ * Base for RAG acceptance tests: real Spring context, real Flyway migrations,
+ * real pgvector database, real HTTP filters (trace id + JWT + internal auth).
+ *
+ * <p>Only the model-management service is faked (see StubModelCatalogConfig).
+ *
+ * <p>鉴权默认开启：每个请求自动带一个真实 JWT（{@link #TEST_USER_ID}），
+ * 因为写操作会走 {@code CurrentUserHolder.requireUserId()} 拿 userId。
+ *
+ * <p>HTTP is issued through the JDK client on purpose: HttpURLConnection (used by
+ * RestTemplate) turns a 401 response into a retry error and hides the response body,
+ * and the internal-auth contract is precisely about that 401 body.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@TestPropertySource(properties = {
+        "minicoze.security.enabled=true",
+        "minicoze.app-env=test",
+        "minicoze.internal.token=test-internal-token-0123456789abcdef",
+        "minicoze.embedding.allow-env-fallback=false",
+        "minicoze.knowledge.embed-batch-size=2",
+        "springdoc.api-docs.enabled=false",
+        "knife4j.enable=false"
+})
+public abstract class RagInfraTestBase {
+
+    /** 验收测试统一使用的用户 id，created_by 等落库字段都取自它 */
+    protected static final Long TEST_USER_ID = 9001L;
+
+    protected static final PostgreSQLContainer<?> POSTGRES =
+            new PostgreSQLContainer<>("pgvector/pgvector:pg16")
+                    .withDatabaseName("minicoze_test")
+                    .withUsername("minicoze")
+                    .withPassword("minicoze");
+
+    static {
+        POSTGRES.start();
+    }
+
+    @DynamicPropertySource
+    static void datasourceProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.flyway.enabled", () -> "true");
+    }
+
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+
+    @Autowired
+    protected JdbcTemplate jdbc;
+
+    @Autowired
+    protected ObjectMapper json;
+
+    @Autowired
+    protected JwtTokenProvider jwtTokenProvider;
+
+    /**
+     * 是否给每个请求自动带上 JWT。默认开：RAG 写操作需要真实用户身份
+     * （CurrentUserHolder.requireUserId），关掉鉴权就无从谈起。
+     * 需要测匿名请求的用例覆写为 false。
+     */
+    protected boolean autoAuth() {
+        return true;
+    }
+
+    @LocalServerPort
+    protected int port;
+
+    @BeforeEach
+    void cleanDatabase() {
+        jdbc.execute("TRUNCATE TABLE knowledge_base, knowledge_document, knowledge_chunk, "
+                + "chunk_vector, agent_kb_binding, retrieve_trace");
+    }
+
+    /** HTTP response wrapper: status + parsed body + headers. */
+    protected record Resp(int status, JsonNode body, HttpHeaders headers) {
+
+        public int code() {
+            return body.path("code").asInt(-1);
+        }
+
+        public JsonNode data() {
+            return body.path("data");
+        }
+    }
+
+    protected Resp get(String path) {
+        return exchange(HttpMethod.GET, path, null, null);
+    }
+
+    protected Resp get(String path, Map<String, String> headers) {
+        return exchange(HttpMethod.GET, path, null, headers);
+    }
+
+    protected Resp post(String path, Object body) {
+        return exchange(HttpMethod.POST, path, body, null);
+    }
+
+    protected Resp post(String path, Object body, Map<String, String> headers) {
+        return exchange(HttpMethod.POST, path, body, headers);
+    }
+
+    protected Resp put(String path, Object body) {
+        return exchange(HttpMethod.PUT, path, body, null);
+    }
+
+    protected Resp put(String path, Object body, Map<String, String> headers) {
+        return exchange(HttpMethod.PUT, path, body, headers);
+    }
+
+    protected Resp delete(String path) {
+        return exchange(HttpMethod.DELETE, path, null, null);
+    }
+
+    protected Resp delete(String path, Map<String, String> headers) {
+        return exchange(HttpMethod.DELETE, path, null, headers);
+    }
+
+    /**
+     * 以指定用户身份发请求的请求头（覆盖默认的 {@link #TEST_USER_ID} 身份）。
+     *
+     * <p>归属类用例需要「另一个用户」：默认身份是 9001，用例里用 {@code asUser(9002)}
+     * 换一个真实 JWT（同样的签发逻辑，不是伪造身份）。
+     */
+    protected Map<String, String> asUser(long userId) {
+        return Map.of("Authorization",
+                "Bearer " + jwtTokenProvider.createToken(userId, List.of("user")));
+    }
+
+    protected Resp exchange(HttpMethod method, String path, Object body, Map<String, String> headers) {
+        Map<String, String> effective = new LinkedHashMap<>();
+        if (headers != null) {
+            effective.putAll(headers);
+        }
+        effective.putIfAbsent("X-Trace-Id", newTraceId());
+        if (autoAuth()) {
+            effective.putIfAbsent("Authorization", "Bearer " + jwtTokenProvider
+                    .createToken(TEST_USER_ID, List.of("user")));
+        }
+
+        String payload = body == null ? null
+                : (body instanceof String raw ? raw : writeJson(body));
+        HttpRequest.BodyPublisher publisher = payload == null
+                ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(payload);
+
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:" + port + "/api" + path))
+                .timeout(Duration.ofSeconds(30))
+                .method(method.name(), publisher);
+        effective.forEach(builder::header);
+        if (payload != null) {
+            builder.setHeader("Content-Type", "application/json");
+        }
+
+        try {
+            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            HttpHeaders responseHeaders = new HttpHeaders();
+            response.headers().map().forEach((key, values) -> responseHeaders.put(key, new ArrayList<>(values)));
+            JsonNode parsed;
+            String rawBody = response.body();
+            if (rawBody == null || rawBody.isBlank()) {
+                parsed = json.createObjectNode();
+            } else {
+                try {
+                    parsed = json.readTree(rawBody);
+                } catch (Exception e) {
+                    parsed = json.createObjectNode().put("raw", rawBody);
+                }
+            }
+            return new Resp(response.statusCode(), parsed, responseHeaders);
+        } catch (Exception e) {
+            throw new IllegalStateException("HTTP call failed: " + method + " " + path, e);
+        }
+    }
+
+    protected String writeJson(Object value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (Exception e) {
+            throw new IllegalStateException("failed to serialize request body", e);
+        }
+    }
+
+    protected static String newTraceId() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    // ------------------------------------------------------------------
+    // domain helpers
+    // ------------------------------------------------------------------
+
+    protected String createKb(String name) {
+        return createKb(name, StubModelCatalogConfig.ACTIVE_1024);
+    }
+
+    protected String createKb(String name, String modelId) {
+        Resp resp = post("/knowledge-bases", Map.of("name", name, "embeddingModelId", modelId));
+        assertThat(resp.code()).as("create kb: %s", resp.body()).isZero();
+        return resp.data().path("kbId").asText();
+    }
+
+    protected String registerDoc(String kbId, String fileName, String fileUrl) {
+        Resp resp = post("/knowledge-bases/" + kbId + "/documents", Map.of(
+                "fileId", "1900000000000000001",
+                "fileName", fileName,
+                "fileUrl", fileUrl));
+        assertThat(resp.code()).as("register doc: %s", resp.body()).isZero();
+        return resp.data().path("docId").asText();
+    }
+
+    protected String registerTextDoc(String kbId, String fileName, String content) {
+        String url = TestFileServer.serve(fileName, TestFileServer.utf8(content));
+        return registerDoc(kbId, fileName, url);
+    }
+
+    protected JsonNode indexStatus(String docId) {
+        Resp resp = get("/documents/" + docId + "/index-status");
+        assertThat(resp.code()).as("index-status: %s", resp.body()).isZero();
+        return resp.data();
+    }
+
+    /** Polls the async index job until it reaches one of the expected terminal states. */
+    protected JsonNode awaitDocStatus(String docId, String... expected) {
+        List<String> targets = List.of(expected);
+        Awaitility.await("index-status " + docId)
+                .atMost(Duration.ofSeconds(60))
+                .pollInterval(Duration.ofMillis(200))
+                .until(() -> {
+                    Resp resp = get("/documents/" + docId + "/index-status");
+                    return resp.code() == 0 && targets.contains(resp.data().path("status").asText());
+                });
+        return indexStatus(docId);
+    }
+
+    /** Registers a txt document and waits until it is READY. */
+    protected String createReadyTextDoc(String kbId, String content) {
+        String docId = registerTextDoc(kbId, "policy-" + System.nanoTime() + ".txt", content);
+        JsonNode status = awaitDocStatus(docId, "READY", "FAILED");
+        assertThat(status.path("status").asText()).as("doc %s status: %s", docId, status).isEqualTo("READY");
+        return docId;
+    }
+
+    protected long vectorCount(String docId) {
+        Long count = jdbc.queryForObject(
+                "SELECT count(*) FROM chunk_vector cv JOIN knowledge_chunk c ON c.id = cv.chunk_id "
+                        + "WHERE c.document_id = ?",
+                Long.class, Long.parseLong(docId));
+        return count == null ? 0L : count;
+    }
+
+    protected long activeBindingRows(long agentId, long kbId) {
+        Long count = jdbc.queryForObject(
+                "SELECT count(*) FROM agent_kb_binding WHERE agent_id = ? AND knowledge_base_id = ? "
+                        + "AND deleted_at IS NULL",
+                Long.class, agentId, kbId);
+        return count == null ? 0L : count;
+    }
+}

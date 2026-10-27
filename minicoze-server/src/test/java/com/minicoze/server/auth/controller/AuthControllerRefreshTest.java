@@ -15,7 +15,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 import com.minicoze.server.auth.service.UserService;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.config.JwtProperties;
 import com.minicoze.server.security.CookieUtil;
 import com.minicoze.server.security.JwtTokenProvider;
