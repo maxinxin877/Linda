@@ -280,7 +280,7 @@ public class AgentServiceImpl implements AgentService {
         CompletableFuture<List<Long>> kbs = CompletableFuture.supplyAsync(() -> kbBindingMapper.selectActive(agentId).stream().map(e -> e.getKnowledgeBaseId()).toList(), traceExecutor);
         CompletableFuture<List<Long>> workflows = CompletableFuture.supplyAsync(() -> workflowBindingMapper.selectActive(agentId).stream().map(e -> e.getWorkflowId()).toList(), traceExecutor);
         try {
-            return new AgentRuntimeConfigVO(agentId.toString(), versionId.toString(), version.getSystemPrompt(),
+            return new AgentRuntimeConfigVO(agentId.toString(), stringValue(agent.getCreatedBy()), versionId.toString(), version.getSystemPrompt(),
                     version.getModelConfigId() == null ? null : version.getModelConfigId().toString(), version.getModelProvider(), version.getModelName(),
                     version.getTemperature(), version.getTopP(), version.getMaxTokens(), version.getHistoryTurns(),
                     workflows.join(), kbs.join(), plugins.join());
