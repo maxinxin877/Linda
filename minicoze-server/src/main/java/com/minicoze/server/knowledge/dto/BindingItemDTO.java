@@ -20,6 +20,6 @@ public record BindingItemDTO(
         @Schema(description = "该库检索 topK（1~20），一期恒 null", example = "5")
         @Min(1) @Max(20) Integer topK,
 
-        @Schema(description = "该库最小相似度（0~1），一期恒 null", example = "0.7")
+        @Schema(description = "该库最小相似度（0~1），一期恒 null", example = "0.35")
         @DecimalMin("0") @DecimalMax("1") BigDecimal scoreThreshold) {
 }

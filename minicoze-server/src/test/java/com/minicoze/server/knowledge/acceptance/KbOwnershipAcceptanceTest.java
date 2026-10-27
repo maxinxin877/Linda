@@ -2,34 +2,31 @@ package com.minicoze.server.knowledge.acceptance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.minicoze.server.knowledge.support.FakeModelServer;
-import com.minicoze.server.knowledge.support.RagInfraTestBase;
+import com.minicoze.server.knowledge.support.RagIntegrationTestBase;
+import com.minicoze.server.knowledge.support.StubModelCatalogConfig;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 
 /**
  * 知识库归属私有化验收（review/11 §2.1–2.5 + §2.7 / §2.13a / §2.15 的归属口径）。
  *
- * <p>场景：用户 A（{@link RagInfraTestBase#TEST_USER_ID}）建库，用户 B（9002）越权访问。
+ * <p>场景：用户 A（{@link com.minicoze.server.knowledge.support.RagInfraTestBase#TEST_USER_ID}）建库，用户 B（9002）越权访问。
  * <ul>
  *   <li>B 的库列表里看不到 A 的库；详情 / 改名 / 删除一律 44001（不区分「不存在」与「别人的」）；</li>
  *   <li>B 挂不了 A 的库（44001）；A 挂上之后 B 解绑被拒（40300），绑定行仍然有效；</li>
  *   <li>B 看不到 A 的库的文档列表（44001）。</li>
  * </ul>
  *
- * <p>建库需要模型管理侧可查：用 {@link FakeModelServer} 起一个假的模型服务
- * （与 {@link EmbeddingDirectCallAcceptanceTest} 同一套夹具），本用例只关心归属口径，
- * 不关心模型管理本身。
+ * <p>建库需要一个可用的 embedding 模型：用 {@link StubModelCatalogConfig} 的进程内 stub 目录
+ * （ACTIVE_1024 = 9001），本用例只关心归属口径，不关心模型管理本身。
  *
- * <p>🔴 <b>本用例需要 Docker</b>：{@link RagInfraTestBase} 用 Testcontainers 起真实
+ * <p>🔴 <b>本用例需要 Docker</b>：{@link com.minicoze.server.knowledge.support.RagInfraTestBase} 用 Testcontainers 起真实
  * pgvector（{@code pgvector/pgvector:pg16}）跑 Flyway 迁移。本机 Docker 未启动，
  * <b>该用例在本环境无法执行</b>（只能编译通过），属于环境限制而非用例缺陷。
  */
 @DisplayName("知识库归属私有化验收")
-class KbOwnershipAcceptanceTest extends RagInfraTestBase {
+class KbOwnershipAcceptanceTest extends RagIntegrationTestBase {
 
     /** 用户 B：与默认用户 A（9001）不同的真实 JWT 身份 */
     private static final long USER_B = 9002L;
@@ -37,15 +34,8 @@ class KbOwnershipAcceptanceTest extends RagInfraTestBase {
     /** 被用于越权尝试的 Agent（RAG 侧不校验 agent 归属，纯占位） */
     private static final long AGENT_ID = 970000000000000001L;
 
-    /** 假模型服务里的可用 1024 维模型 id */
-    private static final String MODEL_ACTIVE_1024 = String.valueOf(FakeModelServer.ACTIVE_MODEL_ID);
-
-    private static final FakeModelServer MODEL = new FakeModelServer();
-
-    @DynamicPropertySource
-    static void modelProperties(DynamicPropertyRegistry registry) {
-        registry.add("minicoze.model-service.base-url", MODEL::baseUrl);
-    }
+    /** 进程内 stub 目录里的可用 1024 维模型 id */
+    private static final String MODEL_ACTIVE_1024 = StubModelCatalogConfig.ACTIVE_1024;
 
     @Test
     @DisplayName("B 看不到 A 的库：列表不出现 + 详情/改名/删除都是 44001，A 自己仍可读")

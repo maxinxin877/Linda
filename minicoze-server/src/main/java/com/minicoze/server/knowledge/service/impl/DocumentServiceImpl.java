@@ -261,7 +261,7 @@ public class DocumentServiceImpl implements DocumentService {
 
     /** 内部服务通道豁免归属过滤（内部身份没有 userId）；用户通道按 created_by 过滤 */
     private boolean ownerEnforced() {
-        return !CurrentUserHolder.isInternalService();
+        return !InternalCaller.isInternalService();
     }
 
     /** 当前用户通道的归属用户 id；内部服务通道返回 null（不校验归属） */

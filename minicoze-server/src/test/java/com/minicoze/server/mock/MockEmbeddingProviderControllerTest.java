@@ -32,7 +32,7 @@ class MockEmbeddingProviderControllerTest {
     private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
             embed(String body) {
         return post("/mock-model-service/provider/v1/embeddings")
-                .header("Authorization", "Bearer mock")
+                .header("Authorization", "Bearer " + MockEmbeddingCredentialProvider.MOCK_API_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body);
     }

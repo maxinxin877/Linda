@@ -202,7 +202,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     /** 内部服务通道豁免归属过滤（内部身份没有 userId）；用户通道按 created_by 过滤 */
     private boolean ownerEnforced() {
-        return !CurrentUserHolder.isInternalService();
+        return !InternalCaller.isInternalService();
     }
 
     /** 取当前用户 id；内部通道返回 null（不校验归属） */

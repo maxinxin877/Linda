@@ -47,6 +47,9 @@ import com.minicoze.server.security.JwtTokenProvider;
         "minicoze.security.enabled=true",
         "minicoze.app-env=test",
         "minicoze.internal.token=test-internal-token-0123456789abcdef",
+        // 基础 D 合入后：API Key 加密主密钥必配，否则 ApiKeyCryptoServiceImpl 构造器抛异常、应用起不来
+        // Base64("0123456789abcdef0123456789abcdef") —— 测试专用，非任何环境真实密钥
+        "minicoze.model.api-key.aes-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         "minicoze.embedding.allow-env-fallback=false",
         "minicoze.knowledge.embed-batch-size=2",
         // 测试用 file server 跑在 127.0.0.1：SSRF 加固默认拦私网，测试里显式放行
@@ -107,6 +110,9 @@ public abstract class RagInfraTestBase {
     void cleanDatabase() {
         jdbc.execute("TRUNCATE TABLE knowledge_base, knowledge_document, knowledge_chunk, "
                 + "chunk_vector, agent_kb_binding, retrieve_trace");
+        // 模型目录现在来自真实基础 D（进程内调用），用例自己往 model_config 塞行；
+        // 不清就会串到别的用例（容器是静态的，全类共享一个库）
+        jdbc.execute("TRUNCATE TABLE model_config");
     }
 
     /** HTTP response wrapper: status + parsed body + headers. */

@@ -105,7 +105,7 @@ public final class BindingTableContract {
         dependency.put("knowledge_base_id", "检索 JOIN 绑定表、删知识库时软删该库全部绑定行");
         dependency.put("enabled", "绑定是否生效；映射不上会变成 null，所有绑定库被跳过 → 检索恒 0 命中");
         dependency.put("top_k", "绑定的 topK 覆盖全局默认 5");
-        dependency.put("score_threshold", "绑定的相似度阈值覆盖全局默认 0.7");
+        dependency.put("score_threshold", "绑定的相似度阈值覆盖全局默认 0.35");
         dependency.put("created_by", "绑定归属判定；映射不上会让归属校验失效（可解别人的绑定）");
         dependency.put("created_at", "绑定列表排序");
         dependency.put("updated_at", "软删与复活的时间戳");

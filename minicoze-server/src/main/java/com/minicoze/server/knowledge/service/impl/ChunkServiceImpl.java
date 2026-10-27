@@ -40,7 +40,7 @@ public class ChunkServiceImpl implements ChunkService {
         Long id = Ids.parse(docId, "docId");
         // 内部服务通道豁免归属：内部身份没有 userId（principal 非数字），
         // 强行比较会把内部调用全部打成 404
-        boolean internal = CurrentUserHolder.isInternalService();
+        boolean internal = InternalCaller.isInternalService();
         // 先取用户身份再查文档：否则未登录请求会因「文档存在 / 不存在」拿到不同结果，反过来泄露存在性
         Long userId = internal ? null : CurrentUserHolder.requireUserId();
         KnowledgeDocumentEntity doc = documentMapper.selectById(id);

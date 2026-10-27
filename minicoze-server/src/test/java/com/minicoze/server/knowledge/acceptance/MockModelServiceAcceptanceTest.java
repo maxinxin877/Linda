@@ -3,55 +3,46 @@ package com.minicoze.server.knowledge.acceptance;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.minicoze.server.knowledge.support.ModelConfigFixtures;
 import com.minicoze.server.knowledge.support.RagInfraTestBase;
+import com.minicoze.server.mock.MockModelCatalog;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * 模型管理 mock（{@code com.minicoze.server.mock}）端到端验收。
+ * mock 端到端验收：建库 → 登记文档 → 异步索引（向量来自本进程 mock 服务商）→ 检索。
  *
- * <p>跑通真实链路：<b>建库 → 登记文档 → 异步索引（向量来自 mock）→ 检索测试</b>，
- * 其中模型目录打到本进程内的 mock 服务（{@code /api/mock-model-service/models}），
- * 向量则由 mock 的<b>服务商</b>端点出（{@code /api/mock-model-service/provider/v1/embeddings}），
- * RAG 侧走的是真实的 {@code ModelCatalogClientImpl} + {@code DirectEmbedder}，
- * 不是测试夹具里的 stub。
+ * <p>🔴 新架构下的链路：
+ * <ul>
+ *   <li>模型目录：走生产 {@code ModelManagementCatalogProvider}（进程内查真表
+ *       {@code model_config} / {@code model_provider}），用 {@link ModelConfigFixtures} 塞行；</li>
+ *   <li>凭据：mock 开关开着时，{@code MockEmbeddingCredentialProvider} 从
+ *       {@link MockModelCatalog} 读元数据，把 baseUrl 指向本进程的
+ *       {@code /api/mock-model-service/provider/v1/embeddings}；</li>
+ *   <li>向量：{@code MockEmbeddingProviderController} 出 OpenAI 兼容报文。</li>
+ * </ul>
  *
- * <p>🔴 <b>为什么端口是固定的</b>：mock 与被测应用是同一个进程，
- * {@code minicoze.model-service.base-url} 必须在上下文启动时就指向 mock 的端口；
- * 而随机端口要到 Web 服务器 {@code start()} 之后才确定。
- * 「{@code @BeforeEach} 里捕获端口再给属性用」的做法在本仓库<b>不成立</b>：
- * {@code @Value("${minicoze.model-service.base-url}")} 在 refresh 的
- * {@code finishBeanFactoryInitialization}（单例实例化）阶段就解析完了，
- * 早于端口分配，也早于任何 {@code @BeforeEach}；等得到 {@code @BeforeEach} 时
- * 属性早已定型。
- * 所以这里在类加载时占一个空闲端口，用 {@code @DynamicPropertySource} 同时固定
- * {@code server.port} 与 {@code minicoze.model-service.base-url}（两者指向同一端口）。
- *
- * <p>🔴 <b>为什么 {@code @DynamicPropertySource} 能覆盖 RANDOM_PORT 的 server.port=0</b>：
- * RANDOM_PORT 的 {@code server.port=0} 由 Spring Boot 写进「内联属性」源
- * （{@code SpringBootTestContextBootstrapper}，在 {@code prepareEnvironment} 阶段）；
- * 而 {@code @DynamicPropertySource} 走 {@code DynamicPropertiesContextCustomizer}，
- * 作为 {@code ApplicationContextInitializer} 在随后的 {@code applyInitializers} 阶段
- * 用 {@code sources.addFirst(...)} 挂到最前面 → 优先级高于内联属性源。
- * 因此实际监听端口 = 固定端口，{@code @LocalServerPort} 与 base-url 指向同一个端口。
+ * <p>真表 seed 的模型 id 与 {@link MockModelCatalog} 的 5 条一一对应：
+ * 目录查真表 → 建库校验通过；向量化时 MockEmbeddingCredentialProvider 按同一 id 查固定目录 → 下发凭据。
  *
  * <p>🔴 <b>本用例需要 Docker</b>：{@link RagInfraTestBase} 用 Testcontainers 起真实
  * pgvector（{@code pgvector/pgvector:pg16}）跑 Flyway 迁移。本机 Docker 未启动，
  * <b>该用例在本环境无法执行</b>（只能编译通过），属于环境限制而非用例缺陷。
  */
-@DisplayName("模型管理 mock 端到端验收")
+@DisplayName("mock 端到端验收（真表目录 + mock 服务商）")
 class MockModelServiceAcceptanceTest extends RagInfraTestBase {
 
     /** mock 目录里的 4 条（见 MockModelCatalog） */
-    private static final String MODEL_ACTIVE_1024 = "1900000000000000001";
-    private static final String MODEL_DISABLED = "1900000000000000002";
-    private static final String MODEL_ACTIVE_1536 = "1900000000000000003";
-    private static final String MODEL_CHAT = "1900000000000000004";
+    private static final String MODEL_ACTIVE_1024 = MockModelCatalog.ID_ACTIVE_1024;
+    private static final String MODEL_DISABLED = MockModelCatalog.ID_DISABLED;
+    private static final String MODEL_ACTIVE_1536 = MockModelCatalog.ID_ACTIVE_1536;
+    private static final String MODEL_CHAT = MockModelCatalog.ID_CHAT;
 
     /** 检索用的文本：关键词全部落在 mock 的「退货售后」主题上，与 query 同主题 */
     private static final String POLICY_TEXT = """
@@ -60,25 +51,41 @@ class MockModelServiceAcceptanceTest extends RagInfraTestBase {
 
     private static final String QUERY = "退货政策";
 
-    /** 固定端口：mock 与被测应用同进程，base-url 必须在上下文启动前就确定 */
+    /** mock 服务商用的 provider code（与 MockModelCatalog 里的 providerCode 一致） */
+    private static final String PROVIDER_CODE = "mock";
+
+    /** 固定端口：mock 与被测应用同进程，server.port 必须在上下文启动前就确定 */
     private static final int MOCK_PORT = freePort();
 
     @DynamicPropertySource
     static void mockProperties(DynamicPropertyRegistry registry) {
         registry.add("server.port", () -> String.valueOf(MOCK_PORT));
         registry.add("minicoze.mock.model-service.enabled", () -> "true");
-        registry.add("minicoze.model-service.base-url",
-                () -> "http://localhost:" + MOCK_PORT + "/api/mock-model-service");
+    }
+
+    @BeforeEach
+    void seedRealCatalogRows() {
+        ModelConfigFixtures.seedProvider(jdbc, PROVIDER_CODE, "mock 服务商",
+                "http://localhost:" + MOCK_PORT + "/api/mock-model-service/provider/v1", "active");
+        seedModel(MockModelCatalog.ID_ACTIVE_1024, "Mock 通义千问 text-embedding-v4",
+                "text-embedding-v4", "embedding", 1024, "active");
+        seedModel(MockModelCatalog.ID_DISABLED, "Mock 停用嵌入模型",
+                "text-embedding-v4-off", "embedding", 1024, "disabled");
+        seedModel(MockModelCatalog.ID_ACTIVE_1536, "Mock 1536 维嵌入模型",
+                "text-embedding-v3", "embedding", 1536, "active");
+        seedModel(MockModelCatalog.ID_CHAT, "Mock 对话模型",
+                "qwen-plus", "chat", null, "active");
+    }
+
+    private void seedModel(String id, String name, String modelName,
+                           String modelType, Integer dim, String status) {
+        ModelConfigFixtures.seedModel(jdbc, Long.parseLong(id), PROVIDER_CODE,
+                name, modelName, modelType, dim, status);
     }
 
     @Test
     @DisplayName("建库→登记文档→READY→有向量→检索命中（mock 向量过默认阈值 0.7）")
     void mockDrivesTheWholeRagPipeline() {
-        // 0) 先确认 mock 真的开着且在本进程内提供目录（5 条）
-        Resp mockList = get("/mock-model-service/models");
-        assertThat(mockList.code()).as("mock list: %s", mockList.body()).isZero();
-        assertThat(mockList.data().path("list").size()).isEqualTo(5);
-
         // 1) 用 mock 的 active 1024 维模型建库
         Resp created = post("/knowledge-bases",
                 Map.of("name", "Mock 退货政策库", "embeddingModelId", MODEL_ACTIVE_1024));
@@ -108,8 +115,8 @@ class MockModelServiceAcceptanceTest extends RagInfraTestBase {
     }
 
     @Test
-    @DisplayName("建库校验对齐 mock 的 4 条：停用 44007 / chat 40000 / 1536 维可建库")
-    void createKbValidationAgainstMockCatalog() {
+    @DisplayName("建库校验对齐真表 4 条：停用 44007 / chat 40000 / 1536 维可建库")
+    void createKbValidationAgainstRealCatalog() {
         Resp disabled = post("/knowledge-bases",
                 Map.of("name", "Mock-停用模型", "embeddingModelId", MODEL_DISABLED));
         assertThat(disabled.status()).isEqualTo(200);

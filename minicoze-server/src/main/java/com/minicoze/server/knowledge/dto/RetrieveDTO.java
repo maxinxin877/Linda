@@ -20,7 +20,7 @@ public record RetrieveDTO(
         @Schema(description = "本次检索 topK（1~20），缺省按绑定行 > 全局默认 5", example = "5")
         Integer topK,
 
-        @Schema(description = "本次检索最小相似度（0~1），缺省按绑定行 > 全局默认 0.7", example = "0.7")
+        @Schema(description = "本次检索最小相似度（0~1），缺省按绑定行 > 全局默认 0.35", example = "0.35")
         Double minScore,
 
         @Schema(description = "对话所属 Agent ID，传时按绑定库过滤并写 trace", example = "1900000000000000101")

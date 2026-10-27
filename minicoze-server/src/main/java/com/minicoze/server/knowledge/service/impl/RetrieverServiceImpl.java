@@ -69,8 +69,8 @@ public class RetrieverServiceImpl implements RetrieverService {
     private final RetrieveTraceWriter traceWriter;
     private final TransactionTemplate searchTransaction;
 
-    /** 默认最小相似度：不同 Embedding 模型的分数分布差异很大，硬编码 0.7 容易「查不到」 */
-    @Value("${minicoze.knowledge.retrieve.default-min-score:0.7}")
+    /** 默认最小相似度：随 Embedding 模型标定（0.35 是百炼 text-embedding-v4 的实测值），换模型要重标 */
+    @Value("${minicoze.knowledge.retrieve.default-min-score:0.35}")
     private double defaultMinScore;
 
     public RetrieverServiceImpl(ChunkVectorMapper chunkVectorMapper,
@@ -118,7 +118,7 @@ public class RetrieverServiceImpl implements RetrieverService {
     private KnowledgeBaseEntity requireOwnedKb(Long kbId) {
         // 内部服务通道豁免：内部身份没有 userId（principal 非数字），
         // 取不到归属主体，硬比会把内部调用全部打成 44001
-        if (CurrentUserHolder.isInternalService()) {
+        if (InternalCaller.isInternalService()) {
             return requireActiveKb(kbId);
         }
         // 先取用户身份再查库：否则未登录请求会因为「库不存在 / 库存在」

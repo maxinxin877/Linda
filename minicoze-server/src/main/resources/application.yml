@@ -118,27 +118,22 @@ minicoze:
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}
-  # 模型管理（基础D）专用客户端：RAG 建库校验（只读元数据列表）
+  # 模型管理（基础D）专用 HTTP 客户端。
   # 🔴 禁止复用 aiRestClient（其 base-url 指向 Python AI 服务）
   # 🔴 配置键前缀必须是 model-service 而不是 model：
   #    模型管理侧自己的 ModelProperties 也用 minicoze.model.*（那是它调上游的地址），
   #    同一 Spring 工程内同名键会互相覆盖（review/15 §5.1 C1）。
-  # 默认值指向本服务 8080 不是笔误：基础D 是同一 Spring Boot 工程内的模块，
-  # 按 review/15 §6 方案 B，RAG 直接调用模型管理的正式接口（契约只有一套）：
-  #   GET  {base-url}/models?modelType=embedding&onlyAvailable=true&page=1&pageSize=100 （分页，RAG 翻页拉全）
-  # 🔴 向量化不再走模型管理：RAG 传 modelConfigId 给模型管理，模型管理回
-  #    (apiKey, baseUrl, modelName)，RAG 直连服务商的 {baseUrl}/embeddings。
-  #    服务商的地址不在本文件配置 —— 它由模型管理按模型配置下发。
+  # 🔴 模型目录不再走这里：目录已改为进程内调用基础 D 的 ModelConfigService
+  #    （同进程两个模块，回环 HTTP 无意义；且基础 D 的 /models 只认用户身份）。
+  #    本客户端现在只服务 ENV 兜底向量化（EnvEmbedder 复用它的超时与连接池）。
   model-service:
     base-url: ${MODEL_SERVICE_URL:http://localhost:8080/api}
     connect-timeout-ms: ${MODEL_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${MODEL_READ_TIMEOUT:30000}
-  # 模型管理 mock（本地联调用）：基础 D 落地后整个 mock 包删除
-  # 开启后提供 /mock-model-service/models（模型元数据）与
-  # /mock-model-service/provider/v1/embeddings（服务商侧，OpenAI 兼容）。
-  # ⚠️ 必须同时把 MODEL_SERVICE_URL 设成 http://localhost:8080/api/mock-model-service
-  #    （默认的 http://localhost:8080/api 不带 /mock-model-service，RAG 调列表会 404；
-  #     启动日志会把正确的 base-url 原样打出来，照抄即可）
+  # 模型服务商 mock（本地联调用）：只替「服务商」这一跳
+  # 开启后提供 /mock-model-service/provider/v1/embeddings（OpenAI 兼容），
+  # 凭据由 mock 的 EmbeddingCredentialProvider 下发（指向本进程 mock 服务商）。
+  # ⚠️ 模型目录仍来自真实模型管理：mock 开启时也要先在模型管理里建好 embedding 模型。
   mock:
     model-service:
       # 默认关：mock 只用于本地联调，绝不能带进任何共享环境
@@ -159,9 +154,12 @@ minicoze:
     uploaded-timeout-minutes: ${KNOWLEDGE_UPLOADED_TIMEOUT_MINUTES:30}
     retrieve-trace-retention-days: ${KNOWLEDGE_TRACE_RETENTION_DAYS:90}
     retrieve:
-      # 默认最小相似度：不同 Embedding 模型的分数分布差异很大（实测 top1 常在 0.2~0.6），
-      # 0.7 会让大量正常查询 0 命中。上线前用评测集标定，改这个键即可，不用改代码。
-      default-min-score: ${KNOWLEDGE_RETRIEVE_DEFAULT_MIN_SCORE:0.7}
+      # 默认最小相似度：不同 Embedding 模型的分数分布差异很大，阈值必须随模型标定。
+      # 🔴 2026-10-27 用真实百炼 text-embedding-v4 标定（3 篇文档 / 16 条中文 query）：
+      #    命中 query 的 top1 = 0.359~0.725（中位 0.594）；无关 query 的 top1 = 0.230~0.305。
+      #    两者间隔在 [0.305, 0.359]，取 0.35 —— 0.7 会让 16 条里的 8 条正常查询 0 命中。
+      #    换 Embedding 模型后必须重新标定（改这个键即可，不用改代码）。
+      default-min-score: ${KNOWLEDGE_RETRIEVE_DEFAULT_MIN_SCORE:0.35}
     file-fetch:
       # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，
       # 生产必须 false —— 打开等于允许 SSRF 打内网与云元数据地址

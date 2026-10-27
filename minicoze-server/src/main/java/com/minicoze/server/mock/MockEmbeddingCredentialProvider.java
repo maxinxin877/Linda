@@ -16,14 +16,12 @@ import org.springframework.stereotype.Component;
  * {@code (apiKey, baseUrl, modelName)}，RAG 自己去调服务商的 {@code /embeddings}。
  * 本类就是基础 D 那一侧的替身。
  *
- * <p>🔴 <b>mock 现在替的是两个上游</b>：
- * <ul>
- *   <li>{@code MockModelServiceController} —— 模型管理：只出模型元数据（列表）</li>
- *   <li>{@code MockEmbeddingProviderController} —— 模型服务商：OpenAI 兼容的
- *       {@code POST /embeddings}</li>
- * </ul>
- * 这两个上游在本仓库里是同一个 mock 进程，但<b>路径与报文格式各按各的来</b>，
- * 免得联调期把「服务商协议」和「模型管理协议」混成一套。
+ * <p>🔴 <b>mock 现在只替模型服务商这一个上游</b>：
+ * {@link MockEmbeddingProviderController} —— OpenAI 兼容的 {@code POST /embeddings}。
+ * 模型目录那一侧不再由 mock 负责：目录已改为进程内调用基础 D
+ * （{@code ModelManagementCatalogProvider}），mock 的 HTTP 列表端点随之删除。
+ * 本类的模型元数据仍取自 {@link MockModelCatalog}（固定 5 条），
+ * 用来模拟「基础 D 下发凭据时按模型 id 找到对应模型」这一步。
  *
  * <p>🔴 <b>apiKey 是明文</b>：这是「RAG 直连」带来的口径变化，Key 只在内存里流转，
  * 不落盘、不写日志、不进任何响应体（本类也不把 Key 打进日志）。
@@ -37,7 +35,7 @@ public class MockEmbeddingCredentialProvider
         implements EmbeddingCredentialProvider, ApplicationListener<WebServerInitializedEvent> {
 
     /** mock 侧的假 Key；与 {@code MockEmbeddingProviderController} 的校验保持一致 */
-    static final String MOCK_API_KEY = "mock";
+    static final String MOCK_API_KEY = "mock-key-123456";
 
     /** mock 服务商在应用内的路径前缀 */
     static final String PROVIDER_PATH = "/mock-model-service/provider/v1";
