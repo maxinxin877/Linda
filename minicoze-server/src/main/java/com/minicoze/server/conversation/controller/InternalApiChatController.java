@@ -1,0 +1,287 @@
+package com.minicoze.server.conversation.controller;
+
+import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.constant.SseEventType;
+import com.minicoze.server.common.constant.TraceConstants;
+import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
+import com.minicoze.server.conversation.dto.ApiChatRequestDTO;
+import com.minicoze.server.conversation.service.AgentConfigService;
+import com.minicoze.server.conversation.service.AgentRunSummary;
+import com.minicoze.server.conversation.service.ApiChatPrepare;
+import com.minicoze.server.conversation.service.ApiChatService;
+import com.minicoze.server.conversation.service.PythonAgentClientService;
+import com.minicoze.server.conversation.service.SseEventPublisher;
+import com.minicoze.server.conversation.service.StreamCancelHandle;
+import com.minicoze.server.security.TraceIdContext;
+
+import jakarta.validation.Valid;
+
+/**
+ * 外部 API / SDK 对话入口（核心 D 调用）。
+ *
+ * <p>路径 {@code /internal/} 命中 {@code InternalAuthFilter}（校验 {@code X-Service-Token}），
+ * 并由 {@code JwtAuthenticationFilter.authenticateInternal()} 授予
+ * {@code ROLE_INTERNAL_SERVICE}。不走 JWT：调用方是同一进程内的核心 D，扩散
+ * {@code JWT_SECRET} 等于谁能伪造任意用户；服务间令牌把爆炸半径锁在内部接口。
+ *
+ * <p>⚠️ context-path 是 /api，对外实际是 {@code POST /api/internal/agent/sdk-stream}。
+ *
+ * <p>与 {@link ChatController} 的差别：user_id 取自 {@code X-User-Id}（D 从 api_key 反查）；
+ * 不落 conversation / message；没有停止接口，调用方靠断开连接停止。
+ */
+@RestController
+@RequestMapping("/internal/agent")
+public class InternalApiChatController {
+
+    private static final Logger log = LoggerFactory.getLogger(InternalApiChatController.class);
+
+    /** SseEmitter 超时，与 Python 侧 timeoutSeconds（300s）对齐 */
+    private static final long SSE_TIMEOUT_MS = 300_000L;
+
+    /**
+     * 调用方用户 id 请求头。
+     *
+     * <p>🔴 由核心 D 从 {@code api_key.user_id} 反查后填入，不能做成请求体字段：
+     * 请求体由外部调用方控制，信它等于谁都能冒充他人消耗 token、写 agent_trace。
+     */
+    private static final String USER_ID_HEADER = "X-User-Id";
+
+    private final ApiChatService apiChatService;
+    private final AgentConfigService agentConfigService;
+    private final PythonAgentClientService pythonAgentClient;
+    private final SseEventPublisher ssePublisher;
+    private final Executor traceExecutor;
+
+    public InternalApiChatController(ApiChatService apiChatService,
+                                     AgentConfigService agentConfigService,
+                                     PythonAgentClientService pythonAgentClient,
+                                     SseEventPublisher ssePublisher,
+                                     @Qualifier("traceExecutor") Executor traceExecutor) {
+        this.apiChatService = apiChatService;
+        this.agentConfigService = agentConfigService;
+        this.pythonAgentClient = pythonAgentClient;
+        this.ssePublisher = ssePublisher;
+        this.traceExecutor = traceExecutor;
+    }
+
+    /**
+     * 外部流式对话。
+     *
+     * <p>准备阶段同步执行：{@code agent_trace} 落库后才有 traceId 可下发 start 帧。
+     * 重复 traceId 在此抛 40901。
+     *
+     * @param rawUserId  {@code X-User-Id} 头，必填，缺失/非法直接 40000
+     * @param rawTraceId {@code X-Trace-Id} 头，仅用于让非法值报错可读；
+     *                   实际值由 TraceIdFilter 解析后经 {@code TraceIdContext} 取
+     */
+    @PostMapping("/sdk-stream")
+    public SseEmitter sdkStream(@RequestBody @Valid ApiChatRequestDTO req,
+                                @RequestHeader(value = USER_ID_HEADER, required = false) String rawUserId,
+                                @RequestHeader(value = TraceConstants.HEADER, required = false) String rawTraceId) {
+        Long userId = parseUserId(rawUserId);
+        // 与响应头、日志、Python 侧必须是同一个 traceId
+        String traceId = TraceIdContext.get();
+
+        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+
+        // 铁律①：准备阶段（事务内），失败直接抛，由 GlobalExceptionHandler 转业务码
+        ApiChatPrepare prep = apiChatService.begin(req, traceId, userId);
+
+        // start 帧：🔴 三个 id 恒 null、assistantSeq 恒 0。不落 message 表就没有真实
+        // messageId，发一个「临时雪花」会让 SDK 使用者以为能回查，比 null 更糟
+        ssePublisher.sendStart(emitter, null, null, null, 0, prep.traceId());
+
+        // 终态抢占权：整条流只能有一个责任方写终态
+        StreamOutcome outcome = new StreamOutcome();
+
+        // 🔴 三个回调必须在 traceExecutor.execute 之前注册。顺序反了会有「流已跑完、
+        //    回调还没挂上」的窗口 → 客户端断开就没人写终态 → agent_trace 永久 RUNNING
+        emitter.onError(ex -> {
+            if (outcome.claim()) {
+                log.warn("[api-chat] SSE 连接异常，补写终态 traceId={} reason={}",
+                        prep.traceId(), ex.toString());
+                apiChatService.fail(prep, ErrorCode.UPSTREAM_ERROR.getCode(),
+                        "SSE 连接异常：" + ex.getMessage());
+            }
+        });
+        emitter.onTimeout(() -> {
+            if (outcome.claim()) {
+                log.warn("[api-chat] SSE 超时（{}ms），补写终态 traceId={}",
+                        SSE_TIMEOUT_MS, prep.traceId());
+                apiChatService.timeout(prep);
+            }
+        });
+        emitter.onCompletion(() -> {
+            // 正常结束时流线程已 claim；此处只兜「emitter 未经流线程收尾」
+            if (outcome.claim()) {
+                log.warn("[api-chat] SSE 已关闭但未写终态，补写 traceId={}", prep.traceId());
+                apiChatService.fail(prep, ErrorCode.UPSTREAM_ERROR.getCode(),
+                        "SSE 连接已关闭，流未正常结束");
+            }
+        });
+
+        // 铁律②：流式期间【绝不开事务】，整段在异步线程里做 token 内存聚合
+        traceExecutor.execute(() -> streamTo(emitter, prep, outcome));
+
+        return emitter;
+    }
+
+    /**
+     * 流式主循环，跑在异步线程，不占请求线程。
+     *
+     * <p>与 {@code ChatController#streamTo} 的差别：无 conversationId（历史由调用方自带，
+     * 不查库）、无 userMessageId（不落 message 表）、无取消路径（调方断连即停止，
+     * 走 {@code onError}/{@code onCompletion}）。
+     *
+     * @param outcome 终态抢占权，与三个 SSE 回调共享，谁先 claim 谁写终态
+     */
+    private void streamTo(SseEmitter emitter, ApiChatPrepare prep, StreamOutcome outcome) {
+        // 内存聚合，绝不逐帧落库；这份缓冲只用于日志长度统计
+        StringBuilder buffer = new StringBuilder();
+        AgentRunSummary[] summary = {AgentRunSummary.empty()};
+
+        try {
+            // 🔴 conversationId 传 null：外部链路没有会话。Python 侧是 `if conversation_id:`
+            // 假值判断，null 时该键整个不出现在检索请求体里（不是发 null），B 侧按字段缺失处理
+            AgentRuntimeContext ctx = agentConfigService.buildContext(
+                    prep.agentInfo(),
+                    prep.history(),
+                    prep.inputText(),
+                    // D 的请求体无 variables，显式传空表（传 null 也能被 Python 兜底，但语义模糊）
+                    Map.of(),
+                    null,
+                    null);
+
+            AgentRunRequestDTO runReq = new AgentRunRequestDTO(ctx, null, null);
+
+            StreamCancelHandle[] handle = {StreamCancelHandle.NONE};
+
+            handle[0] = pythonAgentClient.run(runReq, event -> {
+                switch (event.type()) {
+                    case SseEventType.TOKEN -> {
+                        String text = str(event.data(), "text");
+                        boolean reasoning = isReasoning(event.data());
+                        // 🔴 reasoning=true 是思维链，推给前端但绝不累加进 buffer
+                        //    （否则混进正文）。7 类事件是冻结契约，靠此标记位区分，不加第 8 类
+                        if (!reasoning) {
+                            buffer.append(text);
+                        }
+                        ssePublisher.sendToken(emitter, text, reasoning);
+                    }
+                    case SseEventType.TOOL_CALL -> ssePublisher.sendToolCall(emitter, event.data());
+                    // 工具事件由核心 F/C 负责「先落对方表、再推 SSE」，此处只转发
+                    case SseEventType.TOOL_RESULT -> ssePublisher.sendToolResult(emitter, event.data());
+                    case SseEventType.REFERENCE -> ssePublisher.sendReference(emitter, event.data());
+                    case SseEventType.DONE -> {
+                        summary[0] = AgentRunSummary.from(event.data());
+                        ssePublisher.sendDone(emitter, event.data());
+                        // 铁律③：终态单事务。可能已被 onError/onTimeout 抢先写过，
+                        // 再写会把 FAILED/TIMEOUT 覆盖成 SUCCEEDED
+                        if (outcome.claim()) {
+                            apiChatService.finish(prep, buffer.toString(), summary[0]);
+                        } else {
+                            log.info("[api-chat] 终态已被回调抢先写入，跳过 finish traceId={}",
+                                    prep.traceId());
+                        }
+                    }
+                    case SseEventType.ERROR -> {
+                        ssePublisher.sendError(emitter, ErrorCode.UPSTREAM_ERROR.getCode(),
+                                str(event.data(), "message"));
+                        if (outcome.claim()) {
+                            apiChatService.fail(prep, ErrorCode.UPSTREAM_ERROR.getCode(),
+                                    str(event.data(), "message"));
+                        }
+                    }
+                    default -> log.debug("[api-chat] 忽略未知事件类型 type={}", event.type());
+                }
+            });
+
+            // 🔴 客户端断开后 run() 可能「正常返回」而非抛异常（dispose 直接结束流），
+            //    走不到下面的 catch。此处只补日志：终态可能已被 onCompletion 抢先写入
+            if (handle[0].isCancelled()) {
+                log.info("[api-chat] 调用方已断开，流被取消 traceId={} 已聚合 {} 字符",
+                        prep.traceId(), buffer.length());
+            }
+        } catch (BusinessException ex) {
+            if (outcome.claim()) {
+                log.warn("[api-chat] 流式失败 code={} message={} traceId={}",
+                        ex.getCode(), ex.getMessage(), prep.traceId());
+                ssePublisher.sendError(emitter, ex.getCode(), ex.getMessage());
+                apiChatService.fail(prep, ex.getCode(), ex.getMessage());
+            }
+        } catch (Exception ex) {
+            if (outcome.claim()) {
+                log.error("[api-chat] 流式异常 traceId={}", prep.traceId(), ex);
+                ssePublisher.sendError(emitter, ErrorCode.INTERNAL_ERROR.getCode(),
+                        ErrorCode.INTERNAL_ERROR.getMessage());
+                apiChatService.fail(prep, ErrorCode.INTERNAL_ERROR.getCode(), ex.getMessage());
+            }
+        } finally {
+            // 幂等：emitter 已关闭时重复 complete() 安全
+            emitter.complete();
+        }
+    }
+
+    /**
+     * 解析 {@code X-User-Id}。
+     *
+     * <p>🔴 必填，缺失直接 40000，不用哨兵值兜底：{@code agent_trace.user_id} 是 NOT NULL，
+     * 哨兵值会写进流水表（{@code /usage} 凭空多出「用户 0」），还会让越权校验永远失败，
+     * 排查时分不清「没传」还是「传错了」。
+     */
+    private Long parseUserId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    USER_ID_HEADER + " 不能为空：该头由核心 D 从 api_key 反查后填入");
+        }
+        try {
+            long v = Long.parseLong(raw.trim());
+            if (v <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        USER_ID_HEADER + " 必须是正整数: " + raw);
+            }
+            return v;
+        } catch (NumberFormatException ex) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    USER_ID_HEADER + " 格式非法（须为数字）: " + raw);
+        }
+    }
+
+    private String str(Map<String, Object> data, String key) {
+        if (data == null) {
+            return null;
+        }
+        Object v = data.get(key);
+        return v == null ? null : String.valueOf(v);
+    }
+
+    /**
+     * 该 token 帧是否为推理模型的思考过程。
+     *
+     * <p>兼容布尔 true 与字符串 "true"：反序列化到 {@code Map<String,Object>} 时
+     * 值类型取决于上游怎么写。
+     */
+    private boolean isReasoning(Map<String, Object> data) {
+        if (data == null) {
+            return false;
+        }
+        Object v = data.get("reasoning");
+        return Boolean.TRUE.equals(v) || "true".equals(String.valueOf(v));
+    }
+}
