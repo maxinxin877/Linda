@@ -26,6 +26,6 @@ public record RetrieveDTO(
         @Schema(description = "对话所属 Agent ID，传时按绑定库过滤并写 trace", example = "1900000000000000101")
         Long agentId,
 
-        @Schema(description = "业务会话 ID", example = "1900000000000000101")
-        Long conversationId) {
+        @Schema(description = "业务会话 ID，原样透存（不解析、不转数字），最长 64 字符", example = "conv-8f2c1d90")
+        @Size(max = 64) String conversationId) {
 }

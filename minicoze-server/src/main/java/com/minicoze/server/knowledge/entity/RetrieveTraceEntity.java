@@ -13,7 +13,8 @@ public class RetrieveTraceEntity {
     private Long id;
     /** 严格 32 位小写 hex（来自 TraceIdContext） */
     private String traceId;
-    private Long conversationId;
+    /** 业务会话 ID，原样透存（DDL 是 VARCHAR(64)，不解析、不转数字） */
+    private String conversationId;
     private String queryText;
     /** JSON 数组字符串，如 "[190001,190002]" */
     private String kbIds;
@@ -31,8 +32,8 @@ public class RetrieveTraceEntity {
     public void setId(Long id) { this.id = id; }
     public String getTraceId() { return traceId; }
     public void setTraceId(String traceId) { this.traceId = traceId; }
-    public Long getConversationId() { return conversationId; }
-    public void setConversationId(Long conversationId) { this.conversationId = conversationId; }
+    public String getConversationId() { return conversationId; }
+    public void setConversationId(String conversationId) { this.conversationId = conversationId; }
     public String getQueryText() { return queryText; }
     public void setQueryText(String queryText) { this.queryText = queryText; }
     public String getKbIds() { return kbIds; }

@@ -152,6 +152,38 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
     }
 
     @Test
+    @DisplayName("conversationId is stored verbatim: non-numeric session ids are not parsed")
+    void conversationIdIsStoredVerbatim() {
+        String kbId = createKb("ConvId");
+        createReadyTextDoc(kbId, Fixtures.text1200());
+        String conversationId = "conv-" + java.util.UUID.randomUUID();
+
+        Resp resp = post("/internal/knowledge/retrieve",
+                Map.of("query", Fixtures.QUERY, "kbIds", List.of(kbId), "conversationId", conversationId),
+                Map.of("X-Service-Token", SERVICE_TOKEN));
+        assertThat(resp.code()).isZero();
+
+        String stored = jdbc.queryForObject(
+                "SELECT conversation_id FROM retrieve_trace WHERE conversation_id = ?",
+                String.class, conversationId);
+        assertThat(stored).isEqualTo(conversationId);
+    }
+
+    @Test
+    @DisplayName("conversationId longer than the DDL column (64) is rejected with 40000")
+    void conversationIdLongerThanColumnIsRejected() {
+        String kbId = createKb("ConvIdLong");
+        createReadyTextDoc(kbId, Fixtures.text1200());
+
+        Resp resp = post("/internal/knowledge/retrieve",
+                Map.of("query", Fixtures.QUERY, "kbIds", List.of(kbId),
+                        "conversationId", "x".repeat(65)),
+                Map.of("X-Service-Token", SERVICE_TOKEN));
+
+        assertThat(resp.code()).isEqualTo(40000);
+    }
+
+    @Test
     @DisplayName("agentId scope follows bindings: bound -> hit, unbound -> 0 hits without error")
     void agentScopeFollowsBindings() {
         String kbId = createKb("AgentScope");
