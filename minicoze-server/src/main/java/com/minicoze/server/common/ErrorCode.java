@@ -6,8 +6,15 @@ package com.minicoze.server.common;
  * <p><b>事实来源</b>：飞书《团队错误码约束》表格 —— 全团队唯一真源，各模块共用，
  * <b>不得私自定义</b>。新增或修改须先在该表登记。
  *
- * <p><b>HTTP 状态码口径</b>：见团队表第 4 列。表中标注了状态码的（404/409/429/500/502/504）
- * 须同时设置对应 HTTP 状态；<b>留空的一律 HTTP 200 + {@code code != 0}</b>。
+ * <p><b>HTTP 状态码口径</b>（E1，2026-10-27 拍板）：<b>只有协议层的
+ * {@link #UNAUTHORIZED} 与 {@link #FORBIDDEN} 用真状态码</b>（401 / 403），与 Filter /
+ * Security 层保持一致；其余<b>一律 HTTP 200 + {@code code != 0}</b>，
+ * 包括本枚举里第 3 个参数写着 404 / 409 / 504 的那些。
+ *
+ * <p>🔴 <b>第 3 个参数 {@code httpStatus} 目前不参与响应</b>：
+ * {@code GlobalExceptionHandler} 只对 40100 / 40300 做特判，其余走 200。它保留下来仅作
+ * 「团队表中该码建议的协议语义」参考，<b>不要据此判断线上行为</b>。
+ * 详见 {@code GlobalExceptionHandler#handleBusinessException}。
  *
  * <p><b>码段分配</b>（由团队表约定，不要越段使用）：
  * <ul>
@@ -187,7 +194,10 @@ public enum ErrorCode {
 
     /**
      * 应返回的 HTTP 状态码。
-     * <p>团队表中标注 404/409/429/500/502/504 的按标注走，留空的统一 200。
+     *
+     * <p>🔴 <b>当前不参与响应</b>：只有 40100 / 40300 会被
+     * {@code GlobalExceptionHandler} 特判成真状态码，其余一律 HTTP 200。
+     * 本方法保留作「团队表中该码建议的协议语义」参考，<b>不要据此判断线上行为</b>。
      */
     public int getHttpStatus() {
         return httpStatus;

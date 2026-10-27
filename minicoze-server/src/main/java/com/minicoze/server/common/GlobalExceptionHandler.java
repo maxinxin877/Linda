@@ -30,11 +30,36 @@ public class GlobalExceptionHandler {
         this.objectMapper = objectMapper;
     }
 
-    /** 🌟 1. 捕获业务异常（包括我们自定义的 40400、40901 等） */
+    /**
+     * 业务异常。
+     *
+     * <p>🔴 <b>HTTP 状态码口径（E1，2026-10-27 拍板）</b>：只有<b>协议层</b>错误才用真状态码，
+     * 业务层一律 200 + {@code code != 0}。
+     * <ul>
+     *   <li>{@code 40100} → HTTP 401、{@code 40300} → HTTP 403：与
+     *       {@code RestAuthenticationEntryPoint} / {@code RestAccessDeniedHandler} /
+     *       {@code InternalAuthFilter} 这些<b>不经过本类</b>的路径保持一致。同一个码在两条
+     *       路径下返回不同 HTTP 状态，是联调时最难查的一类问题；</li>
+     *   <li>其余（40000 / 40400 / 40901 / 40903 / 440xx …）→ <b>一律 200</b>。
+     *       尤其 {@code 40400}：它在本模块承载「资源不属于当前用户」的语义（防止枚举他人
+     *       会话 id），做成真 404 会让前端无法区分「路径不存在」与「无权访问」。</li>
+     * </ul>
+     *
+     * <p>⚠️ 不要图省事改成 {@code ErrorCode.getHttpStatus()}：那会让 40400/40901/440xx
+     * 一起变成真 404/409，等于单方面改掉 {@code docs/api.md} 已定的约定。
+     */
     @ExceptionHandler(BusinessException.class)
     public void handleBusinessException(BusinessException ex, HttpServletResponse response) throws IOException {
-        // 按团队规范：业务失败 HTTP 200 + code != 0
-        write(response, HttpStatus.OK, Result.fail(ex.getCode(), ex.getMessage()));
+        int code = ex.getCode();
+        HttpStatus status;
+        if (code == ErrorCode.UNAUTHORIZED.getCode()) {
+            status = HttpStatus.UNAUTHORIZED;
+        } else if (code == ErrorCode.FORBIDDEN.getCode()) {
+            status = HttpStatus.FORBIDDEN;
+        } else {
+            status = HttpStatus.OK;
+        }
+        write(response, status, Result.fail(code, ex.getMessage()));
     }
 
     /** 2. @Valid 校验失败 */

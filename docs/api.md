@@ -46,7 +46,11 @@
 
 - 业务失败：HTTP 200 + `code != 0`。
 - 未捕获系统异常：HTTP 500，body 仍为上述统一结构。
-- **认证/授权失败（有意例外）**：HTTP 401 + `code 40100`、HTTP 403 + `code 40300`，body 仍是统一结构（协议层错误用状态码表达）。
+- **协议层错误（有意例外，E1 口径 2026-10-27）**：只有 `40100` / `40300` 用真状态码——
+  HTTP 401 + `code 40100`、HTTP 403 + `code 40300`，body 仍是统一结构。
+  这两条与 Filter / Security 层（`RestAuthenticationEntryPoint` / `RestAccessDeniedHandler` /
+  `InternalAuthFilter`）保持一致，避免「同一个码在 Service 层返 200、在 Security 层返 403」。
+  **其余所有业务码（含 40400 / 40901 / 440xx）一律 HTTP 200**，判结果只读 body 的 `code`。
 - 本阶段固定错误码：`40000` 参数校验失败、`40100` 未认证或令牌无效、`40300` 无权限、`50000` 服务器内部错误。
 - 占位数据约定：**列表类接口 `data` 为 `[]`，单对象类接口 `data` 为 `null`，不混用。**
 
