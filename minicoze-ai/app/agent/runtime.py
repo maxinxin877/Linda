@@ -498,7 +498,7 @@ class AgentRuntime:
                     workflow_id=workflow_id,
                     tool_call_id=tool_call_id,
                     input_params=arguments,
-                    message_id=self._message_id_hint(),
+                    message_id=self._tool_message_id(),
                 )
             except ToolExecutionUnavailable as exc:
                 raise RuntimeError(str(exc)) from exc
@@ -521,6 +521,8 @@ class AgentRuntime:
                 agent_id=agent_id,
                 tool_call_id=tool_call_id,
                 args=arguments,
+                # 与工作流同源：让核心 F 把 message_id 落进 plugin_invocation
+                message_id=self._tool_message_id(),
             )
         except ToolExecutionUnavailable as exc:
             raise RuntimeError(str(exc)) from exc
@@ -557,13 +559,21 @@ class AgentRuntime:
                 f"Java 侧组装 tools 时必须带上{'插件 id' if what == '插件' else '工作流 id'}。")
         return int(ref_id)
 
-    def _message_id_hint(self) -> Optional[int]:
-        """关联对话消息 ID（工作流接口的可选字段）。
+    def _tool_message_id(self) -> Optional[int]:
+        """本轮 user 消息 id，用于工具调用回填流水。
 
-        Python 不感知 message_id（那是 Java 的落库主键），
-        返回 None 让 Java 侧从 traceId 反查补齐。
+        来源：Java 在 ``AgentRuntimeContext.userMessageId`` 里下发。
+        Python 只**透传**，不解释、不落库——``plugin_invocation`` /
+        ``workflow_run`` 都是 Java 侧的表，写它们不是本进程的职责。
+
+        🔴 是 **user** 不是 assistant：工具流水要回答的是「用户问了什么导致这次
+        调用」，锚在 user 消息上才对得上对话记录；assistant 占位消息 id 只在
+        Java 进程内用于流末 UPDATE 和 start 帧下发，出进程没有意义。
+
+        🔴 不是 ``conversation_id``：一次会话有多轮、多条消息，历史回放要定位到
+        具体那一轮，用会话 id 指不准。
         """
-        return None
+        return self.context.user_message_id
 
     # ---------------- 消息回灌 ----------------
 

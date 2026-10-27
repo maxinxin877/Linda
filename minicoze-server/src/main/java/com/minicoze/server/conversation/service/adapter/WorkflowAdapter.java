@@ -14,7 +14,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.model.agent.WorkflowMeta;
 import com.minicoze.server.conversation.service.WorkflowPort;
 import com.minicoze.server.workflow.service.WorkflowService;
-import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 
 /**
  * {@link WorkflowPort} 实现：把核心 C 的 {@code WorkflowService} 查询结果映射成
@@ -23,20 +22,20 @@ import com.minicoze.server.workflow.vo.WorkflowDetailVO;
  * 数据来源走 {@code getWorkflowsByIds}（批量、只查需要的 id），不走
  * {@code listWorkflows}（那是全量，没绑工作流的 Agent 会白查一遍全表）。
  *
- * 🔴 两个必须在这里消化的缺口（已与 docs/19 的 Q3 对齐）：
+ * 🔴 必须在这里消化的缺口（已与 docs/19 的 Q3 对齐）：
  *
- * 1. {@code parameters} 没有权威来源：{@code workflow} 表只有 {@code definition}
- *    （画布 JSON），没有 {@code input_schema} 字段；{@code StartNodeExecutor} 也只
- *    {@code return inputData}，从不解析 start 节点的 {@code data}。所以一期只能给
- *    空 schema —— 模型知道有这个工作流可调，但不知道要传什么参数。**不要单方面
- *    从 definition 里猜参数**，那需要与核心 C 先对齐格式。
+ * {@code parameters} 没有权威来源：{@code workflow} 表只有 {@code definition}
+ * （画布 JSON），没有 {@code input_schema} 字段；{@code StartNodeExecutor} 也只
+ * {@code return inputData}，从不解析 start 节点的 {@code data}。所以一期只能给
+ * 空 schema —— 模型知道有这个工作流可调，但不知道要传什么参数。**不要单方面
+ * 从 definition 里猜参数**，那需要与核心 C 先对齐格式。
  *
- * 2. 「可用」口径里有 status 这一维，但 {@code getWorkflowsByIds} 返回的 map 里
- *    <b>没有 status 字段</b>，它只过滤了 {@code deletedAt}。而
- *    {@code workflow.status} 有 {@code draft / active / disabled} 三态。
- *    要拿到 status，只能改用 {@code getWorkflowDetail(id)}（返回 WorkflowDetailVO，
- *    带 status）逐条查 —— 代价是 N 次查询。这里用「批量取列表 + 逐条补 status」
- *    折中：只有确实有 id 时才发生，且量级是「一个 Agent 绑定的工作流数」，通常个位数。
+ * 🔴 <b>status 判断不在这里做（10-27 修正）</b>：本类曾用「批量取列表 + 逐条
+ * {@code getWorkflowDetail} 补 status」来判断可用性，那是错的重复校验。核心 C 的
+ * {@code getWorkflowsByIds} 已在 SQL 层 {@code eq(status,"active").isNull(deletedAt)}，
+ * <b>出口只有 active 且未软删</b>——再查一遍 status 等于用 N 次查询验证一个已被保证的
+ * 前提，且把「哪些状态可用」这条业务规则在两侧各写一遍（正是 docs/18 §7.3 要防的
+ * 重复定义）。现在改为：<b>核心 C 给什么就下发什么</b>，「可用」的判定权归核心 C。
  */
 @Component
 public class WorkflowAdapter implements WorkflowPort {
@@ -46,9 +45,6 @@ public class WorkflowAdapter implements WorkflowPort {
     /** 空入参 schema。Q3 未关闭前，所有工作流都给这个 */
     private static final Map<String, Object> EMPTY_PARAMETERS =
             Map.of("type", "object", "properties", Map.of());
-
-    /** 唯一允许下发的状态。draft / disabled 一律不下发——模型不该看到跑不起来的工作流 */
-    private static final String STATUS_ACTIVE = "active";
 
     private final WorkflowService workflowService;
     private final ObjectMapper objectMapper;
@@ -71,7 +67,6 @@ public class WorkflowAdapter implements WorkflowPort {
         }
 
         List<WorkflowMeta> result = new ArrayList<>(rawList.size());
-        int skippedByStatus = 0;
         for (Map<String, Object> raw : rawList) {
             Long id = toLong(raw.get("id"));
             String code = toStr(raw.get("code"));
@@ -80,15 +75,9 @@ public class WorkflowAdapter implements WorkflowPort {
                 continue;
             }
 
-            // getWorkflowsByIds 不给 status，这里补一次；补不到（对方接口异常）按不可用处理，
-            // 宁可少下发一个也不下发跑不起来的——模型调了报错比看不见更糟
-            String status = resolveStatus(id, raw);
-            if (!STATUS_ACTIVE.equals(status)) {
-                skippedByStatus++;
-                log.debug("[workflow-adapter] 工作流非 active，不下发 id={} code={} status={}",
-                        id, code, status);
-                continue;
-            }
+            // 🔴 不再判断 status：核心 C 的 getWorkflowsByIds 已在 SQL 层过滤
+            //    eq(status,"active").isNull(deletedAt)，返回的都是可用工作流。
+            //    这里再判一次就是重复校验 + 把对方的业务规则抄一份（见类注释）。
 
             String name = toStr(raw.get("name"));
             String description = toStr(raw.get("description"));
@@ -104,33 +93,9 @@ public class WorkflowAdapter implements WorkflowPort {
                     toParameters(resolveInputSchema(raw))));
         }
 
-        log.info("[workflow-adapter] 工作流元数据 workflowIds={} 查到={} 可用={} 因状态跳过={}",
-                workflowIds.size(), rawList.size(), result.size(), skippedByStatus);
+        log.info("[workflow-adapter] 工作流元数据 workflowIds={} 查到={} 下发={}",
+                workflowIds.size(), rawList.size(), result.size());
         return result;
-    }
-
-    /**
-     * 取工作流状态。
-     *
-     * 先从批量结果里找（将来核心 C 若在 {@code getWorkflowsByIds} 里补上 status，
-     * 这里就不用再查，自动走快路径）；没有才逐条 {@code getWorkflowDetail} 补。
-     *
-     * @return 补不到时返回 null，调用方按「不可用」处理
-     */
-    private String resolveStatus(Long id, Map<String, Object> raw) {
-        String fromBatch = toStr(raw.get("status"));
-        if (fromBatch != null) {
-            return fromBatch;
-        }
-
-        try {
-            WorkflowDetailVO detail = workflowService.getWorkflowDetail(String.valueOf(id));
-            return detail == null ? null : detail.status();
-        } catch (Exception ex) {
-            // 查不到详情（不存在/已删）就是不可用，不需要把异常抛给对话主链路
-            log.warn("[workflow-adapter] 补查工作流状态失败，按不可用处理 id={}", id, ex);
-            return null;
-        }
     }
 
     /**

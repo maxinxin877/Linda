@@ -17,6 +17,22 @@ import java.util.Map;
  *                       trace_id 走 HTTP 头（排查用），双通道各干各的。
  *                       线上形态是字符串（JacksonConfig 的 Long→String 规则）。
  * @param traceId        本次链路 id，仅作日志兜底，正常走 HTTP 头
+ * @param userMessageId  本轮 user 消息 id（{@code message.id}，role=USER）。
+ *                      用途只有一个：工具调用时让 Python 把它放进回调请求体，
+ *                      使 {@code plugin_invocation.message_id} /
+ *                       {@code workflow_run.message_id} 能指向「这次调用属于哪一轮提问」，
+ *                      历史回放才有锚点。两表该列一直恒 null 就是因为缺这个字段。
+ *
+ *                      🔴 是 <b>user</b> 消息，不是 assistant 占位消息：占位消息的 id
+ *                      只在本进程内用于流末 UPDATE 和 start 帧下发（见
+ *                      {@code ChatPrepare.assistantMessageId}），出进程没意义；
+ *                      而工具流水要回答的是「用户问了什么导致这次调用」，
+ *                      锚在 user 消息上才对得上对话记录。
+ *
+ *                      🔴 与 conversationId 不是一回事：一次会话有多轮、多条消息。
+ *                      🔴 Python 侧只做透传，不解释、不落库（落库归核心 F/C）。
+ *                      🔴 放末尾：record 按位置传参，插中间会让调用点静默串位
+ *                      （本期类型不同能拦住，但将来若有同类型字段就悄无声息了）。
  */
 public record AgentRuntimeContext(
         AgentConfig agentConfig,
@@ -24,7 +40,8 @@ public record AgentRuntimeContext(
         List<AgentTool> tools,
         Map<String, Object> variables,
         Long conversationId,
-        String traceId) {
+        String traceId,
+        Long userMessageId) {
 
      /**
      * Agent 配置。

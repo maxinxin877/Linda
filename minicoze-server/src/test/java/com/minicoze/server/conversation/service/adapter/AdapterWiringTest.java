@@ -95,7 +95,9 @@ class AdapterWiringTest {
                 row.put("toolCode", "get_weather");
                 row.put("toolName", "查天气");
                 row.put("description", "查询指定城市的天气");
-                // 🔴 真实形态：JsonNode，不是 Map
+                // 🔴 这里刻意仍给 JsonNode：核心 F 自 10-27 起会转成 Map，
+                //    但装配测试要验的是「即使上游给的是 JsonNode，适配器也不炸」，
+                //    即兜底分支确实接得住。正常路径由 AdapterTest 的 Map 用例覆盖。
                 row.put("parameters", MAPPER.createObjectNode()
                         .put("type", "object")
                         .set("properties", MAPPER.createObjectNode()
@@ -169,8 +171,9 @@ class AdapterWiringTest {
 
             @Override
             public WorkflowDetailVO getWorkflowDetail(String workflowId) {
-                return new WorkflowDetailVO(601L, "审批流", "approve_flow", null,
-                        null, "active", null, null);
+                // 🔴 适配器不该调到这儿：核心 C 的批量接口已在 SQL 层过滤 status。
+                //    做成抛错，任何「又回去补查」的回归都会在装配测试里立刻暴露。
+                throw new AssertionError("适配器不该为判断可用性回查 getWorkflowDetail，id=" + workflowId);
             }
 
             @Override
@@ -195,9 +198,12 @@ class AdapterWiringTest {
             }
 
             @Override
-            public String runWorkflow(String workflowId,
+            public Map<String, Object> runWorkflow(String workflowId,
                     com.fasterxml.jackson.databind.JsonNode inputParams,
                     String traceId, String toolCallId, String agentId) {
+                // 🔴 返回类型随核心 C 的 B3 修复一起改成 Map（原 String）：
+                //    核心 C 现在返回 {runId, success, result}，本桩只用于装配验证，
+                //    不关心内容，抛异常表示「本用例不该走到执行路径」。
                 throw new UnsupportedOperationException();
             }
         };
@@ -217,11 +223,11 @@ class AdapterWiringTest {
                 Runnable::run);
     }
 
-    /** 12 字段：versionId, systemPrompt, modelConfigId, provider, modelName, temperature,
-     *  topP, maxTokens, historyTurns, workflows, kbs, plugins */
+    /** 13 字段：versionId, systemPrompt, modelConfigId, provider, modelName, temperature,
+     *  topP, maxTokens, historyTurns, workflows, kbs, plugins, createdBy */
     private static AgentInfo agentWith(List<Long> workflows, List<Long> kbs, List<Long> plugins) {
         return new AgentInfo(7L, "你是助手", null, "deepseek", "deepseek-chat", 0.5, 0.9,
-                4096, null, workflows, kbs, plugins);
+                4096, null, workflows, kbs, plugins, 99L);
     }
 
     // ============================================================
@@ -235,7 +241,7 @@ class AdapterWiringTest {
 
         AgentRuntimeContext ctx = service.buildContext(
                 agentWith(List.of(601L), List.of(), List.of(501L)),
-                List.of(), "你好", Map.of(), 1001L);
+                List.of(), "你好", Map.of(), 1001L, 8888L);
 
         List<AgentRuntimeContext.AgentTool> tools = ctx.tools();
         assertEquals(2, tools.size(), "应产出 1 个插件工具 + 1 个工作流工具，实际: " + tools);
@@ -251,7 +257,7 @@ class AdapterWiringTest {
         assertEquals("查询指定城市的天气", pluginTool.description());
         // 🔴 refId 必须是 pluginId：invoke 路径 /tools/{pluginId}/{toolCode}/invoke 要它
         assertEquals(501L, pluginTool.refId(), "插件 refId 必须是 pluginId，不是 toolId");
-        // 🔴 parameters 必须是已解析的 Map（JsonNode 已转换）
+        // 🔴 parameters 必须是已解析的 Map：上游给 JsonNode 时由兜底分支转好
         assertEquals("object", pluginTool.parameters().get("type"));
         assertNotNull(pluginTool.parameters().get("properties"),
                 "parameters 里的 properties 必须被解析出来，否则模型不知道传什么");
@@ -278,7 +284,7 @@ class AdapterWiringTest {
 
         AgentRuntimeContext ctx = service.buildContext(
                 agentWith(List.of(), List.of(), List.of(501L)),
-                List.of(), "你好", Map.of(), 1001L);
+                List.of(), "你好", Map.of(), 1001L, 8888L);
 
         assertEquals(1, ctx.tools().size());
         assertEquals("weather__get_weather", ctx.tools().get(0).name());
@@ -291,7 +297,7 @@ class AdapterWiringTest {
 
         AgentRuntimeContext ctx = service.buildContext(
                 agentWith(List.of(601L), List.of(), List.of()),
-                List.of(), "你好", Map.of(), 1001L);
+                List.of(), "你好", Map.of(), 1001L, 8888L);
 
         assertEquals(1, ctx.tools().size());
         assertEquals("__workflow__approve_flow", ctx.tools().get(0).name());
@@ -304,7 +310,7 @@ class AdapterWiringTest {
 
         AgentRuntimeContext ctx = service.buildContext(
                 agentWith(List.of(601L), List.of(777L), List.of(501L)),
-                List.of(), "你好", Map.of(), 1001L);
+                List.of(), "你好", Map.of(), 1001L, 8888L);
 
         assertEquals(Boolean.FALSE, ctx.agentConfig().extra().get("knowledgeEnabled"),
                 "knowledge_base 表不存在，绝不能下发 knowledgeEnabled=true");
@@ -319,7 +325,7 @@ class AdapterWiringTest {
 
         AgentRuntimeContext ctx = service.buildContext(
                 agentWith(List.of(), List.of(), List.of()),
-                List.of(), "你好", Map.of(), 1001L);
+                List.of(), "你好", Map.of(), 1001L, 8888L);
 
         assertTrue(ctx.tools().isEmpty());
         assertEquals(Boolean.FALSE, ctx.agentConfig().extra().get("knowledgeEnabled"));

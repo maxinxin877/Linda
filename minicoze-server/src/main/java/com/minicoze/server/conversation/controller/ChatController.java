@@ -160,7 +160,12 @@ public class ChatController {
                     // 透传给 Python 供知识库检索写 retrieve_trace.conversation_id
                     // （RAG §2.12 双通道：头走 trace_id，body 走 conversation_id）。
                     // 保持 Long 不转字符串：服务端间内部契约，不过浏览器、无 JS 精度问题。
-                    prep.conversationId());
+                    prep.conversationId(),
+                    // 本轮 user 消息 id：Python 只做透传，工具调用回填
+                    // plugin_invocation / workflow_run 的 message_id。落库归核心 F/C。
+                    // 🔴 用 user 不用 assistant：工具流水要回答「哪一轮提问触发了它」，
+                    //    assistant 占位 id 只在流末 UPDATE 和 start 帧里有意义。
+                    prep.userMessageId());
 
             AgentRunRequestDTO runReq = new AgentRunRequestDTO(ctx, null, null);
 

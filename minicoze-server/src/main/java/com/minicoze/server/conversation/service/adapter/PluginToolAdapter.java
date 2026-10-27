@@ -22,13 +22,19 @@ import com.minicoze.server.plugin.service.PluginService;
  * 🔴 全项目里只有 adapter/ 下的类允许 import 队友模块。核心 F 改方法名、改返回类型、
  * 改字段命名，都只影响本文件，装配侧（AgentConfigServiceImpl）一行不用动。
  *
- * 🔴 parameters 必须做 JsonNode → Map 转换，这是本类存在的最大理由：
- * {@code PluginServiceImpl.getToolsByPluginIds} 内部写的是
- * {@code map.put("parameters", tool.getParameters())}，而
- * {@code PluginToolEntity.parameters} 的类型是 {@code JsonNode}
- * （{@code @TableField(typeHandler = JacksonTypeHandler.class)}）。
- * 所以拿到的 map 里 parameters 实际是 JsonNode 而非 Map，直接强转会
- * ClassCastException。这里统一转成 Map 再往外给。
+ * 🔴 <b>parameters 的类型责任在核心 F（10-27 起）</b>：本类曾承担
+ * {@code JsonNode → Map} 的转换，因为当时
+ * {@code map.put("parameters", tool.getParameters())} 装的是
+ * {@code PluginToolEntity.parameters}（{@code JsonNode} + {@code JacksonTypeHandler}），
+ * 直接强转必 {@code ClassCastException}——而且**只在真调模型时才炸**，看日志查不出来。
+ *
+ * 现在核心 F 已新增 {@code toParametersMap(JsonNode)}，在**自己的出口**用
+ * {@code convertValue(TypeReference<Map>)} 转好再返回，脏数据（null / NullNode /
+ * 非对象）也在那边兜底成空 Map。**责任回到了正确的模块**，本类只需按 Map 取用。
+ *
+ * 仍然保留一个 {@code JsonNode} 兜底分支：成本只有几行，却能在核心 F 回退、或将来
+ * 有人绕过 Service 直接组装 map 时避免整条对话崩掉。**但不会再对 String 做二次解析**
+ * ——把一段转义 JSON 文本喂给模型做 schema，解析失败时是静默给错，比报错更难查。
  */
 @Component
 public class PluginToolAdapter implements PluginToolPort {
@@ -115,55 +121,43 @@ public class PluginToolAdapter implements PluginToolPort {
     /**
      * 把核心 F 给的 parameters 规整成 {@code Map<String,Object>}。
      *
-     * 三种输入都要吃得下：JsonNode（当前实际形态）、Map（对方将来改成直接给 Map）、
-     * 字符串（更早期实体映射成 String 的形态）。字符串那支走 ObjectMapper 二次解析，
-     * 因为它就是转义过的 JSON 文本——直接把字符串塞给模型，schema 解析必失败。
+     * 核心 F 自 10-27 起在自己的出口用 {@code toParametersMap(JsonNode)} 转好再返回，
+     * 所以正常路径**只有 Map 一种形态**。方法保持 {@code Object} 入参，是为了不把
+     * 上游实现细节硬编进签名——队友改返回类型时这里不用跟着改。
      *
-     * @return 永远不返回 null，解析不出来给空 schema
+     * @return 永远不返回 null，拿不到可用 schema 就给空 schema
      */
     private Map<String, Object> toParameters(Object raw) {
         if (raw == null) {
             return EMPTY_PARAMETERS;
         }
 
+        // ✅ 正常路径：核心 F 已转好
         if (raw instanceof Map<?, ?> map) {
-            if (map.isEmpty()) {
-                return EMPTY_PARAMETERS;
-            }
-            return convert(map);
+            return map.isEmpty() ? EMPTY_PARAMETERS : convert(map);
         }
 
+        // ⚠️ 兜底：核心 F 回退、或将来有人绕过 Service 自己拼 map 时仍可能给 JsonNode。
+        //    几行代码换「不炸整条对话」，值得留；但**不再做 String 二次解析**——
+        //    parameters 的语义是 JSON 对象，出现字符串说明上游契约已被破坏，
+        //    静默解析成 schema 反而掩盖问题。
         if (raw instanceof JsonNode node) {
-            // NullNode / 空对象都当没给
             if (node.isNull() || node.isMissingNode() || node.isEmpty()) {
                 return EMPTY_PARAMETERS;
             }
             if (node.isObject()) {
+                log.warn("[plugin-adapter] parameters 仍是 JsonNode，说明核心 F 的"
+                        + " toParametersMap 未生效，请检查 getToolsByPluginIds");
                 return convert(node);
             }
-            // 理论上不该出现：parameters 是对象。但脏数据不该炸掉整个对话
             log.warn("[plugin-adapter] parameters 不是 JSON 对象，按空 schema 处理 type={}",
                     node.getNodeType());
             return EMPTY_PARAMETERS;
         }
 
-        if (raw instanceof String text) {
-            if (text.isBlank()) {
-                return EMPTY_PARAMETERS;
-            }
-            try {
-                JsonNode parsed = objectMapper.readTree(text);
-                if (parsed != null && parsed.isObject() && !parsed.isEmpty()) {
-                    return convert(parsed);
-                }
-            } catch (Exception ex) {
-                log.warn("[plugin-adapter] parameters 字符串解析失败，按空 schema 处理", ex);
-            }
-            return EMPTY_PARAMETERS;
-        }
-
-        log.warn("[plugin-adapter] parameters 类型不认识 {}，按空 schema 处理",
-                raw.getClass().getName());
+        // 🔴 契约破坏：记 warn 而不是静默兜底，让问题在日志里可见
+        log.warn("[plugin-adapter] parameters 类型非预期 {}，按空 schema 处理"
+                + "（核心 F 应返回 Map）", raw.getClass().getName());
         return EMPTY_PARAMETERS;
     }
 

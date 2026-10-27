@@ -104,6 +104,7 @@ public class DevLlmConfig {
                 null,                       // topP：留空 = 不传，用上游默认
                 8192,                       // maxTokens
                 turns,                      // historyTurns
-                List.of(), List.of(), List.of());   // workflows / kbs / plugins
+                List.of(), List.of(), List.of(),   // workflows / kbs / plugins
+                null);                      // createdBy：本地调试无 Agent 表，故留空；真实环境由核心 A 从 agent.created_by 填
     }
 }

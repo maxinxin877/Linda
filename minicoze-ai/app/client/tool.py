@@ -214,7 +214,12 @@ class PluginClient(_BaseToolClient):
     """插件工具执行客户端（核心 F）。
 
     接口：``POST /api/tools/{pluginId}/{toolCode}/invoke``，
-    body ``{agentId, toolCallId, args}``。
+    body ``{agentId, toolCallId, messageId, args}``。
+
+    🔴 ``messageId`` 只做透传：由 Java 的 ``AgentRuntimeContext.userMessageId``
+    下发，用于让核心 F 回填 ``plugin_invocation.message_id``（历史回放锚点）。
+    Python 不解释、不落库。可空——老版本 Java 不传时该列落 null，与改造前一致。
+    🔴 是 **user** 消息 id：流水要回答「哪一轮提问触发了这次调用」。
 
     🔴 **路径里的 ``{toolCode}`` 是裸 ``plugin_tool.code``，不是编码名**：
     把 ``${plugin.code}__${tool.code}`` 整个发过去会命中 0 行。
@@ -228,7 +233,8 @@ class PluginClient(_BaseToolClient):
 
     async def invoke(self, *, tool_name: str, plugin_id: int,
                      agent_id: Optional[int], tool_call_id: str,
-                     args: Dict[str, Any]) -> Dict[str, Any]:
+                     args: Dict[str, Any],
+                     message_id: Optional[int] = None) -> Dict[str, Any]:
         """执行一个插件工具。
 
         Args:
@@ -240,6 +246,9 @@ class PluginClient(_BaseToolClient):
                           🔴 BIGINT，用数值承载
             tool_call_id: 模型生成的调用 ID（``plugin_invocation.tool_call_id`` NOT NULL）
             args:         参数（来自 LLM function calling，已解析成 dict）
+            message_id:   本轮 user 消息 ID（``plugin_invocation.message_id``）。
+                          🔴 只透传，落库归核心 F。可空：老版本 Java 不传该字段，
+                          此时核心 F 该列将为 null（与改造前行为一致，不至于失败）。
 
         Returns:
             ``data`` 内容，形状 ``{toolCallId, success, data, error, durationMs}``。
@@ -273,8 +282,13 @@ class PluginClient(_BaseToolClient):
             "args": args or {},
         }
 
-        logger.info("[plugin] 执行插件工具 toolName=%s pluginId=%s toolCode=%s agentId=%s toolCallId=%s argKeys=%s",
-                    tool_name, plugin_id, tool_code, agent_id, tool_call_id,
+        # messageId 可空：老版本 Java 不传时保持原行为（该列落 null），不能因此报错
+        if message_id:
+            payload["messageId"] = int(message_id)
+
+        logger.info("[plugin] 执行插件工具 toolName=%s pluginId=%s toolCode=%s agentId=%s "
+                    "toolCallId=%s messageId=%s argKeys=%s",
+                    tool_name, plugin_id, tool_code, agent_id, tool_call_id, message_id,
                     list((args or {}).keys()))
 
         return await self._post(url, payload, what="插件执行")
@@ -304,7 +318,7 @@ class WorkflowClient(_BaseToolClient):
                            code 只是工具名后缀，对面按 id 查
             tool_call_id: 配对 tool_call/tool_result 的调用 ID
             input_params: 工作流输入参数
-            message_id:   关联对话消息 ID（可选，用于历史回放定位）
+            message_id:   关联的 user 消息 ID（本轮提问，可选，用于历史回放定位）
 
         Returns:
             ``data`` 内容，形状 ``{runId, success, result}``。

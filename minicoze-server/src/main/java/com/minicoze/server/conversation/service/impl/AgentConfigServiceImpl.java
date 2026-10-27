@@ -403,7 +403,8 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                                             List<AgentRuntimeContext.AgentMessage> history,
                                             String content,
                                             Map<String, Object> variables,
-                                            Long conversationId) {
+                                            Long conversationId,
+                                            Long userMessageId) {
         List<AgentRuntimeContext.AgentMessage> messages = new ArrayList<>();
         if (history != null) {
             messages.addAll(history);
@@ -421,6 +422,9 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 buildTools(bundle),
                 variables == null ? Map.of() : variables,
                 conversationId,
-                traceId);
+                traceId,
+                // 消息 id 只为让工具调用能回指「这是哪一轮提问里的调用」，
+                // 落库归核心 F/C；本模块只负责送到 Python
+                userMessageId);
     }
 }

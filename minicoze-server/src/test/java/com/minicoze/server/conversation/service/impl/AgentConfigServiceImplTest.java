@@ -86,13 +86,13 @@ class AgentConfigServiceImplTest {
     /** 造一个只有模型 id 和历史轮数的 AgentInfo，其余留空 */
     private static AgentInfo infoOf(Long modelConfigId, Integer historyTurns) {
         return new AgentInfo(null, "", modelConfigId, null, null, 0.7, null, 8192,
-                historyTurns, List.of(), List.of(), List.of());
+                historyTurns, List.of(), List.of(), List.of(), null);
     }
 
     /** 造一个带齐绑定 id 的 AgentInfo */
     private static AgentInfo infoWithBindings(List<Long> workflows, List<Long> kbs, List<Long> plugins) {
         return new AgentInfo(7L, "你是助手", 3L, "deepseek", "deepseek-chat", 0.5, 0.9, 4096,
-                null, workflows, kbs, plugins);
+                null, workflows, kbs, plugins, 99L);
     }
 
     /** 最小可用实现：只需给 5 个 ObjectProvider + 一个 Executor */
@@ -343,9 +343,9 @@ class AgentConfigServiceImplTest {
                 POOL);
 
         AgentInfo info = new AgentInfo(7L, "sys", 3L, null, "m", 0.7, null, 8192,
-                null, List.of(100L), List.of(), List.of(200L));
+                null, List.of(100L), List.of(), List.of(200L), 99L);
 
-        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 999L);
+        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 999L, 8888L);
 
         assertEquals(2, ctx.tools().size(), "应有 1 个插件工具 + 1 个工作流工具：" + ctx.tools());
 
@@ -378,9 +378,9 @@ class AgentConfigServiceImplTest {
                 POOL);
 
         AgentInfo info = new AgentInfo(7L, "sys", 3L, null, "m", 0.7, null, 8192,
-                null, List.of(), List.of(1L), List.of());
+                null, List.of(), List.of(1L), List.of(), 99L);
 
-        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 1L);
+        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 1L, 8888L);
 
         assertEquals(true, ctx.agentConfig().extra().get("knowledgeEnabled"));
         assertEquals(List.of(1L), ctx.agentConfig().extra().get("kbIds"));
@@ -405,7 +405,7 @@ class AgentConfigServiceImplTest {
                 exploding);
 
         AgentRuntimeContext ctx = service.buildContext(
-                infoWithBindings(List.of(), List.of(), List.of()), List.of(), "你好", Map.of(), 1L);
+                infoWithBindings(List.of(), List.of(), List.of()), List.of(), "你好", Map.of(), 1L, 8888L);
 
         assertEquals(false, ctx.agentConfig().extra().get("knowledgeEnabled"));
         assertTrue(ctx.tools().isEmpty());
@@ -432,9 +432,9 @@ class AgentConfigServiceImplTest {
                 POOL);
 
         AgentInfo info = new AgentInfo(7L, "sys", 3L, null, "m", 0.7, null, 8192,
-                null, List.of(100L), List.of(), List.of(200L));
+                null, List.of(100L), List.of(), List.of(200L), 99L);
 
-        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 1L);
+        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 1L, 8888L);
 
         assertTrue(ctx.tools().stream().noneMatch(t -> t.name().startsWith("weather__")),
                 "插件路失败，不应有插件工具");

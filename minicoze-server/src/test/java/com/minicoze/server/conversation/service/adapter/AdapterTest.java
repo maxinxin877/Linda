@@ -1,5 +1,6 @@
 package com.minicoze.server.conversation.service.adapter;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -25,13 +26,17 @@ import com.minicoze.server.workflow.vo.WorkflowDetailVO;
  *
  * <p>🔴 重点防三类回归：
  * <ol>
- *   <li><b>parameters 的 JsonNode → Map</b>：核心 F 的 {@code getToolsByPluginIds}
- *       返回的 map 里 parameters 实际是 JsonNode（实体 JsonNode 化了）。不转就
- *       ClassCastException，且只在真调模型时才炸——最难排查的那种。</li>
+ *   <li><b>parameters 的类型责任在核心 F</b>：自 10-27 起核心 F 的
+ *       {@code getToolsByPluginIds} 用 {@code toParametersMap()} 把 {@code JsonNode}
+ *       转成 {@code Map} 再返回，适配器只做映射。仍保留 {@code JsonNode} 兜底分支
+ *       （核心 F 回退时不炸对话），但**不再对 String 做二次解析**——拒绝无脑解析。</li>
  *   <li><b>空入参不能退化成查全量</b>：null / 空列表必须直接返回空，
  *       否则没绑插件的 Agent 会拿到全公司工具。</li>
- *   <li><b>工作流的 status 过滤</b>：{@code getWorkflowsByIds} 不返回 status，
- *       必须走 {@code getWorkflowDetail} 补齐；draft / disabled 一律不下发。</li>
+ *   <li><b>工作流的 status 不该由适配器再判一次</b>：核心 C 的
+ *       {@code getWorkflowsByIds} 已在 SQL 层 {@code eq(status,"active")} +
+ *       {@code isNull(deletedAt)}，出口只有可用工作流。适配器若再逐条
+ *       {@code getWorkflowDetail} 补查，既是 N 次多余查询，也把对方的
+ *       「哪些状态算可用」这条业务规则抄了一份（正是 docs/18 §7.3 要防的重复定义）。</li>
  * </ol>
  */
 class AdapterTest {
@@ -105,7 +110,7 @@ class AdapterTest {
         };
     }
 
-    /** 造一行核心 F 的真实返回形态：parameters 是 JsonNode，不是 Map */
+    /** 造一行核心 F 的返回形态：parameters 是 Map（核心 F 自 10-27 起已转好） */
     private static Map<String, Object> pluginRow(Long pluginId, String pluginCode,
                                                  Long toolId, String toolCode,
                                                  Object parameters) {
@@ -122,12 +127,11 @@ class AdapterTest {
     }
 
     @Test
-    @DisplayName("插件：parameters 是 JsonNode 时必须转成 Map（不转就 ClassCastException）")
-    void pluginParametersJsonNodeConvertedToMap() {
-        ObjectNode schema = MAPPER.createObjectNode();
+    @DisplayName("插件：核心 F 给 Map 时原样映射，嵌套结构保持可读")
+    void pluginParametersMapPassThrough() {
+        Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
-        ObjectNode props = schema.putObject("properties");
-        props.putObject("city").put("type", "string");
+        schema.put("properties", Map.of("city", Map.of("type", "string")));
 
         PluginToolAdapter adapter = new PluginToolAdapter(
                 pluginServiceReturning(List.of(
@@ -143,13 +147,35 @@ class AdapterTest {
         assertEquals(11L, meta.toolId());
         assertEquals("get_weather", meta.toolCode());
 
-        // 🔴 核心断言：拿到的是 Map 而不是 JsonNode
         assertNotNull(meta.parameters());
         Object citySchema = ((Map<?, ?>) meta.parameters().get("properties")).get("city");
         assertTrue(citySchema instanceof Map<?, ?>,
-                "parameters 内部嵌套结构也必须被完全解析为 Map，实际: "
+                "parameters 内部嵌套结构必须保持 Map，实际: "
                         + (citySchema == null ? "null" : citySchema.getClass().getName()));
         assertEquals("string", ((Map<?, ?>) citySchema).get("type"));
+    }
+
+    @Test
+    @DisplayName("插件：核心 F 若回退成 JsonNode，适配器兜底转换不炸")
+    void pluginParametersJsonNodeFallback() {
+        // 兜底路径：核心 F 的 toParametersMap 若失效（回退/被绕过），这里必须仍能转
+        ObjectNode schema = MAPPER.createObjectNode();
+        schema.put("type", "object");
+        schema.putObject("properties").putObject("city").put("type", "string");
+
+        PluginToolAdapter adapter = new PluginToolAdapter(
+                pluginServiceReturning(List.of(
+                        pluginRow(2L, "weather", 12L, "get_forecast", schema))),
+                MAPPER);
+
+        List<PluginToolMeta> result = adapter.listAvailableTools(List.of(2L));
+
+        assertEquals(1, result.size());
+        Object citySchema =
+                ((Map<?, ?>) result.get(0).parameters().get("properties")).get("city");
+        assertTrue(citySchema instanceof Map<?, ?>,
+                "兜底后也必须转成 Map，实际: "
+                        + (citySchema == null ? "null" : citySchema.getClass().getName()));
     }
 
     @Test
@@ -208,8 +234,10 @@ class AdapterTest {
     }
 
     @Test
-    @DisplayName("插件：parameters 是转义过的 JSON 字符串时要二次解析，不能原样给模型")
-    void pluginParametersJsonStringParsed() {
+    @DisplayName("插件：parameters 是字符串属契约破坏，给空 schema 而不是猜着解析")
+    void pluginParametersStringTreatedAsBrokenContract() {
+        // parameters 的语义是 JSON 对象。出现字符串说明上游没按契约转 Map，
+        // 此时静默解析成 schema 会掩盖问题；正确做法是兜底空 schema + 记 warn。
         PluginToolAdapter adapter = new PluginToolAdapter(
                 pluginServiceReturning(List.of(
                         pluginRow(1L, "p", 1L, "t", "{\"type\":\"object\",\"properties\":{}}"))),
@@ -218,7 +246,9 @@ class AdapterTest {
         List<PluginToolMeta> result = adapter.listAvailableTools(List.of(1L));
 
         assertEquals(1, result.size());
+        // 空 schema 也是合法 schema：type=object + 空 properties
         assertEquals("object", result.get(0).parameters().get("type"));
+        assertEquals(Map.of(), result.get(0).parameters().get("properties"));
     }
 
     // ============================================================
@@ -226,11 +256,15 @@ class AdapterTest {
     // ============================================================
 
     /**
-     * @param batchRows    getWorkflowsByIds 的返回（不含 status）
-     * @param statusById   补查 getWorkflowDetail 时各 id 的 status；缺键则模拟查询异常
+     * 工作流服务桩。
+     *
+     * 🔴 {@code getWorkflowDetail} 刻意做成「一被调用就抛异常」：核心 C 的
+     * {@code getWorkflowsByIds} 已在 SQL 层过滤 status 与软删，适配器**不该**
+     * 再逐条补查。这样任何回归（有人把补查逻辑加回来）都会立刻把测试打红。
+     *
+     * @param batchRows getWorkflowsByIds 的返回
      */
-    private static WorkflowService workflowService(
-            List<Map<String, Object>> batchRows, Map<Long, String> statusById) {
+    private static WorkflowService workflowService(List<Map<String, Object>> batchRows) {
         return new WorkflowService() {
             @Override
             public List<Map<String, Object>> getWorkflowsByIds(List<Long> workflowIds) {
@@ -239,13 +273,10 @@ class AdapterTest {
 
             @Override
             public WorkflowDetailVO getWorkflowDetail(String workflowId) {
-                Long id = Long.valueOf(workflowId);
-                String status = statusById.get(id);
-                if (status == null) {
-                    throw new IllegalStateException("模拟查不到详情 id=" + id);
-                }
-                return new WorkflowDetailVO(id, "wf-" + id, "code-" + id, "desc",
-                        null, status, null, null);
+                throw new AssertionError(
+                        "适配器不该再逐条补查 getWorkflowDetail：核心 C 的批量接口已过滤 status，"
+                                + "重复校验既是 N 次多余查询，也把对方的状态规则抄了一份。id="
+                                + workflowId);
             }
 
             @Override
@@ -272,9 +303,12 @@ class AdapterTest {
             }
 
             @Override
-            public String runWorkflow(String workflowId,
+            public Map<String, Object> runWorkflow(String workflowId,
                     com.fasterxml.jackson.databind.JsonNode inputParams,
                     String traceId, String toolCallId, String agentId) {
+                // 🔴 返回类型随核心 C 的 B3 修复一起改成 Map（原 String）：
+                //    核心 C 现在返回 {runId, success, result}，本桩只用于装配验证，
+                //    不关心内容，抛异常表示「本用例不该走到执行路径」。
                 throw new UnsupportedOperationException();
             }
         };
@@ -290,52 +324,42 @@ class AdapterTest {
     }
 
     @Test
-    @DisplayName("工作流：批量结果无 status，靠 getWorkflowDetail 补齐；draft/disabled 不下发")
-    void workflowStatusFilteredViaDetail() {
+    @DisplayName("工作流：批量结果原样下发，不再逐条补查 status")
+    void workflowTrustsBatchResultWithoutStatusCheck() {
         WorkflowAdapter adapter = new WorkflowAdapter(
-                workflowService(
-                        List.of(workflowRow(1L, "c1"), workflowRow(2L, "c2"),
-                                workflowRow(3L, "c3")),
-                        Map.of(1L, "active", 2L, "draft", 3L, "disabled")),
+                workflowService(List.of(workflowRow(1L, "c1"), workflowRow(2L, "c2"),
+                        workflowRow(3L, "c3"))),
                 MAPPER);
 
         List<WorkflowMeta> result = adapter.listAvailable(List.of(1L, 2L, 3L));
 
-        assertEquals(1, result.size(), "只有 active 的工作流可以下发");
-        assertEquals(1L, result.get(0).id());
-        assertEquals("c1", result.get(0).code());
+        // 🔴 三条全下发：核心 C 已保证返回的都是 active 且未软删，
+        //    适配器的职责是「映射」，不是「再判一次可用」。
+        //    若这里仍断言 1 条，说明补查逻辑又回来了（getWorkflowDetail 会抛 AssertionError）。
+        assertEquals(3, result.size(), "核心 C 已过滤，适配器应原样映射三条");
+        assertEquals(List.of(1L, 2L, 3L),
+                result.stream().map(WorkflowMeta::id).toList());
     }
 
     @Test
-    @DisplayName("工作流：补查状态失败按不可用处理，不能下发跑不起来的")
-    void workflowStatusUnknownTreatedUnavailable() {
+    @DisplayName("工作流：不得为判断可用性而回查 getWorkflowDetail")
+    void workflowMustNotCallDetailForStatus() {
         WorkflowAdapter adapter = new WorkflowAdapter(
-                workflowService(List.of(workflowRow(9L, "c9")), Map.of()), MAPPER);
+                workflowService(List.of(workflowRow(9L, "c9"))), MAPPER);
 
-        assertTrue(adapter.listAvailable(List.of(9L)).isEmpty());
-    }
-
-    @Test
-    @DisplayName("工作流：批量结果自带 status 时走快路径，不再逐条补查")
-    void workflowStatusFromBatchPreferred() {
-        Map<String, Object> withStatus = workflowRow(1L, "c1");
-        withStatus.put("status", "active");
-
-        // statusById 给空 map：若真去补查就会抛异常 → 返回空 → 测试失败
-        WorkflowAdapter adapter = new WorkflowAdapter(
-                workflowService(List.of(withStatus), Map.of()), MAPPER);
-
-        List<WorkflowMeta> result = adapter.listAvailable(List.of(1L));
+        // 桩里 getWorkflowDetail 直接抛 AssertionError，走到就红
+        List<WorkflowMeta> result = assertDoesNotThrow(
+                () -> adapter.listAvailable(List.of(9L)));
 
         assertEquals(1, result.size());
-        assertEquals("c1", result.get(0).code());
+        assertEquals(9L, result.get(0).id());
     }
 
     @Test
     @DisplayName("工作流：Q3 未关闭，parameters 必须是空 schema 而不是 null")
     void workflowParametersEmptySchema() {
         WorkflowAdapter adapter = new WorkflowAdapter(
-                workflowService(List.of(workflowRow(1L, "c1")), Map.of(1L, "active")),
+                workflowService(List.of(workflowRow(1L, "c1"))),
                 MAPPER);
 
         WorkflowMeta meta = adapter.listAvailable(List.of(1L)).get(0);
@@ -349,7 +373,7 @@ class AdapterTest {
     @DisplayName("工作流：入参 null / 空列表直接返回空，不查全量")
     void workflowEmptyIdsReturnEmpty() {
         WorkflowAdapter adapter = new WorkflowAdapter(
-                workflowService(List.of(workflowRow(1L, "c1")), Map.of(1L, "active")),
+                workflowService(List.of(workflowRow(1L, "c1"))),
                 MAPPER);
 
         assertTrue(adapter.listAvailable(null).isEmpty());
@@ -361,7 +385,7 @@ class AdapterTest {
     void workflowMissingCodeSkipped() {
         Map<String, Object> noCode = workflowRow(1L, null);
         WorkflowAdapter adapter = new WorkflowAdapter(
-                workflowService(List.of(noCode), Map.of(1L, "active")), MAPPER);
+                workflowService(List.of(noCode)), MAPPER);
 
         assertTrue(adapter.listAvailable(List.of(1L)).isEmpty());
     }
@@ -373,7 +397,7 @@ class AdapterTest {
         row.put("description", null);
 
         WorkflowAdapter adapter = new WorkflowAdapter(
-                workflowService(List.of(row), Map.of(1L, "active")), MAPPER);
+                workflowService(List.of(row)), MAPPER);
 
         WorkflowMeta meta = adapter.listAvailable(List.of(1L)).get(0);
         assertNull(meta.description(), "兜底责任在 AgentConfigServiceImpl#buildTools");

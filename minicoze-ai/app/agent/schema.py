@@ -160,6 +160,13 @@ class AgentRuntimeContext(BaseModel):
                        检索时本字段进 body 写 ``retrieve_trace.conversation_id``
                        （对账用），trace_id 走 HTTP 头（排查用）
     :param trace_id:     本次链路 id，**仅作日志兜底**，正常走 HTTP 头
+    :param user_message_id: 本轮 user 消息 id（``message.id``，role=USER）。
+                       **只做透传**：工具调用时放进回调请求体，让核心 F/C 能回填
+                       ``plugin_invocation.message_id`` / ``workflow_run.message_id``。
+                       Python 不解释、不落库——那是 Java 侧的表。
+                       🔴 是 **user** 不是 assistant：工具流水要回答「哪一轮提问触发
+                       了这次调用」，assistant 占位消息 id 出进程没有意义。
+                       🔴 与 ``conversation_id`` 不是一回事：一次会话有多轮多条消息。
 
     🔴 **id 用 int 而不是 str**：Java 侧 ``conversation.id`` 是 BIGINT，
     与 :attr:`AgentConfig.agent_id` 保持同一种类型，避免「有的字段是数字、
@@ -174,6 +181,7 @@ class AgentRuntimeContext(BaseModel):
     variables: Dict[str, Any] = Field(default_factory=dict)
     conversation_id: Optional[int] = Field(default=None, alias="conversationId")
     trace_id: Optional[str] = Field(default=None, alias="traceId")
+    user_message_id: Optional[int] = Field(default=None, alias="userMessageId")
 
     model_config = {"populate_by_name": True, "extra": "allow"}
 

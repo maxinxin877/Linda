@@ -50,10 +50,15 @@ public interface AgentConfigService {
      * @param variables      透传变量；可空
      * @param conversationId 业务会话 ID，透传给 Python 供知识库检索写 retrieve_trace；可空。
      *                       声明为 Long：前端入参因 JS 精度用 String，服务端内部链路统一用数值
+     * @param userMessageId  本轮 user 消息 id，透传给 Python 供工具调用
+     *                       回填 plugin_invocation / workflow_run 的 message_id；可空。
+     *                       🔴 是 user 不是 assistant：工具流水要回答「哪一轮提问触发了它」。
+     *                       🔴 只透传不落库：落库是核心 F/C 的事。
      */
     AgentRuntimeContext buildContext(AgentInfo info,
                                      java.util.List<AgentRuntimeContext.AgentMessage> history,
                                      String content,
                                      java.util.Map<String, Object> variables,
-                                     Long conversationId);
+                                     Long conversationId,
+                                     Long userMessageId);
 }

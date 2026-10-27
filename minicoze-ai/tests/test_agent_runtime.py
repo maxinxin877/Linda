@@ -83,7 +83,8 @@ def build_request(**overrides: Any) -> AgentRunRequest:
 
 def build_request_with_tools(tools: List[Dict[str, Any]],
                               *, extra: Optional[Dict[str, Any]] = None,
-                              tool_call_limit: Optional[int] = None) -> AgentRunRequest:
+                              tool_call_limit: Optional[int] = None,
+                              user_message_id: Optional[int] = None) -> AgentRunRequest:
     """构造带工具的请求体。
 
     🔴 **必须走 ``model_validate``**：直接给已校验的模型赋 dict 列表会绕过
@@ -108,6 +109,8 @@ def build_request_with_tools(tools: List[Dict[str, Any]],
             "tools": tools,
             "variables": {"now": "2026-10-20 17:00:00"},
             "traceId": "a" * 32,
+            # Java 下发的本轮 user 消息 id；None 表示未下发（容错）
+            "userMessageId": user_message_id,
         },
         "toolCallLimit": tool_call_limit if tool_call_limit is not None else 3,
         "timeoutSeconds": 30,
@@ -180,7 +183,8 @@ def _patch_tool_client(monkeypatch):
     class FakePluginClient:
         def __init__(self, **kwargs):
             pass
-        async def invoke(self, *, tool_name, plugin_id, agent_id, tool_call_id, args):
+        async def invoke(self, *, tool_name, plugin_id, agent_id, tool_call_id, args,
+                         message_id=None):
             if state["should_fail"]:
                 raise tool_module.ToolExecutionUnavailable("模拟工具服务不可用")
             executed.append({
@@ -190,6 +194,8 @@ def _patch_tool_client(monkeypatch):
                 "agent_id": agent_id,
                 "tool_call_id": tool_call_id,
                 "args": args,
+                # 🔴 断言用：验证 assistant message id 真的透传到工具调用请求体
+                "message_id": message_id,
             })
             # 🔴 返回形状严格按核心 F 文档：{toolCallId, success, data, error, durationMs}
             return {
@@ -218,6 +224,8 @@ def _patch_tool_client(monkeypatch):
                 "workflow_id": workflow_id,
                 "tool_call_id": tool_call_id,
                 "input_params": input_params,
+                # 🔴 断言用：工作流也走同一个 message_id 透传
+                "message_id": message_id,
             })
             # 🔴 返回形状按核心 C 文档：{runId, success, result}
             return {
@@ -818,6 +826,85 @@ async def test_plugin_invoke_passes_plugin_id_from_ref_id(_patch_tool_client):
     assert plugin_calls, "应有一次插件调用"
     assert plugin_calls[0]["plugin_id"] == 200, \
         f"pluginId 应来自 refId，实际 {plugin_calls[0].get('plugin_id')}"
+
+
+@pytest.mark.asyncio
+async def test_plugin_invoke_passes_user_message_id(_patch_tool_client):
+    """🔴 插件调用必须透传 userMessageId，让核心 F 回填 message_id。
+
+    ``plugin_invocation.message_id`` 一直恒 null，就是因为 Python 侧
+    ``_tool_message_id()`` 写死返回 None。该列是历史回放的锚点：
+    没有它只能靠 traceId 反查，而一次会话里同一条 trace 会串起多条消息。
+    """
+    request = build_request_with_tools([{
+        "name": "weather__get_weather",
+        "description": "查天气",
+        "parameters": {"type": "object", "properties": {}},
+        "refId": 200,
+    }], user_message_id=1900000000000000123)
+    llm = FakeLlm([
+        [LlmDelta(tool_calls=[ToolCallDelta(id="call_msg", name="weather__get_weather",
+                                            arguments='{"city":"北京"}', index=0)],
+                  finish_reason="tool_calls")],
+        [LlmDelta(content="晴 25℃", finish_reason="stop")],
+    ])
+
+    await collect(request, llm)
+
+    plugin_calls = [e for e in _patch_tool_client["executed"] if e["kind"] == "plugin"]
+    assert plugin_calls, "应有一次插件调用"
+    assert plugin_calls[0]["message_id"] == 1900000000000000123, \
+        f"message_id 应透传下游，实际 {plugin_calls[0].get('message_id')}"
+    # 与 conversationId 必须是两个独立值，不能拿会话 id 顶替
+    assert plugin_calls[0]["message_id"] != request.context.conversation_id, \
+        "messageId 不应等于 conversationId"
+
+
+@pytest.mark.asyncio
+async def test_workflow_invoke_passes_user_message_id(_patch_tool_client):
+    """🔴 工作流同样要透传 userMessageId（填 workflow_run.message_id）。"""
+    request = build_request_with_tools([{
+        "name": "__workflow__text_summary",
+        "description": "生成摘要",
+        "parameters": {"type": "object", "properties": {}},
+        "refId": 601,
+    }], user_message_id=1900000000000000456)
+    llm = FakeLlm([
+        [LlmDelta(tool_calls=[ToolCallDelta(id="call_wf", name="__workflow__text_summary",
+                                            arguments="{}", index=0)],
+                  finish_reason="tool_calls")],
+        [LlmDelta(content="摘要好了", finish_reason="stop")],
+    ])
+
+    await collect(request, llm)
+
+    wf_calls = [e for e in _patch_tool_client["executed"] if e["kind"] == "workflow"]
+    assert wf_calls, "应有一次工作流调用"
+    assert wf_calls[0]["message_id"] == 1900000000000000456, \
+        f"message_id 应透传下游，实际 {wf_calls[0].get('message_id')}"
+
+
+@pytest.mark.asyncio
+async def test_missing_user_message_id_is_tolerated(_patch_tool_client):
+    """老版本 Java 不下发 userMessageId 时，工具照常执行（不能因此报错）。"""
+    request = build_request_with_tools([{
+        "name": "weather__get_weather",
+        "description": "查天气",
+        "parameters": {"type": "object", "properties": {}},
+        "refId": 200,
+    }])  # user_message_id 默认 None
+    llm = FakeLlm([
+        [LlmDelta(tool_calls=[ToolCallDelta(id="call_old", name="weather__get_weather",
+                                            arguments='{"city":"北京"}', index=0)],
+                  finish_reason="tool_calls")],
+        [LlmDelta(content="晴 25℃", finish_reason="stop")],
+    ])
+
+    await collect(request, llm)
+
+    plugin_calls = [e for e in _patch_tool_client["executed"] if e["kind"] == "plugin"]
+    assert plugin_calls, "缺少 messageId 不应导致工具不执行"
+    assert plugin_calls[0]["message_id"] is None
 
 
 @pytest.mark.asyncio

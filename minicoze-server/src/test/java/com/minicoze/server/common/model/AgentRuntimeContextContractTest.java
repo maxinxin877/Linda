@@ -139,4 +139,49 @@ class AgentRuntimeContextContractTest {
 
         assertTrue(json.contains("\"name\""), "应含 name：" + json);
     }
+
+    @Test
+    @DisplayName("🔴 上下文必须带 userMessageId（工具调用靠它回填 message_id）")
+    void contextCarriesUserMessageId() throws Exception {
+        AgentRuntimeContext ctx = new AgentRuntimeContext(
+                null, null, null, null, 1790000000000000001L, "trace", 1900000000000000002L);
+
+        String json = objectMapper.writeValueAsString(ctx);
+
+        // Python 侧 pydantic 是 alias="userMessageId"，下划线形式读不到 → 静默拿不到
+        assertTrue(json.contains("\"userMessageId\""), "缺 userMessageId 字段：" + json);
+        assertFalse(json.contains("user_message_id"),
+                "不应出现下划线形式 user_message_id：" + json);
+        // 与 conversationId 必须是两个独立字段，不能复用
+        assertTrue(json.contains("\"conversationId\""), "缺 conversationId 字段：" + json);
+        // 🔴 不能是 assistantMessageId：工具流水锚在「用户哪一轮提问」上
+        assertFalse(json.contains("assistantMessageId"),
+                "不应出现 assistantMessageId（那是 start 帧的前端契约，不进内部链路）：" + json);
+    }
+
+    @Test
+    @DisplayName("🔴 userMessageId 在内部链路上必须是数字（Python 按 int 声明）")
+    void userMessageIdIsNumericOnInternalLink() throws Exception {
+        // 同 refIdIsNumericOnInternalLink：Java→Python 走 WebClient 自己的 mapper，
+        // 不经过 JacksonConfig 的 Long→String 规则
+        ObjectMapper internalMapper = new ObjectMapper();
+        AgentRuntimeContext ctx = new AgentRuntimeContext(
+                null, null, null, null, null, null, 1900000000000000002L);
+
+        String json = internalMapper.writeValueAsString(ctx);
+
+        assertTrue(json.contains("\"userMessageId\":1900000000000000002"),
+                "内部链路的 userMessageId 应为数字：" + json);
+    }
+
+    @Test
+    @DisplayName("userMessageId 为 null 时正常序列化（容错，不该抛异常）")
+    void nullUserMessageIdIsSafe() throws Exception {
+        AgentRuntimeContext ctx = new AgentRuntimeContext(
+                null, null, null, null, 1L, "t", null);
+
+        String json = objectMapper.writeValueAsString(ctx);
+
+        assertTrue(json.contains("\"conversationId\""), "应含 conversationId：" + json);
+    }
 }
