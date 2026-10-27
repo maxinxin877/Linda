@@ -29,8 +29,8 @@ public record ModelConfigUpdateDTO(
         String baseUrl,
 
         @Schema(description = "新明文 API Key；不传或传空表示保持原 Key 不变")
-        @Pattern(regexp = "^$|^[A-Za-z0-9_-]{8,512}$",
-                message = "apiKey 长度须为 8~512，且只能包含字母、数字、下划线、连字符")
+        @Pattern(regexp = "^$|^[A-Za-z0-9._-]{8,512}$",
+                message = "apiKey 长度须为 8~512，且只能包含字母、数字、下划线、连字符、小数点")
         String apiKey,
 
         @Schema(description = "备注")
