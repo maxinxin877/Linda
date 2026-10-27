@@ -1,6 +1,6 @@
 // src/pages/AppFirstPage.tsx
-import React, { useState } from 'react';
-import { Layout, Typography, Space, Button, Card, Row, Col } from 'antd';
+import React from 'react';
+import { Layout, Typography, Space, Button, Row, Col } from 'antd';
 import { Link } from 'react-router-dom';
 import styled from 'styled-components';
 import MiniCozeLogo from '../assets/miniCoze-logo.svg?react';
@@ -13,6 +13,7 @@ import {
   ApiOutlined,
 } from '@ant-design/icons';
 import type { ModuleItem } from '@/types';
+import HoverCard from '@/components/cssComponents/HoverCard';
 
 const { Header, Content, Footer } = Layout;
 const { Title, Paragraph } = Typography;
@@ -229,34 +230,10 @@ const AppFirstPage: React.FC = () => {
 
 function ModuleCard({module}:{module:ModuleItem}){
 
-  const [hovered,setHovered] = useState(false)
 
   return(
   <Link to={module.link} style={{ display: 'block', width: '100%' }}>
-    <Card
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      hoverable
-      bordered={false}
-      style={{
-        height: '100%',
-        width: '100%',
-        borderRadius: 16,
-        boxShadow: '0 4px 20px rgba(12, 7, 10, 0.1)',
-        textAlign: 'center',
-        padding: '16px 8px',
-        display: 'flex',
-        flexDirection: 'column',
-        border: hovered ? '1px solid #ed9ac6' : '1px solid transparent',
-      }}
-      bodyStyle={{
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
-        flex: 1,
-        padding: '32px 16px',
-      }}
-    >
+    <HoverCard>
       <div style={{ marginBottom: 24 }}>{module.icon}</div>
       <Title level={4} style={{ marginBottom: 16 }}>
         {module.title}
@@ -264,7 +241,7 @@ function ModuleCard({module}:{module:ModuleItem}){
       <Paragraph style={{ color: '#666', marginBottom: 0 }}>
         {module.desc}
       </Paragraph>
-    </Card>
+    </HoverCard>
   </Link>
   )
 }

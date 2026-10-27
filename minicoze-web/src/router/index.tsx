@@ -13,6 +13,7 @@ import FileListPage from '@/pages/FileListPage';
 import NoFoundPage from '@/pages/NoFoundPage';
 import KnowledgePage from '@/pages/KnowledgePage';
 import ErrorBoundary from '@/components/status/ErrorBoundary';
+import ModalConfigPage from '@/pages/ModalConfigPage';
 
 
 const boundaryWrapper = (
@@ -47,6 +48,7 @@ const router = createBrowserRouter([
       { path:'plugin', element:<PluginPage/> },
       { path:'sdk', element:<SdkPage/> },
       { path:'settings', element:<SettingPage/> },
+      { path:'modal-config', element:<ModalConfigPage/> },
 
       // 知识库
       {

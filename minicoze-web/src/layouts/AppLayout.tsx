@@ -15,10 +15,12 @@ import {
   ApartmentOutlined,
   AppstoreOutlined,
   ApiOutlined,
-  SettingOutlined 
+  SettingOutlined,
+  ControlOutlined
 } from '@ant-design/icons';
 import { App as AntdApp,Button, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { useResetRoute } from '@/utils/resetRoute';
+import { setModalApi } from '@/utils/confirm';
 
 
 const { Header, Content, Sider } = Layout;
@@ -36,12 +38,13 @@ const { Header, Content, Sider } = Layout;
  */
 
 function AppLayout() {
-  const { message } = AntdApp.useApp();
+  const { message,modal } = AntdApp.useApp();
   const location = useLocation();
 
   useEffect(() => {
     setMessageApi(message);
-  }, [message]);
+    setModalApi(modal)
+  }, [message,modal]);
 
   // 控制侧边栏折叠的状态
   const [collapsed, setCollapsed] = useState(false);
@@ -52,35 +55,35 @@ function AppLayout() {
   // 侧边栏菜单（对话页面和后台系统）
   const menuItems = (() => {
 
-  const path = location.pathname;
+    const path = location.pathname;
+    // 对话页：侧边栏显示对话记录
+    if (path === '/app' || path.startsWith('/app/chat')) {
+      return [
+        { key: '/app/chat/1', label: '对话记录 1' },
+        { key: '/app/chat/2', label: '对话记录 2' },
+        { key: '/app/chat/3', label: '对话记录 3' },
+      ];
+    }
 
-  // 对话页：侧边栏显示对话记录
-  if (path === '/app' || path.startsWith('/app/chat')) {
-    return [
-      { key: '/app/chat/1', label: '对话记录 1' },
-      { key: '/app/chat/2', label: '对话记录 2' },
-      { key: '/app/chat/3', label: '对话记录 3' },
-    ];
-  }
+    // 知识库：侧边栏显示知识库目录 + 文件资源
+    if (path.startsWith('/app/knowledge')) {
+      return [
+        { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
+        { key: '/app/knowledge/files', icon: <FileOutlined />, label: <Link to="/app/knowledge/files">文件资源</Link> },
+      ];
+    }
 
-  // 知识库：侧边栏显示知识库目录 + 文件资源
-  if (path.startsWith('/app/knowledge')) {
+    // 其他模块：侧边栏显示功能导航
     return [
+      { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
+      { key: '/app', icon: <MessageOutlined />, label: <Link to="/app">对话</Link> },
+      { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
       { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
-      { key: '/app/knowledge/files', icon: <FileOutlined />, label: <Link to="/app/knowledge/files">文件资源</Link> },
-    ];
-  }
-
-  // 其他模块：侧边栏显示功能导航
-  return [
-    { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
-    { key: '/app', icon: <MessageOutlined />, label: <Link to="/app">对话</Link> },
-    { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
-    { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
-    { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
-    { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件</Link> },
-    { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
-    { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
+      { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
+      { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件</Link> },
+      { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
+      { key: '/app/modalConfig', icon: <ControlOutlined />, label: <Link to="/app/modal-config">模型配置</Link> },
+      { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
     ];
   })();
 
@@ -133,6 +136,12 @@ function AppLayout() {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: 'API/SDK' },
+      ];
+    }
+    if (pathname === '/app/modal-config') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: '模型配置' },
       ];
     }
     if (pathname === '/app/settings') {
