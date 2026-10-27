@@ -42,7 +42,7 @@ export default function LoginPage() {
   const handleSubmit = async (values: LoginRequest) => {
     try {
       await login(values);
-      const redirect = searchParams.get('redirect') || '/';
+      const redirect = searchParams.get('redirect') || '/app';
       navigate(redirect);
     } catch (error) {
       // 错误提示已经在 request.ts / api/auth.ts 里处理

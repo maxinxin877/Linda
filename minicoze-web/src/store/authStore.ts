@@ -22,7 +22,6 @@ import type {
 interface AuthState {
   user: CurrentUser | null;
   isLoading: boolean;
-  error: string | null;
 
   // 动作
   setUser: (user: CurrentUser | null) => void;
@@ -41,16 +40,16 @@ interface AuthState {
  * - 业务状态（user、isLoading）与请求层（api/auth、utils/request）分离。
  * - 不存储任何令牌；令牌由后端 httpOnly Cookie 管理。
  * - 同时通过 setAuthenticated 维护一个 localStorage 快速登录态标志，供路由守卫使用。
+ * - 失败提示统一由请求层 utils/request 的 message 弹出，这里不再冗余保存 error。
  */
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
       user: null,
       isLoading: false,
-      error: null,
 
       setUser: (user) => {
-        set({ user, error: null });
+        set({ user });
         setAuthenticated(!!user);
         // 只要拿到当前用户邮箱，就记下来供登录页回填
         if (user?.email) {
@@ -59,18 +58,17 @@ export const useAuthStore = create<AuthState>()(
       },
 
       clearUser: () => {
-        set({ user: null, error: null });
+        set({ user: null });
         setAuthenticated(false);
       },
 
       fetchCurrentUser: async () => {
-        set({ isLoading: true, error: null });
+        set({ isLoading: true });
         try {
           const user = await getCurrentUser();
           get().setUser(user);
           return user;
-        } catch (err: any) {
-          set({ error: err?.message || '获取用户信息失败' });
+        } catch {
           get().clearUser();
           return null;
         } finally {
@@ -79,28 +77,22 @@ export const useAuthStore = create<AuthState>()(
       },
 
       login: async (data) => {
-        set({ isLoading: true, error: null });
+        set({ isLoading: true });
         try {
           const user = await loginApi(data);
           get().setUser(user);
           return user;
-        } catch (err: any) {
-          set({ error: err?.message || '登录失败' });
-          throw err;
         } finally {
           set({ isLoading: false });
         }
       },
 
       register: async (data) => {
-        set({ isLoading: true, error: null });
+        set({ isLoading: true });
         try {
           const user = await registerApi(data);
           get().setUser(user);
           return user;
-        } catch (err: any) {
-          set({ error: err?.message || '注册失败' });
-          throw err;
         } finally {
           set({ isLoading: false });
         }
@@ -121,33 +113,27 @@ export const useAuthStore = create<AuthState>()(
           const user = await refreshToken();
           get().setUser(user);
           return user;
-        } catch (_err: any) {
+        } catch {
           get().clearUser();
           return null;
         }
       },
 
       updateProfile: async (data) => {
-        set({ isLoading: true, error: null });
+        set({ isLoading: true });
         try {
           const user = await updateProfileApi(data);
           get().setUser(user);
           return user;
-        } catch (err: any) {
-          set({ error: err?.message || '更新个人信息失败' });
-          throw err;
         } finally {
           set({ isLoading: false });
         }
       },
 
       changePassword: async (data) => {
-        set({ isLoading: true, error: null });
+        set({ isLoading: true });
         try {
           await changePasswordApi(data);
-        } catch (err: any) {
-          set({ error: err?.message || '修改密码失败' });
-          throw err;
         } finally {
           set({ isLoading: false });
         }

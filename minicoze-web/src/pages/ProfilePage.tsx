@@ -10,8 +10,7 @@ import {
   Input,
   Modal,
   Space,
-  Typography,
-  theme
+  Typography
 } from 'antd';
 import {
   UserOutlined,
@@ -28,7 +27,6 @@ const { Title, Text } = Typography;
 export default function ProfilePage() {
   const navigate = useNavigate();
   const { user, logout, updateProfile, changePassword } = useAuthStore();
-  const { token } = theme.useToken();
 
   const [editing, setEditing] = useState(false);
   const [editForm] = Form.useForm();
@@ -114,14 +112,11 @@ export default function ProfilePage() {
           </Title>
           <Text type="secondary">{user.email}</Text>
         </div>
-        <Button
-          type="primary"
-          icon={<EditOutlined />}
-          onClick={startEditing}
-          disabled={editing}
-        >
-          编辑资料
-        </Button>
+        {!editing && (
+          <Button type="primary" icon={<EditOutlined />} onClick={startEditing}>
+            编辑资料
+          </Button>
+        )}
       </div>
 
       {!editing ? (

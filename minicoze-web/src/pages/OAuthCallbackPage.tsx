@@ -51,7 +51,7 @@ export default function OAuthCallbackPage() {
     oauthLogin(provider, code, redirectUri)
       .then((user) => {
         setUser(user);
-        navigate('/');
+        navigate('/app');
       })
       .catch((err: any) => {
         clearUser();

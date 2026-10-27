@@ -20,6 +20,9 @@ const { Title, Paragraph } = Typography;
 
 const AppFirstPage: React.FC = () => {
   const currentYear = new Date().getFullYear();
+  // 未登录：两个 CTA 都去登录/注册；已登录：直接进首页布局
+  const loggedIn = isAuthenticated();
+  const ctaLink = loggedIn ? '/app/home' : '/login';
 
   // 六大模块介绍数据
   const modules = [
@@ -99,7 +102,7 @@ const AppFirstPage: React.FC = () => {
               专为创造者打造的「智能体工坊」，让想象与 AI 并进，让搭建充满「乐趣」与「惊喜」
             </Paragraph>
             <Space size={'large'}>
-              <Link to="/login">
+              <Link to={ctaLink}>
                 <Button
                   type="primary"
                   size="large"
@@ -208,7 +211,7 @@ const AppFirstPage: React.FC = () => {
         <Paragraph style={{ fontSize: 18, color: '#666', marginBottom: 40 }}>
           点击下方按钮，立即进入你的智能体工坊
         </Paragraph>
-        <Link to="/login">
+        <Link to={ctaLink}>
           <Button
             type="primary"
             size="large"

@@ -18,7 +18,7 @@ export default function RegisterPage() {
   const handleSubmit = async (values: RegisterRequest) => {
     try {
       await register(values);
-      const redirect = searchParams.get('redirect') || '/';
+      const redirect = searchParams.get('redirect') || '/app';
       navigate(redirect);
     } catch (error) {
       console.error('注册失败', error);

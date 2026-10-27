@@ -41,11 +41,18 @@ function AppLayout() {
   const { message } = AntdApp.useApp();
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuthStore();
+  const { user, logout, fetchCurrentUser } = useAuthStore();
 
   useEffect(() => {
     setMessageApi(message);
   }, [message]);
+
+  // 挂载时用服务端数据校准一次身份：localStorage 里的副本可能已被后端改过
+  // （昵称/头像/个人空间），或令牌其实早已失效。失败时 fetchCurrentUser 内部
+  // 会 clearUser，请求层在刷新也失败时统一跳登录页。
+  useEffect(() => {
+    void fetchCurrentUser();
+  }, [fetchCurrentUser]);
 
   // 控制侧边栏折叠的状态
   const [collapsed, setCollapsed] = useState(false);

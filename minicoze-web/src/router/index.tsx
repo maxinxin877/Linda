@@ -61,22 +61,27 @@ const router = createBrowserRouter([
     ]
   },
 
-  // 需要登录的业务区（/app 体系）
+  // 需要登录的业务区（/app 体系，统一套 AppLayout 布局壳）
   {
     path: '/app',
     element: withSuspense(<ProtectedRoute />),
     children: [
-      { index: true, element: <Navigate to="/app/home" replace /> },
-      { path: 'home', element: withSuspense(<HomePage />) },
-      { path: 'chat', element: withSuspense(<ChatPage />) },
-      { path: 'agent', element: withSuspense(<AgentPage />) },
-      { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
-      { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
-      { path: 'workflow', element: withSuspense(<WorkflowPage />) },
-      { path: 'plugin', element: withSuspense(<PluginPage />) },
-      { path: 'sdk', element: withSuspense(<SdkPage />) },
-      { path: 'settings', element: withSuspense(<SettingPage />) },
-      { path: 'profile', element: withSuspense(<ProfilePage />) }
+      {
+        element: withSuspense(<AppLayout />),
+        children: [
+          { index: true, element: <Navigate to="/app/home" replace /> },
+          { path: 'home', element: withSuspense(<HomePage />) },
+          { path: 'chat', element: withSuspense(<ChatPage />) },
+          { path: 'agent', element: withSuspense(<AgentPage />) },
+          { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
+          { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
+          { path: 'workflow', element: withSuspense(<WorkflowPage />) },
+          { path: 'plugin', element: withSuspense(<PluginPage />) },
+          { path: 'sdk', element: withSuspense(<SdkPage />) },
+          { path: 'settings', element: withSuspense(<SettingPage />) },
+          { path: 'profile', element: withSuspense(<ProfilePage />) }
+        ]
+      }
     ]
   },
   // OAuth 回调
