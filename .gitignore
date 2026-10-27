@@ -40,3 +40,6 @@ Thumbs.db
 
 # 本地工具缓存（agent memory / 临时文件），不入库
 .workbuddy/
+
+# 文档处理过程中产生的临时抓取目录
+.tmp_fedoc/

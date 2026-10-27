@@ -453,6 +453,22 @@ curl -N --noproxy '*' \
 
 ⚠️ **一个踩过的坑值得记**：`historyTurns` 被引入后，`stubAgent()` 里必须补 `when(agentConfigService.historyTurns(any())).thenReturn(10)`。**Mockito 对 `int` 的默认返回值是 0**，而 0 的语义恰好是「明确不带历史」——不补这个桩，所有历史相关用例会**静默清空历史**却仍然"通过"（若断言只看状态码）。
 
+### 8.4 ~~流式期间日志丢了 traceId~~ → ✅ 已修（2026-10-27）
+
+**原状**：`PythonAgentClientServiceImpl.run()` 用 `webClient...subscribe(onNext, onError, onComplete)` 消费 NDJSON 流，**没指定 Scheduler**，三个回调都跑在 `reactor-http-nio-*` 线程上。MDC 与 `TraceIdContext` 都是 ThreadLocal，不跨线程；`TraceMdcTaskDecorator` 只装饰 `traceExecutor` 提交的任务，覆盖不到 Reactor 的事件循环线程。**症状：流式期间全部日志打成 `[traceId=-]`**——恰好是最需要 traceId 的那条链路。
+
+> 注意症状**只在 logback 前缀**。`ApiChatServiceImpl` 打日志用的是显式参数 `prep.traceId()`（不是 MDC 占位符），所以消息体里的 `traceId=xxx` 一直是对的，容易误判成「没问题」。
+
+**修法**：加 `withTrace(traceId, action)` 包裹三个回调——进回调前 `bind`，`finally` 里还原**执行前快照**（不是简单 `clear()`，Reactor 线程会复用）。
+
+**为什么不用别的方案**：`Hooks.onEachOperator` 影响全局所有流、埋雷太深；`contextWrite` 只能传 Reactor Context，读不到 `TraceIdContext` 这个 ThreadLocal。
+
+**验证**：`PythonAgentClientTraceIdTest` 8 用例。反向验证：去掉 `bind` → 恰好 `traceIdVisibleInsideCallback` 失败。
+
+⚠️ **这一节差点写成假报告，坑值得记**：首版测试用 `Mono.just(ClientResponse...)` 造桩，而 `Mono.just` 是**同步发射**的，回调仍在调用线程执行——于是「去掉修复代码」测试**照样 4 个全绿**。必须用 `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` 才真正切线程。类里留了一条护栏 `callbacksRunOffCallerThread()` 断言回调线程 ≠ 调用线程，就是为了防止这个类日后悄悄退化成假覆盖。
+
+**顺带修掉的一个真缺陷**：`translate()` 的兜底分支原本把**任何未知异常**都判成 `50401`（超时）。504 会把人引去查「下游慢」，而真因可能完全无关。已收窄为只有 `TimeoutException` → `50401`，其余 → `50201`。配套加了 `realTimeoutMapsToGatewayTimeout` 用例守住真超时不被误改。
+
 ---
 
 ## 附：相关文档
