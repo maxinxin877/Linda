@@ -46,4 +46,17 @@ body {
 .agent-edit .ant-input-textarea textarea { border-radius: 12px; }
 .agent-edit .ant-btn { border-radius: 12px; }
 .agent-edit .ant-btn-primary { box-shadow: 0 7px 16px rgb(22 119 255 / 22%); }
+.agent-create-modal .ant-modal-content { border-radius: 22px; padding: 28px; box-shadow: 0 20px 60px rgb(0 0 0 / 16%); animation: modal-rise .25s ease-out; }
+.agent-create-modal .ant-input { border-radius: 13px; transition: box-shadow .2s, transform .2s; }
+.agent-create-modal .ant-input:focus { transform: translateY(-1px); box-shadow: 0 0 0 4px rgb(22 119 255 / 10%); }
+.resource-picker { width: 210px; padding: 4px; }
+.resource-picker .ant-typography { margin-bottom: 6px; }
+.resource-picker .ant-btn { border-radius: 11px; text-align: left; transition: transform .18s, border-color .18s, color .18s; }
+.resource-picker .ant-btn:hover { transform: translateX(3px); border-color: #7aa7ff; color: #1677ff; }
+.resource-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.resource-grid .ant-card { border-radius: 16px; }
+.resource-grid .ant-card-body { display: flex; flex-direction: column; gap: 8px; padding: 16px; }
+.agent-edit-actions { display: flex; justify-content: space-between; width: 100%; border-top: 1px solid #ededed; padding-top: 20px; }
+@keyframes modal-rise { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @media (max-width: 600px) { .agent-studio { padding: 32px 14px 48px; } .agent-composer { margin-top: 26px; } .composer-footer { align-items: flex-end; gap: 12px; } .composer-footer .ant-space { flex-wrap: wrap; } }
+@media (max-width: 760px) { .resource-grid { grid-template-columns: 1fr; } }

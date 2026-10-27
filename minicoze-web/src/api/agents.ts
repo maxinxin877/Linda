@@ -13,7 +13,7 @@ export interface AgentItem {
   updatedAt?: string;
 }
 
-export interface AgentPage { list: AgentItem[]; total: number; page: number; pageSize: number; }
+export interface AgentPage { items: AgentItem[]; total: number; page: number; pageSize: number; }
 
 export interface AgentInput { name: string; description?: string; avatarUrl?: string | null; }
 
@@ -25,3 +25,7 @@ export interface AgentDraft { agentId: string; draftVersionId: string; revision:
 export const getDraft = (id: string) => http.get<AgentDraft>(`/agents/${id}/draft`);
 export const saveDraft = (id: string, data: Omit<AgentDraft, 'agentId' | 'draftVersionId'>) => http.put<AgentDraft>(`/agents/${id}/draft`, data);
 export const getBindings = (id: string, type: 'plugins' | 'knowledge-bases' | 'workflows') => http.get<unknown[]>(`/agents/${id}/${type}`);
+export interface ModelConfig { id: string; providerCode: string; providerName?: string; name: string; modelName: string; status: string; }
+export interface ModelConfigPage { items?: ModelConfig[]; list?: ModelConfig[]; total: number; }
+export const getModelConfigs = () => http.get<ModelConfigPage>('/models', { params: { page: 1, pageSize: 100, onlyAvailable: true } });
+export const publishAgent = (id: string, revision: string) => http.post<{ agentId: string; versionId: string; versionNo: number; status: string }>(`/agents/${id}/publish`, { revision });
