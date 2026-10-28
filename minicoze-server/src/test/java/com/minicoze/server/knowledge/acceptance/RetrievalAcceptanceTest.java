@@ -189,9 +189,8 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
         String kbId = createKb("AgentScope");
         createReadyTextDoc(kbId, Fixtures.text1200());
 
-        Resp bound = put("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("items", List.of(Map.of("knowledgeBaseId", kbId))));
-        assertThat(bound.code()).as("bind: %s", bound.body()).isZero();
+        // 绑定表归核心 A 所有，RAG 侧无写入接口，测试直接造一行绑定
+        insertBinding(AGENT_ID, Long.parseLong(kbId), TEST_USER_ID);
 
         Resp withBinding = post("/internal/knowledge/retrieve",
                 Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID)),
@@ -199,8 +198,7 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
         assertThat(withBinding.code()).as("retrieve bound: %s", withBinding.body()).isZero();
         assertThat(withBinding.data().path("returnedCount").asInt()).isGreaterThanOrEqualTo(1);
 
-        Resp unbound = delete("/agents/" + AGENT_ID + "/knowledge-bases/" + kbId);
-        assertThat(unbound.code()).as("unbind: %s", unbound.body()).isZero();
+        softDeleteBinding(AGENT_ID, Long.parseLong(kbId));
 
         Resp withoutBinding = post("/internal/knowledge/retrieve",
                 Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID)),
@@ -217,11 +215,8 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
         String kb1536 = createKb("Mixed1536", StubModelCatalogConfig.ACTIVE_1536);
         createReadyTextDoc(kb1536, Fixtures.text1200());
 
-        Resp bound = put("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("items", List.of(
-                        Map.of("knowledgeBaseId", kb1024),
-                        Map.of("knowledgeBaseId", kb1536))));
-        assertThat(bound.code()).as("bind: %s", bound.body()).isZero();
+        insertBinding(AGENT_ID, Long.parseLong(kb1024), TEST_USER_ID);
+        insertBinding(AGENT_ID, Long.parseLong(kb1536), TEST_USER_ID);
 
         Resp resp = post("/internal/knowledge/retrieve",
                 Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID)),

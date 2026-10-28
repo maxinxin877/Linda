@@ -68,6 +68,10 @@ public abstract class RagInfraTestBase {
                     .withUsername("minicoze")
                     .withPassword("minicoze");
 
+    /** 测试自造绑定行用的 id 序列（绑定表归核心 A，RAG 侧只能自己造数据） */
+    private static final java.util.concurrent.atomic.AtomicLong BINDING_ID_SEQ =
+            new java.util.concurrent.atomic.AtomicLong(8000000000000000001L);
+
     static {
         POSTGRES.start();
     }
@@ -298,5 +302,28 @@ public abstract class RagInfraTestBase {
                         + "AND deleted_at IS NULL",
                 Long.class, agentId, kbId);
         return count == null ? 0L : count;
+    }
+
+    /**
+     * 直接写一行绑定（模拟核心 A 建好的绑定数据）。
+     *
+     * <p>绑定表归核心 A 所有，RAG 侧已无写入接口，测试只能自己造数据。
+     */
+    protected void insertBinding(long agentId, long kbId, Long createdBy) {
+        jdbc.update("INSERT INTO agent_kb_binding "
+                        + "(id, agent_id, knowledge_base_id, enabled, created_by, created_at, updated_at) "
+                        + "VALUES (?, ?, ?, TRUE, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                nextBindingId(), agentId, kbId, createdBy);
+    }
+
+    /** 解绑（软删），同样只能测试自己造 */
+    protected void softDeleteBinding(long agentId, long kbId) {
+        jdbc.update("UPDATE agent_kb_binding SET deleted_at = CURRENT_TIMESTAMP "
+                        + "WHERE agent_id = ? AND knowledge_base_id = ? AND deleted_at IS NULL",
+                agentId, kbId);
+    }
+
+    private static long nextBindingId() {
+        return BINDING_ID_SEQ.incrementAndGet();
     }
 }

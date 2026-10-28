@@ -9,12 +9,12 @@ import java.util.Map;
 /**
  * {@code agent_kb_binding} 表结构契约。
  *
- * <p>这张表的<b>读</b>（RAG 检索按 agent 过滤绑定）与<b>写</b>（RAG 挂库/解绑、删库时软删绑定行）
- * 都在 RAG 模块里，而表的<b>DDL 已归核心 A（Agent 模块）</b>负责搭建与演进，RAG 只消费。
+ * <p>这张表<b>归核心 A（Agent 模块）所有</b>：DDL、写入（挂库/解绑）都在核心 A，
+ * RAG <b>只读</b> —— 检索时按 agent 过滤绑定库、复用绑定上的 topK / 阈值。
  * 一旦列名、类型或唯一索引被改动，RAG 侧会出现两类后果：
  *
  * <ul>
- *   <li><b>显式报错</b>：SQL 报 {@code column ... does not exist} → 挂库/对话检索 500；</li>
+ *   <li><b>显式报错</b>：SQL 报 {@code column ... does not exist} → 对话检索 500；</li>
  *   <li><b>静默失效</b>：实体字段映射不上 → 值为 null → 例如 {@code enabled} 为 null 时
  *       所有绑定库被跳过，检索恒 0 命中且 {@code code 0}，没有任何报错。</li>
  * </ul>
@@ -25,7 +25,7 @@ import java.util.Map;
  *
  * <p>⚠️ 契约只覆盖 RAG <b>实际用到</b>的列与索引，不约束核心 A 自己新增的列
  * （例如 {@code agent_version_id}）——新增列不影响 RAG，但若唯一索引被一起改动，
- * RAG 的 {@code ON CONFLICT} 目标会失配，此时会作为破坏项报出。
+ * 核心 A 自己的 {@code ON CONFLICT} 目标会失配，此时会作为破坏项报出。
  */
 public final class BindingTableContract {
 
@@ -41,11 +41,11 @@ public final class BindingTableContract {
      * <p>🔴 RAG <b>不拥有</b>这张表的 DDL：RAG 迁移链（{@code V1.1__kb_tables.sql}）里那段
      * {@code CREATE TABLE IF NOT EXISTS} 是历史遗留的 no-op 兜底（RAG 独立起库时自建表用），
      * 新库上 core A 的迁移排在前面，语句会被自动跳过；存量库上表已存在，同样是 no-op。
-     * 表结构的任何演进由 core A 负责，RAG 只<b>消费</b>：读（按 agent 过滤绑定库）
-     * 与写（挂库/解绑、删库时软删绑定行）。
+     * 表结构的任何演进与写入（挂库/解绑）都由 core A 负责，RAG 只<b>读</b>
+     * （按 agent 过滤绑定库、复用绑定上的 topK / 阈值）。
      */
-    public static final String OWNERSHIP_NOTE = "DDL 由 " + OWNER_MODULE + " 负责搭建与演进；"
-            + "RAG 只消费这张表（挂库/解绑写入、按 agent 过滤的检索读取），"
+    public static final String OWNERSHIP_NOTE = "DDL 与写入由 " + OWNER_MODULE + " 负责；"
+            + "RAG 只读这张表（按 agent 过滤的检索读取），"
             + "RAG 迁移链里的建表语句只是历史遗留的 IF NOT EXISTS no-op 兜底，不构成表结构的所有权。";
 
     /**
@@ -61,15 +61,15 @@ public final class BindingTableContract {
                     + "否则报 42P07 relation already exists，应用起不来",
             "唯一索引必须叫 uk_agent_kb_active，且列与谓词逐字保持 "
                     + "UNIQUE (agent_id, knowledge_base_id) WHERE deleted_at IS NULL —— "
-                    + "否则 RAG 的 ON CONFLICT 报 42P10，挂库接口每次 500",
+                    + "否则核心 A 的挂库写入（ON CONFLICT）报 42P10",
             "解绑必须软删（写 deleted_at），不能物理删 —— RAG 所有查询都带 deleted_at IS NULL 谓词");
 
     /**
-     * RAG 挂库写入使用的 ON CONFLICT 目标。
+     * 核心 A 挂库写入使用的 ON CONFLICT 目标。
      *
      * <p>🔴 PG 要求 ON CONFLICT 的目标与唯一索引<b>逐字匹配</b>（列 + 部分索引谓词），
      * 否则报 {@code 42P10: there is no unique or exclusion constraint matching the
-     * ON CONFLICT specification}，挂库接口每次 500。
+     * ON CONFLICT specification}，核心 A 的挂库接口每次 500。
      */
     public static final String ON_CONFLICT_TARGET = "(agent_id, knowledge_base_id) WHERE deleted_at IS NULL";
 
@@ -100,16 +100,16 @@ public final class BindingTableContract {
         REQUIRED_COLUMNS = Collections.unmodifiableMap(columns);
 
         Map<String, String> dependency = new LinkedHashMap<>();
-        dependency.put("id", "挂库与「重绑复活原行」的主键");
-        dependency.put("agent_id", "对话检索按 agent 过滤绑定库、挂库写入");
-        dependency.put("knowledge_base_id", "检索 JOIN 绑定表、删知识库时软删该库全部绑定行");
+        dependency.put("id", "绑定行主键");
+        dependency.put("agent_id", "对话检索按 agent 过滤绑定库");
+        dependency.put("knowledge_base_id", "检索 JOIN 绑定表");
         dependency.put("enabled", "绑定是否生效；映射不上会变成 null，所有绑定库被跳过 → 检索恒 0 命中");
         dependency.put("top_k", "绑定的 topK 覆盖全局默认 5");
         dependency.put("score_threshold", "绑定的相似度阈值覆盖全局默认 0.35");
-        dependency.put("created_by", "绑定归属判定；映射不上会让归属校验失效（可解别人的绑定）");
-        dependency.put("created_at", "绑定列表排序");
-        dependency.put("updated_at", "软删与复活的时间戳");
-        dependency.put("deleted_at", "软删标记：几乎所有查询条件与 ON CONFLICT 谓词都依赖它");
+        dependency.put("created_by", "绑定归属（由核心 A 维护，RAG 不读）");
+        dependency.put("created_at", "绑定行排序");
+        dependency.put("updated_at", "更新时间戳（由核心 A 维护，RAG 不读）");
+        dependency.put("deleted_at", "软删标记：RAG 的查询条件都带 deleted_at IS NULL 谓词");
         COLUMN_DEPENDENCY = Collections.unmodifiableMap(dependency);
     }
 
@@ -125,7 +125,7 @@ public final class BindingTableContract {
     public static List<String> verify(Snapshot snapshot) {
         List<String> violations = new ArrayList<>();
         if (snapshot.columnTypes().isEmpty()) {
-            violations.add(TABLE + " 表不存在或当前 schema 不可见 —— RAG 的挂库写入与按 agent 过滤的检索都依赖它");
+            violations.add(TABLE + " 表不存在或当前 schema 不可见 —— RAG 的按 agent 过滤的检索依赖它");
             return violations;
         }
         REQUIRED_COLUMNS.forEach((name, expectedType) -> {
@@ -139,7 +139,7 @@ public final class BindingTableContract {
         });
         if (snapshot.indexes().stream().noneMatch(BindingTableContract::matchesConflictTarget)) {
             violations.add("找不到与 ON CONFLICT 目标匹配的唯一索引（需要 UNIQUE " + ON_CONFLICT_TARGET
-                    + "）—— 索引一旦变形，挂库写入会报 42P10；现有索引：" + describeIndexes(snapshot.indexes()));
+                    + "）—— 索引一旦变形，核心 A 的挂库写入会报 42P10；现有索引：" + describeIndexes(snapshot.indexes()));
         }
         return violations;
     }

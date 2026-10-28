@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.knowledge.support.Fixtures;
 import com.minicoze.server.knowledge.support.RagIntegrationTestBase;
 import com.minicoze.server.knowledge.support.TestFileServer;
-import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -59,9 +58,8 @@ class MilestonesE2ETest extends RagIntegrationTestBase {
         assertThat(testHit.data().path("returnedCount").asInt()).isGreaterThanOrEqualTo(1);
 
         String traceId = "aaaabbbbccccddddeeeeffff00001111";
-        Resp bound = put("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("items", List.of(Map.of("knowledgeBaseId", m2))));
-        assertThat(bound.code()).isZero();
+        // 绑定表归核心 A 所有，RAG 侧无写入接口，测试直接造一行绑定
+        insertBinding(AGENT_ID, Long.parseLong(m2), TEST_USER_ID);
 
         Resp agentHit = post("/internal/knowledge/retrieve",
                 Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID), "conversationId", "424242"),
@@ -80,11 +78,10 @@ class MilestonesE2ETest extends RagIntegrationTestBase {
         // ---------- M4: bind -> hit; unbind -> miss; rebind -> hit ----------
         assertThat(internalHitCount()).isGreaterThanOrEqualTo(1);
 
-        assertThat(delete("/agents/" + AGENT_ID + "/knowledge-bases/" + m2).code()).isZero();
+        softDeleteBinding(AGENT_ID, Long.parseLong(m2));
         assertThat(internalHitCount()).isZero();
 
-        assertThat(post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", m2)).code()).isZero();
+        insertBinding(AGENT_ID, Long.parseLong(m2), TEST_USER_ID);
         assertThat(internalHitCount()).isGreaterThanOrEqualTo(1);
     }
 

@@ -32,7 +32,6 @@ class KbOwnershipAcceptanceTest extends RagIntegrationTestBase {
     private static final long USER_B = 9002L;
 
     /** 被用于越权尝试的 Agent（RAG 侧不校验 agent 归属，纯占位） */
-    private static final long AGENT_ID = 970000000000000001L;
 
     /** 进程内 stub 目录里的可用 1024 维模型 id */
     private static final String MODEL_ACTIVE_1024 = StubModelCatalogConfig.ACTIVE_1024;
@@ -68,34 +67,6 @@ class KbOwnershipAcceptanceTest extends RagIntegrationTestBase {
         assertThat(ownerList.code()).isZero();
         assertThat(ownerList.data().path("total").asLong()).isEqualTo(1L);
         assertThat(ownerList.data().path("list").get(0).path("kbId").asText()).isEqualTo(kbId);
-    }
-
-    @Test
-    @DisplayName("B 挂不了 A 的库（44001）；A 挂上后 B 解绑被拒（40300），绑定行仍有效")
-    void bindingIsOwnerScoped() {
-        String kbId = createKb("A-挂库用", MODEL_ACTIVE_1024);
-        long kbPk = Long.parseLong(kbId);
-
-        // 1) B 挂 A 的库 → 44001
-        Resp bindByB = post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", kbId), asUser(USER_B));
-        assertThat(bindByB.code()).isEqualTo(44001);
-        assertThat(activeBindingRows(AGENT_ID, kbPk)).isZero();
-
-        // 2) A 挂自己的库 → 成功
-        Resp bindByA = post("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("knowledgeBaseId", kbId));
-        assertThat(bindByA.code()).isZero();
-        assertThat(activeBindingRows(AGENT_ID, kbPk)).isEqualTo(1L);
-
-        // 3) B 解绑 A 的绑定 → 40300，且绑定行仍然有效
-        Resp unbindByB = delete("/agents/" + AGENT_ID + "/knowledge-bases/" + kbId, asUser(USER_B));
-        assertThat(unbindByB.code()).isEqualTo(40300);
-        assertThat(activeBindingRows(AGENT_ID, kbPk)).isEqualTo(1L);
-
-        // 4) A 自己解绑仍然成功
-        Resp unbindByA = delete("/agents/" + AGENT_ID + "/knowledge-bases/" + kbId);
-        assertThat(unbindByA.code()).isZero();
-        assertThat(activeBindingRows(AGENT_ID, kbPk)).isZero();
     }
 
     @Test

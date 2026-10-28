@@ -3,7 +3,6 @@ package com.minicoze.server.knowledge.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
@@ -13,18 +12,14 @@ import static org.mockito.Mockito.when;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
-import com.minicoze.server.knowledge.dto.BindingItemDTO;
 import com.minicoze.server.knowledge.dto.CreateKbDTO;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
-import com.minicoze.server.knowledge.entity.AgentKbBindingEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
-import com.minicoze.server.knowledge.mapper.AgentKbBindingMapper;
 import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
-import com.minicoze.server.knowledge.service.BindingService;
 import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
 import com.minicoze.server.knowledge.vo.RegisterDocResultVO;
@@ -47,7 +42,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
  *
  * <p>🔴 预检（countActiveByName / findActiveByKbAndHash）都有竞态窗口，
  * 并发请求最终会撞 DB 唯一索引；不兜住就会变成 50000，
- * 契约要求：建库 → 44004，挂库 → 幂等成功，文档 → 44005 + 原 docId。
+ * 契约要求：建库 → 44004，文档 → 44005 + 原 docId。
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("重复键：收敛为业务码而不是 50000")
@@ -62,13 +57,9 @@ class DuplicateKeyMappingTest {
     @Mock
     private ChunkVectorMapper chunkVectorMapper;
     @Mock
-    private AgentKbBindingMapper bindingMapper;
-    @Mock
     private ModelCatalogClient modelCatalogClient;
     @Mock
     private DocumentService documentService;
-    @Mock
-    private BindingService bindingService;
     @Mock
     private ObjectProvider<EnvEmbedder> envEmbedderProvider;
     @Mock
@@ -110,7 +101,7 @@ class DuplicateKeyMappingTest {
                 .when(knowledgeBaseMapper).insert(any(KnowledgeBaseEntity.class));
 
         KnowledgeBaseServiceImpl service = new KnowledgeBaseServiceImpl(knowledgeBaseMapper,
-                modelCatalogClient, documentService, bindingService, envEmbedderProvider);
+                modelCatalogClient, documentService, envEmbedderProvider);
 
         assertThatThrownBy(() -> service.create(new CreateKbDTO("kb", "desc", "9")))
                 .isInstanceOf(BusinessException.class)
@@ -130,50 +121,10 @@ class DuplicateKeyMappingTest {
                 .when(knowledgeBaseMapper).insert(any(KnowledgeBaseEntity.class));
 
         KnowledgeBaseServiceImpl service = new KnowledgeBaseServiceImpl(knowledgeBaseMapper,
-                modelCatalogClient, documentService, bindingService, envEmbedderProvider);
+                modelCatalogClient, documentService, envEmbedderProvider);
 
         assertThatThrownBy(() -> service.create(new CreateKbDTO("kb", "desc", "9")))
                 .isInstanceOf(DuplicateKeyException.class);
-    }
-
-    // ---------- 挂库重复 → 幂等成功 ----------
-
-    @Test
-    @DisplayName("挂库 insert 撞唯一索引 → 幂等成功（复活已有行），不抛异常")
-    void bindingDuplicateKeyIsIdempotentSuccess() {
-        login(9001L);
-        when(knowledgeBaseMapper.selectList(any())).thenReturn(List.of(kb(5L, 9001L)));
-        AgentKbBindingEntity concurrent = new AgentKbBindingEntity();
-        concurrent.setId(31L);
-        concurrent.setAgentId(77L);
-        concurrent.setKnowledgeBaseId(5L);
-        concurrent.setEnabled(true);
-        concurrent.setCreatedBy(9001L);
-        // 第一次查无行（走 ON CONFLICT 插入），插入返回 0 行（已有有效行）后第二次查到该行
-        when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(null, concurrent);
-        when(bindingMapper.insertIgnore(anyLong(), anyLong(), anyLong(), any(), any(), any(), anyLong()))
-                .thenReturn(0);
-
-        BindingServiceImpl service = new BindingServiceImpl(bindingMapper, knowledgeBaseMapper);
-
-        assertThat(service.addOne(77L, new BindingItemDTO("5", null, null, null))).isNotNull();
-        verify(bindingMapper).revive(31L, true, null, null);
-    }
-
-    @Test
-    @DisplayName("挂库 ON CONFLICT 插入成功 → 不复活任何行")
-    void bindingInsertIgnoreSuccessDoesNotRevive() {
-        login(9001L);
-        when(knowledgeBaseMapper.selectList(any())).thenReturn(List.of(kb(5L, 9001L)));
-        when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(null);
-        when(bindingMapper.insertIgnore(anyLong(), anyLong(), anyLong(), any(), any(), any(), anyLong()))
-                .thenReturn(1);
-
-        BindingServiceImpl service = new BindingServiceImpl(bindingMapper, knowledgeBaseMapper);
-
-        assertThat(service.addOne(77L, new BindingItemDTO("5", null, null, null))).isNotNull();
-        verify(bindingMapper, never()).revive(anyLong(), anyBoolean(), any(), any());
-        verify(bindingMapper, never()).insert(any(AgentKbBindingEntity.class));
     }
 
     // ---------- 文档并发登记 → 44005 幂等返回 ----------
@@ -229,23 +180,4 @@ class DuplicateKeyMappingTest {
         verify(documentIndexJob, never()).runAsync(anyLong());
     }
 
-    @Test
-    @DisplayName("挂库 ON CONFLICT 插入返回 0 行但查不到已有行 → 退回普通插入仍冲突 → 40000，不落 50000")
-    void bindingDuplicateKeyWithoutExistingRowBecomesBusinessError() {
-        login(9001L);
-        when(knowledgeBaseMapper.selectList(any())).thenReturn(List.of(kb(5L, 9001L)));
-        when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(null);
-        when(bindingMapper.insertIgnore(anyLong(), anyLong(), anyLong(), any(), any(), any(), anyLong()))
-                .thenReturn(0);
-        doThrow(new DuplicateKeyException("uk_agent_kb_active"))
-                .when(bindingMapper).insert(any(AgentKbBindingEntity.class));
-
-        BindingServiceImpl service = new BindingServiceImpl(bindingMapper, knowledgeBaseMapper);
-
-        assertThatThrownBy(() -> service.addOne(77L, new BindingItemDTO("5", null, null, null)))
-                .isInstanceOf(BusinessException.class)
-                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
-                        .isEqualTo(ErrorCode.PARAM_INVALID));
-        verify(bindingMapper, never()).revive(anyLong(), anyBoolean(), any(), any());
-    }
 }

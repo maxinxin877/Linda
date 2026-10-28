@@ -15,7 +15,6 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
-import com.minicoze.server.knowledge.service.BindingService;
 import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
 import java.util.List;
@@ -49,8 +48,6 @@ class KnowledgeBaseOwnershipTest {
     @Mock
     private DocumentService documentService;
     @Mock
-    private BindingService bindingService;
-    @Mock
     private ObjectProvider<EnvEmbedder> envEmbedderProvider;
 
     /**
@@ -76,7 +73,7 @@ class KnowledgeBaseOwnershipTest {
 
     private KnowledgeBaseServiceImpl service() {
         return new KnowledgeBaseServiceImpl(knowledgeBaseMapper, modelCatalogClient, documentService,
-                bindingService, envEmbedderProvider);
+                envEmbedderProvider);
     }
 
     private KnowledgeBaseEntity kb(Long id, Long owner) {
@@ -139,7 +136,6 @@ class KnowledgeBaseOwnershipTest {
 
         verify(knowledgeBaseMapper, never()).softDelete(any(), any());
         verify(documentService, never()).softDeleteByKb(any());
-        verify(bindingService, never()).softDeleteByKb(any());
     }
 
     @Test
@@ -169,7 +165,6 @@ class KnowledgeBaseOwnershipTest {
         verify(knowledgeBaseMapper).softDelete(eq(5L), deletedBy.capture());
         assertThat(deletedBy.getValue()).isEqualTo(9001L);
         verify(documentService).softDeleteByKb(5L);
-        verify(bindingService).softDeleteByKb(5L);
     }
 
     @Test
