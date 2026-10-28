@@ -1,7 +1,7 @@
 package com.minicoze.server.modelmanagement.service.impl;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.modelmanagement.entity.ModelConfigEntity;
 import com.minicoze.server.modelmanagement.entity.ModelProviderEntity;
 

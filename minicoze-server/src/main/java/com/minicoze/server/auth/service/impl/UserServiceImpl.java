@@ -6,7 +6,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.auth.entity.User;
 import com.minicoze.server.auth.mapper.UserMapper;
 import com.minicoze.server.auth.service.UserService;

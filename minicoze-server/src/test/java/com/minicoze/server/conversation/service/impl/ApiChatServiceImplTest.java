@@ -26,7 +26,7 @@ import org.springframework.dao.DuplicateKeyException;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.TraceStatus;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.common.model.agent.AgentInfo;
 import com.minicoze.server.conversation.dto.ApiChatMessageDTO;

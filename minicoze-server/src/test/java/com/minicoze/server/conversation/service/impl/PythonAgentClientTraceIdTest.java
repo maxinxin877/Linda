@@ -23,7 +23,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
 import com.minicoze.server.security.TraceIdContext;
 

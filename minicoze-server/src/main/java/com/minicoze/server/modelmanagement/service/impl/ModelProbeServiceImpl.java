@@ -23,7 +23,7 @@ import org.springframework.web.client.RestClientResponseException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.TraceConstants;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.config.ModelProperties;
 import com.minicoze.server.modelmanagement.entity.ModelConfigEntity;
 import com.minicoze.server.modelmanagement.entity.ModelProviderEntity;

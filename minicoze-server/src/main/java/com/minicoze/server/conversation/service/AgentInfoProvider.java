@@ -16,7 +16,7 @@ public interface AgentInfoProvider {
      * @param agentId   核心 A 的 agent.id
      * @param isPreview true = 草稿版本（试聊），false = 发布版本
      * @return 配置快照；核心 A 未接入时返回 null
-     * @throws com.minicoze.server.common.exception.BusinessException
+     * @throws com.minicoze.server.common.model.BusinessException
      *         40400 Agent 不存在 / 40903 Agent 尚未发布（发布版本为空时必须抛，不能带 null 继续跑）
      */
     AgentInfo find(Long agentId, boolean isPreview);

@@ -25,7 +25,7 @@ public interface AgentConfigService {
      * @param info   核心 A 的配置快照；null = 未接入，走占位配置
      * @param bundle 工具元数据。prepare 阶段传 {@code AgentMetaBundle.empty()}——该段在事务与行锁内
      *               不能等 IO；只有 streamTo 阶段才带真实结果
-     * @throws com.minicoze.server.common.exception.BusinessException 40401 模型配置不可用
+     * @throws com.minicoze.server.common.model.BusinessException 40401 模型配置不可用
      */
     AgentRuntimeContext.AgentConfig build(AgentInfo info, AgentMetaBundle bundle);
 

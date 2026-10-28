@@ -21,7 +21,7 @@ public interface ApiChatService {
      * 不证明「Agent 是你的」。{@code createdBy} 为 null 时<b>放行</b>：本地 dev 通道
      * 没有 Agent 表，判 null 拒绝会把上游少一个字段放大成全部不可用。
      *
-     * @throws com.minicoze.server.common.exception.BusinessException
+     * @throws com.minicoze.server.common.model.BusinessException
      *         40000 参数非法 / 40300 越权 / 40400 Agent 不存在 / 40903 未发布 /
      *         40401 模型配置不可用 / 40901 traceId 重复
      */

@@ -1,6 +1,6 @@
 package com.minicoze.server.conversation.service;
 
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.conversation.dto.ChatRequestDTO;
 
 /**
@@ -19,7 +19,7 @@ public interface ChatService {
      *
      * 四步顺序不可调换：agent_trace.conversation_id 是 NOT NULL，须先有会话才能插链路。
      *
-     * @throws com.minicoze.server.common.exception.BusinessException
+     * @throws com.minicoze.server.common.model.BusinessException
      *         40000 参数非法 / 40400 会话不存在或不属于该用户 /
      *         40901 相同 traceId 已有链路记录（断网重试复用 traceId）
      */

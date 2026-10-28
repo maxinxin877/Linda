@@ -84,7 +84,7 @@ public class ModelConnectionAdapter implements ModelConnectionProvider {
             log.error("[model-connection-adapter] 基础 D 的 ModelGatewayService 不可用"
                     + "（通常是未配置 MODEL_API_KEY_AES_KEY），无法解密模型凭据 modelConfigId={}",
                     modelConfigId);
-            throw new com.minicoze.server.common.exception.BusinessException(
+            throw new com.minicoze.server.common.model.BusinessException(
                     com.minicoze.server.common.ErrorCode.MODEL_CONFIG_NOT_FOUND,
                     "模型凭据服务不可用（请检查基础 D 的加密密钥配置）: " + modelConfigId);
         }

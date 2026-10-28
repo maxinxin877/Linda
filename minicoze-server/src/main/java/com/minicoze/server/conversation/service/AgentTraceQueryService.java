@@ -26,7 +26,7 @@ public interface AgentTraceQueryService {
      *
      * @param traceId 32 位小写 hex
      * @return 执行主体，永不返回 null
-     * @throws com.minicoze.server.common.exception.BusinessException
+     * @throws com.minicoze.server.common.model.BusinessException
      *         格式非法或查不到行 → {@code PARAM_INVALID}；状态 {@code ABORTED} → {@code CONVERSATION_DELETED}
      */
     AgentTracePrincipalVO resolveByTraceId(String traceId);

@@ -16,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.modelmanagement.dto.ApiKeyResetDTO;
 import com.minicoze.server.modelmanagement.dto.ModelConfigCreateDTO;
 import com.minicoze.server.modelmanagement.dto.ModelConfigUpdateDTO;

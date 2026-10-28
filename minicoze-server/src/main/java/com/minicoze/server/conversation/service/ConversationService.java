@@ -22,7 +22,7 @@ public interface ConversationService {
 
     /**
      * 会话详情。
-     * @throws com.minicoze.server.common.exception.BusinessException 不存在或不属于该用户时统一 40400
+     * @throws com.minicoze.server.common.model.BusinessException 不存在或不属于该用户时统一 40400
      */
     ConversationEntity detail(Long id, Long userId);
 
@@ -46,7 +46,7 @@ public interface ConversationService {
 
     /**
      * 取活跃会话实体，供 ChatService 准备阶段使用（只读，不锁行）。
-     * @throws com.minicoze.server.common.exception.BusinessException 不存在或无权时 40400
+     * @throws com.minicoze.server.common.model.BusinessException 不存在或无权时 40400
      */
     ConversationEntity requireActive(Long id, Long userId);
 
@@ -59,7 +59,7 @@ public interface ConversationService {
      *
      * ⚠️ 只在写事务里调用（锁随事务结束释放）；只读场景用 {@link #requireActive}。
      *
-     * @throws com.minicoze.server.common.exception.BusinessException 不存在或无权时 40400
+     * @throws com.minicoze.server.common.model.BusinessException 不存在或无权时 40400
      */
     ConversationEntity requireActiveForUpdate(Long id, Long userId);
 }

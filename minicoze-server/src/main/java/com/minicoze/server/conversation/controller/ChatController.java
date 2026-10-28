@@ -18,7 +18,7 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.SseEventType;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.common.constant.TraceConstants;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
 import com.minicoze.server.conversation.dto.ChatRequestDTO;

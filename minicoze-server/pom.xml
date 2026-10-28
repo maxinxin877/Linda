@@ -28,6 +28,11 @@
         <springdoc.version>2.3.0</springdoc.version>
         <!-- 接口鉴权：JJWT（HS256 签发/校验） -->
         <jjwt.version>0.13.0</jjwt.version>
+        <!-- RAG 文档解析：PDFBox 3.x（pdf 文本抽取） -->
+        <pdfbox.version>3.0.3</pdfbox.version>
+        <!-- 测试容器：BOM 默认的 1.19.8 用 docker-java 3.3.6 连不上 Docker Desktop 29 的新 npipe 协议（ping /version 返回 400），
+             必须升到 1.21.4（docker-java 3.4.x）才能起 pgvector 容器 -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencies>
@@ -94,6 +99,24 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- 集成测试：Testcontainers 起 pgvector/pgvector:pg16，跑真实 Flyway + pgvector SQL -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 异步 IndexJob 轮询：等 READY/FAILED 终态 -->
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- 接口鉴权：Spring Security（版本由 Spring Boot 统一管理） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -117,6 +140,13 @@
             <version>${jjwt.version}</version>
             <scope>runtime</scope>
         </dependency>
+        <!-- RAG 文档解析：PDFBox（pdf 文本抽取） -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>${pdfbox.version}</version>
+        </dependency>
+
         <!-- 说明：不使用 Lombok，也不引入任何其他额外依赖 -->
     </dependencies>
 

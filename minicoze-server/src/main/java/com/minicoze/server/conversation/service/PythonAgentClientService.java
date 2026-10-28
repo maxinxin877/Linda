@@ -27,7 +27,7 @@ public interface PythonAgentClientService {
      * @param request 请求体（context + 限流参数）
      * @param onEvent 逐帧回调，收到即调；抛出不会中断流（已内部吞掉）
      * @return 取消句柄；流已结束或未建立时返回 {@link StreamCancelHandle#NONE}
-     * @throws com.minicoze.server.common.exception.BusinessException
+     * @throws com.minicoze.server.common.model.BusinessException
      *         连接失败 / 非 2xx / 流中断 → UPSTREAM_ERROR(50201)；超时 → AGENT_TIMEOUT(50401)
      */
     StreamCancelHandle run(AgentRunRequestDTO request, Consumer<AgentStreamEvent> onEvent);

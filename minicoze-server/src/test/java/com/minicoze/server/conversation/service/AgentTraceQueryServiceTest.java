@@ -12,7 +12,7 @@ import com.minicoze.server.conversation.mapper.AgentTraceMapper;
 import com.minicoze.server.conversation.service.impl.AgentTraceQueryServiceImpl;
 import com.minicoze.server.conversation.vo.AgentTracePrincipalVO;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import org.apache.ibatis.annotations.Select;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

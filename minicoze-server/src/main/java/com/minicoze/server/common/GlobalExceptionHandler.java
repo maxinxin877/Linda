@@ -1,7 +1,7 @@
 package com.minicoze.server.common;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.BusinessException;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
 import java.io.IOException;
@@ -20,6 +20,15 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+/**
+ * 全局异常处理。
+ *
+ * <p>HTTP 状态码取 {@link ErrorCode#getHttpStatus()}（团队错误码表第 4 列逐条标注）。
+ * 不用「按 code 范围推断」：新增码若落在所有区间外会静默变200，字段声明则漏了编译不过。
+ *
+ * <p>直接写响应体而不走 {@code @ResponseBody}：SSE 接口的 Accept 只有
+ * {@code text/event-stream}，走内容协商会二次失败并抛栈。
+ */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 

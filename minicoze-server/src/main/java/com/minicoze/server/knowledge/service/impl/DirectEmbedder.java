@@ -1,0 +1,206 @@
+package com.minicoze.server.knowledge.service.impl;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.knowledge.service.Embedder;
+import com.minicoze.server.knowledge.service.EmbeddingCredentialProvider;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+
+/**
+ * 一期正式实现：直连模型服务商取向量。
+ *
+ * <p>凭据来自模型管理（基础 D）注入的 {@link EmbeddingCredentialProvider}：
+ * 传 modelConfigId，对方返回 (apiKey, baseUrl, modelName)，本类按 OpenAI 兼容协议
+ * 直连 —— {@code POST {baseUrl}/embeddings}，{@code Authorization: Bearer {apiKey}}，
+ * body {@code {"model": ..., "input": [...]}}，响应 {@code data[].embedding}。
+ *
+ * <p>职责：分批（默认 32）、指数退避重试（仅可重试类失败）、维度校验（≠ 冻结维度 → 44003）。
+ * 日志只记 modelConfigId / 批次数 / 字符数，禁止记向量内容与 Key。
+ */
+@Component
+public class DirectEmbedder implements Embedder {
+
+    private static final Logger log = LoggerFactory.getLogger(DirectEmbedder.class);
+
+    private static final long[] RETRY_BACKOFF_MS = {500L, 2000L};
+
+    /** 错误文案里的通道名与 Key 出处 */
+    private static final String CHANNEL = "Embedding 直连";
+    private static final String KEY_HINT = "模型管理下发的 apiKey";
+
+    private final ObjectProvider<EmbeddingCredentialProvider> credentialProvider;
+    private final RestClient embeddingRestClient;
+
+    @Value("${minicoze.knowledge.embed-batch-size:32}")
+    private int batchSize;
+
+    public DirectEmbedder(ObjectProvider<EmbeddingCredentialProvider> credentialProvider,
+                          RestClient embeddingRestClient) {
+        this.credentialProvider = credentialProvider;
+        this.embeddingRestClient = embeddingRestClient;
+    }
+
+    @Override
+    public String name() {
+        return "direct";
+    }
+
+    @Override
+    public List<float[]> embed(Long modelConfigId, int expectedDim, List<String> texts) {
+        if (modelConfigId == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "知识库未绑定 Embedding 模型，请重建知识库后再入库");
+        }
+        if (texts == null || texts.isEmpty()) {
+            return List.of();
+        }
+        EmbeddingCredentialProvider.EmbeddingCredential credential = resolveCredential(modelConfigId);
+        int size = batchSize <= 0 ? 32 : batchSize;
+        List<float[]> result = new ArrayList<>(texts.size());
+        for (int from = 0; from < texts.size(); from += size) {
+            List<String> batch = texts.subList(from, Math.min(from + size, texts.size()));
+            List<float[]> vectors = embedWithRetry(modelConfigId, credential, batch);
+            if (vectors.size() != batch.size()) {
+                throw new BusinessException(ErrorCode.UPSTREAM_ERROR,
+                        "Embedding 返回条数与请求不一致（可能错位），整批判失败");
+            }
+            for (float[] vector : vectors) {
+                if (vector.length != expectedDim) {
+                    throw new BusinessException(ErrorCode.VECTOR_DIM_MISMATCH,
+                            "embedding dim mismatch: expect " + expectedDim + " got " + vector.length);
+                }
+                result.add(vector);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 取凭据。
+     *
+     * <p>🔴 缺 provider 实现时<b>明确报错</b>，不静默兜底：模型管理（基础 D）
+     * 还没接上时，向量化必须失败并说清原因，不能悄悄换成别的来源。
+     */
+    private EmbeddingCredentialProvider.EmbeddingCredential resolveCredential(Long modelConfigId) {
+        EmbeddingCredentialProvider provider = credentialProvider.getIfAvailable();
+        if (provider == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "模型管理未注入 Embedding 凭据（缺少 EmbeddingCredentialProvider 实现），无法向量化");
+        }
+        EmbeddingCredentialProvider.EmbeddingCredential credential = provider.getCredential(modelConfigId);
+        if (credential == null
+                || isBlank(credential.apiKey())
+                || isBlank(credential.baseUrl())
+                || isBlank(credential.modelName())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "模型管理返回的 Embedding 凭据不完整（apiKey / baseUrl / modelName）");
+        }
+        return credential;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private List<float[]> embedWithRetry(Long modelConfigId,
+                                         EmbeddingCredentialProvider.EmbeddingCredential credential,
+                                         List<String> batch) {
+        BusinessException last = null;
+        for (int attempt = 0; attempt <= RETRY_BACKOFF_MS.length; attempt++) {
+            try {
+                int chars = batch.stream().mapToInt(String::length).sum();
+                log.debug("[knowledge] direct embed modelConfigId={} batch={} chars={}",
+                        modelConfigId, batch.size(), chars);
+                return call(credential, batch);
+            } catch (BusinessException e) {
+                last = e;
+                // 只有显式标记为「可重试」的上游失败才重试；403/400/404、Key 失效重试无意义
+                if (!(e instanceof RetryableUpstreamException) || attempt == RETRY_BACKOFF_MS.length) {
+                    throw e;
+                }
+                sleep(RETRY_BACKOFF_MS[attempt], modelConfigId);
+            }
+        }
+        throw last == null
+                ? new BusinessException(ErrorCode.UPSTREAM_ERROR, "Embedding 调用失败")
+                : last;
+    }
+
+    /** 直连服务商：OpenAI 兼容的 {@code POST {baseUrl}/embeddings} */
+    private List<float[]> call(EmbeddingCredentialProvider.EmbeddingCredential credential,
+                               List<String> batch) {
+        JsonNode root;
+        try {
+            root = embeddingRestClient.post()
+                    .uri(URI.create(embeddingsUri(credential.baseUrl())))
+                    .header("Authorization", "Bearer " + credential.apiKey())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("model", credential.modelName(), "input", batch))
+                    .retrieve()
+                    .body(JsonNode.class);
+        } catch (RestClientResponseException e) {
+            throw EmbeddingHttpFailure.of(e.getStatusCode().value(), CHANNEL, KEY_HINT);
+        } catch (ResourceAccessException e) {
+            // 连接失败/读超时：上游临时故障，值得退避后重试
+            throw new RetryableUpstreamException("Embedding 直连上游超时或不可达");
+        }
+        if (root == null) {
+            throw new RetryableUpstreamException("Embedding 直连上游返回为空");
+        }
+        JsonNode data = root.path("data");
+        if (!data.isArray()) {
+            throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "Embedding 直连响应缺少 data 数组");
+        }
+        List<float[]> vectors = new ArrayList<>(data.size());
+        for (JsonNode item : data) {
+            JsonNode embedding = item.path("embedding");
+            if (!embedding.isArray()) {
+                throw new BusinessException(ErrorCode.UPSTREAM_ERROR,
+                        "Embedding 直连响应缺少 embedding 字段");
+            }
+            float[] vector = new float[embedding.size()];
+            for (int i = 0; i < embedding.size(); i++) {
+                vector[i] = (float) embedding.get(i).asDouble();
+            }
+            vectors.add(vector);
+        }
+        return vectors;
+    }
+
+    /**
+     * 拼直连地址。
+     *
+     * <p>约定 baseUrl 是 OpenAI 兼容根路径，RAG 拼 {@code /embeddings}；
+     * 但对方若直接把完整端点给过来，也别拼成 {@code /embeddings/embeddings}。
+     */
+    static String embeddingsUri(String baseUrl) {
+        String base = baseUrl.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base.endsWith("/embeddings") ? base : base + "/embeddings";
+    }
+
+    private void sleep(long millis, Long modelConfigId) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(ErrorCode.UPSTREAM_ERROR,
+                    "Embedding 调用被中断 modelConfigId=" + modelConfigId);
+        }
+    }
+}
