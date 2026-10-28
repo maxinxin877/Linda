@@ -15,7 +15,7 @@ import static org.mockito.Mockito.when;
 
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeChunkEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
@@ -108,7 +108,7 @@ class DocumentIndexJobTest {
         when(documentMapper.update(isNull(), any())).thenReturn(1); // 抢到
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
         when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
-        when(chunker.chunk(any())).thenReturn(List.of("chunk-a", "chunk-b"));
+        when(chunker.chunk(any(), any())).thenReturn(List.of("chunk-a", "chunk-b"));
         // chunkMapper.insert 要给自增 id：用 doAnswer 回填
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
@@ -133,7 +133,7 @@ class DocumentIndexJobTest {
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
         when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
-        when(chunker.chunk(any())).thenReturn(List.of("chunk-a", "chunk-b"));
+        when(chunker.chunk(any(), any())).thenReturn(List.of("chunk-a", "chunk-b"));
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
             row.setId(100L + row.getChunkOrd());
@@ -157,7 +157,7 @@ class DocumentIndexJobTest {
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
         when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
-        when(chunker.chunk(any())).thenReturn(List.of("chunk-a", "chunk-b", "chunk-c"));
+        when(chunker.chunk(any(), any())).thenReturn(List.of("chunk-a", "chunk-b", "chunk-c"));
         // 第 1 条插入成功（回填 id=100），第 2 条插入抛异常 → 只落库了 chunk-a
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
@@ -185,7 +185,7 @@ class DocumentIndexJobTest {
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
         when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
-        when(chunker.chunk(any())).thenReturn(List.of("chunk-a", "chunk-b"));
+        when(chunker.chunk(any(), any())).thenReturn(List.of("chunk-a", "chunk-b"));
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
             row.setId(100L + row.getChunkOrd());
@@ -224,7 +224,7 @@ class DocumentIndexJobTest {
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
         when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
-        when(chunker.chunk(any())).thenReturn(List.of("chunk-a", "chunk-b"));
+        when(chunker.chunk(any(), any())).thenReturn(List.of("chunk-a", "chunk-b"));
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
             row.setId(100L + row.getChunkOrd());

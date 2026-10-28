@@ -2,7 +2,7 @@ package com.minicoze.server.knowledge.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.config.TraceExecutorConfig;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeChunkEntity;
@@ -103,7 +103,7 @@ public class DocumentIndexJob {
                 log.info("[knowledge] 文档已删除，索引中止 docId={}", docId);
                 return;
             }
-            List<String> chunks = chunker.chunk(parsed.text());
+            List<String> chunks = chunker.chunk(parsed.text(), doc.getFileType());
             if (chunks.isEmpty()) {
                 throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL, "解析结果为空，无可索引内容");
             }
