@@ -49,6 +49,11 @@ spring:
     baseline-on-migrate: true
     baseline-version: 0
     validate-on-migrate: true
+    # 🔴 允许补跑版本号小于「当前最新已执行版本」的脚本。
+    # 团队按人分配版本号前缀（核心 D = V1.3.x、基础 A = V1.6.x），
+    # 并行开发时必然出现 1.3.1 晚于 1.6.1 才被创建的情况，不开这个会直接启动失败。
+    out-of-order: true
+
     # 禁止 clean，避免误删库
     clean-disabled: true
     # 数据库未就绪时重试连接，减少启动竞态失败
@@ -110,6 +115,15 @@ minicoze:
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+
+  core-e:
+    # true = 用本地假数据；核心 E 接口路径到位后改 false 并填 base-url
+    mock: true
+    # Mock 帧间延迟（毫秒）。0 = 立即推完；想看流式效果设 30~80。
+    # ⚠️ 非 0 会切到 reactor 线程，日志里会没有 traceId，属预期
+    mock-delay-ms: 0
+
+
   internal:
     # Java↔Python 内部通道令牌，走 HTTP 头 X-Service-Token。
     # 🔴 未配置时应用启动失败（StartupConfigValidator fail-fast）：
@@ -155,6 +169,8 @@ minicoze:
     github:
       client-id: ${GITHUB_CLIENT_ID:}
       client-secret: ${GITHUB_CLIENT_SECRET:}
+  api-key:
+    salt: ${API_KEY_SALT:minicoze-dev-only-api-key-salt-change-me}
 
 logging:
   level:

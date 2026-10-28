@@ -40,3 +40,17 @@ Thumbs.db
 
 # 本地工具缓存（agent memory / 临时文件），不入库
 .workbuddy/
+
+
+#本地联调产物
+*.txt
+!requirements.txt
+cookies*.txt
+body.json
+login*.json
+reg2.json
+key.json
+bad*.json
+resp*.json
+run_*.txt
+out_*.txt

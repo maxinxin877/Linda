@@ -1,0 +1,390 @@
+package com.minicoze.server.openapi.controller;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.Result;
+import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.openapi.AgentSseFrame;
+import com.minicoze.server.openapi.ApiCallLogAspect;
+import com.minicoze.server.openapi.ApiKeyContext;
+import com.minicoze.server.openapi.dto.RunRequestDTO;
+import com.minicoze.server.openapi.service.AgentRunService;
+import com.minicoze.server.openapi.service.ApiCallLogWriter;
+import com.minicoze.server.openapi.vo.RunResponseVO;
+import com.minicoze.server.security.TraceIdContext;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+
+/**
+ * Agent 运行接口（API Key 域），见接口文档 §2.1 / §2.2。
+ *
+ * <p>🔴 <b>类上路径不要写 /api</b>：context-path 已经是 /api，写了会变成 /api/api/v1/agents。
+ * 真实路径 = /api + /v1/agents/**，正好落在 OpenApiSecurityConfig 的 securityMatcher 范围内，
+ * 鉴权与限流自动生效，不用再改任何安全配置。
+ *
+ * <p>🔑 <b>/run 与 /stream 共用同一个 AgentRunService</b>：
+ * /run 只是把帧聚合成 JSON，不是另一条链路。
+ */
+@Tag(name = "agent run ", description = "agent同步运行与流式运行")
+@RestController
+@RequestMapping("/v1/agents")
+public class AgentRunController {
+    //SLF4日志对象
+    private static final Logger log = LoggerFactory.getLogger(AgentRunController.class);
+    //同步超时
+    private static final long RUN_TIMEOUT_SECONDS = 60L;
+    //sse流式输出超时
+    private static final long STREAM_TIMEOUT_MS = 300_000L;
+    //sse心跳
+    private static final long HEART_INTERVAL_SECONDS = 15L;
+    //业务帧上限。只计tool_call/tool_result/reference
+    private static final int MAX_BUSINESS_FRAMES = 200;
+    private static final Set<String> BUSINESS_FRAME_TYPES = Set.of("tool_call", "tool_result", "reference");
+    private final AgentRunService agentRunService;
+    private final ObjectMapper objectMapper;
+
+    private final ApiCallLogWriter apiCallLogWriter;
+
+    public AgentRunController(AgentRunService agentRunService, ObjectMapper objectMapper, ApiCallLogWriter apiCallLogWriter) {
+        this.agentRunService = agentRunService;
+        this.objectMapper = objectMapper;
+        this.apiCallLogWriter = apiCallLogWriter;
+    }
+
+    //心跳用的共享调度器，线程是daemon，不堵塞jvm退出
+    private final ScheduledExecutorService heartbearScheduler =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "sse-heartbeat");
+                t.setDaemon(true);
+                return t;
+            });
+
+
+    // ==================== §2.1 同步 ====================
+
+    /**
+     *
+     * 1. 鉴权拿到 userId（主线程）
+     * 2. 调用 agentRunService.stream 拿到 Flux 帧流（Mock 或者真实上游）
+     * 3. reduce + RunAggregator 逐帧解析收集
+     * 4. block () 阻塞等到流 complete
+     * 5. 拼成 RunResponseVO 返回 JSON 给调用方
+     */
+    @Operation(summary = "同步运行 Agent", description = "内部以流方式执行，在服务端聚合成 JSON 返回")
+    @PostMapping("/{agentId}/run")
+    public Result<RunResponseVO> run(@PathVariable String agentId,
+                                     @Valid @RequestBody RunRequestDTO request
+    ) {
+        Long userId = requireUserId();
+        //调用上流拿到帧
+        Flux<AgentSseFrame> upstream = agentRunService.stream(userId, agentId, request)
+                .timeout(Duration.ofSeconds(RUN_TIMEOUT_SECONDS))
+                .onErrorMap(TimeoutException.class, ex -> new BusinessException(ErrorCode.AGENT_TIMEOUT, "上游60s未返回完整结果"));
+        RunResponseVO vo = upstream.reduce(new RunAggregator(objectMapper, agentId), RunAggregator::accept)
+                .map(RunAggregator::toVO)
+                .block();
+
+        return Result.success(vo);
+    }
+
+    // ==================== 2.2流式 ====================
+
+    /**
+     * 1. 鉴权拿到 userId（主线程）
+     * 2. 设置 SSE 响应头，创建 SseEmitter，启动 15s 心跳
+     * 3. subscribe 上游 Flux
+     * - 收到帧：直接 event+data 下发，**不解析 json**
+     * - 业务帧计数，超过 200 强制断流
+     * 4. 注册 cleanup：完成 / 异常 / 超时的时候，取消上游、停心跳
+     * 5. 返回 SseEmitter，异步长连接持续推送直到 done 帧
+     */
+    @Operation(summary = "流式运行agent", description = "sse,帧格式event/data，done为结束标志")
+    @PostMapping(value = "/{agentId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter stream(@PathVariable String agentId,
+                             @Valid @RequestBody RunRequestDTO request,
+                             HttpServletRequest httpRequest,
+                             HttpServletResponse response) {
+
+
+        Long userId = requireUserId();
+        String traceId = TraceIdContext.get();
+        writeSseHeaders(response);
+
+        // 切面已落占位行，只把主键取出来；异步收尾必须在回调里做，不能靠切面
+        Long logId = httpRequest == null
+                ? null
+                : (Long) httpRequest.getAttribute(ApiCallLogAspect.ATTR_LOG_ID);
+        final long startMs = System.currentTimeMillis();
+        final AtomicInteger finalStatus = new AtomicInteger(200);
+        final AtomicReference<String> finalErrorCode = new AtomicReference<>();
+
+        SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
+        //原子int：统计收到的业务帧数量
+        AtomicInteger businessFrames = new AtomicInteger();
+        //保存flux订阅句柄disponable，可u随时取消上游流
+        AtomicReference<Disposable> upstreamRef = new AtomicReference<>();
+        //保存定时心跳任务句柄，可以随时取消心跳句柄
+        AtomicReference<ScheduledFuture<?>> heartbeatRef = new AtomicReference<>();
+        //收尾只做一次：onCompletion / onError / onTimeout / 同步流兜底 都会触发 cleanup
+        AtomicBoolean closed = new AtomicBoolean(false);
+        //停止心跳+关上游+补齐日志
+        Runnable cleanup = () -> {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            ScheduledFuture<?> h = heartbeatRef.get();
+            if (h != null) {
+                h.cancel(true);
+            }
+
+            Disposable d = upstreamRef.get();
+            if (d != null) {
+                d.dispose();
+            }
+
+            // 客户端断连也必须收尾，否则漏记、日配额偏小
+            if (logId != null) {
+                apiCallLogWriter.finish(logId, new ApiCallLogWriter.Finish(
+                        finalStatus.get(), null, null, null, null,
+                        (int) (System.currentTimeMillis() - startMs),
+                        finalErrorCode.get()));
+            }
+        };
+
+        // 🔴 三个回调必须注册在 subscribe 之前：
+        // Mock 是同步流（无延迟），subscribe 那一刻就全部跑完并 complete，
+        // 之后再注册的 onCompletion 永远不会触发，占位行会一直停在"未落定"。
+        emitter.onCompletion(cleanup);
+        emitter.onError(e -> {
+            finalStatus.set(500);
+            finalErrorCode.set("50000");
+            cleanup.run();
+        });
+        emitter.onTimeout(() -> {
+            // 响应头已发出，改不了 HTTP 状态码，只能降级成 error 帧
+            finalStatus.set(504);
+            finalErrorCode.set(String.valueOf(ErrorCode.AGENT_TIMEOUT.getCode()));
+            sendError(emitter, ErrorCode.AGENT_TIMEOUT, "流式响应 300s 超时", traceId);
+            cleanup.run();
+        });
+
+        //注册定时心跳任务
+        /**
+         * 拿到定时池线程heartbearScheduler，
+         * 调用scheduleAtFixedRate提交一个定时任务：定时往sse推heatbeat注释帧
+         * 线程池接收任务，开始计时调度，任务注册完成
+         * 把返回的ScheduledFuture放到原子引用heartbeatRef保存，方便后续取消
+         */
+        heartbeatRef.set(heartbearScheduler.scheduleAtFixedRate(() -> sendQuietly(emitter, SseEmitter.event().comment("heartbeat")),
+                HEART_INTERVAL_SECONDS, HEART_INTERVAL_SECONDS, TimeUnit.SECONDS
+        ));
+
+        //subscribe订阅flux流
+        Disposable disponable = agentRunService.stream(userId, agentId, request)
+                .timeout(Duration.ofMillis(STREAM_TIMEOUT_MS))
+                .subscribe(
+
+                        //1.next，收到每一条帧时触发。
+                        //是业务帧计数+1，超过200上限发送erro帧关闭sse链接，return不再处理
+                        //不是业务帧构造sse事件：event=帧类型，data=json字符串发送出去
+                        frame -> {
+                            if (BUSINESS_FRAME_TYPES.contains(frame.event()) && businessFrames.incrementAndGet() > MAX_BUSINESS_FRAMES) {
+                                // 账本要记成失败，否则这单会被当成功计入配额、也查不到问题
+                                finalStatus.set(504);
+                                finalErrorCode.set(String.valueOf(ErrorCode.STREAM_TOO_LONG.getCode()));
+                                sendError(emitter, ErrorCode.STREAM_TOO_LONG, "单次响应业务帧超过上限，已经强制断流", traceId);
+                                cleanup.run();
+                                emitter.complete();
+                                return;
+                            }
+                            sendQuietly(emitter, SseEmitter.event().name(frame.event()).data(frame.json()));
+                        },
+                        //2.error:上游异常终止
+                        err -> {
+                            ErrorCode code = err instanceof TimeoutException
+                                    ? ErrorCode.AGENT_TIMEOUT
+                                    : ErrorCode.UPSTREAM_ERROR;
+                            finalStatus.set(err instanceof TimeoutException ? 504 : 502);
+                            finalErrorCode.set(String.valueOf(code.getCode()));
+                            sendError(emitter, code, "上游执行失败：" + err.getMessage(), traceId);
+                            cleanup.run();
+                            emitter.complete();
+                        },
+                        //3.complete:上游正常跑完。⚠️ 必须自己 cleanup，不能只写 emitter::complete
+                        () -> {
+                            cleanup.run();
+                            emitter.complete();
+                        }
+                );
+        upstreamRef.set(disponable);
+
+        // 同步流兜底：subscribe 返回时流已结束（Mock 无延迟就是这样）。
+        // 上面 onComplete 已经 cleanup 过，靠 closed 拦住重复执行。
+        if (disponable.isDisposed()) {
+            cleanup.run();
+        }
+
+        return emitter;
+    }
+
+
+    // ==================== 私有方法 ====================
+
+    /**
+     * 取 Key 归属的 userId。
+     *
+     * <p>⚠️ 必须在<b>这里</b>取：下游 subscribe 回调跑在 reactor 线程，
+     * ThreadLocal 不跨线程传递，那时候读 ApiKeyContext 是 null。
+     */
+    private Long requireUserId() {
+        Long userId = ApiKeyContext.currentUserId();
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "未通过 API Key 鉴权");
+        }
+        return userId;
+    }
+
+    /**
+     * SSE 四件套响应头，缺一不可
+     */
+    private void writeSseHeaders(HttpServletResponse response) {
+        response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE + ";charset=UTF-8");
+        response.setHeader("Cache-Control", "no-cache, no-transform");
+        // ⚠️ 不要手动写 Connection: keep-alive —— HTTP/1.1 默认就是 keep-alive，Tomcat 自己管。
+        // 注意：curl 报 (18) transfer closed with outstanding read data remaining 与本处无关，
+        // 真因是安全链在 ASYNC 派发上又做了一次授权，见 OpenApiSecurityConfig 里的说明。
+        response.setHeader("X-Accel-Buffering", "no");
+    }
+
+    /**
+     * 发帧失败只记日志：客户端已断开时再抛异常没有意义
+     */
+    private void sendQuietly(SseEmitter emitter, SseEmitter.SseEventBuilder event) {
+        try {
+            emitter.send(event);
+        } catch (IOException | IllegalStateException ex) {
+            log.debug("[agent-run] send sse frame failed, msg={}", ex.getMessage());
+        }
+    }
+
+    /**
+     * error 帧：响应头已发出后出错，只能降级为帧、不再改 HTTP 状态码
+     */
+    private void sendError(SseEmitter emitter, ErrorCode errorCode, String message, String traceId) {
+        ObjectNode data = objectMapper.createObjectNode();
+        data.put("code", errorCode.getCode());
+        data.put("message", message);
+        data.put("traceId", traceId);
+        sendQuietly(emitter, SseEmitter.event().name("error").data(data.toString()));
+    }
+
+    // ==================== /run 的帧聚合器 ====================
+
+    /**
+     * 把 SSE 帧流聚合成 /run 的响应体，见接口文档 §2.1 的字段来源表。
+     *
+     * <p>只有这里才解析帧内容；/stream 是原样透传、零解析。
+     */
+    private static final class RunAggregator {
+        private final ObjectMapper objectMapper;
+        private final String agentId;
+
+        private String messageId;
+        private final StringBuilder content = new StringBuilder();
+        private final List<RunResponseVO.ReferenceVO> references = new ArrayList<>();
+        private final Map<String, RunResponseVO.ToolCallVO> toolCalls = new LinkedHashMap<>();
+        private RunResponseVO.UsageVO usage;
+
+        RunAggregator(ObjectMapper objectMapper, String agentId) {
+            this.objectMapper = objectMapper;
+            this.agentId = agentId;
+        }
+
+        RunAggregator accept(AgentSseFrame frame) {
+            JsonNode node;
+            try {
+                node = objectMapper.readTree(frame.json());
+            } catch (Exception ex) {
+                // 单帧解析失败不拖垮整条链路
+                log.warn("[agent-run] 帧解析失败，已跳过。event={}, msg={}", frame.event(), ex.getMessage());
+                return this;
+            }
+            switch (frame.event()) {
+                case "start" -> messageId = node.path("messageId").asText(null);
+                case "token" -> content.append(node.path("delta").asText(""));
+                case "tool_call" -> {
+                    String id = node.path("toolCallId").asText();
+                    toolCalls.put(id, new RunResponseVO.ToolCallVO(
+                            id, node.path("toolName").asText(null), null, null, null));
+                }
+                case "tool_result" -> {
+                    String id = node.path("toolCallId").asText();
+                    RunResponseVO.ToolCallVO prev = toolCalls.get(id);
+                    String name = prev == null ? null : prev.toolName();
+                    toolCalls.put(id, new RunResponseVO.ToolCallVO(
+                            id,
+                            name,
+                            node.path("status").asText(null),
+                            node.path("resultPreview").asText(null),
+                            node.path("durationMs").asInt()));
+                }
+                case "reference" -> references.add(new RunResponseVO.ReferenceVO(
+                        node.path("index").asInt(),
+                        node.path("docName").asText(null),
+                        node.path("chunkId").asText(null),
+                        node.path("score").asDouble(),
+                        node.path("snippet").asText(null)));
+                case "done" -> {
+                    // done 的 messageId 更权威，覆盖 start 的
+                    messageId = node.path("messageId").asText(messageId);
+                    usage = new RunResponseVO.UsageVO(
+                            node.path("promptTokens").asInt(),
+                            node.path("completionTokens").asInt(),
+                            node.path("totalTokens").asInt(),
+                            node.path("ttftMs").asInt(),
+                            node.path("durationMs").asInt());
+                }
+                default -> {
+                    // 未知帧类型：透传策略下不应出现，忽略即可
+                }
+            }
+            return this;
+        }
+
+        RunResponseVO toVO() {
+            references.sort(Comparator.comparingInt(r -> r.index() == null ? 0 : r.index()));
+            return new RunResponseVO(
+                    messageId,
+                    agentId,
+                    content.toString(),
+                    references,
+                    new ArrayList<>(toolCalls.values()),
+                    usage,
+                    // requestId = 对外 traceId，Result 也会自动带一份
+                    TraceIdContext.get());
+        }
+    }
+}
+
+

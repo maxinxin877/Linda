@@ -74,6 +74,13 @@
             <artifactId>spring-boot-starter-webflux</artifactId>
         </dependency>
 
+        <!-- AOP：调用日志切面（ApiCallLogAspect）需要 @Aspect -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
+
+
         <!-- 接口文档：Knife4j 增强 UI（/doc.html），必须用 jakarta 版适配 Spring Boot 3 -->
         <dependency>
             <groupId>com.github.xiaoymin</groupId>
