@@ -12,6 +12,7 @@ import SettingPage from '@/pages/SettingPage';
 import FileListPage from '@/pages/FileListPage';
 import NoFoundPage from '@/pages/NoFoundPage';
 import KnowledgePage from '@/pages/KnowledgePage';
+import ModelsPage from '@/pages/models/ModelsPage';
 import ErrorBoundary from '@/components/status/ErrorBoundary';
 
 
@@ -43,6 +44,7 @@ const router = createBrowserRouter([
       // 其他模块
       { path:'home', element:<HomePage/> },
       { path:'agent', element:<AgentPage/> },
+      { path:'models', element:<ModelsPage/> },
       { path:'workflow', element:<WorkflowPage/> },
       { path:'plugin', element:<PluginPage/> },
       { path:'sdk', element:<SdkPage/> },

@@ -15,6 +15,7 @@ import {
   ApartmentOutlined,
   AppstoreOutlined,
   ApiOutlined,
+  CloudServerOutlined,
   SettingOutlined 
 } from '@ant-design/icons';
 import { App as AntdApp,Button, Layout, Menu, theme, Breadcrumb } from 'antd';
@@ -76,6 +77,7 @@ function AppLayout() {
     { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
     { key: '/app', icon: <MessageOutlined />, label: <Link to="/app">对话</Link> },
     { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
+    { key: '/app/models', icon: <CloudServerOutlined />, label: <Link to="/app/models">模型管理</Link> },
     { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
     { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
     { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件</Link> },
