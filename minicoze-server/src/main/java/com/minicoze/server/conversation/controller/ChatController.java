@@ -9,7 +9,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -17,7 +16,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.SseEventType;
 import com.minicoze.server.common.Result;
-import com.minicoze.server.common.constant.TraceConstants;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
@@ -79,10 +77,13 @@ public class ChatController {
      *
      * 准备阶段必须同步执行：三张表落库完成后才能下发 start 帧，
      * 放到异步线程里前端会先拿到空连接再等 id。重复 traceId 在此抛 40901。
+     *
+     * <p>本方法不接收 {@code X-Trace-Id} 形参：请求头由 {@code TraceIdFilter}
+     * 统一解析（含格式校验与兜底重生成），上下文里已是合法值，再声明一个参数
+     * 只会拿到未经使用、易被误读为「入口源」的副本。
      */
     @PostMapping("/chat")
-    public SseEmitter chat(@RequestBody @Valid ChatRequestDTO req,
-                           @RequestHeader(value = TraceConstants.HEADER, required = false) String rawTraceId) {
+    public SseEmitter chat(@RequestBody @Valid ChatRequestDTO req) {
         Long userId = CurrentUserHolder.requireUserId();
         // traceId 已由 TraceIdFilter 解析并写入上下文
         String traceId = TraceIdContext.get();
@@ -155,7 +156,9 @@ public class ChatController {
             AgentRuntimeContext ctx = agentConfigService.buildContext(
                     prep.agentInfo(),
                     historyOf(prep.conversationId(), historyTurns, prep.traceId()),
-                    prep.firstUserText(),
+                    // 🔴 用 userContent 不用 firstUserText：后者只有 30 字（标题素材），
+                    //    当输入传给模型会静默截断超长提问
+                    prep.userContent(),
                     req.variables(),
                     // 透传给 Python 供知识库检索写 retrieve_trace.conversation_id
                     // （RAG §2.12 双通道：头走 trace_id，body 走 conversation_id）。
@@ -165,7 +168,10 @@ public class ChatController {
                     // plugin_invocation / workflow_run 的 message_id。落库归核心 F/C。
                     // 🔴 用 user 不用 assistant：工具流水要回答「哪一轮提问触发了它」，
                     //    assistant 占位 id 只在流末 UPDATE 和 start 帧里有意义。
-                    prep.userMessageId());
+                    prep.userMessageId(),
+                    // 🔴 agentId 必传：Python 拿它当工具调用的归属列
+                    //    （plugin_invocation.agent_id NOT NULL），缺了插件/工作流 100% 失败
+                    prep.agentId());
 
             AgentRunRequestDTO runReq = new AgentRunRequestDTO(ctx, null, null);
 
@@ -199,12 +205,15 @@ public class ChatController {
                         }
                     }
                     case SseEventType.ERROR -> {
-                        ssePublisher.sendError(emitter, ErrorCode.UPSTREAM_ERROR.getCode(),
-                                str(event.data(), "message"));
+                        // 🔴 用 Python 给的 code，不要一律按 50201 兜：上游能区分
+                        //    50401（模型超时）与 50000（内部错误），硬编码会让前端
+                        //    看到的诊断方向是错的。
+                        int code = intCode(event.data(), "code",
+                                ErrorCode.UPSTREAM_ERROR.getCode());
+                        String msg = str(event.data(), "message");
+                        ssePublisher.sendError(emitter, code, msg);
                         if (outcome.claim()) {
-                            chatService.fail(prep, buffer.toString(),
-                                    ErrorCode.UPSTREAM_ERROR.getCode(),
-                                    str(event.data(), "message"));
+                            chatService.fail(prep, buffer.toString(), code, msg);
                         }
                     }
                     default -> log.debug("[chat] 忽略未知事件类型 type={}", event.type());
@@ -340,6 +349,30 @@ public class ChatController {
         }
         Object v = data.get(key);
         return v == null ? null : String.valueOf(v);
+    }
+
+    /**
+     * 取整数业务码，缺失/非法时用兜底值。
+     *
+     * 上游发的是 JSON number，反序列化到 Map 后可能是 Integer / Long，
+     * 也可能因为上游改写成字符串而变成 String，三种都认。
+     */
+    private int intCode(Map<String, Object> data, String key, int fallback) {
+        if (data == null) {
+            return fallback;
+        }
+        Object v = data.get(key);
+        if (v instanceof Number n) {
+            return n.intValue();
+        }
+        if (v != null) {
+            try {
+                return Integer.parseInt(String.valueOf(v).trim());
+            } catch (NumberFormatException ignored) {
+                // 非数字：上游发了个奇怪的码，用兜底值而不是抛出去打断收尾
+            }
+        }
+        return fallback;
     }
 
     /**

@@ -50,6 +50,9 @@ import com.minicoze.server.workflow.vo.WorkflowVO;
  */
 class AdapterWiringTest {
 
+    /** 本次运行的 Agent id，下发给 Python 当工具流水归属列 */
+    private static final Long AGENT_ID = 1001L;
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @SuppressWarnings("unchecked")
@@ -239,7 +242,7 @@ class AdapterWiringTest {
 
         AgentRuntimeContext ctx = service.buildContext(
                 agentWith(List.of(601L), List.of(), List.of(501L)),
-                List.of(), "你好", Map.of(), 1001L, 8888L);
+                List.of(), "你好", Map.of(), 1001L, 8888L, AGENT_ID);
 
         List<AgentRuntimeContext.AgentTool> tools = ctx.tools();
         assertEquals(2, tools.size(), "应产出 1 个插件工具 + 1 个工作流工具，实际: " + tools);
@@ -282,7 +285,7 @@ class AdapterWiringTest {
 
         AgentRuntimeContext ctx = service.buildContext(
                 agentWith(List.of(), List.of(), List.of(501L)),
-                List.of(), "你好", Map.of(), 1001L, 8888L);
+                List.of(), "你好", Map.of(), 1001L, 8888L, AGENT_ID);
 
         assertEquals(1, ctx.tools().size());
         assertEquals("weather__get_weather", ctx.tools().get(0).name());
@@ -295,7 +298,7 @@ class AdapterWiringTest {
 
         AgentRuntimeContext ctx = service.buildContext(
                 agentWith(List.of(601L), List.of(), List.of()),
-                List.of(), "你好", Map.of(), 1001L, 8888L);
+                List.of(), "你好", Map.of(), 1001L, 8888L, AGENT_ID);
 
         assertEquals(1, ctx.tools().size());
         assertEquals("__workflow__approve_flow", ctx.tools().get(0).name());
@@ -308,7 +311,7 @@ class AdapterWiringTest {
 
         AgentRuntimeContext ctx = service.buildContext(
                 agentWith(List.of(601L), List.of(777L), List.of(501L)),
-                List.of(), "你好", Map.of(), 1001L, 8888L);
+                List.of(), "你好", Map.of(), 1001L, 8888L, AGENT_ID);
 
         assertEquals(Boolean.FALSE, ctx.agentConfig().extra().get("knowledgeEnabled"),
                 "knowledge_base 表不存在，绝不能下发 knowledgeEnabled=true");
@@ -323,7 +326,7 @@ class AdapterWiringTest {
 
         AgentRuntimeContext ctx = service.buildContext(
                 agentWith(List.of(), List.of(), List.of()),
-                List.of(), "你好", Map.of(), 1001L, 8888L);
+                List.of(), "你好", Map.of(), 1001L, 8888L, AGENT_ID);
 
         assertTrue(ctx.tools().isEmpty());
         assertEquals(Boolean.FALSE, ctx.agentConfig().extra().get("knowledgeEnabled"));

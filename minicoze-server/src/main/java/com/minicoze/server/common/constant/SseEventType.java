@@ -4,7 +4,7 @@ package com.minicoze.server.common.constant;
  * SSE 事件类型（7 类，对应 {@code AgentStreamEvent#type}）。
  *
  * 生成权归属：{@link #START} 由 Java 发 —— conversationId / messageId / seq
- * 必须等落库后��能确定，Python 无法知晓。其余 6 类由 Python 发，Java 只做映射转发。
+ * 必须等落库后才能确定，Python 无法知晓。其余 6 类由 Python 发，Java 只做映射转发。
  */
 public final class SseEventType {
 

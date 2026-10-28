@@ -46,6 +46,9 @@ import com.minicoze.server.conversation.service.WorkflowPort;
  */
 class AgentConfigServiceImplTest {
 
+    /** 本次运行的 Agent id，下发给 Python 当工具流水归属列 */
+    private static final Long AGENT_ID = 1001L;
+
     /** 单线程池即可——测试里三路并行不需要真并发，只要不阻塞 */
     private static final Executor DIRECT_EXECUTOR = Runnable::run;
 
@@ -121,7 +124,7 @@ class AgentConfigServiceImplTest {
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) null));
 
-        AgentRuntimeContext.AgentConfig config = service.build(null, AgentMetaBundle.empty());
+        AgentRuntimeContext.AgentConfig config = service.build(null, AgentMetaBundle.empty(), AGENT_ID);
 
         assertNull(config.baseUrl());
         assertNull(config.apiKey());
@@ -136,7 +139,7 @@ class AgentConfigServiceImplTest {
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) null));
 
-        AgentRuntimeContext.AgentConfig config = service.build(infoOf(3L, null), AgentMetaBundle.empty());
+        AgentRuntimeContext.AgentConfig config = service.build(infoOf(3L, null), AgentMetaBundle.empty(), AGENT_ID);
 
         assertNull(config.baseUrl());
         assertNull(config.apiKey());
@@ -149,7 +152,7 @@ class AgentConfigServiceImplTest {
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id -> null));
 
-        AgentRuntimeContext.AgentConfig config = service.build(infoOf(null, null), AgentMetaBundle.empty());
+        AgentRuntimeContext.AgentConfig config = service.build(infoOf(null, null), AgentMetaBundle.empty(), AGENT_ID);
 
         assertNull(config.baseUrl());
     }
@@ -162,7 +165,7 @@ class AgentConfigServiceImplTest {
                 providerOf((ModelConnectionProvider) id -> null));   // 不存在 / 已停用 / 已软删
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> service.build(infoOf(3L, null), AgentMetaBundle.empty()));
+                () -> service.build(infoOf(3L, null), AgentMetaBundle.empty(), AGENT_ID));
 
         assertEquals(ErrorCode.MODEL_CONFIG_NOT_FOUND.getCode(), ex.getCode());
         assertTrue(ex.getMessage().contains("3"),
@@ -178,7 +181,7 @@ class AgentConfigServiceImplTest {
                         new ModelConnectionProvider.ModelConnection(
                                 "https://api.deepseek.com/v1", "deepseek-chat", "sk-test")));
 
-        AgentRuntimeContext.AgentConfig config = service.build(infoOf(3L, null), AgentMetaBundle.empty());
+        AgentRuntimeContext.AgentConfig config = service.build(infoOf(3L, null), AgentMetaBundle.empty(), AGENT_ID);
 
         assertEquals("https://api.deepseek.com/v1", config.baseUrl());
         assertEquals("sk-test", config.apiKey());
@@ -197,7 +200,7 @@ class AgentConfigServiceImplTest {
                         new ModelConnectionProvider.ModelConnection("http://x/v1", "d-model", "k")));
 
         AgentRuntimeContext.AgentConfig config = service.build(
-                infoWithBindings(List.of(), List.of(), List.of()), AgentMetaBundle.empty());
+                infoWithBindings(List.of(), List.of(), List.of()), AgentMetaBundle.empty(), AGENT_ID);
 
         assertEquals("你是助手", config.systemPrompt());
         assertEquals(0.5, config.temperature());
@@ -216,7 +219,7 @@ class AgentConfigServiceImplTest {
                         new ModelConnectionProvider.ModelConnection("http://x/v1", "d-model", "k")));
 
         AgentRuntimeContext.AgentConfig config = service.build(
-                infoWithBindings(List.of(), List.of(), List.of()), AgentMetaBundle.empty());
+                infoWithBindings(List.of(), List.of(), List.of()), AgentMetaBundle.empty(), AGENT_ID);
 
         assertEquals("deepseek-chat", config.modelName(),
                 "agent_trace.model_name 落的是 AgentInfo 的值");
@@ -231,7 +234,7 @@ class AgentConfigServiceImplTest {
                         new ModelConnectionProvider.ModelConnection("http://x/v1", "d-model", "k")));
 
         // AgentInfo.modelName = null
-        AgentRuntimeContext.AgentConfig config = service.build(infoOf(3L, null), AgentMetaBundle.empty());
+        AgentRuntimeContext.AgentConfig config = service.build(infoOf(3L, null), AgentMetaBundle.empty(), AGENT_ID);
 
         assertEquals("d-model", config.modelName());
     }
@@ -321,7 +324,7 @@ class AgentConfigServiceImplTest {
                 List.of(),
                 List.of());
 
-        var config = service.build(infoWithBindings(List.of(), List.of(), List.of()), bundle);
+        var config = service.build(infoWithBindings(List.of(), List.of(), List.of()), bundle, AGENT_ID);
         assertNotNull(config, "装配不应抛异常");
     }
 
@@ -343,7 +346,7 @@ class AgentConfigServiceImplTest {
         AgentInfo info = new AgentInfo(7L, "sys", 3L, null, "m", 0.7, null, 8192,
                 null, List.of(100L), List.of(), List.of(200L), 99L);
 
-        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 999L, 8888L);
+        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 999L, 8888L, AGENT_ID);
 
         assertEquals(2, ctx.tools().size(), "应有 1 个插件工具 + 1 个工作流工具：" + ctx.tools());
 
@@ -358,6 +361,39 @@ class AgentConfigServiceImplTest {
         assertEquals("__workflow__text_summary", workflowTool.name());
         assertEquals(100L, workflowTool.refId(),
                 "🔴 工作流工具必须带 refId=workflow.id，核心 C 按 id 查不按 code");
+    }
+
+    @Test
+    @DisplayName("🔴 下发的 agentConfig.agentId 不能为空，否则插件/工作流必失败")
+    void agentIdMustReachPython() {
+        AgentConfigServiceImpl service = serviceOf(
+                providerOf((AgentInfoProvider) null),
+                providerOf((ModelConnectionProvider) null),
+                providerOf((PluginToolPort) null),
+                providerOf((WorkflowPort) null),
+                providerOf((KnowledgeBasePort) null));
+
+        AgentRuntimeContext ctx = service.buildContext(
+                infoOf(3L, null), List.of(), "你好", Map.of(), 1L, 2L, AGENT_ID);
+
+        // 🔴 断言「值」不是「键」：序列化时 null 也会输出 agentId 这个键，
+        //    contains("agentId") 这种断言对 null 同样成立，属于假绿
+        assertEquals(AGENT_ID, ctx.agentConfig().agentId(),
+                "agentId 缺失会让 Python 侧插件/工作流调用 100% 报「agentId 为空」");
+    }
+
+    @Test
+    @DisplayName("🔴 核心 A 未接入（info=null）时 agentId 也要带出去")
+    void agentIdSurvivesWhenCoreAMissing() {
+        AgentConfigServiceImpl service = serviceOf(
+                providerOf((AgentInfoProvider) null),
+                providerOf((ModelConnectionProvider) null),
+                providerOf((PluginToolPort) null),
+                providerOf((WorkflowPort) null),
+                providerOf((KnowledgeBasePort) null));
+
+        // 未接入走的是另一条 return 分支，曾在这里漏填 agentId
+        assertEquals(AGENT_ID, service.build(null, AgentMetaBundle.empty(), AGENT_ID).agentId());
     }
 
     @Test
@@ -378,7 +414,7 @@ class AgentConfigServiceImplTest {
         AgentInfo info = new AgentInfo(7L, "sys", 3L, null, "m", 0.7, null, 8192,
                 null, List.of(), List.of(1L), List.of(), 99L);
 
-        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 1L, 8888L);
+        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 1L, 8888L, AGENT_ID);
 
         assertEquals(true, ctx.agentConfig().extra().get("knowledgeEnabled"));
         assertEquals(List.of(1L), ctx.agentConfig().extra().get("kbIds"));
@@ -403,7 +439,7 @@ class AgentConfigServiceImplTest {
                 exploding);
 
         AgentRuntimeContext ctx = service.buildContext(
-                infoWithBindings(List.of(), List.of(), List.of()), List.of(), "你好", Map.of(), 1L, 8888L);
+                infoWithBindings(List.of(), List.of(), List.of()), List.of(), "你好", Map.of(), 1L, 8888L, AGENT_ID);
 
         assertEquals(false, ctx.agentConfig().extra().get("knowledgeEnabled"));
         assertTrue(ctx.tools().isEmpty());
@@ -432,7 +468,7 @@ class AgentConfigServiceImplTest {
         AgentInfo info = new AgentInfo(7L, "sys", 3L, null, "m", 0.7, null, 8192,
                 null, List.of(100L), List.of(), List.of(200L), 99L);
 
-        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 1L, 8888L);
+        AgentRuntimeContext ctx = service.buildContext(info, List.of(), "你好", Map.of(), 1L, 8888L, AGENT_ID);
 
         assertTrue(ctx.tools().stream().noneMatch(t -> t.name().startsWith("weather__")),
                 "插件路失败，不应有插件工具");

@@ -75,6 +75,26 @@ class AgentRuntimeContextContractTest {
     }
 
     @Test
+    @DisplayName("agentId 必须序列化成数值且键名是 agentId（Python 按别名读）")
+    void agentIdIsSerializedAsNumber() throws Exception {
+        AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
+                1234567890123456789L, null, null, null, null, null, null, null, null, null, null,
+                Map.of());
+
+        String json = objectMapper.writeValueAsString(config);
+
+        // 🔴 断言「值」不是「键」：字段为 null 时序列化同样会输出 "agentId":null，
+        //    json.contains("agentId") 这种写法对 null 也成立 → 假绿（曾因此漏掉
+        //    agentId 恒 null 导致插件/工作流必失败的 P0）。
+        //    本类模拟 JacksonConfig 的 Long→String，故值是带引号的字符串；
+        //    真实 Java→Python 链路走 HttpClientConfig（不注册该规则）是数值。
+        assertTrue(json.contains("\"agentId\":\"1234567890123456789\""),
+                "agentId 的值必须真的下发，不能是 null：" + json);
+        // Python pydantic 是 alias="agentId"，下划线形式读不到 → 静默为 None
+        assertFalse(json.contains("agent_id"), "不应出现下划线形式 agent_id：" + json);
+    }
+
+    @Test
     @DisplayName("AgentConfig 为空时各连接字段都是 null（不报异常）")
     void nullConnectionFieldsAreSafe() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(

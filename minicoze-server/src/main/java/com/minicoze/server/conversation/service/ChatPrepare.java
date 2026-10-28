@@ -14,10 +14,10 @@ import com.minicoze.server.common.model.agent.AgentInfo;
  * @param userMessageId     本轮 user 消息 id
  * @param assistantMessageId assistant 占位消息 id，流末 UPDATE 的目标
  * @param assistantSeq      assistant 占位的 seq
- * @param agentVersionId    本次用的 Agent 版本 id，写进两条 message
  * @param traceId           本次链路 id
  * @param isNewConversation 是否本次新建（决定要不要异步生成标题）
- * @param firstUserText     首句文本，用于异步生成标题
+ * @param userContent       本轮用户输入的完整文本，直接发给模型（已按 4000 字上限截断）
+ * @param firstUserText     首句文本（30 字），仅用于异步生成会话标题
  * @param agentInfo         核心 A 的配置快照。一次对话只查一次，后续
  *                          historyTurns / buildContext 全部复用；null = 未接入
  */
@@ -28,9 +28,9 @@ public record ChatPrepare(
         Long userMessageId,
         Long assistantMessageId,
         int assistantSeq,
-        Long agentVersionId,
         String traceId,
         boolean isNewConversation,
+        String userContent,
         String firstUserText,
         AgentInfo agentInfo) {
 }

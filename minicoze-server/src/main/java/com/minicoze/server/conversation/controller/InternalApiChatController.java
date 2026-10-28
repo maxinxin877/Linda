@@ -16,7 +16,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.SseEventType;
-import com.minicoze.server.common.constant.TraceConstants;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
@@ -87,13 +86,14 @@ public class InternalApiChatController {
      * 重复 traceId 在此抛 40901。
      *
      * @param rawUserId  {@code X-User-Id} 头，必填，缺失/非法直接 40000
-     * @param rawTraceId {@code X-Trace-Id} 头，仅用于让非法值报错可读；
-     *                   实际值由 TraceIdFilter 解析后经 {@code TraceIdContext} 取
+     *
+     * <p>不接收 {@code X-Trace-Id} 形参：该头由 {@code TraceIdFilter} 解析校验后
+     * 写进 {@code TraceIdContext}，此处取上下文即可。留一个未使用的参数会让人误以为
+     * 它才是 traceId 的入口。
      */
     @PostMapping("/sdk-stream")
     public SseEmitter sdkStream(@RequestBody @Valid ApiChatRequestDTO req,
-                                @RequestHeader(value = USER_ID_HEADER, required = false) String rawUserId,
-                                @RequestHeader(value = TraceConstants.HEADER, required = false) String rawTraceId) {
+                                @RequestHeader(value = USER_ID_HEADER, required = false) String rawUserId) {
         Long userId = parseUserId(rawUserId);
         // 与响应头、日志、Python 侧必须是同一个 traceId
         String traceId = TraceIdContext.get();
@@ -166,7 +166,10 @@ public class InternalApiChatController {
                     // D 的请求体无 variables，显式传空表（传 null 也能被 Python 兜底，但语义模糊）
                     Map.of(),
                     null,
-                    null);
+                    null,
+                    // 外部链路没有会话/消息，但 Agent 维度必须有：
+                    // Python 拿它当 plugin_invocation.agent_id（NOT NULL）
+                    prep.agentId());
 
             AgentRunRequestDTO runReq = new AgentRunRequestDTO(ctx, null, null);
 
@@ -201,11 +204,14 @@ public class InternalApiChatController {
                         }
                     }
                     case SseEventType.ERROR -> {
-                        ssePublisher.sendError(emitter, ErrorCode.UPSTREAM_ERROR.getCode(),
-                                str(event.data(), "message"));
+                        // 🔴 用 Python 给的 code，不要一律按 50201 兜：
+                        //    上游能区分 50401（模型超时）与 50000（内部错误）
+                        int code = intCode(event.data(), "code",
+                                ErrorCode.UPSTREAM_ERROR.getCode());
+                        String msg = str(event.data(), "message");
+                        ssePublisher.sendError(emitter, code, msg);
                         if (outcome.claim()) {
-                            apiChatService.fail(prep, ErrorCode.UPSTREAM_ERROR.getCode(),
-                                    str(event.data(), "message"));
+                            apiChatService.fail(prep, code, msg);
                         }
                     }
                     default -> log.debug("[api-chat] 忽略未知事件类型 type={}", event.type());
@@ -269,6 +275,30 @@ public class InternalApiChatController {
         }
         Object v = data.get(key);
         return v == null ? null : String.valueOf(v);
+    }
+
+    /**
+     * 取整数业务码，缺失/非法时用兜底值。
+     *
+     * 上游发的是 JSON number，反序列化到 Map 后可能是 Integer / Long，
+     * 也可能因为上游改写成字符串而变成 String，三种都认。
+     */
+    private int intCode(Map<String, Object> data, String key, int fallback) {
+        if (data == null) {
+            return fallback;
+        }
+        Object v = data.get(key);
+        if (v instanceof Number n) {
+            return n.intValue();
+        }
+        if (v != null) {
+            try {
+                return Integer.parseInt(String.valueOf(v).trim());
+            } catch (NumberFormatException ignored) {
+                // 非数字：上游发了个奇怪的码，用兜底值而不是抛出去打断收尾
+            }
+        }
+        return fallback;
     }
 
     /**

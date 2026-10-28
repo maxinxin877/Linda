@@ -31,6 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class KnowledgeWiringTest {
 
+    /** 本次运行的 Agent id，下发给 Python 当工具流水归属列 */
+    private static final Long AGENT_ID = 1001L;
+
     private static Executor pool() {
         return new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(16), r -> new Thread(r, "kb-wiring"));
@@ -87,7 +90,7 @@ class KnowledgeWiringTest {
     @DisplayName("🔴 接入后：knowledgeEnabled 从 false 翻成 true")
     void knowledgeTurnsOn() {
         AgentRuntimeContext ctx = withKnowledge().buildContext(
-                agentWithKbs(List.of(1001L, 1002L)), List.of(), "你好", Map.of(), 1L, 2L);
+                agentWithKbs(List.of(1001L, 1002L)), List.of(), "你好", Map.of(), 1L, 2L, AGENT_ID);
 
         Map<String, Object> extra = ctx.agentConfig().extra();
         assertEquals(Boolean.TRUE, extra.get("knowledgeEnabled"),
@@ -99,7 +102,7 @@ class KnowledgeWiringTest {
     @DisplayName("对照组：不装适配器时仍是 false（证明翻转来自适配器而非偶然）")
     void withoutAdapterStaysOff() {
         AgentRuntimeContext ctx = withoutKnowledge().buildContext(
-                agentWithKbs(List.of(1001L)), List.of(), "你好", Map.of(), 1L, 2L);
+                agentWithKbs(List.of(1001L)), List.of(), "你好", Map.of(), 1L, 2L, AGENT_ID);
 
         assertFalse((Boolean) ctx.agentConfig().extra().get("knowledgeEnabled"),
                 "没装适配器时必须是 false");
@@ -109,7 +112,7 @@ class KnowledgeWiringTest {
     @DisplayName("🔴 kbInfos 带出 name+description：Python 靠它生成工具描述")
     void kbInfosCarriesNameAndDescription() {
         AgentRuntimeContext ctx = withKnowledge().buildContext(
-                agentWithKbs(List.of(1001L)), List.of(), "你好", Map.of(), 1L, 2L);
+                agentWithKbs(List.of(1001L)), List.of(), "你好", Map.of(), 1L, 2L, AGENT_ID);
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> infos =
@@ -123,7 +126,7 @@ class KnowledgeWiringTest {
     @DisplayName("没绑知识库：knowledgeEnabled 为 false，且不产生 kbIds/kbInfos")
     void noBindingKeepsOff() {
         AgentRuntimeContext ctx = withKnowledge().buildContext(
-                agentWithKbs(List.of()), List.of(), "你好", Map.of(), 1L, 2L);
+                agentWithKbs(List.of()), List.of(), "你好", Map.of(), 1L, 2L, AGENT_ID);
 
         Map<String, Object> extra = ctx.agentConfig().extra();
         assertEquals(Boolean.FALSE, extra.get("knowledgeEnabled"));
@@ -140,7 +143,7 @@ class KnowledgeWiringTest {
                 provider(new KnowledgeBaseAdapter(emptyStub)), pool());
 
         AgentRuntimeContext ctx = svc.buildContext(
-                agentWithKbs(List.of(9999L)), List.of(), "你好", Map.of(), 1L, 2L);
+                agentWithKbs(List.of(9999L)), List.of(), "你好", Map.of(), 1L, 2L, AGENT_ID);
 
         Map<String, Object> extra = ctx.agentConfig().extra();
         assertFalse((Boolean) extra.get("knowledgeEnabled"), "库不可用时应降级为关闭而不是报错");
@@ -150,7 +153,7 @@ class KnowledgeWiringTest {
     @DisplayName("知识库不影响对话本身：模型连接与消息仍正常")
     void doesNotBreakChatFlow() {
         AgentRuntimeContext ctx = withKnowledge().buildContext(
-                agentWithKbs(List.of(1001L)), List.of(), "你好", Map.of(), 1L, 2L);
+                agentWithKbs(List.of(1001L)), List.of(), "你好", Map.of(), 1L, 2L, AGENT_ID);
 
         // 最后一条必定是本轮用户输入
         var messages = ctx.messages();

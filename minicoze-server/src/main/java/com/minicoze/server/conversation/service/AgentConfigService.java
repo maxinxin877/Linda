@@ -25,9 +25,11 @@ public interface AgentConfigService {
      * @param info   核心 A 的配置快照；null = 未接入，走占位配置
      * @param bundle 工具元数据。prepare 阶段传 {@code AgentMetaBundle.empty()}——该段在事务与行锁内
      *               不能等 IO；只有 streamTo 阶段才带真实结果
+     * @param agentId 本次运行的 Agent id。核心 A 的 {@code AgentInfo} 不回传它（请求参数里
+     *                本来就有），但 Python 侧拿它当工具流水归属列，缺了插件/工作流必失败
      * @throws com.minicoze.server.common.exception.BusinessException 40401 模型配置不可用
      */
-    AgentRuntimeContext.AgentConfig build(AgentInfo info, AgentMetaBundle bundle);
+    AgentRuntimeContext.AgentConfig build(AgentInfo info, AgentMetaBundle bundle, Long agentId);
 
     /**
      * 取历史对话轮数上限。{@code 1 轮 = 2 条消息}（USER + ASSISTANT），返回 5 表示最多带 10 条。
@@ -54,11 +56,14 @@ public interface AgentConfigService {
      *                       回填 plugin_invocation / workflow_run 的 message_id；可空。
      *                       是 user 不是 assistant：工具流水要回答「哪一轮提问触发了它」。
      *                       只透传不落库：落库是核心 F/C 的事。
+     * @param agentId        本次运行的 Agent id，见 {@link #build}。外部链路的会话维度为空，
+     *                       但 Agent 维度必须有——工具流水按它归属
      */
     AgentRuntimeContext buildContext(AgentInfo info,
                                      java.util.List<AgentRuntimeContext.AgentMessage> history,
                                      String content,
                                      java.util.Map<String, Object> variables,
                                      Long conversationId,
-                                     Long userMessageId);
+                                     Long userMessageId,
+                                     Long agentId);
 }

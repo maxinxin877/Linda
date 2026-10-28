@@ -6,7 +6,6 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.constant.TraceStatus;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.conversation.entity.AgentTraceEntity;
 import com.minicoze.server.conversation.mapper.AgentTraceMapper;
@@ -66,11 +65,5 @@ public class TraceServiceImpl implements TraceService {
     public boolean abort(String traceId, Long userId) {
         // 🔴 带 user_id：不能只凭 traceId 就让任何人中断他人的链路
         return agentTraceMapper.abort(traceId, userId, LocalDateTime.now()) > 0;
-    }
-
-    /** 供 ChatService 判断是否已终态 */
-    public boolean isRunning(String traceId) {
-        AgentTraceEntity e = agentTraceMapper.selectByTraceId(traceId);
-        return e != null && TraceStatus.RUNNING.equals(e.getStatus());
     }
 }

@@ -67,8 +67,9 @@ class ChatServiceImplTest {
         when(seqAllocator.nextSeqs(anyLong(), org.mockito.ArgumentMatchers.eq(2)))
                 .thenReturn(java.util.List.of(1, 2));
         // 核心 A 未接入时 versionId 为 null，这里给一个空壳配置即可。
-        // 🔴 签名已改为 build(AgentInfo, AgentMetaBundle)
+        // 🔴 签名已改为 build(AgentInfo, AgentMetaBundle, Long agentId)
         when(agentConfigService.build(
+                org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new com.minicoze.server.common.model.AgentRuntimeContext.AgentConfig(
@@ -163,6 +164,24 @@ class ChatServiceImplTest {
                 ArgumentCaptor.forClass(ConversationEntity.class);
         verify(conversationService).insert(captor.capture());
         assertEquals(30, captor.getValue().getTitle().length());
+    }
+
+    @Test
+    @DisplayName("🔴 firstUserText 只给标题用，本轮输入必须完整传给模型")
+    void userContentIsNotTruncated() {
+        stubPrepareDeps();
+        // 200 字，远超标题上限 30
+        String longText = "一".repeat(200);
+
+        var prep = service.prepare(
+                new ChatRequestDTO(null, 1L, longText, Map.of(), Boolean.FALSE),
+                "a".repeat(32), 1L);
+
+        // 断言「两者长度不同」而不是「userContent 非空」——
+        // 只断言非空的话，把 truncate 加回 userContent 照样绿，测不出这个缺陷
+        assertEquals(200, prep.userContent().length(),
+                "本轮输入不能被标题上限截断，否则模型只看到前 30 字");
+        assertEquals(30, prep.firstUserText().length(), "标题素材仍按 30 字截断");
     }
 
     @Test

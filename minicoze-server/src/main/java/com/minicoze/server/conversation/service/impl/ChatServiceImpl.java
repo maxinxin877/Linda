@@ -133,7 +133,7 @@ public class ChatServiceImpl implements ChatService {
         // ⚠️ 传空 bundle：prepare 全程在事务 + 会话行锁内，绝不能在此发起工具元数据查询——
         //    等 500ms 等于把行锁多握 500ms，同会话并发请求会全堵在 FOR UPDATE 上。
         AgentRuntimeContext.AgentConfig config =
-                agentConfigService.build(agentInfo, AgentMetaBundle.empty());
+                agentConfigService.build(agentInfo, AgentMetaBundle.empty(), agentId);
 
         // seq 一次分配两个：分两次调用各自 SELECT MAX(seq)，同事务内可能拿到同一个值 → 自撞号
         List<Integer> seqs = seqAllocator.nextSeqs(conversationId, 2);
@@ -194,7 +194,12 @@ public class ChatServiceImpl implements ChatService {
         }
 
         return new ChatPrepare(conversationId, agentId, userId, userMsg.getId(), assistMsg.getId(),
-                assistantSeq, config.versionId(), traceId, isNew, truncate(content, TITLE_MAX),
+                assistantSeq, traceId, isNew,
+                // 🔴 两个字段不能合成一个：userContent 是发给模型的完整输入，
+                //    firstUserText 只是 30 字标题素材。曾把后者当输入传给模型，
+                //    导致超 30 字的提问被静默截断（落库是全量，所以从历史里看不出来）。
+                content,
+                truncate(content, TITLE_MAX),
                 agentInfo);
     }
 

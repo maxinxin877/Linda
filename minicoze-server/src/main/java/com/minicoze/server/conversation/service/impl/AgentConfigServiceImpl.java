@@ -113,12 +113,13 @@ public class AgentConfigServiceImpl implements AgentConfigService {
     // ============================================================
 
     @Override
-    public AgentRuntimeContext.AgentConfig build(AgentInfo info, AgentMetaBundle bundle) {
+    public AgentRuntimeContext.AgentConfig build(AgentInfo info, AgentMetaBundle bundle, Long agentId) {
         if (info == null) {
             // 核心 A 未接入 → 全空配置（占位，与改造前行为一致）
             log.info("[agent-config] 核心 A 未接入，返回空配置 traceId={}", TraceIdContext.get());
             return new AgentRuntimeContext.AgentConfig(
-                    null, null, null, null, null, null,
+                    // 空配置也要带 agentId：工具流水按它归属，与配置是否接入无关
+                    agentId, null, null, null, null, null,
                     "", null, null, 8192, null, Map.of());
         }
 
@@ -126,8 +127,10 @@ public class AgentConfigServiceImpl implements AgentConfigService {
         ModelConnectionProvider.ModelConnection conn = resolveConnection(info.modelConfigId());
 
         return new AgentRuntimeContext.AgentConfig(
-                // agentId 不在此填：agent_trace.agent_id 用调用方入参，AgentInfo 不回传
-                null,
+                // 🔴 用调用方入参：AgentInfo 刻意不回传 agentId（请求参数里本来就有），
+                //    但 Python 拿它当 plugin_invocation.agent_id（NOT NULL），
+                //    填 null 会让插件/工作流调用 100% 报「agentId 为空」
+                agentId,
                 info.versionId(),
                 info.modelConfigId(),
                 // modelName 以 A 为准、D 兜底：A 体现 Agent 意图，且要落 agent_trace
@@ -404,7 +407,8 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                                             String content,
                                             Map<String, Object> variables,
                                             Long conversationId,
-                                            Long userMessageId) {
+                                            Long userMessageId,
+                                            Long agentId) {
         List<AgentRuntimeContext.AgentMessage> messages = new ArrayList<>();
         if (history != null) {
             messages.addAll(history);
@@ -417,7 +421,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
         // traceId 不进报文体，只放日志兜底；HTTP 头会自动带 X-Trace-Id
         String traceId = TraceIdContext.get();
         return new AgentRuntimeContext(
-                build(info, bundle),
+                build(info, bundle, agentId),
                 messages,
                 buildTools(bundle),
                 variables == null ? Map.of() : variables,

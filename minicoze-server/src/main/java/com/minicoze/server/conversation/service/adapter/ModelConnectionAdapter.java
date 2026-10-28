@@ -5,6 +5,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.conversation.service.ModelConnectionProvider;
 import com.minicoze.server.modelmanagement.service.ModelGatewayService;
 import com.minicoze.server.modelmanagement.vo.ModelCredentialsVO;
@@ -46,12 +48,21 @@ public class ModelConnectionAdapter implements ModelConnectionProvider {
             log.error("[model-connection-adapter] ModelGatewayService 不可用"
                     + "（通常是未配置 MODEL_API_KEY_AES_KEY），无法解密凭据 modelConfigId={}",
                     modelConfigId);
-            throw new com.minicoze.server.common.exception.BusinessException(
-                    com.minicoze.server.common.ErrorCode.MODEL_CONFIG_NOT_FOUND,
+            throw new BusinessException(
+                    ErrorCode.MODEL_CONFIG_NOT_FOUND,
                     "模型凭据服务不可用（请检查基础 D 的加密密钥配置）: " + modelConfigId);
         }
 
         ModelCredentialsVO credentials = gateway.credentials(modelConfigId);
+        // 契约上「不可用」应以异常表达，但这是跨模块边界，不能把隐式假设留在链路上：
+        // 若哪天基础 D 改成返回 null，这里会静默变成 NPE，错误现场离真正原因很远。
+        // 与 gateway == null 走同一个码：同属「凭据拿不到」这一类。
+        if (credentials == null) {
+            log.error("[model-connection-adapter] 基础 D 未返回凭据（应为异常而非 null）"
+                    + " modelConfigId={}", modelConfigId);
+            throw new BusinessException(ErrorCode.MODEL_CONFIG_NOT_FOUND,
+                    "模型凭据不存在或已停用: " + modelConfigId);
+        }
 
         log.info("[model-connection-adapter] 取得模型连接 modelConfigId={} modelName={}",
                 modelConfigId, credentials.modelName());

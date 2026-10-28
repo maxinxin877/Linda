@@ -116,7 +116,7 @@ public class ApiChatServiceImpl implements ApiChatService {
         // 只取 modelId / modelName 两个落库字段，故传空 bundle 避免事务内多路并行查询。
         // 不影响本次运行：streamTo 阶段会用完整 bundle 重建上下文
         AgentRuntimeContext.AgentConfig config =
-                agentConfigService.build(mergedInfo, AgentMetaBundle.empty());
+                agentConfigService.build(mergedInfo, AgentMetaBundle.empty(), agentId);
 
         String inputText = truncate(normalized.lastUserText(), CONTENT_MAX);
         LocalDateTime now = LocalDateTime.now();

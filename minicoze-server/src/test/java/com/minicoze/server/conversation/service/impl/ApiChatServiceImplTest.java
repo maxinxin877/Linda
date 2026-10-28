@@ -89,7 +89,7 @@ class ApiChatServiceImplTest {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
                 AGENT_ID, 7L, 3L, "deepseek-chat", "https://x", "sk-x",
                 "", 0.7, 0.9, 8192, "deepseek", Map.of());
-        when(agentConfigService.build(any(), any())).thenReturn(config);
+        when(agentConfigService.build(any(), any(), any())).thenReturn(config);
         // 🔴 必须桩：trimHistory 无条件调用它，Mockito 对 int 的默认返回值是 0，
         //    而 0 的语义是「明确不带历史」→ 不桩会让所有历史用例凭空清空
         when(agentConfigService.historyTurns(any())).thenReturn(10);

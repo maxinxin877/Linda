@@ -46,6 +46,9 @@ import com.minicoze.server.modelmanagement.vo.ModelCredentialsVO;
  */
 class ModelConnectionAdapterTest {
 
+    /** 本次运行的 Agent id，下发给 Python 当工具流水归属列 */
+    private static final Long AGENT_ID = 1001L;
+
     // ============================================================
     // 桩
     // ============================================================
@@ -161,7 +164,7 @@ class ModelConnectionAdapterTest {
 
         AgentConfigServiceImpl service = serviceWith(gateway);
         AgentRuntimeContextOf ctx = new AgentRuntimeContextOf(
-                service.build(agentInfoUsing(1900000000000002001L), AgentMetaBundle.empty()));
+                service.build(agentInfoUsing(1900000000000002001L), AgentMetaBundle.empty(), AGENT_ID));
 
         assertEquals("https://api.deepseek.com/v1", ctx.baseUrl(), "baseUrl 应来自基础 D");
         assertEquals("sk-real-key-from-D", ctx.apiKey(), "apiKey 应来自基础 D 解密结果");
@@ -183,7 +186,7 @@ class ModelConnectionAdapterTest {
                 0.7, null, 1024, 10, List.of(), List.of(), List.of(), null);
 
         AgentRuntimeContextOf ctx = new AgentRuntimeContextOf(
-                serviceWith(gateway).build(info, AgentMetaBundle.empty()));
+                serviceWith(gateway).build(info, AgentMetaBundle.empty(), AGENT_ID));
 
         assertEquals("model-from-A", ctx.modelName(),
                 "A 显式给了 modelName 就必须以 A 为准，否则 agent_trace 记的与实际调用不一致");
@@ -198,7 +201,7 @@ class ModelConnectionAdapterTest {
         AgentConfigServiceImpl service = serviceWith(GatewayStub.throwing(disabled));
 
         BusinessException thrown = assertThrows(BusinessException.class,
-                () -> service.build(agentInfoUsing(1L), AgentMetaBundle.empty()));
+                () -> service.build(agentInfoUsing(1L), AgentMetaBundle.empty(), AGENT_ID));
 
         // 原样透传：码不能变成 40401，消息也不能被改写
         assertEquals(ErrorCode.MODEL_STATUS_ILLEGAL.getCode(), thrown.getCode(),
@@ -215,7 +218,7 @@ class ModelConnectionAdapterTest {
 
         AgentConfigServiceImpl service = serviceWith(gateway);
         AgentRuntimeContextOf ctx = new AgentRuntimeContextOf(
-                service.build(agentInfoUsing(null), AgentMetaBundle.empty()));
+                service.build(agentInfoUsing(null), AgentMetaBundle.empty(), AGENT_ID));
 
         assertNull(ctx.baseUrl(), "未关联模型时 baseUrl 应为空");
         assertNull(ctx.apiKey(), "未关联模型时 apiKey 应为空");
@@ -233,6 +236,22 @@ class ModelConnectionAdapterTest {
 
         assertNull(adapter.get(null));
         assertTrue(gateway.calls.isEmpty(), "null id 不该打到基础 D");
+    }
+
+    @Test
+    @DisplayName("🔴 基础 D 返回 null 凭据：抛 40401，不能 NPE")
+    void nullCredentialsThrowsBusinessException() {
+        // 契约是「不可用就抛」，但这是跨模块边界：万一对面改成返回 null，
+        // 不判空就会在 credentials.modelName() 上 NPE，错误现场离真正原因很远
+        ModelConnectionAdapter adapter = adapterWith(GatewayStub.returning(null));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> adapter.get(1L));
+
+        assertEquals(ErrorCode.MODEL_CONFIG_NOT_FOUND.getCode(), ex.getCode(),
+                "凭据拿不到应报 40401，与「模型不存在/已停用」同类");
+        assertTrue(ex.getMessage().contains("1"),
+                "错误信息应带上 modelConfigId：" + ex.getMessage());
     }
 
     @Test
