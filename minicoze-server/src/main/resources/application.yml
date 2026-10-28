@@ -93,6 +93,10 @@ springdoc:
       display-name: minicoze-server（后端骨架）
       packages-to-scan: com.minicoze.server
       paths-to-match: /**
+    - group: conversation
+      display-name: 对话（核心 E）
+      packages-to-scan: com.minicoze.server.conversation
+      paths-to-match: /**
     - group: model
       display-name: 模型管理
       packages-to-scan: com.minicoze.server.modelmanagement

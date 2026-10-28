@@ -31,6 +31,8 @@ import com.minicoze.server.conversation.service.SseEventPublisher;
 import com.minicoze.server.conversation.service.StreamCancelHandle;
 import com.minicoze.server.security.CurrentUserHolder;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
 /**
@@ -42,6 +44,7 @@ import jakarta.validation.Valid;
  * context-path 是 /api，本类 {@code @RequestMapping("/conversations")}
  * 对外实际是 POST /api/conversations/chat。再写 /api 就成了 /api/api。
  */
+@Tag(name = "对话-流式对话", description = "发起 SSE 流式对话与中断。浏览器侧需用 fetch + ReadableStream 读取")
 @RestController
 @RequestMapping("/conversations")
 public class ChatController {
@@ -82,6 +85,23 @@ public class ChatController {
      * 统一解析（含格式校验与兜底重生成），上下文里已是合法值，再声明一个参数
      * 只会拿到未经使用、易被误读为「入口源」的副本。
      */
+    @Operation(summary = "流式对话（SSE）",
+            description = """
+                    发起一轮对话，以 Server-Sent Events 逐帧返回。浏览器必须用
+                    fetch + ReadableStream 读取，不能用 EventSource（它只支持 GET，带不了请求体）。
+
+                    响应是 text/event-stream，共 7 类事件，按以下顺序可能出现：
+                    start（Java 发，携带 conversationId / messageId / seq，落库后才有，故必为首帧）
+                    → token（增量文本，reasoning=true 表示推理模型的思维链，用于展示但不入库）
+                    → tool_call / tool_result（工具调用与结果）
+                    → reference（知识库引用）
+                    → done 或 error（二者只出现其一，表示本轮结束）
+
+                    时间字段说明：7 类事件里没有任何日期时间字符串，
+                    耗时一律是整数毫秒（durationMs 总耗时、ttftMs 首 token 耗时）。
+
+                    conversationId 可空即「延迟创建」：首轮不传，服务端新建会话并在 start 帧下发 id，
+                    后续必须带上。重复 traceId 返回 40901，会话不存在或无权返回 40400。""")
     @PostMapping("/chat")
     public SseEmitter chat(@RequestBody @Valid ChatRequestDTO req) {
         Long userId = CurrentUserHolder.requireUserId();
@@ -283,6 +303,11 @@ public class ChatController {
      *
      * 必须带 traceId：一个会话可能有多条并发链路，只给 conversationId 无法确定停哪一条。
      */
+    @Operation(summary = "中断流式对话",
+            description = "停止指定 traceId 对应的链路。必须传 traceId 而非只用 conversationId——"
+                    + "一个会话可能有多条并发链路，只给会话 id 无法确定停哪一条。\n\n"
+                    + "服务端先写终态（ABORTED）再断流，顺序反了会把「用户主动停止」记成 FAILED。"
+                    + "已结束的链路重复中断不报错（幂等返回成功）。不是自己的链路不会被打断。")
     @PostMapping("/chat/stop")
     public Result<Void> stop(@RequestBody @Valid StopChatRequestDTO dto) {
         Long userId = CurrentUserHolder.requireUserId();

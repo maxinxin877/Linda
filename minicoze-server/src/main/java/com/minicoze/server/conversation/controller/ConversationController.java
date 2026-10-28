@@ -17,6 +17,9 @@ import com.minicoze.server.conversation.vo.ConversationListVO;
 import com.minicoze.server.conversation.vo.ConversationVO;
 import com.minicoze.server.security.CurrentUserHolder;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
 /**
@@ -24,7 +27,11 @@ import jakarta.validation.Valid;
  *
  * {@code @RequestMapping} 不能写 /api 前缀（context-path 已是 /api，
  * 再写就成 /api/api/conversations）；路径也不带版本号。
+ *
+ * 所有接口都隐含「当前登录用户」维度：userId 从 JWT 解析，不是入参，
+ * 因此改 URL 里的 id 读不到别人的会话（归属不符与不存在同返 40400）。
  */
+@Tag(name = "对话-会话管理", description = "会话列表、详情、重命名、归档/恢复、彻底删除")
 @RestController
 @RequestMapping("/conversations")
 public class ConversationController {
@@ -36,25 +43,38 @@ public class ConversationController {
     }
 
     /** GET /api/conversations 会话列表 */
+    @Operation(summary = "会话列表（分页）",
+            description = "返回当前用户的会话，按更新时间倒序。可按 agentId 过滤；"
+                    + "归档（软删）的会话不在结果里。preview 会话是否出现由服务端标记决定。")
     @GetMapping
-    public Result<ConversationListVO> page(@RequestParam(required = false) Long agentId,
-                                          @RequestParam(required = false) Integer page,
-                                          @RequestParam(required = false) Integer size) {
+    public Result<ConversationListVO> page(
+            @Parameter(description = "按 Agent 过滤，不传则返回全部 Agent 的会话")
+            @RequestParam(required = false) Long agentId,
+            @Parameter(description = "页码，从 1 开始")
+            @RequestParam(required = false) Integer page,
+            @Parameter(description = "每页条数")
+            @RequestParam(required = false) Integer size) {
         Long userId = CurrentUserHolder.requireUserId();
         return Result.success(conversationService.page(userId, agentId, page, size));
     }
 
     /** GET /api/conversations/{id} 会话详情 */
+    @Operation(summary = "会话详情",
+            description = "不存在、已归档或不属于当前用户，统一返回 40400（不泄露会话是否存在）。")
     @GetMapping("/{id}")
-    public Result<ConversationVO> detail(@PathVariable Long id) {
+    public Result<ConversationVO> detail(
+            @Parameter(description = "会话 id", required = true) @PathVariable Long id) {
         Long userId = CurrentUserHolder.requireUserId();
         return Result.success(ConversationVO.from(conversationService.detail(id, userId)));
     }
 
     /** PATCH /api/conversations/{id} 重命名 */
+    @Operation(summary = "重命名会话",
+            description = "只改标题，1~255 字。会话不存在或无权时返回 40400。")
     @PatchMapping("/{id}")
-    public Result<Void> rename(@PathVariable Long id,
-                              @RequestBody @Valid RenameConversationDTO dto) {
+    public Result<Void> rename(
+            @Parameter(description = "会话 id", required = true) @PathVariable Long id,
+            @RequestBody @Valid RenameConversationDTO dto) {
         Long userId = CurrentUserHolder.requireUserId();
         // 不存在与无权都返 40400，不区分——否则泄露会话是否存在
         boolean ok = conversationService.rename(id, userId, dto.title());
@@ -65,16 +85,22 @@ public class ConversationController {
     }
 
     /** POST /api/conversations/{id}/archive 归档（软删） */
+    @Operation(summary = "归档会话（软删）",
+            description = "归档后不出现在列表里，消息与链路记录保留，可用「恢复」还原。")
     @PostMapping("/{id}/archive")
-    public Result<Void> archive(@PathVariable Long id) {
+    public Result<Void> archive(
+            @Parameter(description = "会话 id", required = true) @PathVariable Long id) {
         Long userId = CurrentUserHolder.requireUserId();
         conversationService.archive(id, userId);
         return Result.success(null);
     }
 
     /** POST /api/conversations/{id}/restore 恢复 */
+    @Operation(summary = "恢复已归档会话",
+            description = "把归档的会话还原到列表。会话不存在或无权时返回 40400。")
     @PostMapping("/{id}/restore")
-    public Result<Void> restore(@PathVariable Long id) {
+    public Result<Void> restore(
+            @Parameter(description = "会话 id", required = true) @PathVariable Long id) {
         Long userId = CurrentUserHolder.requireUserId();
         if (!conversationService.restore(id, userId)) {
             // 软删的行不在 selectActiveByIdAndUser 的结果里，需单独确认存在性
@@ -85,8 +111,11 @@ public class ConversationController {
     }
 
     /** DELETE /api/conversations/{id} 彻底删除（物理删，不可逆） */
+    @Operation(summary = "彻底删除会话（不可逆）",
+            description = "物理删除，无法恢复。只想从列表里移除请用「归档」。")
     @DeleteMapping("/{id}")
-    public Result<Void> deleteHard(@PathVariable Long id) {
+    public Result<Void> deleteHard(
+            @Parameter(description = "会话 id", required = true) @PathVariable Long id) {
         Long userId = CurrentUserHolder.requireUserId();
         if (!conversationService.deleteHard(id, userId)) {
             throw new com.minicoze.server.common.exception.BusinessException(

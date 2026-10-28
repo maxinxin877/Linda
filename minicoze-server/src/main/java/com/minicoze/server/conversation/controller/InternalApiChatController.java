@@ -29,6 +29,10 @@ import com.minicoze.server.conversation.service.SseEventPublisher;
 import com.minicoze.server.conversation.service.StreamCancelHandle;
 import com.minicoze.server.security.TraceIdContext;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
 /**
@@ -44,6 +48,8 @@ import jakarta.validation.Valid;
  * 与 {@link ChatController} 的差别：user_id 取自 {@code X-User-Id}（D 从 api_key 反查）；
  * 不落 conversation / message；没有停止接口，调用方靠断开连接停止。
  */
+@Tag(name = "对话-外部 SDK 入口",
+        description = "供核心 D（API Key 体系）进程内调用的对话入口。鉴权走 X-Service-Token，不走 JWT")
 @RestController
 @RequestMapping("/internal/agent")
 public class InternalApiChatController {
@@ -91,8 +97,33 @@ public class InternalApiChatController {
      * 写进 {@code TraceIdContext}，此处取上下文即可。留一个未使用的参数会让人误以为
      * 它才是 traceId 的入口。
      */
+    @Operation(summary = "外部 SDK 流式对话（SSE）",
+            description = """
+                    供核心 D 调用的对话入口，与 /conversations/chat 是同一套 SSE 协议（7 类事件），
+                    但有五点差异：
+
+                    1. 鉴权不同——必须带 X-Service-Token 与 X-User-Id 两个头。
+                       X-User-Id 由核心 D 从 api_key.user_id 反查后填入，不接受请求体传值：
+                       请求体由外部调用方控制，信它等于谁都能冒充他人消耗 token。
+                    2. 入参是完整 messages 列表，最后一条 user 视为本轮输入（不是单个 content）。
+                    3. 不落 conversation / message 表，只写 agent_trace，因此 start 帧里的
+                       conversationId / messageId / seq 恒为 null 或 0。
+                    4. 没有中断接口——调用方断开连接即视为停止。
+                    5. 只跑正式发布版配置，草稿态不可用。
+
+                    start 帧里的三个 id 恒空是刻意设计：不落 message 表就没有真实 messageId，
+                    发一个临时雪花 id 会让 SDK 使用者误以为可以回查。""",
+            parameters = {
+                    // X-Service-Token 由 InternalAuthFilter 校验，不是方法参数，
+                    // 不在这里声明就完全不会出现在文档里，调用方无从知道要带这个头。
+                    @Parameter(name = "X-Service-Token", in = ParameterIn.HEADER, required = true,
+                            description = "服务间令牌，值与服务端 AGENT_INTERNAL_TOKEN 一致。"
+                                    + "缺失或错误直接 401，由 InternalAuthFilter 拦截，不会进到 Controller")
+            })
     @PostMapping("/sdk-stream")
     public SseEmitter sdkStream(@RequestBody @Valid ApiChatRequestDTO req,
+                                @Parameter(description = "调用方用户 id。核心 D 从 api_key.user_id 反查后填入，"
+                                        + "不接受请求体传值；缺失或非数字返回 40000", required = true)
                                 @RequestHeader(value = USER_ID_HEADER, required = false) String rawUserId) {
         Long userId = parseUserId(rawUserId);
         // 与响应头、日志、Python 侧必须是同一个 traceId

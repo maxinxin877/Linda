@@ -6,6 +6,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 外部链路入参（核心 D 进程内自调用，真正商用在 SDK 侧）。
  *
@@ -17,12 +19,19 @@ import jakarta.validation.constraints.NotNull;
  *
  * @param messages 完整消息列表，最后一条 user 视为本轮输入
  */
+@Schema(description = "外部 SDK 对话请求体")
 public record ApiChatRequestDTO(
 
         @NotNull(message = "agentId 不能为空")
+        @Schema(description = "Agent id。只跑正式发布版配置，草稿态不可用",
+                requiredMode = Schema.RequiredMode.REQUIRED,
+                example = "1900000000000002001")
         Long agentId,
 
         @NotEmpty(message = "messages 不能为空")
         @Valid
+        @Schema(description = "完整消息列表，最后一条 user 视为本轮输入；"
+                + "其中的 system 会被抽出合并进 systemPrompt，不会原样透传",
+                requiredMode = Schema.RequiredMode.REQUIRED)
         List<ApiChatMessageDTO> messages) {
 }

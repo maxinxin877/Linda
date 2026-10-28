@@ -13,6 +13,10 @@ import com.minicoze.server.conversation.service.TraceService;
 import com.minicoze.server.conversation.vo.TraceVO;
 import com.minicoze.server.security.CurrentUserHolder;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 /**
  * 链路查询。
  *
@@ -21,6 +25,7 @@ import com.minicoze.server.security.CurrentUserHolder;
  * {@code AgentTraceMapper#selectIdentityByTraceId}（那条刻意不带归属条件），
  * 否则任何登录用户改 traceId 就能看别人的链路详情。
  */
+@Tag(name = "对话-链路追踪", description = "按用户查询对话链路的执行明细与耗时统计")
 @RestController
 @RequestMapping("/traces")
 public class TraceController {
@@ -32,12 +37,21 @@ public class TraceController {
     }
 
     /** GET /api/traces 链路列表（当前用户） */
+    @Operation(summary = "链路列表",
+            description = "只返回当前用户的链路，按开始时间倒序。三个过滤条件都可选，同时传是 AND 关系。"
+                    + "耗时字段 durationMs / firstTokenMs 均为整数毫秒。")
     @GetMapping
-    public Result<List<TraceVO>> page(@RequestParam(required = false) String status,
-                                      @RequestParam(required = false) Long conversationId,
-                                      @RequestParam(required = false) Long agentId,
-                                      @RequestParam(required = false, defaultValue = "20") int limit,
-                                      @RequestParam(required = false, defaultValue = "0") long offset) {
+    public Result<List<TraceVO>> page(
+            @Parameter(description = "链路状态：RUNNING / SUCCEEDED / FAILED / ABORTED / TIMEOUT")
+            @RequestParam(required = false) String status,
+            @Parameter(description = "按会话过滤")
+            @RequestParam(required = false) Long conversationId,
+            @Parameter(description = "按 Agent 过滤")
+            @RequestParam(required = false) Long agentId,
+            @Parameter(description = "返回条数，默认 20，上限 100")
+            @RequestParam(required = false, defaultValue = "20") int limit,
+            @Parameter(description = "偏移量，默认 0")
+            @RequestParam(required = false, defaultValue = "0") long offset) {
         Long userId = CurrentUserHolder.requireUserId();
         int size = Math.min(Math.max(limit, 1), 100);
         return Result.success(traceService.page(userId, status, conversationId, agentId,
@@ -45,8 +59,12 @@ public class TraceController {
     }
 
     /** GET /api/traces/{traceId} 链路详情 */
+    @Operation(summary = "链路详情",
+            description = "链路不属于当前用户或不存在，统一返回 40400（不区分，避免探测他人 traceId 是否存在）。")
     @GetMapping("/{traceId}")
-    public Result<TraceVO> detail(@PathVariable String traceId) {
+    public Result<TraceVO> detail(
+            @Parameter(description = "链路 id（32 位小写 hex）", required = true)
+            @PathVariable String traceId) {
         Long userId = CurrentUserHolder.requireUserId();
         return Result.success(traceService.detail(traceId, userId));
     }

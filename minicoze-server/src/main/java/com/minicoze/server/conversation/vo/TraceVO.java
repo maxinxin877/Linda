@@ -3,6 +3,8 @@ package com.minicoze.server.conversation.vo;
 import com.minicoze.server.common.constant.LocalTimeUtils;
 import com.minicoze.server.conversation.entity.AgentTraceEntity;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * 链路明细出参。
  *
@@ -11,28 +13,77 @@ import com.minicoze.server.conversation.entity.AgentTraceEntity;
  * 就能看别人的链路详情。
  *
  * id 类字段用 Long（DB 是 BIGINT），出参仍是字符串——JacksonConfig 全局转换防 JS 精度丢失。
+ * 耗时与 token 全是整数，不是字符串。
  */
+@Schema(description = "链路（一次对话执行）的明细与耗时统计")
 public record TraceVO(
+
+        @Schema(description = "链路 id（32 位小写 hex）。传 X-Trace-Id 头可让服务端沿用该 id")
         String traceId,
+
+        @Schema(description = "所属会话 id。外部 SDK 入口发起的链路不落会话表，此处为 null")
         Long conversationId,
+
+        @Schema(description = "所属 Agent id", example = "1900000000000002001")
         Long agentId,
+
+        @Schema(description = "发起人用户 id", example = "1900000000000000001")
         Long userId,
+
+        @Schema(description = "父链路 id。工具/工作流内部再发起的链路会用 parentTraceId 挂回来，顶层对话为 null")
         String parentTraceId,
+
+        @Schema(description = "链路来源：WEB（浏览器对话）/ API（外部 SDK）/ SUB（子链路）",
+                allowableValues = {"WEB", "API", "SUB"}, example = "WEB")
         String traceSource,
+
+        @Schema(description = "链路状态：RUNNING / SUCCEEDED / FAILED / ABORTED / TIMEOUT。"
+                + "ABORTED 是用户主动中断，与 FAILED 刻意区分",
+                allowableValues = {"RUNNING", "SUCCEEDED", "FAILED", "ABORTED", "TIMEOUT"}, example = "SUCCEEDED")
         String status,
+
+        @Schema(description = "本轮用户原始输入（已按 4000 字上限截断）", example = "帮我总结一下这段代码的作用")
         String inputText,
+
+        @Schema(description = "本轮使用的模型名", example = "qwen3-max")
         String modelName,
+
+        @Schema(description = "输入 token 数", example = "1842")
         Integer promptTokens,
+
+        @Schema(description = "输出 token 数。推理模型的思维链 token 也计入（占 max_tokens）", example = "356")
         Integer completionTokens,
+
+        @Schema(description = "总 token 数 = promptTokens + completionTokens", example = "2198")
         Integer totalTokens,
+
+        @Schema(description = "模型调用次数。多轮 ReAct 会大于 1", example = "2")
         Integer llmCallCount,
+
+        @Schema(description = "工具调用次数。插件与工作流都计入", example = "1")
         Integer toolCallCount,
+
+        @Schema(description = "知识库引用条数", example = "0")
         Integer referenceCount,
+
+        @Schema(description = "首 token 耗时（整数毫秒）。未产出任何 token 时为 null", example = "412")
         Integer firstTokenMs,
+
+        @Schema(description = "链路总耗时（整数毫秒），从开始到写终态。RUNNING 状态时为 null", example = "2860")
         Integer durationMs,
+
+        @Schema(description = "错误码（字符串形式，便于区分来源）。仅失败时有值，如 50401 / 50201")
         String errorCode,
+
+        @Schema(description = "错误信息。仅失败时有值")
         String errorMessage,
+
+        @Schema(description = "开始时间，ISO-8601 带 +08:00 偏移（字符串，不是毫秒时间戳）",
+                example = "2026-10-28T14:30:05+08:00")
         String startedAt,
+
+        @Schema(description = "结束时间，同 startedAt 格式。RUNNING 状态时为 null",
+                example = "2026-10-28T14:30:08+08:00")
         String finishedAt) {
 
     public static TraceVO from(AgentTraceEntity e) {
