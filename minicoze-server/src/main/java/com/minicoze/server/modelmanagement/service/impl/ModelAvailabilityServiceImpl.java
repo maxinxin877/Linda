@@ -11,7 +11,7 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.modelmanagement.entity.ModelConfigEntity;
 import com.minicoze.server.modelmanagement.entity.ModelProviderEntity;
 import com.minicoze.server.modelmanagement.mapper.ModelConfigMapper;

@@ -1,6 +1,6 @@
 package com.minicoze.server.workflow.service.engine;
 
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 
 import java.util.*;

@@ -24,7 +24,7 @@ public interface ModelAvailabilityService {
     /**
      * 按 id 校验并返回模型信息（不含任何密钥字段）。
      *
-     * @throws com.minicoze.server.common.model.BusinessException
+     * @throws com.minicoze.server.common.exception.BusinessException
      *         40401 配置不存在 / 44007 模型停用 / 40400 服务商不可用
      */
     ModelConfigVO requireUsable(Long modelConfigId);

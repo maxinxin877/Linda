@@ -2,7 +2,7 @@ package com.minicoze.server.workflow.service.engine;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.model.BusinessException; // 引入你们的统一异常
+import com.minicoze.server.common.exception.BusinessException; // 引入你们的统一异常
 
 import java.util.Map;
 import java.util.regex.Matcher;

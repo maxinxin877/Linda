@@ -18,7 +18,7 @@ public interface ModelProbeService {
      * 停用状态只体现在 {@code reason}（{@code MODEL_DISABLED} / {@code PROVIDER_DISABLED}）。
      *
      * @param userId 当前登录用户，用于「仅创建者本人」校验
-     * @throws com.minicoze.server.common.model.BusinessException
+     * @throws com.minicoze.server.common.exception.BusinessException
      *         40401 不存在 / 40300 非创建者 / 42900 频控
      */
     ModelProbeResultVO probe(Long modelConfigId, Long userId);
@@ -29,7 +29,7 @@ public interface ModelProbeService {
      * <p>🔴 <b>不得暴露成 HTTP</b>：一旦放开，等于任何调用方都能拿别人的 Key 打上游。
      * 只允许包内或受控 adapter 调用，不要加到 Controller 上。
      *
-     * @throws com.minicoze.server.common.model.BusinessException 40401 不存在 / 42900 频控
+     * @throws com.minicoze.server.common.exception.BusinessException 40401 不存在 / 42900 频控
      */
     ModelProbeResultVO probeForInternal(Long modelConfigId);
 }

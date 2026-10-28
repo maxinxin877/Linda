@@ -12,7 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.dto.BindingItemDTO;
 import com.minicoze.server.knowledge.dto.CreateKbDTO;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;

@@ -1,7 +1,7 @@
 package com.minicoze.server.knowledge.service.impl;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 
 /**
  * 模型管理（基础 D）<b>列表接口</b>的错误码 → 团队码翻译（review/15 §4 对齐口径）。

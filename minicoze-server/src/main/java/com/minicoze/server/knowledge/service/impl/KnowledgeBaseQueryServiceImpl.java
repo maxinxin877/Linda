@@ -1,7 +1,7 @@
 package com.minicoze.server.knowledge.service.impl;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.service.KnowledgeBaseQueryService;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
@@ -9,7 +9,7 @@ import com.minicoze.server.knowledge.vo.KbBriefVO;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
+
 import org.springframework.stereotype.Service;
 
 /**
