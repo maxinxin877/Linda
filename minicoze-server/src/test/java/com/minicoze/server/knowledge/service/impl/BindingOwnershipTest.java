@@ -88,7 +88,7 @@ class BindingOwnershipTest {
         login(9001L);
         when(knowledgeBaseMapper.selectList(any())).thenReturn(List.of(kb(5L, 9002L)));
 
-        assertThatThrownBy(() -> service().addOne(77L, new BindingItemDTO(5L, null, null, null)))
+        assertThatThrownBy(() -> service().addOne(77L, new BindingItemDTO("5", null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND));
@@ -101,7 +101,7 @@ class BindingOwnershipTest {
         login(9001L);
         when(knowledgeBaseMapper.selectList(any())).thenReturn(List.of(kb(5L, 9001L)));
 
-        assertThat(service().addOne(77L, new BindingItemDTO(5L, null, null, null))).isNotNull();
+        assertThat(service().addOne(77L, new BindingItemDTO("5", null, null, null))).isNotNull();
         verify(bindingMapper).insert(any(AgentKbBindingEntity.class));
     }
 
@@ -158,7 +158,7 @@ class BindingOwnershipTest {
         legacy.setDeletedAt(LocalDateTime.now());
         when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(legacy);
 
-        service().addOne(77L, new BindingItemDTO(5L, null, null, null));
+        service().addOne(77L, new BindingItemDTO("5", null, null, null));
 
         verify(bindingMapper).revive(11L, true, null, null);
         ArgumentCaptor<UpdateWrapper<AgentKbBindingEntity>> captor =
@@ -179,7 +179,7 @@ class BindingOwnershipTest {
                 binding(22L, 10L, 9002L)));
         when(bindingMapper.selectAnyByAgentAndKb(77L, 5L)).thenReturn(null);
 
-        service().replaceAll(77L, new BindingReplaceDTO(List.of(new BindingItemDTO(5L, null, null, null))));
+        service().replaceAll(77L, new BindingReplaceDTO(List.of(new BindingItemDTO("5", null, null, null))));
 
         // 自己的旧绑定被清掉，他人挂的绑定行不受影响
         verify(bindingMapper).softDeleteOne(77L, 9L);
@@ -201,7 +201,7 @@ class BindingOwnershipTest {
 
         List<BindingVO> management = service().list(77L, "management");
         assertThat(management).hasSize(1);
-        assertThat(management.get(0).knowledgeBaseId()).isEqualTo(5L);
+        assertThat(management.get(0).knowledgeBaseId()).isEqualTo("5");
     }
 
     @Test
@@ -215,7 +215,7 @@ class BindingOwnershipTest {
                 .thenReturn(List.of(kb(5L, 9001L), kb(9L, 9002L)));
 
         List<BindingVO> runtime = service().list(77L, "runtime");
-        assertThat(runtime).extracting(BindingVO::knowledgeBaseId).containsExactly(5L);
+        assertThat(runtime).extracting(BindingVO::knowledgeBaseId).containsExactly("5");
     }
 
     @Test
@@ -229,14 +229,14 @@ class BindingOwnershipTest {
                 .thenReturn(List.of(kb(5L, 9001L), kb(9L, 9002L)));
 
         List<BindingVO> runtime = service().list(77L, "runtime");
-        assertThat(runtime).extracting(BindingVO::knowledgeBaseId).containsExactlyInAnyOrder(5L, 9L);
+        assertThat(runtime).extracting(BindingVO::knowledgeBaseId).containsExactlyInAnyOrder("5", "9");
     }
 
     @Test
     @DisplayName("未登录挂库 → 40100，不是 44001；且不查库")
     void addOneWithoutUserIdRaisesUnauthorized() {
         // 不设置任何身份：既没有用户身份，也不是内部服务身份
-        assertThatThrownBy(() -> service().addOne(77L, new BindingItemDTO(5L, null, null, null)))
+        assertThatThrownBy(() -> service().addOne(77L, new BindingItemDTO("5", null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.UNAUTHORIZED));

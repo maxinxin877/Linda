@@ -128,7 +128,7 @@ class RetrieverOwnershipTest {
         loginUser(OWNER_ID);
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb(OTHER_USER_ID));
 
-        assertThatThrownBy(() -> service().retrieveTest(String.valueOf(KB_ID),
+        assertThatThrownBy(() -> service().retrieveTest(KB_ID,
                 new RetrieveTestDTO("退货政策", null, null)))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
@@ -142,7 +142,7 @@ class RetrieverOwnershipTest {
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb(OWNER_ID));
         stubNoHit();
 
-        RetrieveResultVO result = service().retrieveTest(String.valueOf(KB_ID),
+        RetrieveResultVO result = service().retrieveTest(KB_ID,
                 new RetrieveTestDTO("退货政策", null, null));
 
         assertThat(result.returnedCount()).isZero();
@@ -155,7 +155,7 @@ class RetrieverOwnershipTest {
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb(OTHER_USER_ID));
         stubNoHit();
 
-        RetrieveResultVO result = service().retrieveTest(String.valueOf(KB_ID),
+        RetrieveResultVO result = service().retrieveTest(KB_ID,
                 new RetrieveTestDTO("退货政策", null, null));
 
         assertThat(result.returnedCount()).isZero();
@@ -167,7 +167,7 @@ class RetrieverOwnershipTest {
         loginUser(OWNER_ID);
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(null);
 
-        assertThatThrownBy(() -> service().retrieveTest(String.valueOf(KB_ID),
+        assertThatThrownBy(() -> service().retrieveTest(KB_ID,
                 new RetrieveTestDTO("退货政策", null, null)))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
@@ -179,7 +179,7 @@ class RetrieverOwnershipTest {
     void anonymousGetsUnauthorized() {
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb(OWNER_ID));
 
-        assertThatThrownBy(() -> service().retrieveTest(String.valueOf(KB_ID),
+        assertThatThrownBy(() -> service().retrieveTest(KB_ID,
                 new RetrieveTestDTO("退货政策", null, null)))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())

@@ -5,14 +5,14 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotBlank;
 import java.math.BigDecimal;
 
 /** 挂库单条（PUT items 元素 / POST 增量 body）。 */
 @Schema(description = "挂库单条")
 public record BindingItemDTO(
-        @Schema(description = "知识库 ID", example = "1900000000000000001")
-        @NotNull Long knowledgeBaseId,
+        @Schema(description = "知识库 ID（字符串雪花）", example = "1900000000000000001")
+        @NotBlank String knowledgeBaseId,
 
         @Schema(description = "是否启用，缺省 true", example = "true")
         Boolean enabled,

@@ -13,6 +13,7 @@ import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
 import com.minicoze.server.knowledge.service.ChunkService;
 import com.minicoze.server.knowledge.vo.ChunkVO;
 import com.minicoze.server.knowledge.vo.PageVO;
+import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.security.CurrentUserHolder;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -36,14 +37,13 @@ public class ChunkServiceImpl implements ChunkService {
     }
 
     @Override
-    public PageVO<ChunkVO> listByDocument(String docId, int page, int pageSize) {
-        Long id = Ids.parse(docId, "docId");
+    public PageVO<ChunkVO> listByDocument(Long docId, int page, int pageSize) {
         // 内部服务通道豁免归属：内部身份没有 userId（principal 非数字），
         // 强行比较会把内部调用全部打成 404
         boolean internal = InternalCaller.isInternalService();
         // 先取用户身份再查文档：否则未登录请求会因「文档存在 / 不存在」拿到不同结果，反过来泄露存在性
         Long userId = internal ? null : CurrentUserHolder.requireUserId();
-        KnowledgeDocumentEntity doc = documentMapper.selectById(id);
+        KnowledgeDocumentEntity doc = documentMapper.selectById(docId);
         if (doc == null || doc.getDeletedAt() != null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "文档不存在");
         }
@@ -51,7 +51,7 @@ public class ChunkServiceImpl implements ChunkService {
         int safePage = Pages.checkPage(page);
         int safePageSize = Pages.checkPageSize(pageSize);
         LambdaQueryWrapper<KnowledgeChunkEntity> wrapper = new LambdaQueryWrapper<KnowledgeChunkEntity>()
-                .eq(KnowledgeChunkEntity::getDocumentId, id)
+                .eq(KnowledgeChunkEntity::getDocumentId, docId)
                 .isNull(KnowledgeChunkEntity::getDeletedAt)
                 .orderByAsc(KnowledgeChunkEntity::getChunkOrd);
         Page<KnowledgeChunkEntity> result = chunkMapper.selectPage(

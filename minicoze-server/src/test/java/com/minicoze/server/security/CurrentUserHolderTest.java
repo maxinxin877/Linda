@@ -83,7 +83,6 @@ class CurrentUserHolderTest {
         assertEquals(ErrorCode.UNAUTHORIZED.getCode(), ex.getCode());
     }
 
-
     @Test
     @DisplayName("currentUsername 未登录返回 null")
     void currentUsernameShouldBeNullWhenNotLoggedIn() {

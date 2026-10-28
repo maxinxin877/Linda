@@ -60,11 +60,11 @@ class MilestonesE2ETest extends RagIntegrationTestBase {
 
         String traceId = "aaaabbbbccccddddeeeeffff00001111";
         Resp bound = put("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("items", List.of(Map.of("knowledgeBaseId", Long.parseLong(m2)))));
+                Map.of("items", List.of(Map.of("knowledgeBaseId", m2))));
         assertThat(bound.code()).isZero();
 
         Resp agentHit = post("/internal/knowledge/retrieve",
-                Map.of("query", Fixtures.QUERY, "agentId", AGENT_ID, "conversationId", 424242L),
+                Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID), "conversationId", "424242"),
                 Map.of("X-Service-Token", SERVICE_TOKEN, "X-Trace-Id", traceId));
         assertThat(agentHit.code()).isZero();
         assertThat(agentHit.data().path("returnedCount").asInt()).isGreaterThanOrEqualTo(1);
@@ -84,13 +84,13 @@ class MilestonesE2ETest extends RagIntegrationTestBase {
         assertThat(internalHitCount()).isZero();
 
         assertThat(post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", Long.parseLong(m2))).code()).isZero();
+                Map.of("knowledgeBaseId", m2)).code()).isZero();
         assertThat(internalHitCount()).isGreaterThanOrEqualTo(1);
     }
 
     private int internalHitCount() {
         Resp resp = post("/internal/knowledge/retrieve",
-                Map.of("query", Fixtures.QUERY, "agentId", AGENT_ID),
+                Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID)),
                 Map.of("X-Service-Token", SERVICE_TOKEN));
         assertThat(resp.code()).isZero();
         return resp.data().path("returnedCount").asInt();

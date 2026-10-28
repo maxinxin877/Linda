@@ -23,8 +23,8 @@ public record RetrieveDTO(
         @Schema(description = "本次检索最小相似度（0~1），缺省按绑定行 > 全局默认 0.35", example = "0.35")
         Double minScore,
 
-        @Schema(description = "对话所属 Agent ID，传时按绑定库过滤并写 trace", example = "1900000000000000101")
-        Long agentId,
+        @Schema(description = "对话所属 Agent ID（字符串雪花），传时按绑定库过滤并写 trace", example = "1900000000000000101")
+        String agentId,
 
         @Schema(description = "业务会话 ID，原样透存（不解析、不转数字），最长 64 字符", example = "conv-8f2c1d90")
         @Size(max = 64) String conversationId) {

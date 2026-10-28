@@ -15,6 +15,7 @@ import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.service.RetrieverService;
 import com.minicoze.server.knowledge.vo.HitVO;
 import com.minicoze.server.knowledge.vo.RetrieveResultVO;
+import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
 import java.time.LocalDateTime;
@@ -93,9 +94,8 @@ public class RetrieverServiceImpl implements RetrieverService {
     }
 
     @Override
-    public RetrieveResultVO retrieveTest(String kbId, RetrieveTestDTO dto) {
-        Long kbPk = Ids.parse(kbId, "kbId");
-        KnowledgeBaseEntity kb = requireOwnedKb(kbPk);
+    public RetrieveResultVO retrieveTest(Long kbId, RetrieveTestDTO dto) {
+        KnowledgeBaseEntity kb = requireOwnedKb(kbId);
         int topK = checkTopK(dto.topK());
         double minScore = checkMinScore(dto.minScore());
         return doRetrieve(dto.query(), List.of(kb), Map.of(kb.getId(), new KbParams(topK, minScore)),
@@ -143,7 +143,7 @@ public class RetrieverServiceImpl implements RetrieverService {
     @Override
     public RetrieveResultVO retrieve(RetrieveDTO dto) {
         List<Long> requestedKbIds = parseKbIds(dto.kbIds());
-        Long agentId = dto.agentId();
+        Long agentId = Ids.parseOrNull(dto.agentId(), "agentId");
         if (requestedKbIds.isEmpty() && agentId == null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "kbIds 与 agentId 至少传一个");
         }

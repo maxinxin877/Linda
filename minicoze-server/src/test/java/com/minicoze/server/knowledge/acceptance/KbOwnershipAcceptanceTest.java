@@ -78,12 +78,12 @@ class KbOwnershipAcceptanceTest extends RagIntegrationTestBase {
 
         // 1) B 挂 A 的库 → 44001
         Resp bindByB = post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", kbPk), asUser(USER_B));
+                Map.of("knowledgeBaseId", kbId), asUser(USER_B));
         assertThat(bindByB.code()).isEqualTo(44001);
         assertThat(activeBindingRows(AGENT_ID, kbPk)).isZero();
 
         // 2) A 挂自己的库 → 成功
-        Resp bindByA = post("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("knowledgeBaseId", kbPk));
+        Resp bindByA = post("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("knowledgeBaseId", kbId));
         assertThat(bindByA.code()).isZero();
         assertThat(activeBindingRows(AGENT_ID, kbPk)).isEqualTo(1L);
 

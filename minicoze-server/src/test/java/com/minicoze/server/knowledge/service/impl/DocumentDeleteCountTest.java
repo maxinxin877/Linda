@@ -110,7 +110,7 @@ class DocumentDeleteCountTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L, "READY"));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L, "ACTIVE"));
 
-        service().delete("101");
+        service().delete(101L);
 
         verify(knowledgeBaseMapper).decrementDocumentCount(5L);
     }
@@ -122,7 +122,7 @@ class DocumentDeleteCountTest {
         when(documentMapper.selectById(102L)).thenReturn(doc(102L, 5L, "FAILED"));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L, "ACTIVE"));
 
-        service().delete("102");
+        service().delete(102L);
 
         verify(documentMapper).softDeleteById(102L, 9001L);
         verify(chunkMapper).softDeleteByDocument(102L);
@@ -137,7 +137,7 @@ class DocumentDeleteCountTest {
         when(documentMapper.selectById(103L)).thenReturn(doc(103L, 5L, "UPLOADED"));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L, "ACTIVE"));
 
-        service().delete("103");
+        service().delete(103L);
 
         verify(knowledgeBaseMapper, never()).decrementDocumentCount(anyLong());
     }
@@ -149,7 +149,7 @@ class DocumentDeleteCountTest {
         when(documentMapper.selectById(104L)).thenReturn(doc(104L, 5L, "READY"));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L, "DISABLED"));
 
-        service().delete("104");
+        service().delete(104L);
 
         verify(documentMapper).softDeleteById(104L, 9001L);
         verify(knowledgeBaseMapper).decrementDocumentCount(5L);

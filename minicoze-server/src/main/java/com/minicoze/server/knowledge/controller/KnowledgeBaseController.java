@@ -4,6 +4,7 @@ import com.minicoze.server.common.Result;
 import com.minicoze.server.knowledge.dto.CreateKbDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbDTO;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
+import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.vo.KbVO;
 import com.minicoze.server.knowledge.vo.PageVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -49,19 +50,19 @@ public class KnowledgeBaseController {
     @Operation(summary = "2.3 知识库详情（不存在/已删/非 ACTIVE → 44001）")
     @GetMapping("/{kbId}")
     public Result<KbVO> get(@PathVariable String kbId) {
-        return Result.success(knowledgeBaseService.get(kbId));
+        return Result.success(knowledgeBaseService.get(Ids.parse(kbId, "kbId")));
     }
 
     @Operation(summary = "2.4 更新知识库（仅名称/描述；改模型/维度 → 40000）")
     @PutMapping("/{kbId}")
     public Result<KbVO> update(@PathVariable String kbId, @Valid @RequestBody UpdateKbDTO dto) {
-        return Result.success(knowledgeBaseService.update(kbId, dto));
+        return Result.success(knowledgeBaseService.update(Ids.parse(kbId, "kbId"), dto));
     }
 
     @Operation(summary = "2.5 删除知识库（软删 + 级联清理文档/切片/向量/绑定）")
     @DeleteMapping("/{kbId}")
     public Result<Void> delete(@PathVariable String kbId) {
-        knowledgeBaseService.delete(kbId);
+        knowledgeBaseService.delete(Ids.parse(kbId, "kbId"));
         return Result.success(null);
     }
 }

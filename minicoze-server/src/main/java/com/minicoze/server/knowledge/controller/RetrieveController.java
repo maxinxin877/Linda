@@ -4,6 +4,7 @@ import com.minicoze.server.common.Result;
 import com.minicoze.server.knowledge.dto.RetrieveDTO;
 import com.minicoze.server.knowledge.dto.RetrieveTestDTO;
 import com.minicoze.server.knowledge.service.RetrieverService;
+import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.vo.RetrieveResultVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -33,7 +34,7 @@ public class RetrieveController {
     @PostMapping("/knowledge-bases/{kbId}/retrieve-test")
     public Result<RetrieveResultVO> retrieveTest(@PathVariable String kbId,
                                                  @Valid @RequestBody RetrieveTestDTO dto) {
-        return Result.success(retrieverService.retrieveTest(kbId, dto));
+        return Result.success(retrieverService.retrieveTest(Ids.parse(kbId, "kbId"), dto));
     }
 
     @Operation(summary = "2.12 通用检索（内部通道，X-Service-Token 鉴权）")

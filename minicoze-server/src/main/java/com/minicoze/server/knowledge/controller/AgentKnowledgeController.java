@@ -4,6 +4,7 @@ import com.minicoze.server.common.Result;
 import com.minicoze.server.knowledge.dto.BindingItemDTO;
 import com.minicoze.server.knowledge.dto.BindingReplaceDTO;
 import com.minicoze.server.knowledge.service.BindingService;
+import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.vo.BindingSaveVO;
 import com.minicoze.server.knowledge.vo.BindingVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -58,8 +59,8 @@ public class AgentKnowledgeController {
 
     @Operation(summary = "2.15 解绑单个（软删，幂等成功）")
     @DeleteMapping("/{kbId}")
-    public Result<Void> unbind(@PathVariable Long agentId, @PathVariable Long kbId) {
-        bindingService.unbindOne(agentId, kbId);
+    public Result<Void> unbind(@PathVariable Long agentId, @PathVariable String kbId) {
+        bindingService.unbindOne(agentId, Ids.parse(kbId, "kbId"));
         return Result.success(null);
     }
 }

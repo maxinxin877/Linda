@@ -27,8 +27,8 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
         String kb2 = createKb("Bind-Two");
 
         Resp saved = put("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("items", List.of(
-                Map.of("knowledgeBaseId", Long.parseLong(kb1)),
-                Map.of("knowledgeBaseId", Long.parseLong(kb2), "enabled", false,
+                Map.of("knowledgeBaseId", kb1),
+                Map.of("knowledgeBaseId", kb2, "enabled", false,
                         "topK", 7, "scoreThreshold", 0.8))));
         assertThat(saved.code()).isZero();
         assertThat(saved.data().path("saved").asInt()).isEqualTo(2);
@@ -49,8 +49,7 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
         Resp runtime = get("/agents/" + AGENT_ID + "/knowledge-bases?mode=runtime");
         assertThat(runtime.code()).isZero();
         assertThat(runtime.data().size()).isEqualTo(1);
-        assertThat(runtime.data().get(0).path("knowledgeBaseId").asLong())
-                .isEqualTo(Long.parseLong(kb1));
+        assertThat(runtime.data().get(0).path("knowledgeBaseId").asText()).isEqualTo(kb1);
         assertThat(runtime.data().get(0).path("kbName").isNull()).isTrue();
     }
 
@@ -59,7 +58,7 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
     void emptyItemsClear() {
         String kbId = createKb("Clear");
         put("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("items", List.of(Map.of("knowledgeBaseId", Long.parseLong(kbId)))));
+                Map.of("items", List.of(Map.of("knowledgeBaseId", kbId))));
 
         Resp cleared = put("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("items", List.of()));
         assertThat(cleared.code()).isZero();
@@ -74,7 +73,7 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
         createReadyTextDoc(kbId, Fixtures.text1200());
 
         assertThat(post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", Long.parseLong(kbId))).code()).isZero();
+                Map.of("knowledgeBaseId", kbId)).code()).isZero();
         assertThat(internalRetrieveCount()).isGreaterThanOrEqualTo(1);
 
         assertThat(delete("/agents/" + AGENT_ID + "/knowledge-bases/" + kbId).code()).isZero();
@@ -90,10 +89,10 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
         createReadyTextDoc(kbId, Fixtures.text1200());
         long kbPk = Long.parseLong(kbId);
 
-        post("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("knowledgeBaseId", kbPk));
+        post("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("knowledgeBaseId", kbId));
         delete("/agents/" + AGENT_ID + "/knowledge-bases/" + kbId);
         Resp rebound = post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", kbPk));
+                Map.of("knowledgeBaseId", kbId));
         assertThat(rebound.code()).isZero();
 
         assertThat(activeBindingRows(AGENT_ID, kbPk)).isEqualTo(1L);
@@ -107,7 +106,7 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
     @DisplayName("binding unknown or DISABLED kb is rejected with 44001")
     void bindValidation() {
         Resp unknown = put("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("items", List.of(Map.of("knowledgeBaseId", 123456789L))));
+                Map.of("items", List.of(Map.of("knowledgeBaseId", "123456789"))));
         assertThat(unknown.status()).isEqualTo(200);
         assertThat(unknown.code()).isEqualTo(44001);
 
@@ -115,7 +114,7 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
         jdbc.update("UPDATE knowledge_base SET status = 'DISABLED' WHERE id = ?",
                 Long.parseLong(disabledKb));
         Resp disabled = post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", Long.parseLong(disabledKb)));
+                Map.of("knowledgeBaseId", disabledKb));
         assertThat(disabled.code()).isEqualTo(44001);
     }
 
@@ -124,7 +123,7 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
     void disabledAfterBinding() {
         String kbId = createKb("LaterDisabled");
         long kbPk = Long.parseLong(kbId);
-        post("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("knowledgeBaseId", kbPk));
+        post("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("knowledgeBaseId", kbId));
 
         jdbc.update("UPDATE knowledge_base SET status = 'DISABLED' WHERE id = ?", kbPk);
 
@@ -144,7 +143,7 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
     void deleteKbUnwindsBinding() {
         String kbId = createKb("DeletedBinding");
         long kbPk = Long.parseLong(kbId);
-        post("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("knowledgeBaseId", kbPk));
+        post("/agents/" + AGENT_ID + "/knowledge-bases", Map.of("knowledgeBaseId", kbId));
 
         assertThat(delete("/knowledge-bases/" + kbId).code()).isZero();
 
@@ -161,12 +160,12 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
     void idempotentSave() {
         String kbId = createKb("Idempotent");
         long kbPk = Long.parseLong(kbId);
-        Map<String, Object> items = Map.of("items", List.of(Map.of("knowledgeBaseId", kbPk)));
+        Map<String, Object> items = Map.of("items", List.of(Map.of("knowledgeBaseId", kbId)));
 
         assertThat(put("/agents/" + AGENT_ID + "/knowledge-bases", items).code()).isZero();
         assertThat(put("/agents/" + AGENT_ID + "/knowledge-bases", items).code()).isZero();
         assertThat(post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", kbPk)).code()).isZero();
+                Map.of("knowledgeBaseId", kbId)).code()).isZero();
 
         assertThat(activeBindingRows(AGENT_ID, kbPk)).isEqualTo(1L);
         assertThat(get("/agents/" + AGENT_ID + "/knowledge-bases").data().size()).isEqualTo(1);
@@ -183,7 +182,7 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
 
         String kbId = createKb("TopKGuard");
         Resp badTopK = post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", Long.parseLong(kbId), "topK", 0));
+                Map.of("knowledgeBaseId", kbId, "topK", 0));
         assertThat(badTopK.code()).isEqualTo(40000);
     }
 
@@ -202,7 +201,7 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
         long kbPk = Long.parseLong(kbId);
 
         Resp bound = post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", kbPk), asUser(9002L));
+                Map.of("knowledgeBaseId", kbId), asUser(9002L));
         assertThat(bound.code()).as("bind to a foreign agent: %s", bound.body()).isZero();
 
         assertThat(jdbc.queryForObject(
@@ -216,7 +215,7 @@ class AgentBindingAcceptanceTest extends RagIntegrationTestBase {
 
     private int internalRetrieveCount() {
         Resp resp = post("/internal/knowledge/retrieve",
-                Map.of("query", Fixtures.QUERY, "agentId", AGENT_ID),
+                Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID)),
                 Map.of("X-Service-Token", "test-internal-token-0123456789abcdef"));
         assertThat(resp.code()).isZero();
         return resp.data().path("returnedCount").asInt();

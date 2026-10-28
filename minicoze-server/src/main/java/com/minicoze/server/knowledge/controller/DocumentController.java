@@ -5,6 +5,7 @@ import com.minicoze.server.common.Result;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
 import com.minicoze.server.knowledge.service.ChunkService;
 import com.minicoze.server.knowledge.service.DocumentService;
+import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.vo.ChunkVO;
 import com.minicoze.server.knowledge.vo.DocVO;
 import com.minicoze.server.knowledge.vo.IndexStatusVO;
@@ -41,7 +42,7 @@ public class DocumentController {
     @Operation(summary = "2.6 登记文档并投递异步索引 Job（同库同 file_hash 幂等返回原 docId）")
     @PostMapping("/knowledge-bases/{kbId}/documents")
     public Result<DocVO> register(@PathVariable String kbId, @Valid @RequestBody RegisterDocDTO dto) {
-        var result = documentService.register(kbId, dto);
+        var result = documentService.register(Ids.parse(kbId, "kbId"), dto);
         if (result.duplicated()) {
             // 同库同 file_hash 重复：HTTP 200 + code=44005，data 携带原 docId
             return new Result<>(ErrorCode.DOCUMENT_DUPLICATED.getCode(),
@@ -56,20 +57,20 @@ public class DocumentController {
                                       @RequestParam(required = false) Integer page,
                                       @RequestParam(required = false) Integer pageSize,
                                       @RequestParam(required = false) String status) {
-        return Result.success(documentService.list(kbId,
+        return Result.success(documentService.list(Ids.parse(kbId, "kbId"),
                 page == null ? 1 : page, pageSize == null ? 20 : pageSize, status));
     }
 
     @Operation(summary = "2.8 索引状态（前端轮询 READY/FAILED）")
     @GetMapping("/documents/{docId}/index-status")
     public Result<IndexStatusVO> indexStatus(@PathVariable String docId) {
-        return Result.success(documentService.indexStatus(docId));
+        return Result.success(documentService.indexStatus(Ids.parse(docId, "docId")));
     }
 
     @Operation(summary = "2.9 删除文档（软删 + 清向量）")
     @DeleteMapping("/documents/{docId}")
     public Result<Void> delete(@PathVariable String docId) {
-        documentService.delete(docId);
+        documentService.delete(Ids.parse(docId, "docId"));
         return Result.success(null);
     }
 
@@ -78,13 +79,13 @@ public class DocumentController {
     public Result<PageVO<ChunkVO>> chunks(@PathVariable String docId,
                                           @RequestParam(required = false) Integer page,
                                           @RequestParam(required = false) Integer pageSize) {
-        return Result.success(chunkService.listByDocument(docId,
+        return Result.success(chunkService.listByDocument(Ids.parse(docId, "docId"),
                 page == null ? 1 : page, pageSize == null ? 20 : pageSize));
     }
 
     @Operation(summary = "2.16 失败重解析（仅 FAILED 可调）")
     @PostMapping("/documents/{docId}/reparse")
     public Result<IndexStatusVO> reparse(@PathVariable String docId) {
-        return Result.success(documentService.reparse(docId));
+        return Result.success(documentService.reparse(Ids.parse(docId, "docId")));
     }
 }
