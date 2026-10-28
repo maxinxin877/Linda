@@ -17,6 +17,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
@@ -89,7 +90,20 @@ public class GlobalExceptionHandler {
         write(response, HttpStatus.OK, Result.fail(ErrorCode.PARAM_INVALID));
     }
 
-    /** 5. Accept 头无法满足（406） */
+/**
+     * 路径 / 查询参数类型不匹配（如 {@code GET /api/models/abc}）。
+     *
+     * <p>属于参数问题，必须回 40000；不接这一条会落到兜底 {@code Exception} 变成 50000，
+     * 前端会误以为是服务端故障。
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public void handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+                                   HttpServletResponse response) throws IOException {
+        log.warn("argument type mismatch: name={} value={}", ex.getName(), ex.getValue());
+        writeWithCode(response, ErrorCode.PARAM_INVALID, "参数 " + ex.getName() + " 格式非法");
+    }
+
+    /** Accept 头无法满足（406）：不写 body，且不计入兜底 500 */
     @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
     public void handleNotAcceptable(HttpMediaTypeNotAcceptableException ex,
                                     HttpServletResponse response) {
@@ -117,6 +131,25 @@ public class GlobalExceptionHandler {
     public void handleException(Exception ex, HttpServletResponse response) throws IOException {
         log.error("unhandled exception", ex);
         write(response, HttpStatus.INTERNAL_SERVER_ERROR, Result.fail(ErrorCode.INTERNAL_ERROR));
+    }
+
+    /**
+     * 按错误码 + 自定义消息写响应。
+     *
+     * <p>📌 2026-10-28 补齐：基础 D（陈睿）的 {@code handleTypeMismatch} 调用了本方法，
+     * 但他是在自己分支的旧版 {@code GlobalExceptionHandler} 上写的，那时本方法存在；
+     * 我方 E1（统一 HTTP 状态码口径，4699d21）重构后只留下底层 {@link #write}，
+     * 合并时就成了「找不到符号」。
+     *
+     * <p>HTTP 状态取 {@code code.getHttpStatus()}——E1 之后错误码自带状态位，
+     * 这里不能硬编码 {@code HttpStatus.OK}，否则又会退回「业务失败一律 200」的旧口径。
+     * 🔴 {@code getHttpStatus()} 返回 {@code int} 而非 {@code HttpStatus}
+     * （E1 改造后的签名），所以要包一层 {@code HttpStatus.valueOf}。
+     */
+    private void writeWithCode(HttpServletResponse response, ErrorCode code, String message)
+            throws IOException {
+        write(response, HttpStatus.valueOf(code.getHttpStatus()),
+                Result.fail(code.getCode(), message));
     }
 
     /** 直接写统一结构 JSON */

@@ -5,6 +5,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,16 +17,25 @@ import com.minicoze.server.conversation.service.ModelConnectionProvider;
 /**
  * 本地开发用的模型连接占位实现（核心 A / 基础 D 未接入时的临时通道）。
  *
- * <p>🔴 <b>这是临时通道，队友的实现合并后必须关掉</b>：
- * 核心 A 负责 {@code agent_version.model_config_id} 与绑定表，
+ * <p>🔴 <b>这是临时通道</b>：核心 A 负责 {@code agent_version.model_config_id} 与绑定表，
  * 基础 D 负责 {@code model_config} 的 baseUrl / apiKey / modelName。
- * 这两件事现在都还没有，本类用配置项直接顶替，好让对话链路先跑起来。
+ * 本类用配置项直接顶替，好让对话链路在两者接入前先跑起来。
  *
- * <p>🔴 <b>必须靠 {@code minicoze.dev.llm.enabled} 开关隔离</b>：
- * {@code AgentConfigServiceImpl} 用的是 {@code ObjectProvider.getIfAvailable()}，
- * 容器里一旦有<b>两个</b> {@link ModelConnectionProvider} 或两个
- * {@link AgentInfoProvider} 实现，它会抛 {@code NoUniqueBeanDefinitionException}，
- * 应用直接起不来。所以队友的实现进来后，本类靠这个开关自动退场，不会撞车。
+ * <p>📌 <b>2026-10-28 起两个 Bean 都可能"自动退场"</b>（原来只靠开关，太脆）：
+ * <ul>
+ *   <li>{@link #devModelConnectionProvider} 加了 {@code @ConditionalOnMissingBean}：
+ *       基础 D 的 {@code ModelConnectionAdapter} 一旦存在，本 Bean <b>自动不装配</b>，
+ *       哪怕有人误把 {@code minicoze.dev.llm.enabled} 开成 true 也不会撞车；</li>
+ *   <li>{@link #devAgentInfoProvider} 同样加 {@code @ConditionalOnMissingBean}：
+ *       核心 A 的 {@code AgentInfoProvider} 实现一旦合入，本 Bean 自动退场。</li>
+ * </ul>
+ *
+ * <p>🔴 <b>为什么必须这么做</b>：{@code AgentConfigServiceImpl} 用的是
+ * {@code ObjectProvider.getIfAvailable()}，容器里一旦有<b>两个</b>
+ * {@link ModelConnectionProvider} 或两个 {@link AgentInfoProvider} 实现，
+ * 它会抛 {@code NoUniqueBeanDefinitionException}，<b>应用直接起不来</b>。
+ * 靠注释提醒"记得关开关"已经不够可靠了——实测基础 D 合并当晚就差点踩到，
+ * 改用条件装配从根上消除这个隐患。
  *
  * <p>🔴 <b>API Key 不写死在代码里</b>：从环境变量读。配置项缺失时
  * {@code @ConditionalOnProperty} 直接不装配本类，应用照常启动。
@@ -42,10 +52,14 @@ public class DevLlmConfig {
     /**
      * 开发用模型连接。
      *
-     * <p>🔴 忽略入参 {@code modelConfigId}：基础 D 的 model_config 表还不存在，
-     * 没有真正的 id 可查，直接返回配置项里的连接信息。
+     * <p>🔴 忽略入参 {@code modelConfigId}：本方法是假实现，直接返回配置项里的连接信息。
+     *
+     * <p>🔴 {@code @ConditionalOnMissingBean} 是关键：基础 D 的
+     * {@code ModelConnectionAdapter} 存在时本 Bean 自动不装配，避免两个
+     * {@link ModelConnectionProvider} 撞车导致应用起不来。
      */
     @Bean
+    @ConditionalOnMissingBean(ModelConnectionProvider.class)
     public ModelConnectionProvider devModelConnectionProvider(
             @Value("${minicoze.dev.llm.base-url}") String baseUrl,
             @Value("${minicoze.dev.llm.api-key}") String apiKey,
@@ -71,6 +85,7 @@ public class DevLlmConfig {
      *                      留空 = 用服务端默认 10 轮
      */
     @Bean
+    @ConditionalOnMissingBean(AgentInfoProvider.class)
     public AgentInfoProvider devAgentInfoProvider(
             @Value("${minicoze.dev.llm.model-config-id:1}") Long modelConfigId,
             @Value("${minicoze.dev.llm.model-name:}") String modelName,
