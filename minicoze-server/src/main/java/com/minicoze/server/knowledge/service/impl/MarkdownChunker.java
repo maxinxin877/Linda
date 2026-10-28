@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 /**
@@ -44,6 +45,10 @@ public class MarkdownChunker {
 
     /** 标题链的字符上限（CHUNK_SIZE - MIN_BODY） */
     private static final int MAX_CHAIN = CHUNK_SIZE - MIN_BODY;
+
+    /** 只由列表/引用标记构成的行：没有实质内容 */
+    private static final Pattern MARKER_ONLY_LINE =
+            Pattern.compile("^\\s*(?:>\\s*)*(?:(?:[-*+]|\\d+[.)])(?:\\s+|$))*$");
 
     private static final Parser PARSER = Parser.builder()
             .extensions(List.of(TablesExtension.create()))
@@ -105,7 +110,7 @@ public class MarkdownChunker {
             // 原文每个字节只落一次，原子块自身不被拦腰截断
             int cursor = node.getStartOffset();
             for (Node atomic : atomics) {
-                int start = atomic.getStartOffset();
+                int start = atomicStart(markdown, atomic.getStartOffset());
                 int end = atomic.getEndOffset();
                 addBlock(blocks, markdown, cursor, start, chain, false);
                 addBlock(blocks, markdown, start, end, chain, true);
@@ -133,7 +138,46 @@ public class MarkdownChunker {
         if (text.isBlank()) {
             return;
         }
+        if (!atomic && !carriesContent(text)) {
+            return;
+        }
         blocks.add(new Block(chain, text, atomic));
+    }
+
+    /**
+     * 原子块的起始偏移向前扩到行首：行首到原子之间只有空白时，这段缩进属于原子块本身
+     * （列表缩进、引用标记的缩进、缩进代码块的 4 空格）。
+     *
+     * <p>不扩的话原子块首行会与内行不一致：缩进代码块的首行丢了 4 空格，
+     * 列表里的围栏代码块首行没有列表缩进而内行有，切出来不再是合法 markdown。
+     */
+    private int atomicStart(String markdown, int start) {
+        if (start <= 0 || start >= markdown.length()) {
+            return start;
+        }
+        int lineStart = markdown.lastIndexOf('\n', start - 1) + 1;
+        for (int i = lineStart; i < start; i++) {
+            char c = markdown.charAt(i);
+            if (c != ' ' && c != '\t') {
+                return start;
+            }
+        }
+        return lineStart;
+    }
+
+    /**
+     * 文本区是否带实质内容：只剩列表/引用标记的行不算内容。
+     *
+     * <p>列表里只有代码块时，代码块前面的 "- " 会单独成为一片噪音切片。
+     * 水平线 "---" 不是标记行，不会被误删。
+     */
+    private boolean carriesContent(String text) {
+        for (String line : text.split("\n", -1)) {
+            if (!MARKER_ONLY_LINE.matcher(line).matches()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 原子块独立成片；超长时按行切开，续片带「（续）」标记 */

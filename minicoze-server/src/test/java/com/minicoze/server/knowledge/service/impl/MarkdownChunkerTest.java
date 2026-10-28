@@ -231,4 +231,35 @@ class MarkdownChunkerTest {
         assertThat(chunks).hasSize(1);
         assertThat(chunks.get(0)).contains("第一段。\n\n第二段。");
     }
+
+    @Test
+    @DisplayName("缩进代码块保留四空格缩进")
+    void indentedCodeBlockKeepsIndent() {
+        String md = "# 代码\n\n    int a = 1;\n    int b = 2;\n";
+
+        List<String> chunks = chunker.chunk(md);
+
+        assertThat(chunks).hasSize(1);
+        assertThat(chunks.get(0)).contains("    int a = 1;\n    int b = 2;");
+    }
+
+    @Test
+    @DisplayName("列表里代码块的首行与内行缩进一致")
+    void codeBlockInListKeepsIndentOnFirstLine() {
+        String md = "- 说明文字\n\n  ```java\n  int a = 1;\n  ```\n";
+
+        List<String> chunks = chunker.chunk(md);
+
+        assertThat(chunks).anySatisfy(c -> assertThat(c).contains("  ```java\n  int a = 1;\n  ```"));
+    }
+
+    @Test
+    @DisplayName("列表里只有代码块时不产生只剩标记的碎块")
+    void listWithOnlyCodeBlockHasNoMarkerOnlyChunk() {
+        String md = "- ```java\n  int a = 1;\n  ```\n";
+
+        List<String> chunks = chunker.chunk(md);
+
+        assertThat(chunks).noneSatisfy(c -> assertThat(c.trim()).matches("[-*+]"));
+    }
 }
