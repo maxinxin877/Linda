@@ -32,6 +32,8 @@
         <pdfbox.version>3.0.3</pdfbox.version>
         <!-- RAG 文档解析：POI 5.x（docx = XWPF，doc = HWPF） -->
         <poi.version>5.3.0</poi.version>
+        <!-- RAG 文档解析：flexmark-java（Markdown AST 结构感知切片） -->
+        <flexmark.version>0.42.14</flexmark.version>
         <!-- 测试容器：BOM 默认的 1.19.8 用 docker-java 3.3.6 连不上 Docker Desktop 29 的新 npipe 协议（ping /version 返回 400），
              必须升到 1.21.4（docker-java 3.4.x）才能起 pgvector 容器 -->
         <testcontainers.version>1.21.4</testcontainers.version>
@@ -158,6 +160,17 @@
             <groupId>org.apache.poi</groupId>
             <artifactId>poi-scratchpad</artifactId>
             <version>${poi.version}</version>
+        </dependency>
+        <!-- RAG 文档解析：flexmark-java（Markdown AST 结构感知切片，含表格扩展） -->
+        <dependency>
+            <groupId>com.vladsch.flexmark</groupId>
+            <artifactId>flexmark</artifactId>
+            <version>${flexmark.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.vladsch.flexmark</groupId>
+            <artifactId>flexmark-ext-tables</artifactId>
+            <version>${flexmark.version}</version>
         </dependency>
 
         <!-- 说明：不使用 Lombok，也不引入任何其他额外依赖 -->
