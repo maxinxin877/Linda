@@ -3,6 +3,7 @@ import { createBrowserRouter } from 'react-router-dom';
 import AppLayout from '../layouts/AppLayout';
 import ChatPage from '../pages/ChatPage';
 import HomePage from '../pages/HomePage';
+<<<<<<< HEAD
 import AppWelcomePage from '@/pages/AppWelcomePage';
 import AgentPage from '@/pages/AgentPage';
 import WorkflowPage from '@/pages/WorkflowPage';
@@ -20,6 +21,10 @@ const boundaryWrapper = (
     <div/>
   </ErrorBoundary>
 )
+=======
+import AgentsPage from '../pages/AgentsPage';
+import AgentEditPage from '../pages/AgentEditPage';
+>>>>>>> origin/feature/v0.1/g-jiayuan
 
 // 路由占位：/ 首页、/chat 对话页
 const router = createBrowserRouter([
@@ -36,6 +41,7 @@ const router = createBrowserRouter([
     element: <AppLayout />,
     errorElement:boundaryWrapper,
     children: [
+<<<<<<< HEAD
       // 对话页，独立入口
       { index: true, element: <ChatPage /> },         
       { path: 'chat/:id', element: <ChatPage /> },   
@@ -59,6 +65,12 @@ const router = createBrowserRouter([
 
       // 404兜底页 (有侧边栏)
       { path:'*', element:<NoFoundPage/>}
+=======
+      { index: true, element: <HomePage /> },
+      { path: 'agents', element: <AgentsPage /> },
+      { path: 'agents/:agentId/edit', element: <AgentEditPage /> },
+      { path: 'chat', element: <ChatPage /> }
+>>>>>>> origin/feature/v0.1/g-jiayuan
     ]
   },
 

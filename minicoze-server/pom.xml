@@ -55,11 +55,10 @@
             <version>${mybatis-plus.version}</version>
         </dependency>
 
-        <!-- PostgreSQL 驱动（runtime） -->
+        <!-- PostgreSQL 驱动：JSONB TypeHandler 编译期需要 PGobject -->
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
         </dependency>
 
         <!-- 数据库迁移：Flyway（版本由 Spring Boot 3.3.4 统一管理，勿手写版本号） -->

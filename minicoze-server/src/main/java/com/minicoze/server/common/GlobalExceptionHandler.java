@@ -17,6 +17,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @SuppressWarnings("unused")
@@ -31,7 +32,7 @@ public class GlobalExceptionHandler {
         this.objectMapper = objectMapper;
     }
 
-    /** 🌟 1. 捕获业务异常（包括我们自定义的 40400、40901 等） */
+    /** 1. 捕获业务异常 */
     @ExceptionHandler(BusinessException.class)
     public void handleBusinessException(BusinessException ex, HttpServletResponse response) throws IOException {
         write(response, HttpStatus.OK, Result.fail(ex.getCode(), ex.getMessage()));
@@ -64,7 +65,16 @@ public class GlobalExceptionHandler {
         write(response, HttpStatus.OK, Result.fail(ErrorCode.PARAM_INVALID));
     }
 
-    /** 5. Accept 头无法满足（406） */
+    /** 5. 路径 / 查询参数类型不匹配（核心A引入） */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public void handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+                                   HttpServletResponse response) throws IOException {
+        log.warn("argument type mismatch: name={} value={}", ex.getName(), ex.getValue());
+        // 因为你没有 writeWithCode，这里直接复用你的 write 方法
+        write(response, HttpStatus.OK, Result.fail(ErrorCode.PARAM_INVALID.getCode(), "参数 " + ex.getName() + " 格式非法"));
+    }
+
+    /** 6. Accept 头无法满足（406） */
     @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
     public void handleNotAcceptable(HttpMediaTypeNotAcceptableException ex,
                                     HttpServletResponse response) {
@@ -72,7 +82,7 @@ public class GlobalExceptionHandler {
         response.setStatus(HttpStatus.NOT_ACCEPTABLE.value());
     }
 
-    /** 6. 请求方法不支持（405） */
+    /** 7. 请求方法不支持（405） */
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public void handleMethodNotSupported(HttpRequestMethodNotSupportedException ex,
                                          HttpServletResponse response) {
@@ -80,14 +90,14 @@ public class GlobalExceptionHandler {
         response.setStatus(HttpStatus.METHOD_NOT_ALLOWED.value());
     }
 
-    /** 7. 路径/静态资源不存在（404） */
+    /** 8. 路径/静态资源不存在（404） */
     @ExceptionHandler(NoResourceFoundException.class)
     public void handleNoResourceFound(NoResourceFoundException ex, HttpServletResponse response) {
         log.debug("resource not found: {}", ex.getResourcePath());
         response.setStatus(HttpStatus.NOT_FOUND.value());
     }
 
-    /** 8. 🌟 兜底：未捕获的系统异常 */
+    /** 9. 兜底：未捕获的系统异常 */
     @ExceptionHandler(Exception.class)
     public void handleException(Exception ex, HttpServletResponse response) throws IOException {
         log.error("unhandled exception", ex);

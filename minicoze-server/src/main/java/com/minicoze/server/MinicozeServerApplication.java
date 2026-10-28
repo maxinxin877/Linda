@@ -21,6 +21,9 @@ import org.springframework.core.env.Environment;
  */
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 @MapperScan("com.minicoze.server.**.mapper")
+@org.springframework.context.annotation.ComponentScan(
+        basePackages = "com.minicoze.server",
+        nameGenerator = org.springframework.beans.factory.support.BeanNameGenerator.class)
 public class MinicozeServerApplication {
 
     private static final Logger log = LoggerFactory.getLogger(MinicozeServerApplication.class);

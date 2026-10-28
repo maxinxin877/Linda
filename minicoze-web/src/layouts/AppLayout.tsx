@@ -148,6 +148,7 @@ function AppLayout() {
   const resetRoute = useResetRoute()
   
   return (
+<<<<<<< HEAD
     <Layout style={{minHeight:'100vh'}}>
       {/* 侧边栏 */}
       <Sider trigger={null} collapsible collapsed={collapsed} style={{background:'#F7F8FA'}}>
@@ -168,6 +169,21 @@ function AppLayout() {
           style={{background:'transparent'}}
           selectedKeys={[location.pathname]}
           items={menuItems}
+=======
+    <Layout style={{ minHeight: '100vh' }}>
+      <Header style={{ display: 'flex', alignItems: 'center', paddingInline: 24, background: '#1f1f1f' }}>
+        <div style={{ color: '#fff', fontSize: 18, fontWeight: 650, marginRight: 28, letterSpacing: '.3px' }}>miniCoze</div>
+        <Menu
+          theme="dark"
+          mode="horizontal"
+          style={{ flex: 1, minWidth: 0 }}
+          selectedKeys={[location.pathname]}
+          items={[
+            { key: '/', label: <Link to="/">首页</Link> },
+            { key: '/agents', label: <Link to="/agents">Agent</Link> },
+            { key: '/chat', label: <Link to="/chat">对话</Link> }
+          ]}
+>>>>>>> origin/feature/v0.1/g-jiayuan
         />
       </Sider>
 

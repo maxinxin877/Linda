@@ -9,6 +9,7 @@ export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? '/api';
 const instance = axios.create({
   baseURL: API_BASE_URL,
   timeout: 10000,
+  withCredentials: true,
   headers: { 'Content-Type': 'application/json' }
 });
 
@@ -38,7 +39,11 @@ export const http = {
   get: <T>(url: string, config?: AxiosRequestConfig): Promise<T> =>
     unwrap<T>(instance.get<ApiResult<T>>(url, config)),
   post: <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> =>
-    unwrap<T>(instance.post<ApiResult<T>>(url, data, config))
+    unwrap<T>(instance.post<ApiResult<T>>(url, data, config)),
+  put: <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> =>
+    unwrap<T>(instance.put<ApiResult<T>>(url, data, config)),
+  delete: <T>(url: string, config?: AxiosRequestConfig): Promise<T> =>
+    unwrap<T>(instance.delete<ApiResult<T>>(url, config))
 };
 
 export default instance;

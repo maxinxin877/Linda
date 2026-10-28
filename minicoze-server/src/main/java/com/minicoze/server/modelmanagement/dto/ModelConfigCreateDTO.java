@@ -34,11 +34,11 @@ public record ModelConfigCreateDTO(
         @Size(max = 255, message = "baseUrl 最长 255 字符")
         String baseUrl,
 
-        @Schema(description = "明文 API Key，长度 8~512，字符集 A-Za-z0-9._-；服务端加密入库、永不回显",
+        @Schema(description = "明文 API Key，长度 8~512，字符集 A-Za-z0-9-_；服务端加密入库、永不回显",
                 example = "sk-xxxxxxxxxxxxxxxxxxxxxxxx")
         @NotBlank(message = "apiKey 不能为空")
         @Size(min = 8, max = 512, message = "apiKey 长度须为 8~512")
-        @Pattern(regexp = "^[A-Za-z0-9._-]+$", message = "apiKey 只能包含字母、数字、点、下划线、连字符")
+        @Pattern(regexp = "^[A-Za-z0-9_-]+$", message = "apiKey 只能包含字母、数字、下划线、连字符")
         String apiKey,
 
         @Schema(description = "备注")
