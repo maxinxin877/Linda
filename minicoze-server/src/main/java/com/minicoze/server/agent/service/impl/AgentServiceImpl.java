@@ -211,6 +211,7 @@ public class AgentServiceImpl implements AgentService {
                 binding.setAgentId(agentId);
                 binding.setKnowledgeBaseId(kbId);
             }
+            binding.setCreatedBy(userId);
             binding.setEnabled(item.enabled() == null || item.enabled());
             binding.setTopK(item.topK());
             binding.setScoreThreshold(item.scoreThreshold());
@@ -241,6 +242,7 @@ public class AgentServiceImpl implements AgentService {
             Long workflowId = Long.valueOf(item.workflowId());
             AgentWorkflowBindingEntity binding = workflowBindingMapper.selectAny(agentId, workflowId);
             if (binding == null) { binding = new AgentWorkflowBindingEntity(); binding.setAgentId(agentId); binding.setWorkflowId(workflowId); }
+            binding.setCreatedBy(userId);
             binding.setEnabled(item.enabled() == null || item.enabled()); binding.setConfigJson(item.configJson());
             if (binding.getId() == null) workflowBindingMapper.insert(binding); else workflowBindingMapper.revive(binding);
         }
@@ -265,7 +267,7 @@ public class AgentServiceImpl implements AgentService {
     }
 
     @Override public List<PluginBindingVO> getPluginBindings(Long userId, Long agentId) { requireAgent(userId,agentId); return agentPluginBindingMapper.selectAllActiveByAgentId(agentId).stream().map(e->new PluginBindingVO(e.getId().toString(),agentId.toString(),e.getPluginId().toString(),e.getEnabled(),e.getConfigJson(),e.getSortOrder(),e.getCreatedAt())).toList(); }
-    @Override @Transactional public void savePluginBindings(Long userId, Long agentId, SavePluginBindingsRequestDTO request) { requireAgent(userId,agentId); agentPluginBindingMapper.softDeleteActiveByAgentId(agentId); for(var item:request.items()){Long pid=Long.valueOf(item.pluginId());var e=agentPluginBindingMapper.selectAny(agentId,pid);if(e==null){e=new com.minicoze.server.agent.entity.AgentPluginBindingEntity();e.setAgentId(agentId);e.setPluginId(pid);}e.setEnabled(item.enabled()==null||item.enabled());e.setConfigJson(item.configJson());e.setSortOrder(item.sortOrder()==null?0:item.sortOrder());if(e.getId()==null)agentPluginBindingMapper.insert(e);else agentPluginBindingMapper.revive(e);}}
+    @Override @Transactional public void savePluginBindings(Long userId, Long agentId, SavePluginBindingsRequestDTO request) { requireAgent(userId,agentId); agentPluginBindingMapper.softDeleteActiveByAgentId(agentId); for(var item:request.items()){Long pid=Long.valueOf(item.pluginId());var e=agentPluginBindingMapper.selectAny(agentId,pid);if(e==null){e=new com.minicoze.server.agent.entity.AgentPluginBindingEntity();e.setAgentId(agentId);e.setPluginId(pid);}e.setCreatedBy(userId);e.setEnabled(item.enabled()==null||item.enabled());e.setConfigJson(item.configJson());e.setSortOrder(item.sortOrder()==null?0:item.sortOrder());if(e.getId()==null)agentPluginBindingMapper.insert(e);else agentPluginBindingMapper.revive(e);}}
     @Override public void deletePluginBinding(Long userId, Long agentId, Long pluginId) { requireAgent(userId,agentId); agentPluginBindingMapper.softDeleteOne(agentId,pluginId); }
 
     @Override
