@@ -2,6 +2,7 @@ package com.minicoze.server.knowledge.service.impl;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.knowledge.support.FileSignatureValidator;
 import com.minicoze.server.knowledge.support.TextDecoder;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -17,9 +18,7 @@ import org.springframework.stereotype.Component;
 /**
  * 文档解析器：PDFBox（pdf）、POI（docx / doc）、Markdown / 纯文本。
  *
- * <p>md/txt 的解码策略：先剥 UTF-8 BOM，再用严格 UTF-8 解码；解不出（乱码字节）时
- * 回退 GB18030。BOM 不剥的话，切片正文会带着 {@code U+FEFF} 参与向量化，
- * 既污染 embedding 又在展示时露出一个不可见字符。
+ * <p>md/txt 的解码策略见 {@link TextDecoder}（BOM 剥离与 GB18030 回退）。
  */
 @Component
 public class DocumentTextParser {
@@ -29,6 +28,8 @@ public class DocumentTextParser {
 
     public ParsedText parse(byte[] bytes, String fileType) {
         String type = fileType == null ? "" : fileType.toLowerCase();
+        // 内容与扩展名不符时直接拒绝：否则改个后缀就能把二进制塞进索引，检索出来全是乱码
+        FileSignatureValidator.validate(bytes, type);
         return switch (type) {
             case "pdf" -> parsePdf(bytes);
             case "md", "txt" -> new ParsedText(TextDecoder.decode(bytes), 0);

@@ -70,6 +70,36 @@ class DocumentTextParserTest {
                 .isInstanceOf(BusinessException.class);
     }
 
+    @Test
+    @DisplayName("PDF 改名成 .md → 解析阶段直接拒绝，不产出乱码正文")
+    void pdfRenamedToMdRejected() {
+        byte[] pdf = "%PDF-1.7\n%âãÏÓ".getBytes(StandardCharsets.ISO_8859_1);
+
+        assertThatThrownBy(() -> parser.parse(pdf, "md"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不符");
+    }
+
+    @Test
+    @DisplayName("md 解析出 Markdown 源码")
+    void markdownIsParsed() {
+        byte[] md = "# 标题\n\n正文。\n".getBytes(StandardCharsets.UTF_8);
+
+        DocumentTextParser.ParsedText parsed = parser.parse(md, "md");
+
+        assertThat(parsed.text()).contains("# 标题").contains("正文。");
+    }
+
+    @Test
+    @DisplayName("含 NUL 字节的二进制改名成 .txt → 拒绝，不产出乱码正文")
+    void binaryRenamedToTxtRejected() {
+        byte[] binary = new byte[]{'a', 0, 'b', 1, 2, 3};
+
+        assertThatThrownBy(() -> parser.parse(binary, "txt"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不符");
+    }
+
     private byte[] docx(String text) throws Exception {
         try (XWPFDocument document = new XWPFDocument()) {
             XWPFParagraph paragraph = document.createParagraph();
