@@ -90,7 +90,9 @@ class DocumentIngestAcceptanceTest extends RagIntegrationTestBase {
     @DisplayName("corrupted docx fails at PARSING with a clear reason; reparse runs again cleanly")
     void brokenDocxFailsAndReparse() {
         String kbId = createKb("Reparse");
-        String url = TestFileServer.serve("old.docx", TestFileServer.utf8("fake docx bytes"));
+        // 带 zip 魔数但内容是坏的：登记时的魔数校验放行，POI 在解析阶段报错
+        byte[] brokenDocx = new byte[]{'P', 'K', 3, 4, 'n', 'o', 't', ' ', 'a', ' ', 'd', 'o', 'c', 'x'};
+        String url = TestFileServer.serve("old.docx", brokenDocx);
 
         Resp registered = post("/knowledge-bases/" + kbId + "/documents", Map.of(
                 "fileId", "1900000000000000001", "fileName", "old.docx", "fileUrl", url));
