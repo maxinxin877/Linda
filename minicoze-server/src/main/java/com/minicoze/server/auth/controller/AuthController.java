@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.config.JwtProperties;
 import com.minicoze.server.auth.dto.ChangePasswordRequestDTO;
 import com.minicoze.server.auth.dto.LoginRequestDTO;

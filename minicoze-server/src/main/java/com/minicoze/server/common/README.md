@@ -2,14 +2,14 @@
 
 ## 准入规则（详见 `docs/09-后端包结构改造方案.md` §3.2）
 
-1. **子包白名单**：本目录下只允许存在 `constant/` 与 `model/` 两个子包。
+1. **子包白名单**：本目录下只允许存在 `constant/`、`model/` 与 `exception/` 三个子包。
    新增其它子包必须先在群里说明用途并登记。
 2. **业务代码禁止进入**：任何 `*Controller` / `*Service` / `*ServiceImpl` /
    `*Mapper` / `*Entity` 都**不允许**放进 `common`。这些一律放各自的业务模块包。
 3. **`common/model` 只放跨端契约对象**：`CurrentUser`、`PluginToolResult`、
-   `AgentStreamEvent` 这类多个模块共用的对象才放这里，跨模块的异常基类
-   `BusinessException` 也在此（`auth` / `agent` / `knowledge` / `security` 共用）。
+   `AgentStreamEvent` 这类多个模块共用的对象才放这里。
    **业务 VO 一律放模块内的 `vo/`。**
+   跨模块共用的异常基类放 `common/exception/`（如 `BusinessException`）。
 4. **判定流程**：
    - 只被一个模块使用 → 放该模块内
    - 两个及以上模块使用 → 放 `common`（需走上述登记）
@@ -23,4 +23,5 @@
 | `ErrorCode.java` | 业务错误码枚举 |
 | `GlobalExceptionHandler.java` | 全局异常处理 |
 | `constant/` | 常量（`TraceConstants` 等） |
-| `model/` | 跨端契约对象与跨模块异常基类（`BusinessException`） |
+| `model/` | 跨端契约对象 |
+| `exception/` | 跨模块异常基类（`BusinessException`） |

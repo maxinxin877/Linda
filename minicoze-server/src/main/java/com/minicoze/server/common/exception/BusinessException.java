@@ -1,4 +1,4 @@
-package com.minicoze.server.common.model;
+package com.minicoze.server.common.exception;
 
 import com.minicoze.server.common.ErrorCode;
 
