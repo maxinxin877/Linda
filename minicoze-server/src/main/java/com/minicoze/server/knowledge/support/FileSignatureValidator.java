@@ -55,6 +55,11 @@ public final class FileSignatureValidator {
     /** 内容与扩展名不符时抛 40000 */
     public static void validate(byte[] bytes, String fileType) {
         String type = fileType == null ? "" : fileType.toLowerCase();
+        // 先判类型：类型不支持是调用方的错，优先级高于「内容为空」
+        switch (type) {
+            case "pdf", "docx", "doc", "md", "txt" -> { }
+            default -> throw new BusinessException(ErrorCode.PARAM_INVALID, "不支持的文件类型：" + fileType);
+        }
         if (bytes == null) {
             throw mismatch(type);
         }
@@ -62,8 +67,7 @@ public final class FileSignatureValidator {
             case "pdf" -> requireHead(bytes, PDF, type);
             case "docx" -> requireHead(bytes, ZIP, type);
             case "doc" -> requireHead(bytes, OLE2, type);
-            case "md", "txt" -> requireText(bytes, type);
-            default -> throw new BusinessException(ErrorCode.PARAM_INVALID, "不支持的文件类型：" + fileType);
+            default -> requireText(bytes, type);
         }
     }
 
