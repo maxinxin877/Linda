@@ -151,15 +151,15 @@ function AppLayout() {
   
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Header>
+      <Sider trigger={null} collapsible collapsed={collapsed} style={{ background: '#F7F8FA' }}>
+        <div style={{ height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <MiniCozeLogo style={{ width: 40, height: 40 }} />
+        </div>
         <Menu
-          theme="dark"
-          mode="horizontal"
+          mode="inline"
           selectedKeys={[location.pathname]}
-          items={[
-            { key: '/', label: <Link to="/">首页</Link> },
-            { key: '/chat', label: <Link to="/chat">对话</Link> }
-          ]}
+          items={menuItems}
+          style={{ background: 'transparent', borderInlineEnd: 'none' }}
         />
       </Sider>
 

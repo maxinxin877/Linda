@@ -2,6 +2,8 @@ package com.minicoze.server.modelmanagement.vo;
 
 import java.time.OffsetDateTime;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
@@ -40,5 +42,6 @@ public record ModelProbeResultVO(
         Integer httpStatus,
 
         @Schema(description = "测试时间（+08:00）", example = "2026-10-24T14:30:00+08:00")
+        @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ssXXX")
         OffsetDateTime testedAt) {
 }
