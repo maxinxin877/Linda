@@ -33,7 +33,8 @@ public final class FileSignatureValidator {
             {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF},
             {'G', 'I', 'F', '8'},
             {(byte) 0x1F, (byte) 0x8B},
-            {'B', 'M'},
+            // 注意：不要加两字节魔数（如 BMP 的 'B','M'）。中英文文档开头撞车概率不低，
+            // 而误杀存量文档比漏杀二进制更危险（存量文档会直接登记失败）。BMP 在知识库场景几乎不出现。
     };
 
     /** 二进制嗅探只看前这么多字节 */
@@ -41,12 +42,22 @@ public final class FileSignatureValidator {
     /** 控制字符占比超过这个值即判定为二进制 */
     private static final double MAX_CONTROL_RATIO = 0.3;
 
+    /** DEL：文本里不该出现，计入可疑控制字节 */
+    private static final int DEL = 0x7F;
+    /** 首个可打印字符：大于等于它的字节都不是控制字符 */
+    private static final int FIRST_PRINTABLE = 0x20;
+    /** ESC：终端转义序列首字节，文本里常见，豁免 */
+    private static final int ESC = 0x1B;
+
     private FileSignatureValidator() {
     }
 
     /** 内容与扩展名不符时抛 40000 */
     public static void validate(byte[] bytes, String fileType) {
         String type = fileType == null ? "" : fileType.toLowerCase();
+        if (bytes == null) {
+            throw mismatch(type);
+        }
         switch (type) {
             case "pdf" -> requireHead(bytes, PDF, type);
             case "docx" -> requireHead(bytes, ZIP, type);
@@ -70,6 +81,9 @@ public final class FileSignatureValidator {
 
     /** 空文件 / 命中二进制文件头 / 含 NUL 字节 / 控制字符过多 → 判定为二进制 */
     static boolean looksBinary(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return true;
+        }
         int limit = Math.min(bytes.length, SNIFF_LENGTH);
         if (limit == 0) {
             return true;
@@ -94,13 +108,13 @@ public final class FileSignatureValidator {
 
     /** 文本里不该出现的控制字节：DEL、以及除制表/换行/回车/换页/退格/ESC 外的 C0 */
     private static boolean isSuspiciousControl(int b) {
-        if (b == 0x7F) {
+        if (b == DEL) {
             return true;
         }
-        if (b >= 0x20) {
+        if (b >= FIRST_PRINTABLE) {
             return false;
         }
-        return b != '\t' && b != '\n' && b != '\r' && b != '\f' && b != '\b' && b != 0x1B;
+        return b != '\t' && b != '\n' && b != '\r' && b != '\f' && b != '\b' && b != ESC;
     }
 
     private static boolean startsWith(byte[] bytes, byte[] head) {

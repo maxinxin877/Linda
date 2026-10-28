@@ -1,11 +1,13 @@
 package com.minicoze.server.knowledge.support;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.minicoze.server.common.model.BusinessException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -110,5 +112,91 @@ class FileSignatureValidatorTest {
     void unsupportedTypeRejected() {
         assertThatThrownBy(() -> FileSignatureValidator.validate("x".getBytes(StandardCharsets.UTF_8), "png"))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @DisplayName("bytes 为 null → 抛业务异常，不是 NPE")
+    void nullBytesRejected() {
+        assertThatThrownBy(() -> FileSignatureValidator.validate(null, "md"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不符");
+    }
+
+    @Test
+    @DisplayName("控制字符占比恰好 30% → 不判二进制")
+    void controlRatioExactlyThirtyPasses() {
+        // 10 字节里 3 个 0x01 可疑、7 个 'a' → 占比 0.3，不是 > 0.3
+        byte[] bytes = new byte[]{1, 1, 1, 'a', 'a', 'a', 'a', 'a', 'a', 'a'};
+
+        assertThat(FileSignatureValidator.looksBinary(bytes)).isFalse();
+    }
+
+    @Test
+    @DisplayName("控制字符占比 40% → 判二进制")
+    void controlRatioAboveThirtyIsBinary() {
+        byte[] bytes = new byte[]{1, 1, 1, 1, 'a', 'a', 'a', 'a', 'a', 'a'};
+
+        assertThat(FileSignatureValidator.looksBinary(bytes)).isTrue();
+    }
+
+    @Test
+    @DisplayName("ESC(0x1B) 不计入可疑控制字节")
+    void escapeIsExempt() {
+        byte[] bytes = new byte[]{0x1B, 0x1B, 0x1B, 0x1B, 'a', 'a', 'a', 'a', 'a', 'a'};
+
+        assertThat(FileSignatureValidator.looksBinary(bytes)).isFalse();
+    }
+
+    @Test
+    @DisplayName("0x7F 计入可疑控制字节")
+    void delIsSuspicious() {
+        byte[] bytes = new byte[]{0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 'a', 'a'};
+
+        assertThat(FileSignatureValidator.looksBinary(bytes)).isTrue();
+    }
+
+    @Test
+    @DisplayName("只嗅探前 8000 字节：NUL 落在之后 → 不判二进制")
+    void nulAfterSniffWindowIgnored() {
+        byte[] bytes = new byte[8100];
+        Arrays.fill(bytes, (byte) 'a');
+        bytes[8099] = 0;
+
+        assertThat(FileSignatureValidator.looksBinary(bytes)).isFalse();
+    }
+
+    @Test
+    @DisplayName("NUL 落在前 8000 字节内 → 判二进制")
+    void nulInsideSniffWindowIsBinary() {
+        byte[] bytes = new byte[8100];
+        Arrays.fill(bytes, (byte) 'a');
+        bytes[10] = 0;
+
+        assertThat(FileSignatureValidator.looksBinary(bytes)).isTrue();
+    }
+
+    @Test
+    @DisplayName("PNG / GIF8 / gzip / 空 zip / OLE2 前缀 → 判二进制")
+    void binaryHeadsDetected() {
+        assertThat(FileSignatureValidator.looksBinary(
+                new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D})).isTrue();
+        assertThat(FileSignatureValidator.looksBinary(
+                new byte[]{'G', 'I', 'F', '8', '9'})).isTrue();
+        assertThat(FileSignatureValidator.looksBinary(
+                new byte[]{(byte) 0x1F, (byte) 0x8B, 0x08, 0x00})).isTrue();
+        assertThat(FileSignatureValidator.looksBinary(
+                new byte[]{'P', 'K', 5, 6, 0, 0, 0, 0})).isTrue();
+        assertThat(FileSignatureValidator.looksBinary(
+                new byte[]{(byte) 0xD0, (byte) 0xCF, (byte) 0x11, (byte) 0xE0,
+                        (byte) 0xA1, (byte) 0xB1, (byte) 0x1A, (byte) 0xE1})).isTrue();
+    }
+
+    @Test
+    @DisplayName("「BMW 模型说明」开头 → 不判二进制（两字节魔数不能进黑名单）")
+    void bmwPrefixedTextIsNotBinary() {
+        byte[] bytes = "BMW 模型说明：整车质保三年".getBytes(StandardCharsets.UTF_8);
+
+        assertThat(FileSignatureValidator.looksBinary(bytes)).isFalse();
+        assertThatCode(() -> FileSignatureValidator.validate(bytes, "md")).doesNotThrowAnyException();
     }
 }
