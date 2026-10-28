@@ -13,21 +13,21 @@ import com.minicoze.server.security.TraceMdcTaskDecorator;
 /**
  * 承载 traceId 的专用线程池。
  *
- * <p><b>为什么必须有这个 Bean</b>：{@link TraceMdcTaskDecorator} 是「死代码」——
+ * 为什么必须有这个 Bean：{@link TraceMdcTaskDecorator} 是「死代码」——
  * 它本身不做任何事，只有被 {@code ThreadPoolTaskExecutor#setTaskDecorator} 挂上、
- * 且任务<b>经由本线程池提交</b>时才会生效。没有这个 Bean，
+ * 且任务经由本线程池提交时才会生效。没有这个 Bean，
  * SSE 推送与并行工具调用的日志就会丢 traceId。
  *
- * <p><b>⚠️ 禁止用默认线程池</b>：{@code CompletableFuture.supplyAsync(...)} 走
+ * 禁止用默认线程池：{@code CompletableFuture.supplyAsync(...)} 走
  * {@code ForkJoinPool.commonPool()}，不经过任何 {@code TaskDecorator}，traceId 必丢。
  * 需要并发时请注入本 Bean（注入名 {@code traceExecutor}）。
  *
- * <p><b>⚠️ 覆盖范围仅限「经本线程池提交的任务」</b>：Reactor 的
+ * 覆盖范围仅限「经本线程池提交的任务」：Reactor 的
  * {@code reactor-http-nio-*} / {@code boundedElastic-*} 不经过这里，
  * 在那里读 traceId 需要自己搬（见 {@code PythonAgentClientServiceImpl#withTrace}）。
  * 别以为挂了 TaskDecorator 就万事大吉——这个误解导致过流式日志全部 {@code [traceId=-]}。
  *
- * <p><b>参数取舍</b>：core 4 / max 16 / queue 256，线程名固定前缀 {@code trace-}——
+ * 参数取舍：core 4 / max 16 / queue 256，线程名固定前缀 {@code trace-}——
  * 线程名带前缀是排查时 {@code jstack} 能一眼认出这批线程的关键。
  */
 @Configuration

@@ -6,11 +6,11 @@ import com.minicoze.server.conversation.entity.AgentTraceEntity;
 /**
  * 链路明细出参。
  *
- * 🔴 对外查询必须带 {@code AND user_id = ?}：内部回调那条 SQL 刻意不带归属条件
+ * 对外查询必须带 {@code AND user_id = ?}：内部回调那条 SQL 刻意不带归属条件
  * （user_id 就是要查出来的），但对外接口若复用它，任何登录用户改一下 URL 里的 traceId
  * 就能看别人的链路详情。
  *
- * 🔴 id 类字段用 Long（DB 是 BIGINT），出参仍是字符串——JacksonConfig 全局转换防 JS 精度丢失。
+ * id 类字段用 Long（DB 是 BIGINT），出参仍是字符串——JacksonConfig 全局转换防 JS 精度丢失。
  */
 public record TraceVO(
         String traceId,

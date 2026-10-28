@@ -9,10 +9,10 @@ import jakarta.validation.constraints.Size;
 /**
  * POST /conversations/chat 入参（流式对话唯一入口）。
  *
- * 🔴 conversationId 可空 = 会话延迟创建：本项目没有「创建会话」接口。首轮不传，
+ * conversationId 可空 = 会话延迟创建：本项目没有「创建会话」接口。首轮不传，
  * 服务端新建会话并在 start 帧下发 id；后续必须带上。
  *
- * 🔴 ID 用 Long：DB 层是 BIGINT。浏览器出参是字符串（JacksonConfig 防 JS 精度丢失），
+ * ID 用 Long：DB 层是 BIGINT。浏览器出参是字符串（JacksonConfig 防 JS 精度丢失），
  * 入参字符串也能被 Jackson 自动转 Long——对前端完全无感。
  *
  * @param conversationId 会话 id。可空——为空则新建会话（延迟创建）

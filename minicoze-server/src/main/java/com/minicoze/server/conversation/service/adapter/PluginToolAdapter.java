@@ -19,10 +19,10 @@ import com.minicoze.server.plugin.service.PluginService;
  * {@link PluginToolPort} 实现：把核心 F 的 {@code PluginService.getToolsByPluginIds}
  * 返回值映射成本模块的 {@link PluginToolMeta}。
  *
- * 🔴 全项目里只有 adapter/ 下的类允许 import 队友模块。核心 F 改方法名、改返回类型、
+ * 全项目里只有 adapter/ 下的类允许 import 队友模块。核心 F 改方法名、改返回类型、
  * 改字段命名，都只影响本文件，装配侧（AgentConfigServiceImpl）一行不用动。
  *
- * 🔴 <b>parameters 的类型责任在核心 F（10-27 起）</b>：本类曾承担
+ * parameters 的类型责任在核心 F（10-27 起）：本类曾承担
  * {@code JsonNode → Map} 的转换，因为当时
  * {@code map.put("parameters", tool.getParameters())} 装的是
  * {@code PluginToolEntity.parameters}（{@code JsonNode} + {@code JacksonTypeHandler}），

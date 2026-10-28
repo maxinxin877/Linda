@@ -25,7 +25,7 @@ public interface ModelConnectionProvider {
      *
      * @param baseUrl   OpenAI 兼容端点（不含 /chat/completions）
      * @param modelName 实际调用模型标识，如 qwen-plus
-     * @param apiKey    明文 API Key。⚠️ 禁止进日志、禁止进出参
+     * @param apiKey    明文 API Key。禁止进日志、禁止进出参
      */
     record ModelConnection(String baseUrl, String modelName, String apiKey) {
     }

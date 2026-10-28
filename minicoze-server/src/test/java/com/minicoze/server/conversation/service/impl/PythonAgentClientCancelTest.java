@@ -15,7 +15,7 @@ import com.minicoze.server.conversation.service.StreamCancelHandle;
 /**
  * {@link PythonAgentClientServiceImpl} 的取消注册表。
  *
- * <p>被测的是「按 traceId 找到并打断正在进行的流」这件事。它是中断断流的关键：
+ * 被测的是「按 traceId 找到并打断正在进行的流」这件事。它是中断断流的关键：
  * {@code run()} 阻塞期间，stop 线程只能靠这张表定位到那条流。
  */
 class PythonAgentClientCancelTest {

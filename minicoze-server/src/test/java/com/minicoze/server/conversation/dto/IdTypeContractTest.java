@@ -11,18 +11,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /**
  * ID 类型契约测试（2026-10-22）。
  *
- * <p>🔴 <b>团队已对齐：agentId / conversationId / workflowId / messageId 都是 BIGINT</b>，
+ * 团队已对齐：agentId / conversationId / workflowId / messageId 都是 BIGINT，
  * Java 侧字段类型统一为 {@code Long}。
  *
- * <p><b>但浏览器侧的 JSON 形态不能变</b>：出参仍必须是字符串（防 JS 大数精度丢失），
+ * 但浏览器侧的 JSON 形态不能变：出参仍必须是字符串（防 JS 大数精度丢失），
  * 入参仍必须能接住浏览器传来的字符串。本测试固化的正是这条边界：
  *
- * <ul>
- *   <li>出参：{@code Long} → 字符串（JacksonConfig 全局规则）</li>
- *   <li>入参：字符串 → {@code Long}（Jackson 自动转换，前端不用改）</li>
- * </ul>
+ * - 出参：{@code Long} → 字符串（JacksonConfig 全局规则）
+ * - 入参：字符串 → {@code Long}（Jackson 自动转换，前端不用改）
  *
- * <p>⚠️ <b>不起 Spring 容器</b>：只验 JSON 转换，不需要上下文。
+ * 不起 Spring 容器：只验 JSON 转换，不需要上下文。
  */
 class IdTypeContractTest {
 

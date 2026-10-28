@@ -16,19 +16,17 @@ import org.junit.jupiter.api.Test;
 /**
  * 工具名格式常量的跨端一致性测试。
  *
- * <p>🔴 防的问题（docs/18 §7.3 新增观察）：工具名编码规则
- * <b>同一份契约在 Java 与 Python 各写了一遍常量</b>：
- * <ul>
- *   <li>Java：{@code AgentConfigServiceImpl.PLUGIN_SEPARATOR / WORKFLOW_PREFIX}</li>
- *   <li>Python：{@code app/client/tool.py} 的 {@code PLUGIN_SEPARATOR / WORKFLOW_PREFIX}</li>
- * </ul>
+ * 防的问题（docs/18 §7.3 新增观察）：工具名编码规则
+ * 同一份契约在 Java 与 Python 各写了一遍常量：
+ * - Java：{@code AgentConfigServiceImpl.PLUGIN_SEPARATOR / WORKFLOW_PREFIX}
+ * - Python：{@code app/client/tool.py} 的 {@code PLUGIN_SEPARATOR / WORKFLOW_PREFIX}
  * 两侧没有任何机制保证同步。改一侧忘改另一侧 → Java 生成 {@code a__b}、Python
  * 按 {@code __} 切分拿不到 → 工具调用 404，且报错信息完全看不出是常量不一致。
  *
- * <p>本测试直接<b>读 Python 源文件</b>把两个值取出来比对，而非在 Java 里再抄一遍
+ * 本测试直接读 Python 源文件把两个值取出来比对，而非在 Java 里再抄一遍
  * 常量——抄一遍只是把"两处"变成"三处"，仍然会漂移。这样 Python 侧一改，本测试就红。
  *
- * <p>⚠️ 找不到 Python 源码时<b>跳过而不是失败</b>：CI 若只 checkout 了
+ * 找不到 Python 源码时跳过而不是失败：CI 若只 checkout 了
  * {@code minicoze-server} 子目录，本测试无从比较，那属于环境缺失而非代码错误。
  */
 class ToolNameConstantContractTest {

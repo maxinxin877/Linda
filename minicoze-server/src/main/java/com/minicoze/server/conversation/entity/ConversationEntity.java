@@ -9,7 +9,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 /**
  * 会话表（9 字段）。
  *
- * 🔴 三态而非两态：ACTIVE（{@code deleted_at IS NULL}）/ DELETED（非空）/ 行不存在。
+ * 三态而非两态：ACTIVE（{@code deleted_at IS NULL}）/ DELETED（非空）/ 行不存在。
  * 不设独立 status 列——两列表达同一状态必然出现不一致。
  *
  * 手工 getter/setter（团队禁用 Lombok）。主键雪花 ID 由应用层生成，{@code IdType.INPUT}。

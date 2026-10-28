@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 /**
  * 雪花 ID 生成工具测试。
  *
- * <p>🔴 防的是<b>主键重复</b>：团队规范要求「BIGINT 雪花主键，应用层生成，DB 不自增」，
+ * 防的是主键重复：团队规范要求「BIGINT 雪花主键，应用层生成，DB 不自增」，
  * 若生成器退化成随机数或固定值，同会话内插多行会撞主键。
  */
 class IdsTest {

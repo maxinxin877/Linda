@@ -72,7 +72,7 @@ public class SseEventPublisherImpl implements SseEventPublisher {
     /**
      * 底层发送。
      *
-     * 🔴 所有异常都吞掉：SSE 响应一旦提交，抛异常对用户没有意义，只会留一条看不懂的栈。
+     * 所有异常都吞掉：SSE 响应一旦提交，抛异常对用户没有意义，只会留一条看不懂的栈。
      * 典型场景：用户刷新页面 / 关标签，客户端已断开，写入必然抛 IOException——正常现象。
      */
     private void send(SseEmitter emitter, SseEventVO event) {

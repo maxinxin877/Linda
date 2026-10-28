@@ -5,7 +5,7 @@ import com.minicoze.server.common.model.agent.AgentInfo;
 /**
  * 准备阶段的产物：一次「发送」在事务内落库后能拿到的全部句柄。
  *
- * 🔴 用 record 而非散装参数：流式可能持续几十秒，分多次传参易错序漏传；
+ * 用 record 而非散装参数：流式可能持续几十秒，分多次传参易错序漏传；
  * 打包成不可变对象后，流式与终态两阶段拿到的是同一份快照。
  *
  * @param conversationId    会话 id
@@ -18,7 +18,7 @@ import com.minicoze.server.common.model.agent.AgentInfo;
  * @param traceId           本次链路 id
  * @param isNewConversation 是否本次新建（决定要不要异步生成标题）
  * @param firstUserText     首句文本，用于异步生成标题
- * @param agentInfo         核心 A 的配置快照。🔴 一次对话只查一次，后续
+ * @param agentInfo         核心 A 的配置快照。一次对话只查一次，后续
  *                          historyTurns / buildContext 全部复用；null = 未接入
  */
 public record ChatPrepare(

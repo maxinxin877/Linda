@@ -65,7 +65,7 @@ public record AgentRunSummary(
 
     /**
      * 宽松取整数：Python 侧可能给字符串或数字，直接强转会 ClassCastException。
-     * 🔴 不能抛异常——done 帧的统计字段缺失不该让整个对话失败。
+     * 不能抛异常——done 帧的统计字段缺失不该让整个对话失败。
      */
     private static Integer integer(Object v) {
         if (v == null) {

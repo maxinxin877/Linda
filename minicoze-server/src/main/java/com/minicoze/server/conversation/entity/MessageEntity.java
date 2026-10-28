@@ -9,7 +9,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 /**
  * 消息表（15 字段）。无 deleted_at——流水表，团队规范明确流水表无软删列。
  *
- * 🔴 seq 是排序的唯一依据：一次发送写三行（user → assistant 占位 → 流末 UPDATE）
+ * seq 是排序的唯一依据：一次发送写三行（user → assistant 占位 → 流末 UPDATE）
  * 在几百毫秒内完成，PG TIMESTAMP 撞时钟分辨率 → created_at 极易相同，按它排序会乱序。
  */
 @TableName("message")

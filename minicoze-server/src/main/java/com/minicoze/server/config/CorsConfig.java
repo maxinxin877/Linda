@@ -15,8 +15,8 @@ import com.minicoze.server.common.constant.TraceConstants;
 
 /**
  * 最小 CORS 配置占位：允许来源由 CORS_ALLOWED_ORIGINS 注入，默认 http://localhost:3000。
- * <p>生产环境经 Nginx 同源访问时应收窄 allowlist 或直接关闭本配置。
- * <p>同时提供 {@link CorsConfigurationSource}：Spring Security 的 CORS 过滤器优先使用它，
+ * 生产环境经 Nginx 同源访问时应收窄 allowlist 或直接关闭本配置。
+ * 同时提供 {@link CorsConfigurationSource}：Spring Security 的 CORS 过滤器优先使用它，
  * 两个入口共用同一份来源配置，避免两边规则不一致。
  */
 @Configuration

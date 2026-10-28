@@ -17,13 +17,13 @@ import reactor.core.publisher.Mono;
 /**
  * {@link WebClient} 的出站 traceId 注入（流式链路 B 用这个）。
  *
- * <p>Java↔Python 的 NDJSON 流式调用走 {@code aiWebClient}，必须挂这个 Filter，
+ * Java↔Python 的 NDJSON 流式调用走 {@code aiWebClient}，必须挂这个 Filter，
  * 否则 Python 侧 {@code core/trace.py} 收到的 {@code X-Trace-Id} 为空，
- * 只会 WARN 并让检索降级 —— <b>链路就此断掉且日志里看得出是「缺失」而非「正常无值」</b>。
+ * 只会 WARN 并让检索降级 —— 链路就此断掉且日志里看得出是「缺失」而非「正常无值」。
  *
- * <p><b>⚠️ 响应侧比对只对非流式响应有效</b>：流式响应的 body 尚未消费时
+ * 响应侧比对只对非流式响应有效：流式响应的 body 尚未消费时
  * {@code ClientResponse} 的 header 可读，但读 body 会阻塞；
- * 因此这里只在<b>响应头层面</b>比对，不触碰 body。
+ * 因此这里只在响应头层面比对，不触碰 body。
  */
 public class TraceWebClientFilter implements ExchangeFilterFunction {
 

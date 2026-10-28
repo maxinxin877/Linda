@@ -6,7 +6,7 @@ import com.minicoze.server.conversation.entity.MessageEntity;
 /**
  * 单条消息出参。
  *
- * 🔴 id / conversationId 用 Long（DB 是 BIGINT），出参仍是字符串——
+ * id / conversationId 用 Long（DB 是 BIGINT），出参仍是字符串——
  * JacksonConfig 全局转换防 JS 精度丢失。
  *
  * @param seq 会话内序号。前端必须按 seq 排序，不能用 createdAt：PG TIMESTAMP 撞时钟分辨率，

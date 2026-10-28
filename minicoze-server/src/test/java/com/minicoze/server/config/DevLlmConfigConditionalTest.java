@@ -17,19 +17,19 @@ import com.minicoze.server.modelmanagement.vo.ModelCredentialsVO;
 /**
  * {@link DevLlmConfig} 与队友实现共存性测试。
  *
- * <p>🔴 <b>防的是应用起不来</b>：{@code AgentConfigServiceImpl} 用
+ * 防的是应用起不来：{@code AgentConfigServiceImpl} 用
  * {@code ObjectProvider.getIfAvailable()} 取 {@link ModelConnectionProvider}。
- * Spring 的 {@code getIfAvailable()} 在<b>存在多个候选</b>时抛
+ * Spring 的 {@code getIfAvailable()} 在存在多个候选时抛
  * {@code NoUniqueBeanDefinitionException}——这会让应用启动直接失败，
  * 而且报错信息指向 {@code AgentConfigServiceImpl}，离真正的冲突点（两个 Bean）
  * 很远，排查成本高。
  *
- * <p>🔴 <b>为什么必须用真实容器而不是 new</b>：{@code @ConditionalOnMissingBean}
- * 是<b>容器装配期</b>的条件，靠手工 new 出来的对象根本不会评估它。
+ * 为什么必须用真实容器而不是 new：{@code @ConditionalOnMissingBean}
+ * 是容器装配期的条件，靠手工 new 出来的对象根本不会评估它。
  * 这类「条件装配」逻辑只有真跑一次 Spring 上下文才能验证——
  * 否则测试是假绿（本项目已踩过两次假绿，见 CLAUDE.md 的「防错测试」条目）。
  *
- * <p>🔴 <b>本类不需要 PG / Flyway</b>：{@code ApplicationContextRunner} 只装
+ * 本类不需要 PG / Flyway：{@code ApplicationContextRunner} 只装
  * 指定的 {@code @Configuration}，不加载整个 Spring Boot 上下文。
  */
 class DevLlmConfigConditionalTest {

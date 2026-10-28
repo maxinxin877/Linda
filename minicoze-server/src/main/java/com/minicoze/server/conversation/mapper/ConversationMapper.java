@@ -10,9 +10,9 @@ import com.minicoze.server.conversation.entity.ConversationEntity;
 /**
  * conversation 数据访问（核心 E）。
  *
- * 🔴 禁止被其他模块直接引用：跨模块只许调 Service 或走 HTTP。
+ * 禁止被其他模块直接引用：跨模块只许调 Service 或走 HTTP。
  *
- * ⚠️ 所有对外查询必须带 {@code AND user_id = ?}：会话是用户私有资源，
+ * 所有对外查询必须带 {@code AND user_id = ?}：会话是用户私有资源，
  * 漏掉归属条件即为越权。（{@code AgentTraceMapper.selectIdentityByTraceId} 是反面例子，
  * 它只服务已过内部鉴权的回调。）
  */
@@ -22,11 +22,11 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
     /**
      * 会话列表：排除软删、预览态与零消息会话，按最近更新倒序。
      *
-     * <p>🔴 带 {@code is_preview = FALSE}：预览会话不出现在列表里。但按 id 查详情
+     * 带 {@code is_preview = FALSE}：预览会话不出现在列表里。但按 id 查详情
      * （{@link #selectActiveByIdAndUser}）刻意不带该条件——预览前端靠 start 帧下发的
      * conversationId 做停止与回显。「不出现在列表」≠「按 id 不可访问」。
      *
-     * <p>🔴 带 {@code EXISTS}：过滤零消息会话。已有延迟创建，理论上不该有空会话；
+     * 带 {@code EXISTS}：过滤零消息会话。已有延迟创建，理论上不该有空会话；
      * 但 prepare 阶段若「会话已插、后续步骤异常」且回滚不彻底，仍会留下只有标题的空行。
      *
      * @param userId  当前用户（必带，归属校验）
@@ -54,9 +54,9 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
     /**
      * 活跃会话总数，供分页总页数计算。
      *
-     * <p>🔴 {@code agentId} 占位符必须显式 CAST：PG 推断不出 null 比较的类型。
+     * {@code agentId} 占位符必须显式 CAST：PG 推断不出 null 比较的类型。
      *
-     * <p>🔴 条件必须与 {@link #selectConversationList} <b>逐条一致</b>，尤其不能漏
+     * 条件必须与 {@link #selectConversationList} 逐条一致，尤其不能漏
      * {@code EXISTS}。口径不同步会出现「total 说有 3 页、翻到第 3 页是空的」。
      */
     @Select("""
@@ -72,7 +72,7 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
     /**
      * 取活跃会话（{@code deleted_at IS NULL}）。
      *
-     * 🔴 归属校验写在 SQL 里而非 Java 里：这样「查不到」与「不属于你」返回同一结果
+     * 归属校验写在 SQL 里而非 Java 里：这样「查不到」与「不属于你」返回同一结果
      * （40400），不泄露资源存在性。
      */
     @Select("""
@@ -91,10 +91,10 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
      * → 分配出相同 seq。实测无锁时出现 1:USER 1:USER 2:ASSISTANT 2:ASSISTANT。
      * 锁粒度是单个会话行：同会话 prepare 串行，不同会话完全并行。
      *
-     * ⚠️ 不能在 message 上加锁——{@code SELECT MAX(seq) ... FOR UPDATE} 是聚合查询，
+     * 不能在 message 上加锁——{@code SELECT MAX(seq) ... FOR UPDATE} 是聚合查询，
      * PG 报 {@code FOR UPDATE is not allowed with aggregate functions}。
      *
-     * ⚠️ 新建会话分支用不上本方法：并发请求各建各的会话，不存在争抢。
+     * 新建会话分支用不上本方法：并发请求各建各的会话，不存在争抢。
      */
     @Select("""
             SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
@@ -135,7 +135,7 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
                @Param("title") String title,
                @Param("now") java.time.LocalDateTime now);
 
-    /** 物理删除，不可逆。🔴 仅用于「彻底删除」 */
+    /** 物理删除，不可逆。仅用于「彻底删除」 */
     @Delete("DELETE FROM conversation WHERE id = #{id} AND user_id = #{userId}")
     int deleteHard(@Param("id") Long id, @Param("userId") Long userId);
 }

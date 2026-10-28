@@ -15,9 +15,9 @@ import org.junit.jupiter.api.Test;
 /**
  * {@link StreamOutcome} 抢占语义测试。
  *
- * <p>它守的是一个真实故障：一次流式对话有 5 条路径可能写终态
+ * 它守的是一个真实故障：一次流式对话有 5 条路径可能写终态
  * （done / error 帧 / 流异常 / onError / onTimeout），没有抢占权时会出现
- * 「后写覆盖先写」与「漏写」。这里直接验证：<b>并发抢，只能有一个赢</b>。
+ * 「后写覆盖先写」与「漏写」。这里直接验证：并发抢，只能有一个赢。
  */
 class StreamOutcomeTest {
 

@@ -14,7 +14,7 @@ import reactor.netty.http.client.HttpClient;
 /**
  * AI 服务 HTTP 客户端占位。同步用 RestClient，流式用 WebClient。
  *
- * <p>base-url 一律从 AI_SERVICE_URL 注入且<b>不含任何路径前缀</b>，
+ * base-url 一律从 AI_SERVICE_URL 注入且不含任何路径前缀，
  * 业务路径由代码内常量拼接，避免出现 {@code /ai/ai} 这类重复前缀。
  * 对外健康检查是 {@code /ai/health}（Nginx 只透出这一个精确路径）；
  * Java↔Python 内部调用走 {@link #AI_AGENT_RUN_PATH}，仅容器内网可达、不经 Nginx。
@@ -42,7 +42,7 @@ public class HttpClientConfig {
 
     /**
      * 同步调用 Bean：超时来自 AI_CONNECT_TIMEOUT / AI_READ_TIMEOUT。
-     * <p>🔑 已挂 {@link TraceClientHttpInterceptor}：出站自动注入
+     * 🔑 已挂 {@link TraceClientHttpInterceptor}：出站自动注入
      * {@code X-Trace-Id} + {@code X-Service-Token}，并做响应侧读回比对。
      */
     @Bean
@@ -62,7 +62,7 @@ public class HttpClientConfig {
 
     /**
      * 流式调用 Bean：链路 B 用它消费 Python 返回的 NDJSON。
-     * <p>🔑 已挂 {@link TraceWebClientFilter}：NDJSON 流式链路靠它透传 traceId。
+     * 🔑 已挂 {@link TraceWebClientFilter}：NDJSON 流式链路靠它透传 traceId。
      */
     @Bean
     public WebClient aiWebClient(InternalTokenProperties internalTokenProperties) {

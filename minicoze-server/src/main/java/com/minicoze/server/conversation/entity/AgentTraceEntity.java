@@ -9,7 +9,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 /**
  * 链路运行记录（agent_trace），核心 E 建表 V1.4。
  *
- * ⚠️ 方案 A 身份反查依赖三个前提，改动前必读：
+ * 方案 A 身份反查依赖三个前提，改动前必读：
  * ① 主键必须是 {@code trace_id VARCHAR(32)}，不能换成自增 id → 反查走主键零额外索引；
  * ② 必须含 {@code user_id}——Python 回调只带 X-Trace-Id，userId 由此列反查；
  * ③ 不要加 {@code deleted_at}（流水表，团队规范 §5）→ 真加了反查 SQL 必须同步去掉该条件。

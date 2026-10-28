@@ -15,7 +15,7 @@ import com.minicoze.server.security.CurrentUserHolder;
 /**
  * 历史消息分页。
  *
- * 🔴 必须先校验会话归属再查消息，否则改 URL 里的 id 就能读别人会话。
+ * 必须先校验会话归属再查消息，否则改 URL 里的 id 就能读别人会话。
  */
 @RestController
 @RequestMapping("/conversations")

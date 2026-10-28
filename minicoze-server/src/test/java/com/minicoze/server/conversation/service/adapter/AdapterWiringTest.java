@@ -35,20 +35,18 @@ import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
 
 /**
- * 联调装配测试：<b>真实适配器</b> + 真实 {@code AgentConfigServiceImpl}，
+ * 联调装配测试：真实适配器 + 真实 {@code AgentConfigServiceImpl}，
  * 只把核心 F/C 的 Service 换成桩。验证「队友代码 → 端口 → 装配 → 下发给 Python 的
  * 工具清单」整条链路能通。
  *
- * <p>为什么不用 {@code @SpringBootTest}：会触发 Flyway + Hikari，本机 PG 凭据
+ * 为什么不用 {@code @SpringBootTest}：会触发 Flyway + Hikari，本机 PG 凭据
  * 与 CI 不一致时直接挂（见 {@code AgentTraceQueryServiceTest} 的注释）。
  * 这里只需要 Bean 装配正确，手工 new 出来同样能验，且不依赖任何外部状态。
  *
- * <p>🔴 本类钉死的是<b>跨模块硬契约</b>，改一个字符 Python 侧就 404：
- * <ul>
- *   <li>插件工具名 {@code {pluginCode}__{toolCode}}</li>
- *   <li>工作流工具名 {@code __workflow__{code}}</li>
- *   <li>{@code refId}：插件必须是 pluginId（invoke 路径要它，无法从工具名推导）</li>
- * </ul>
+ * 本类钉死的是跨模块硬契约，改一个字符 Python 侧就 404：
+ * - 插件工具名 {@code {pluginCode}__{toolCode}}
+ * - 工作流工具名 {@code __workflow__{code}}
+ * - {@code refId}：插件必须是 pluginId（invoke 路径要它，无法从工具名推导）
  */
 class AdapterWiringTest {
 

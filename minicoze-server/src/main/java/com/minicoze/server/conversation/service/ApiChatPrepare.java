@@ -8,7 +8,7 @@ import com.minicoze.server.common.model.agent.AgentInfo;
 /**
  * 外部链路准备阶段的产物。
  *
- * <p>与 {@link ChatPrepare} 分开：主链路要打包 conversationId / messageId / seq
+ * 与 {@link ChatPrepare} 分开：主链路要打包 conversationId / messageId / seq
  * （落三张表），外部链路只落 agent_trace，塞一起会让一半字段恒为 null。
  *
  * @param agentInfo 配置快照，systemPrompt 已合并调用方传入的 system；null = 核心 A 未接入

@@ -21,13 +21,13 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
     /**
      * 历史消息分页：按 seq 倒序 + 游标（{@code seq < beforeSeq}）。
      *
-     * 🔴 排序只用 seq，绝不用 created_at：实测 Windows 上连续 5 次
+     * 排序只用 seq，绝不用 created_at：实测 Windows 上连续 5 次
      * {@code LocalDateTime.now()} 有 3 次完全相同（PG TIMESTAMP 精度 6 微秒，
      * 撞的是时钟分辨率）。created_at 相同的行相对顺序由物理位置决定，
      * 删行重插或 UPDATE 移动后会乱。复合排序 {@code created_at, id} 依赖雪花 ID
      * 单机有序性，多机部署不保证。
      *
-     * 🔴 游标参数必须显式 CAST：JDBC 占位符不带类型，PG 报
+     * 游标参数必须显式 CAST：JDBC 占位符不带类型，PG 报
      * {@code could not determine data type of parameter $2}（MySQL 能跑、换 PG 就炸）。
      *
      * @param beforeSeq 游标：只返回 seq 小于它的记录；首页传 null
@@ -49,7 +49,7 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
     /**
      * 取会话中 seq 最大的若干条，按 seq 正序返回。
      *
-     * 🔴 与 {@link #selectPageByConversation} 的区别是排序方向：那个 DESC
+     * 与 {@link #selectPageByConversation} 的区别是排序方向：那个 DESC
      * （给前端分页，最新在前），这个 ASC（组装模型上下文，历史必须正序，
      * 否则模型看到的是倒序对话）。
      *
@@ -82,7 +82,7 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
     /**
      * 会话内当前最大 seq，供 SeqAllocatorServiceImpl 分配连续区间。
      *
-     * 🔴 COALESCE 保证空会话返回 0 而非 null，否则 NPE 会冒到业务层。
+     * COALESCE 保证空会话返回 0 而非 null，否则 NPE 会冒到业务层。
      */
     @Select("SELECT COALESCE(MAX(seq), 0) FROM message WHERE conversation_id = #{conversationId}")
     int selectMaxSeq(@Param("conversationId") Long conversationId);
@@ -90,10 +90,10 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
     /**
      * assistant 占位消息收尾：STREAMING → 终态。
      *
-     * 🔴 {@code AND status = 'STREAMING'} 必需：流式与中断可能同时到达，
+     * {@code AND status = 'STREAMING'} 必需：流式与中断可能同时到达，
      * 少了会出现「后写覆盖先写」——用户点了停止但流刚好正常结束。
      *
-     * 🔴 {@code token_usage} 必须 CAST 成 jsonb：列是 JSONB 而入参是 JSON 字符串，
+     * {@code token_usage} 必须 CAST 成 jsonb：列是 JSONB 而入参是 JSON 字符串，
      * JDBC 按 varchar 传会类型不匹配。
      *
      * @return 影响行数；0 表示已被中断抢先写过终态，调用方应放弃本次写入
@@ -130,7 +130,7 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
     /**
      * 中断收尾：把某条 trace 下仍处于 STREAMING 的 assistant 消息置为 ABORTED。
      *
-     * <p>🔴 {@code AND status = 'STREAMING'} 不可省：中断接口与流线程可能同时到达，
+     * {@code AND status = 'STREAMING'} 不可省：中断接口与流线程可能同时到达，
      * 少了会把已 COMPLETED 的消息改写成 ABORTED（完整回答被标成已中止）。
      *
      * @return 影响行数。0 表示已无 STREAMING 消息（流已自然结束或不存在）
@@ -150,11 +150,11 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
     /**
      * 中断后补写已生成的部分内容。
      *
-     * <p>🔴 与上面的区别：这里<b>不能</b>再要求 {@code status='STREAMING'}。
+     * 与上面的区别：这里不能再要求 {@code status='STREAMING'}。
      * stop 线程先把 message 改成了 ABORTED，流线程随后才带着聚合内容来补写；
      * 若仍带 STREAMING 条件，这次更新永远匹配不到，用户点了停止就丢失已生成内容。
      *
-     * <p>🔴 {@code content = ''} 作为哨兵：只有「中断态且内容为空」才覆盖，
+     * {@code content = ''} 作为哨兵：只有「中断态且内容为空」才覆盖，
      * 不碰已经写入的内容，重复调用也安全。
      *
      * @return 影响行数。0 表示已有内容或消息不是中断态

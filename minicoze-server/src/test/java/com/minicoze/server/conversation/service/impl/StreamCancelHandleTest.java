@@ -16,7 +16,7 @@ import com.minicoze.server.conversation.service.StreamCancelHandle;
 /**
  * {@link StreamCancelHandle} 的取消语义。
  *
- * <p>这两个用例守的是「中断断流」最容易写错的两处：取消是否幂等、取消后状态是否可见。
+ * 这两个用例守的是「中断断流」最容易写错的两处：取消是否幂等、取消后状态是否可见。
  */
 class StreamCancelHandleTest {
 

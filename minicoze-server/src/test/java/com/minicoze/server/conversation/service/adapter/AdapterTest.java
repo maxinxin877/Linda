@@ -24,20 +24,18 @@ import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 /**
  * 适配器测试：只验「跨模块翻译」这一段，不碰数据库、不起 Spring 容器。
  *
- * <p>🔴 重点防三类回归：
- * <ol>
- *   <li><b>parameters 的类型责任在核心 F</b>：自 10-27 起核心 F 的
- *       {@code getToolsByPluginIds} 用 {@code toParametersMap()} 把 {@code JsonNode}
- *       转成 {@code Map} 再返回，适配器只做映射。仍保留 {@code JsonNode} 兜底分支
- *       （核心 F 回退时不炸对话），但**不再对 String 做二次解析**——拒绝无脑解析。</li>
- *   <li><b>空入参不能退化成查全量</b>：null / 空列表必须直接返回空，
- *       否则没绑插件的 Agent 会拿到全公司工具。</li>
- *   <li><b>工作流的 status 不该由适配器再判一次</b>：核心 C 的
- *       {@code getWorkflowsByIds} 已在 SQL 层 {@code eq(status,"active")} +
- *       {@code isNull(deletedAt)}，出口只有可用工作流。适配器若再逐条
- *       {@code getWorkflowDetail} 补查，既是 N 次多余查询，也把对方的
- *       「哪些状态算可用」这条业务规则抄了一份（正是 docs/18 §7.3 要防的重复定义）。</li>
- * </ol>
+ * 重点防三类回归：
+ * - parameters 的类型责任在核心 F：自 10-27 起核心 F 的
+ *   {@code getToolsByPluginIds} 用 {@code toParametersMap()} 把 {@code JsonNode}
+ *   转成 {@code Map} 再返回，适配器只做映射。仍保留 {@code JsonNode} 兜底分支
+ *   （核心 F 回退时不炸对话），但**不再对 String 做二次解析**——拒绝无脑解析。
+ * - 空入参不能退化成查全量：null / 空列表必须直接返回空，
+ *   否则没绑插件的 Agent 会拿到全公司工具。
+ * - 工作流的 status 不该由适配器再判一次：核心 C 的
+ *   {@code getWorkflowsByIds} 已在 SQL 层 {@code eq(status,"active")} +
+ *   {@code isNull(deletedAt)}，出口只有可用工作流。适配器若再逐条
+ *   {@code getWorkflowDetail} 补查，既是 N 次多余查询，也把对方的
+ *   「哪些状态算可用」这条业务规则抄了一份（正是 docs/18 §7.3 要防的重复定义）。
  */
 class AdapterTest {
 
@@ -258,7 +256,7 @@ class AdapterTest {
     /**
      * 工作流服务桩。
      *
-     * 🔴 {@code getWorkflowDetail} 刻意做成「一被调用就抛异常」：核心 C 的
+     * {@code getWorkflowDetail} 刻意做成「一被调用就抛异常」：核心 C 的
      * {@code getWorkflowsByIds} 已在 SQL 层过滤 status 与软删，适配器**不该**
      * 再逐条补查。这样任何回归（有人把补查逻辑加回来）都会立刻把测试打红。
      *

@@ -13,13 +13,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /**
  * AgentConfig 契约测试（2026-10-21）。
  *
- * <p>🔴 <b>防的是「模型连接信息没送到 Python」</b>：改动前
+ * 🔴 防的是「模型连接信息没送到 Python」：改动前
  * {@code baseUrl} / {@code apiKey} 是 Python 侧的固定配置项，
  * 装配时根本不进请求体。现在改为由 Java 按 Agent 动态装配并下发，
  * 契约字段名必须与 Python 侧 {@code app/agent/schema.py} 逐字一致
  * （{@code baseUrl} / {@code apiKey}），少一个 Python 就读不到。
  *
- * <p>⚠️ <b>不起 Spring 容器</b>：本测试只验 JSON 字段名，不需要上下文
+ * ⚠️ 不起 Spring 容器：本测试只验 JSON 字段名，不需要上下文
  * （起容器会因 {@code AGENT_INTERNAL_TOKEN} 未配置而失败）。
  */
 class AgentRuntimeContextContractTest {

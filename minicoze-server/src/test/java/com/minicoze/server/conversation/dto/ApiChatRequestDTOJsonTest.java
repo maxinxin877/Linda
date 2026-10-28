@@ -14,33 +14,29 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /**
  * 外部链路入参的反序列化契约测试。
  *
- * <p>🔴 回答一个高频疑问：<b>「我只想发一句『你好』，为什么还要包 role/content？」</b>
+ * 回答一个高频疑问：「我只想发一句『你好』，为什么还要包 role/content？」
  *
- * <p>这个疑问本身揭示的是两种链路形态的差别，不是我们设计得繁琐：
- * <ul>
- *   <li>主链路 {@code /api/conversations/chat} 的入参是<b>单条 {@code content}</b>，
- *       因为会话 id 已经指出「在哪个上下文里说话」，历史由服务端按 seq 查库拼；</li>
- *   <li>外部链路<b>不落库、不查历史</b>（{@code conversation_id} 恒 null），
- *       服务端每次看到的都是第一次 —— 调用方要带上下文，只能把历史全量塞进请求体。</li>
- * </ul>
+ * 这个疑问本身揭示的是两种链路形态的差别，不是我们设计得繁琐：
+ * - 主链路 {@code /api/conversations/chat} 的入参是单条 {@code content}，
+ *   因为会话 id 已经指出「在哪个上下文里说话」，历史由服务端按 seq 查库拼；
+ * - 外部链路不落库、不查历史（{@code conversation_id} 恒 null），
+ *   服务端每次看到的都是第一次 —— 调用方要带上下文，只能把历史全量塞进请求体。
  * 所以 {@code messages[]} 里的 {@code role} 不是给「一句你好」用的，
  * 是给「第三轮对话」用的：不带 role 服务端无法区分哪句是 AI 说的、哪句是用户说的。
  *
- * <p>真正要守住的是下面两条：单条也要能发（顺带说明不繁琐），以及
- * 退化成 {@code content} 字符串时会<b>静默变 null</b> 而不是报错 —— 后者是坑。
+ * 真正要守住的是下面两条：单条也要能发（顺带说明不繁琐），以及
+ * 退化成 {@code content} 字符串时会静默变 null 而不是报错 —— 后者是坑。
  */
 class ApiChatRequestDTOJsonTest {
 
     /**
-     * 🔴 必须用 Spring Boot 的 builder 构造，不能直接 {@code new ObjectMapper()}。
+     * 必须用 Spring Boot 的 builder 构造，不能直接 {@code new ObjectMapper()}。
      *
-     * <p>两者对未知字段的默认行为相反：
-     * <ul>
-     *   <li>裸 {@code new ObjectMapper()} —— {@code FAIL_ON_UNKNOWN_PROPERTIES = true}，
-     *       遇到不认识的字段直接抛 {@code UnrecognizedPropertyException}；</li>
-     *   <li>Spring Boot 的 builder —— 默认置为 {@code false}（忽略未知字段）。</li>
-     * </ul>
-     * 本测试断言的是<b>真实运行环境</b>（Spring MVC 用容器里的 ObjectMapper），
+     * 两者对未知字段的默认行为相反：
+     * - 裸 {@code new ObjectMapper()} —— {@code FAIL_ON_UNKNOWN_PROPERTIES = true}，
+     *   遇到不认识的字段直接抛 {@code UnrecognizedPropertyException}；
+     * - Spring Boot 的 builder —— 默认置为 {@code false}（忽略未知字段）。
+     * 本测试断言的是真实运行环境（Spring MVC 用容器里的 ObjectMapper），
      * 所以必须走 builder。实测反例：用裸 mapper 断言「isPreview 被忽略」会失败，
      * 而线上 curl 传 isPreview 明明是通的 —— 差别就在这一处。
      */

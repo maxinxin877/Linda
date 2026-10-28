@@ -12,13 +12,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 /**
  * 核心 E 三个 Mapper 的**真实 PostgreSQL** 集成测试。
  *
- * <p>🔴 <b>本测试的存在理由是防回归</b>：曾经三个 Mapper 的可空参数都用
+ * 本测试的存在理由是防回归：曾经三个 Mapper 的可空参数都用
  * {@code #{x} IS NULL} 写法，而 JDBC 占位符不带类型信息，
  * PostgreSQL 无法推断类型，直接报：
  * <pre>ERROR: could not determine data type of parameter $2</pre>
- * <p>这类 Bug 在「不连库的纯 Mockito 单测」里<b>永远测不出来</b> —— 必须真连 PG。
+ * 这类 Bug 在「不连库的纯 Mockito 单测」里永远测不出来 —— 必须真连 PG。
  *
- * <p><b>为什么默认跳过、需显式开启</b>：{@code @SpringBootTest} 会拉起 Flyway +
+ * 为什么默认跳过、需显式开启：{@code @SpringBootTest} 会拉起 Flyway +
  * Hikari，依赖本机真实 PG 凭据（各人不同），CI 上必然挂。
  * 与 {@code AgentTraceQueryServiceTest} 同样的取舍：让默认测试不依赖外部状态。
  * 本机跑法：

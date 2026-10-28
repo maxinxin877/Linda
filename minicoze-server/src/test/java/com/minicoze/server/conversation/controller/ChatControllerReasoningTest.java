@@ -14,12 +14,12 @@ import org.junit.jupiter.api.Test;
 /**
  * 推理模型标记位识别测试（2026-10-23）。
  *
- * <p>🔴 <b>为什么重要</b>：推理模型（DeepSeek-V4-Pro）的思考过程走
+ * 为什么重要：推理模型（DeepSeek-V4-Pro）的思考过程走
  * {@code reasoning_content}，与正式答案 {@code content} 是两个字段。
  * Java 侧若把思考过程也累加进 {@code message.content}，
  * 用户刷新后看到的就是「思考过程 + 答案」的拼接体。
  *
- * <p>7 类事件是冻结契约，思维链不新增第 8 类事件，
+ * 7 类事件是冻结契约，思维链不新增第 8 类事件，
  * 靠 token 帧上的 {@code reasoning} 标记位区分。
  */
 class ChatControllerReasoningTest {
@@ -27,11 +27,11 @@ class ChatControllerReasoningTest {
     /**
      * 调用被测的私有方法。
      *
-     * <p>🔴 {@code isReasoning} 是 private：它是 Controller 内部的纯判定逻辑，
+     * {@code isReasoning} 是 private：它是 Controller 内部的纯判定逻辑，
      * 不值得为测试放宽可见性（改成 protected/package-private 反而扩大了 API 面）。
      * 反射调用在这里是权衡后的选择。
      *
-     * <p>实例也走反射拿：{@code ChatController} 的构造器要 6 个依赖，
+     * 实例也走反射拿：{@code ChatController} 的构造器要 6 个依赖，
      * 造一个全是 null 的实例不现实（虽然本方法不碰依赖），
      * 用 {@code Unsafe} 之外的干净办法是反射调无参构造 —— 但它没有无参构造。
      * 所以直接用构造器反射传 null，方法本身不依赖任何字段。

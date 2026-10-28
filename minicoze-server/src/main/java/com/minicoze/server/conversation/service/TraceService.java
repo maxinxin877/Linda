@@ -8,7 +8,7 @@ import com.minicoze.server.conversation.vo.TraceVO;
 /**
  * agent_trace 写入与查询（对外调用面）。
  *
- * 🔴 本接口服务对外调用，方法必须带 userId 做归属校验。内部回调（Python 带
+ * 本接口服务对外调用，方法必须带 userId 做归属校验。内部回调（Python 带
  * X-Trace-Id 反查）走 {@link AgentTraceQueryService}，那条刻意不加归属条件
  * （user_id 正是要查出来的）——两者互抄即为越权：对外用了内部那条，
  * 任何登录用户改 URL 就能看别人的链路。
@@ -33,7 +33,7 @@ public interface TraceService {
 
     /**
      * 初始化一条 RUNNING 链路，准备阶段事务内调用。
-     * 🔴 主键冲突（PG 23505）抛 DuplicateKeyException，由 ChatService 转成 40901。
+     * 主键冲突（PG 23505）抛 DuplicateKeyException，由 ChatService 转成 40901。
      */
     void initRunning(AgentTraceEntity entity);
 

@@ -16,24 +16,22 @@ import com.minicoze.server.conversation.entity.MessageEntity;
 /**
  * 历史消息组装测试（2026-10-24）。
  *
- * <p>🔴 <b>防的是两个真实缺陷</b>：
- * <ol>
- *   <li><b>历史 USER 消息被全过滤掉</b>：旧判据
- *       {@code !"USER".equals(role) || traceId == null}，对 USER 消息求值 =
- *       {@code false || (traceId == null)}。而每条 USER 消息都带 traceId
- *       （prepare 阶段必设）→ <b>历史里的 USER 消息一条都进不了上下文</b>，
- *       模型只看得到 assistant 的回答，看不到用户问过什么。</li>
- *   <li><b>历史顺序是倒的</b>：{@code pageByConversation} 的 SQL 是
- *       {@code ORDER BY seq DESC}（分页给前端看，最新在前），
- *       直接拿去组装上下文 → 模型看到「先答后问」的对话。</li>
- * </ol>
+ * 防的是两个真实缺陷：
+ * - 历史 USER 消息被全过滤掉：旧判据
+ *   {@code !"USER".equals(role) || traceId == null}，对 USER 消息求值 =
+ *   {@code false || (traceId == null)}。而每条 USER 消息都带 traceId
+ *   （prepare 阶段必设）→ 历史里的 USER 消息一条都进不了上下文，
+ *   模型只看得到 assistant 的回答，看不到用户问过什么。
+ * - 历史顺序是倒的：{@code pageByConversation} 的 SQL 是
+ *   {@code ORDER BY seq DESC}（分页给前端看，最新在前），
+ *   直接拿去组装上下文 → 模型看到「先答后问」的对话。
  */
 class ChatControllerHistoryTest {
 
     /**
      * 调被测的私有方法 {@code historyOf}。
      *
-     * <p>🔴 走反射：{@code historyOf} 是 Controller 内部逻辑，
+     * 走反射：{@code historyOf} 是 Controller 内部逻辑，
      * 不值得为测试放宽可见性。
      */
     @SuppressWarnings("unchecked")
@@ -194,7 +192,7 @@ class ChatControllerHistoryTest {
     /**
      * 只桩 {@code listRecentByConversation} 的 MessageService。
      *
-     * <p>🔴 只实现这一个方法，其余抛 UnsupportedOperationException——
+     * 只实现这一个方法，其余抛 UnsupportedOperationException——
      * 被测逻辑只碰它，实现多了就说明生产代码有意外依赖。
      */
     private static final class StubMessageService
@@ -229,7 +227,7 @@ class ChatControllerHistoryTest {
         /**
          * 中断收尾，被测的历史组装逻辑不碰它。
          *
-         * <p>必须实现（哪怕抛异常）：接口新增抽象方法后，所有手写桩都要跟上，
+         * 必须实现（哪怕抛异常）：接口新增抽象方法后，所有手写桩都要跟上，
          * 否则整个测试模块编译不过——这也是「改接口要顺带 grep 所有 implements」的提醒。
          */
         @Override

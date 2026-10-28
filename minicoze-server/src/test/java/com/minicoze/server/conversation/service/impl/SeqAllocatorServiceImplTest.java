@@ -19,7 +19,7 @@ import com.minicoze.server.conversation.mapper.MessageMapper;
 /**
  * {@link SeqAllocatorServiceImpl} 测试。
  *
- * 🔴 重点防「同一次发送自撞号」：分两次调 nextSeq 时，两次 SELECT MAX(seq)
+ * 重点防「同一次发送自撞号」：分两次调 nextSeq 时，两次 SELECT MAX(seq)
  * 可能拿到同一个值，导致 user 消息与 assistant 占位 seq 相同、顺序颠倒。
  */
 @ExtendWith(MockitoExtension.class)

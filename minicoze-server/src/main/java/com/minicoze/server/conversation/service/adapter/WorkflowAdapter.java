@@ -22,7 +22,7 @@ import com.minicoze.server.workflow.service.WorkflowService;
  * 数据来源走 {@code getWorkflowsByIds}（批量、只查需要的 id），不走
  * {@code listWorkflows}（那是全量，没绑工作流的 Agent 会白查一遍全表）。
  *
- * 🔴 必须在这里消化的缺口（已与 docs/19 的 Q3 对齐）：
+ * 必须在这里消化的缺口（已与 docs/19 的 Q3 对齐）：
  *
  * {@code parameters} 没有权威来源：{@code workflow} 表只有 {@code definition}
  * （画布 JSON），没有 {@code input_schema} 字段；{@code StartNodeExecutor} 也只
@@ -30,12 +30,12 @@ import com.minicoze.server.workflow.service.WorkflowService;
  * 空 schema —— 模型知道有这个工作流可调，但不知道要传什么参数。**不要单方面
  * 从 definition 里猜参数**，那需要与核心 C 先对齐格式。
  *
- * 🔴 <b>status 判断不在这里做（10-27 修正）</b>：本类曾用「批量取列表 + 逐条
+ * status 判断不在这里做（10-27 修正）：本类曾用「批量取列表 + 逐条
  * {@code getWorkflowDetail} 补 status」来判断可用性，那是错的重复校验。核心 C 的
  * {@code getWorkflowsByIds} 已在 SQL 层 {@code eq(status,"active").isNull(deletedAt)}，
- * <b>出口只有 active 且未软删</b>——再查一遍 status 等于用 N 次查询验证一个已被保证的
+ * 出口只有 active 且未软删——再查一遍 status 等于用 N 次查询验证一个已被保证的
  * 前提，且把「哪些状态可用」这条业务规则在两侧各写一遍（正是 docs/18 §7.3 要防的
- * 重复定义）。现在改为：<b>核心 C 给什么就下发什么</b>，「可用」的判定权归核心 C。
+ * 重复定义）。现在改为：核心 C 给什么就下发什么，「可用」的判定权归核心 C。
  */
 @Component
 public class WorkflowAdapter implements WorkflowPort {

@@ -16,7 +16,7 @@ import com.minicoze.server.security.CurrentUserHolder;
 /**
  * 链路查询。
  *
- * 🔴 详情必须校验 user_id：{@code TraceService#detail} 的 SQL 带
+ * 详情必须校验 user_id：{@code TraceService#detail} 的 SQL 带
  * {@code AND user_id = ?}，不匹配与不存在同返 40400。不要复用
  * {@code AgentTraceMapper#selectIdentityByTraceId}（那条刻意不带归属条件），
  * 否则任何登录用户改 traceId 就能看别人的链路详情。
