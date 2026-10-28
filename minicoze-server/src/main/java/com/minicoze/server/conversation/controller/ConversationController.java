@@ -22,7 +22,7 @@ import jakarta.validation.Valid;
 /**
  * 会话 CRUD。
  *
- * 🔴 {@code @RequestMapping} 不能写 /api 前缀（context-path 已是 /api，
+ * {@code @RequestMapping} 不能写 /api 前缀（context-path 已是 /api，
  * 再写就成 /api/api/conversations）；路径也不带版本号。
  */
 @RestController
@@ -78,7 +78,7 @@ public class ConversationController {
         Long userId = CurrentUserHolder.requireUserId();
         if (!conversationService.restore(id, userId)) {
             // 软删的行不在 selectActiveByIdAndUser 的结果里，需单独确认存在性
-            throw new com.minicoze.server.common.model.BusinessException(
+            throw new com.minicoze.server.common.exception.BusinessException(
                     com.minicoze.server.common.ErrorCode.NOT_FOUND);
         }
         return Result.success(null);
@@ -89,7 +89,7 @@ public class ConversationController {
     public Result<Void> deleteHard(@PathVariable Long id) {
         Long userId = CurrentUserHolder.requireUserId();
         if (!conversationService.deleteHard(id, userId)) {
-            throw new com.minicoze.server.common.model.BusinessException(
+            throw new com.minicoze.server.common.exception.BusinessException(
                     com.minicoze.server.common.ErrorCode.NOT_FOUND);
         }
         return Result.success(null);

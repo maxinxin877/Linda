@@ -9,7 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.vo.KbBriefVO;

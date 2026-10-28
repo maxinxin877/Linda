@@ -1,6 +1,6 @@
 package com.minicoze.server.modelmanagement.service;
 
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 
 /**
  * API Key 加解密。**只做加解密，不做校验**（格式校验在 DTO 上）。

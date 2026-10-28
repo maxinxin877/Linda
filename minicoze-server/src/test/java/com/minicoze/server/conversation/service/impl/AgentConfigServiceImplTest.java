@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.common.model.agent.AgentInfo;
 import com.minicoze.server.common.model.agent.AgentMetaBundle;
@@ -34,17 +34,15 @@ import com.minicoze.server.conversation.service.WorkflowPort;
 /**
  * {@link AgentConfigServiceImpl} 的装配测试。
  *
- * <p>🔴 重点防三类回归：
- * <ol>
- *   <li><b>「拿不到」被混为一谈</b>：核心 A/D 未接入 → 空连接；
- *       <b>模型不可用 → 40401</b>。后者被静默降级会让人排查找错方向。</li>
- *   <li><b>历史轮数的 null / 0 / 负数三态</b>：null 是「未配置」，
- *       0 是「明确不带历史」，两者不能混。</li>
- *   <li><b>工具名编码</b>：插件 {pluginCode}__{toolCode}、工作流
- *       __workflow__{code}。改一个字符对面就 404。</li>
- * </ol>
+ * 重点防三类回归：
+ * - 「拿不到」被混为一谈：核心 A/D 未接入 → 空连接；
+ *   模型不可用 → 40401。后者被静默降级会让人排查找错方向。
+ * - 历史轮数的 null / 0 / 负数三态：null 是「未配置」，
+ *   0 是「明确不带历史」，两者不能混。
+ * - 工具名编码：插件 {pluginCode}__{toolCode}、工作流
+ *   __workflow__{code}。改一个字符对面就 404。
  *
- * <p>⚠️ 不起 Spring 容器：起容器会因 AGENT_INTERNAL_TOKEN 未配置而失败。
+ * 不起 Spring 容器：起容器会因 AGENT_INTERNAL_TOKEN 未配置而失败。
  */
 class AgentConfigServiceImplTest {
 

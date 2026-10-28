@@ -1,7 +1,7 @@
 package com.minicoze.server.knowledge.service.impl;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 
 /**
  * 直连上游（模型服务商）的 HTTP 状态 → 团队错误码映射。

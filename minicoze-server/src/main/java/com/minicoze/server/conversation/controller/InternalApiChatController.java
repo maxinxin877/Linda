@@ -17,7 +17,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.SseEventType;
 import com.minicoze.server.common.constant.TraceConstants;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
 import com.minicoze.server.conversation.dto.ApiChatRequestDTO;
@@ -35,14 +35,14 @@ import jakarta.validation.Valid;
 /**
  * 外部 API / SDK 对话入口（核心 D 调用）。
  *
- * <p>路径 {@code /internal/} 命中 {@code InternalAuthFilter}（校验 {@code X-Service-Token}），
+ * 路径 {@code /internal/} 命中 {@code InternalAuthFilter}（校验 {@code X-Service-Token}），
  * 并由 {@code JwtAuthenticationFilter.authenticateInternal()} 授予
  * {@code ROLE_INTERNAL_SERVICE}。不走 JWT：调用方是同一进程内的核心 D，扩散
  * {@code JWT_SECRET} 等于谁能伪造任意用户；服务间令牌把爆炸半径锁在内部接口。
  *
- * <p>⚠️ context-path 是 /api，对外实际是 {@code POST /api/internal/agent/sdk-stream}。
+ * context-path 是 /api，对外实际是 {@code POST /api/internal/agent/sdk-stream}。
  *
- * <p>与 {@link ChatController} 的差别：user_id 取自 {@code X-User-Id}（D 从 api_key 反查）；
+ * 与 {@link ChatController} 的差别：user_id 取自 {@code X-User-Id}（D 从 api_key 反查）；
  * 不落 conversation / message；没有停止接口，调用方靠断开连接停止。
  */
 @RestController
@@ -57,7 +57,7 @@ public class InternalApiChatController {
     /**
      * 调用方用户 id 请求头。
      *
-     * <p>🔴 由核心 D 从 {@code api_key.user_id} 反查后填入，不能做成请求体字段：
+     * 由核心 D 从 {@code api_key.user_id} 反查后填入，不能做成请求体字段：
      * 请求体由外部调用方控制，信它等于谁都能冒充他人消耗 token、写 agent_trace。
      */
     private static final String USER_ID_HEADER = "X-User-Id";
@@ -83,7 +83,7 @@ public class InternalApiChatController {
     /**
      * 外部流式对话。
      *
-     * <p>准备阶段同步执行：{@code agent_trace} 落库后才有 traceId 可下发 start 帧。
+     * 准备阶段同步执行：{@code agent_trace} 落库后才有 traceId 可下发 start 帧。
      * 重复 traceId 在此抛 40901。
      *
      * @param rawUserId  {@code X-User-Id} 头，必填，缺失/非法直接 40000
@@ -145,7 +145,7 @@ public class InternalApiChatController {
     /**
      * 流式主循环，跑在异步线程，不占请求线程。
      *
-     * <p>与 {@code ChatController#streamTo} 的差别：无 conversationId（历史由调用方自带，
+     * 与 {@code ChatController#streamTo} 的差别：无 conversationId（历史由调用方自带，
      * 不查库）、无 userMessageId（不落 message 表）、无取消路径（调方断连即停止，
      * 走 {@code onError}/{@code onCompletion}）。
      *
@@ -241,7 +241,7 @@ public class InternalApiChatController {
     /**
      * 解析 {@code X-User-Id}。
      *
-     * <p>🔴 必填，缺失直接 40000，不用哨兵值兜底：{@code agent_trace.user_id} 是 NOT NULL，
+     * 必填，缺失直接 40000，不用哨兵值兜底：{@code agent_trace.user_id} 是 NOT NULL，
      * 哨兵值会写进流水表（{@code /usage} 凭空多出「用户 0」），还会让越权校验永远失败，
      * 排查时分不清「没传」还是「传错了」。
      */
@@ -274,7 +274,7 @@ public class InternalApiChatController {
     /**
      * 该 token 帧是否为推理模型的思考过程。
      *
-     * <p>兼容布尔 true 与字符串 "true"：反序列化到 {@code Map<String,Object>} 时
+     * 兼容布尔 true 与字符串 "true"：反序列化到 {@code Map<String,Object>} 时
      * 值类型取决于上游怎么写。
      */
     private boolean isReasoning(Map<String, Object> data) {

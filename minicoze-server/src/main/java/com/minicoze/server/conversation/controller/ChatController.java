@@ -18,7 +18,7 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.SseEventType;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.common.constant.TraceConstants;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
 import com.minicoze.server.conversation.dto.ChatRequestDTO;
@@ -41,7 +41,7 @@ import jakarta.validation.Valid;
  * 链路 A 用 SSE（浏览器↔Java）。前端用 fetch + ReadableStream 读，
  * 不能用 EventSource——后者只支持 GET，无法携带请求体。
  *
- * ⚠️ context-path 是 /api，本类 {@code @RequestMapping("/conversations")}
+ * context-path 是 /api，本类 {@code @RequestMapping("/conversations")}
  * 对外实际是 POST /api/conversations/chat。再写 /api 就成了 /api/api。
  */
 @RestController
@@ -250,7 +250,7 @@ public class ChatController {
     /**
      * 用户中断后，把已生成的部分落库。
      *
-     * <p>stop 线程只改状态、拿不到流线程的聚合缓冲，内容是空的。不管的话，
+     * stop 线程只改状态、拿不到流线程的聚合缓冲，内容是空的。不管的话，
      * 用户点了停止再刷新，已看到的那半段回答就消失了。故由流线程收尾时补写一次。
      */
     private void persistPartialOnAbort(ChatPrepare prep, StringBuilder buffer) {

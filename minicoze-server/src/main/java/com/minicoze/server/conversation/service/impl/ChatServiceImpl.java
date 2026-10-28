@@ -15,7 +15,7 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.MessageStatus;
 import com.minicoze.server.common.constant.TraceConstants;
 import com.minicoze.server.common.constant.TraceStatus;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.common.model.agent.AgentInfo;
 import com.minicoze.server.common.model.agent.AgentMetaBundle;
@@ -49,7 +49,7 @@ public class ChatServiceImpl implements ChatService {
     /**
      * 流式总时长上限（秒）。
      *
-     * <p>🔴 必须与 {@code ChatController.SSE_TIMEOUT_MS}（300s）保持一致。两处分开放是
+     * 必须与 {@code ChatController.SSE_TIMEOUT_MS}（300s）保持一致。两处分开放是
      * 因为 Service 不依赖 Controller；不同步会让错误文案里的秒数与实际超时时间不符。
      */
     private static final int STREAM_TIMEOUT_SECONDS = 300;
@@ -60,7 +60,7 @@ public class ChatServiceImpl implements ChatService {
     private final TraceService traceService;
     private final AgentConfigService agentConfigService;
 
-    /** Agent 配置提供者（核心 A 实现）。🔴 用 ObjectProvider：核心 A 未接入时应用仍要能启动 */
+    /** Agent 配置提供者（核心 A 实现）。用 ObjectProvider：核心 A 未接入时应用仍要能启动 */
     private final ObjectProvider<AgentInfoProvider> agentInfoProvider;
 
     public ChatServiceImpl(ConversationService conversationService,
@@ -78,7 +78,7 @@ public class ChatServiceImpl implements ChatService {
     }
 
     /**
-     * 🔴 铁律①：准备阶段单事务。
+     * 铁律①：准备阶段单事务。
      *
      * REQUIRES_NEW：本方法由 Controller 直接调用（无外层事务），显式声明是为让意图明确，
      * 并防止将来有人在事务里调它时意外加入外层。
@@ -198,7 +198,7 @@ public class ChatServiceImpl implements ChatService {
                 agentInfo);
     }
 
-    /** 🔴 铁律③：终态成功（单事务） */
+    /** 铁律③：终态成功（单事务） */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary) {
@@ -224,7 +224,7 @@ public class ChatServiceImpl implements ChatService {
         conversationService.touch(prep.conversationId(), prep.traceId());
     }
 
-    /** 🔴 铁律③：终态失败（单事务）。中断、异常走这里；超时走 {@link #timeout} */
+    /** 铁律③：终态失败（单事务）。中断、异常走这里；超时走 {@link #timeout} */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void fail(ChatPrepare prep, String partialText, Integer code, String errorMessage) {
@@ -241,7 +241,7 @@ public class ChatServiceImpl implements ChatService {
         conversationService.touch(prep.conversationId(), prep.traceId());
     }
 
-    /** 🔴 铁律③：终态超时（单事务）。与 fail 的唯一差别是 trace 写 TIMEOUT */
+    /** 铁律③：终态超时（单事务）。与 fail 的唯一差别是 trace 写 TIMEOUT */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void timeout(ChatPrepare prep, String partialText) {
@@ -264,7 +264,7 @@ public class ChatServiceImpl implements ChatService {
     /**
      * 中断：链路 RUNNING → ABORTED，同时把 assistant 占位消息收尾为 ABORTED。
      *
-     * <p>🔴 两处都必须写。只改 trace 不改 message，message 会停在 STREAMING 直到流线程
+     * 两处都必须写。只改 trace 不改 message，message 会停在 STREAMING 直到流线程
      * 自然结束再被写成 COMPLETED —— 变成「trace=ABORTED 但 message=COMPLETED」，
      * 前端按 message 状态渲染就看不到"已中止"。
      */

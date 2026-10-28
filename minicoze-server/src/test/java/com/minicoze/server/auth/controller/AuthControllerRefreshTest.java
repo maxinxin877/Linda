@@ -15,7 +15,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 import com.minicoze.server.auth.service.UserService;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.config.JwtProperties;
 import com.minicoze.server.security.CookieUtil;
 import com.minicoze.server.security.JwtTokenProvider;
@@ -26,7 +26,7 @@ import io.jsonwebtoken.security.Keys;
 /**
  * {@link AuthController#refresh} 的异常处理测试。
  *
- * <p>重点覆盖 {@code NumberFormatException}：{@code Long.valueOf(claims.getSubject())}
+ * 重点覆盖 {@code NumberFormatException}：{@code Long.valueOf(claims.getSubject())}
  * 在 sub 非数字时抛的是它而非 {@code JwtException}，漏捕会被兜底成 50000。
  */
 class AuthControllerRefreshTest {

@@ -5,7 +5,7 @@ import java.time.LocalDateTime;
 import org.springframework.stereotype.Service;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.conversation.entity.ConversationEntity;
 import com.minicoze.server.conversation.mapper.ConversationMapper;
 import com.minicoze.server.conversation.service.ConversationService;

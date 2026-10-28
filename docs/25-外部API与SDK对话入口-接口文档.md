@@ -310,12 +310,14 @@ data:{"code":50201,"message":"Agent 服务不可用","data":{"type":"error","dat
 
 ### 4.3 🔴 不要靠 HTTP 状态码判断业务结果
 
-**只有 401 / 403 / 500 是真状态码，其余业务错误一律 HTTP 200**，错误信息只在 body 的 `code` 里。
+**状态码取 `ErrorCode.getHttpStatus()` 逐条映射（方案 A，2026-10-28）**：401xx→401、403xx→403、404xx→404、409xx→409、429xx→429、5xxxx→500/502/504；`400xx` 与 `440xx` 段仍是 **200**。**错误信息始终只在 body 的 `code` 里，判结果只读 `code`。**
 
 | HTTP | 含义 | 谁写的 |
 |---|---|---|
-| **401** | 令牌缺失/错误（`code=40100`） | `InternalAuthFilter` |
-| **403** | 无权限（`code=40300`） | `GlobalExceptionHandler`（E1 起） |
+| **401** | 令牌缺失/错误（`code=40100`） | `InternalAuthFilter` / `GlobalExceptionHandler` |
+| **403** | 无权限（`code=40300`） | `GlobalExceptionHandler` |
+| **404** | 业务码 40400/40401（**不是**「路径不存在」） | `GlobalExceptionHandler` |
+| **200** | 也可能是业务失败（400xx / 440xx 段） | 正常返回路径 |
 | **500** | 未捕获异常（`code=50000`） | `GlobalExceptionHandler` |
 | **200** | **其余一切**，包括参数错、越权以外的不存在、重复提交 | `GlobalExceptionHandler` |
 

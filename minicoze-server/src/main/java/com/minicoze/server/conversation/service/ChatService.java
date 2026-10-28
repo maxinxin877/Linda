@@ -1,12 +1,12 @@
 package com.minicoze.server.conversation.service;
 
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.conversation.dto.ChatRequestDTO;
 
 /**
  * 流式对话主编排：建上下文 → 调 Python → 转 SSE → 落库。
  *
- * 🔴 三条事务铁律（改动前必读）：
+ * 三条事务铁律（改动前必读）：
  * ① 准备阶段一个事务（{@link #prepare}）：建会话 / 插 user / 插 assistant 占位 / 插
  * agent_trace 原子完成；② 流式期间不开事务——流可能持续几十秒，token 在内存累加、
  * 结束后一次性回写；③ 终态阶段一个事务（{@link #finish} / {@link #fail}）：
@@ -19,7 +19,7 @@ public interface ChatService {
      *
      * 四步顺序不可调换：agent_trace.conversation_id 是 NOT NULL，须先有会话才能插链路。
      *
-     * @throws com.minicoze.server.common.model.BusinessException
+     * @throws com.minicoze.server.common.exception.BusinessException
      *         40000 参数非法 / 40400 会话不存在或不属于该用户 /
      *         40901 相同 traceId 已有链路记录（断网重试复用 traceId）
      */
@@ -38,7 +38,7 @@ public interface ChatService {
     /**
      * 铁律③：终态超时（单事务）。
      *
-     * <p>与 {@link #fail} 的区别只在落库的状态值：trace 写 {@code TIMEOUT}、message 写 {@code FAILED}。
+     * 与 {@link #fail} 的区别只在落库的状态值：trace 写 {@code TIMEOUT}、message 写 {@code FAILED}。
      * 不能复用 {@code fail} —— 那样 {@code TIMEOUT} 这个状态永远不会出现在库里，
      * 排障时分不清「模型报错」与「链路卡住超过上限」。
      *

@@ -19,7 +19,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.conversation.dto.ChatRequestDTO;
 import com.minicoze.server.conversation.entity.AgentTraceEntity;
 import com.minicoze.server.conversation.entity.ConversationEntity;
@@ -34,7 +34,7 @@ import com.minicoze.server.conversation.service.TraceService;
 /**
  * {@link ChatServiceImpl} 准备阶段测试。
  *
- * <p>🔴 重点防「预览态会话混进正式列表」：ConversationMapper 的列表与详情都带
+ * 重点防「预览态会话混进正式列表」：ConversationMapper 的列表与详情都带
  * {@code AND is_preview = FALSE}，所以 prepare 必须把请求里的 isPreview
  * 如实写进会话行——写成 false 会让「临时试聊」的会话出现在用户的历史里。
  */

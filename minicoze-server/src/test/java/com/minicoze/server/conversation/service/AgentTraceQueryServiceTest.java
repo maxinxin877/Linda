@@ -12,7 +12,7 @@ import com.minicoze.server.conversation.mapper.AgentTraceMapper;
 import com.minicoze.server.conversation.service.impl.AgentTraceQueryServiceImpl;
 import com.minicoze.server.conversation.vo.AgentTracePrincipalVO;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import org.apache.ibatis.annotations.Select;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,17 +21,17 @@ import org.mockito.Mockito;
 /**
  * 方案 A 身份反查的行为测试（{@link AgentTraceQueryService#resolveByTraceId}）。
  *
- * <p><b>为什么是纯 Mockito 单测而不是 {@code @SpringBootTest}</b>：
+ * 为什么是纯 Mockito 单测而不是 {@code @SpringBootTest}：
  * 本类的 Mapper 已被 mock，压根不需要数据库；而 {@code @SpringBootTest} 会触发
  * Flyway + Hikari 连接，用开发机上的容器凭据（PG 密码因人而异）跑测试必然在
  * CI 上挂掉——曾经就因为 {@code application.yml} 默认写的 {@code minicoze/minicoze}
  * 与本机真实凭据 {@code postgres/postgres} 不一致，导致 8 个用例全部
- * 报 "Failed to load ApplicationContext"。<b>让测试不依赖外部状态，是这里的第一优先级。</b>
+ * 报 "Failed to load ApplicationContext"。让测试不依赖外部状态，是这里的第一优先级。
  * 代价是测不到 Spring 装配；装配问题应由一个独立的最小上下文冒烟测试覆盖。
  *
- * <p><b>为什么这些用例值得存在</b>：本方法是「Python 用 traceId 换用户身份」的唯一入口。
+ * 为什么这些用例值得存在：本方法是「Python 用 traceId 换用户身份」的唯一入口。
  * 一旦被改松（加了模糊匹配、缓存了上次结果、查不到时返回兜底身份），
- * 越权面就静默打开，而功能测试<b>照样全绿</b>。所以这里逐条钉死失败分支。
+ * 越权面就静默打开，而功能测试照样全绿。所以这里逐条钉死失败分支。
  */
 @DisplayName("方案 A：traceId → agent_trace → user_id 身份反查")
 class AgentTraceQueryServiceTest {

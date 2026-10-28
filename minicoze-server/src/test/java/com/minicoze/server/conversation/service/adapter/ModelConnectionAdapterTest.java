@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.agent.AgentInfo;
 import com.minicoze.server.common.model.agent.AgentMetaBundle;
 import com.minicoze.server.conversation.service.AgentInfoProvider;
@@ -28,23 +28,21 @@ import com.minicoze.server.modelmanagement.service.ModelGatewayService;
 import com.minicoze.server.modelmanagement.vo.ModelCredentialsVO;
 
 /**
- * 模型连接联调测试：<b>真实 {@link ModelConnectionAdapter}</b> + 真实
+ * 模型连接联调测试：真实 {@link ModelConnectionAdapter} + 真实
  * {@code AgentConfigServiceImpl}，只把基础 D 的 {@link ModelGatewayService} 换成桩。
  *
- * <p>验证的是「基础 D 给凭据 → 适配器转格式 → 核心 E 装进 AgentConfig → 下发 Python」
- * 这条链，重点是<b>语义边界</b>而不是数据搬运。
+ * 验证的是「基础 D 给凭据 → 适配器转格式 → 核心 E 装进 AgentConfig → 下发 Python」
+ * 这条链，重点是语义边界而不是数据搬运。
  *
- * <p>不用 {@code @SpringBootTest} 的理由同 {@code AdapterWiringTest}：
+ * 不用 {@code @SpringBootTest} 的理由同 {@code AdapterWiringTest}：
  * 会触发 Flyway + Hikari，依赖本机 PG。
  *
- * <p>🔴 本类钉死的三件事：
- * <ol>
- *   <li><b>基础 D 的业务异常必须原样上抛</b>，不能被适配器 catch 成 null——
- *       否则「模型停用(44007)」会被上层统一改写成「不存在(40401)」，用户看不出真相；</li>
- *   <li><b>{@code modelConfigId == null} 返回 null 而不是抛异常</b>：
- *       草稿态 Agent 没配模型是合法的，不是错误；</li>
- *   <li><b>apiKey 原样透传且不出现在日志参数里</b>（本类只验透传，日志靠 code review）。</li>
- * </ol>
+ * 本类钉死的三件事：
+ * - 基础 D 的业务异常必须原样上抛，不能被适配器 catch 成 null——
+ *   否则「模型停用(44007)」会被上层统一改写成「不存在(40401)」，用户看不出真相；
+ * - {@code modelConfigId == null} 返回 null 而不是抛异常：
+ *   草稿态 Agent 没配模型是合法的，不是错误；
+ * - apiKey 原样透传且不出现在日志参数里（本类只验透传，日志靠 code review）。
  */
 class ModelConnectionAdapterTest {
 
@@ -55,7 +53,7 @@ class ModelConnectionAdapterTest {
     /**
      * 记录每次调用的 {@code modelConfigId}，并按预设返回 / 抛异常。
      *
-     * <p>🔴 用「返回值 or 待抛异常」双通道：要在同一个桩里覆盖正常与错误两条路径。
+     * 用「返回值 or 待抛异常」双通道：要在同一个桩里覆盖正常与错误两条路径。
      */
     private static final class GatewayStub implements ModelGatewayService {
 
@@ -114,7 +112,7 @@ class ModelConnectionAdapterTest {
     /**
      * 把适配器的 {@code ObjectProvider} 依赖包一层。
      *
-     * <p>🔴 适配器用 ObjectProvider 接收网关，目的是「装配期不触碰加密服务」——
+     * 适配器用 ObjectProvider 接收网关，目的是「装配期不触碰加密服务」——
      * 见 {@link ModelConnectionAdapter} 类注释。测试里给个直接返回桩的 provider 即可。
      */
     private static ModelConnectionAdapter adapterWith(ModelGatewayService gateway) {

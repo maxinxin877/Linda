@@ -25,7 +25,7 @@ public interface AgentConfigService {
      * @param info   核心 A 的配置快照；null = 未接入，走占位配置
      * @param bundle 工具元数据。prepare 阶段传 {@code AgentMetaBundle.empty()}——该段在事务与行锁内
      *               不能等 IO；只有 streamTo 阶段才带真实结果
-     * @throws com.minicoze.server.common.model.BusinessException 40401 模型配置不可用
+     * @throws com.minicoze.server.common.exception.BusinessException 40401 模型配置不可用
      */
     AgentRuntimeContext.AgentConfig build(AgentInfo info, AgentMetaBundle bundle);
 
@@ -52,8 +52,8 @@ public interface AgentConfigService {
      *                       声明为 Long：前端入参因 JS 精度用 String，服务端内部链路统一用数值
      * @param userMessageId  本轮 user 消息 id，透传给 Python 供工具调用
      *                       回填 plugin_invocation / workflow_run 的 message_id；可空。
-     *                       🔴 是 user 不是 assistant：工具流水要回答「哪一轮提问触发了它」。
-     *                       🔴 只透传不落库：落库是核心 F/C 的事。
+     *                       是 user 不是 assistant：工具流水要回答「哪一轮提问触发了它」。
+     *                       只透传不落库：落库是核心 F/C 的事。
      */
     AgentRuntimeContext buildContext(AgentInfo info,
                                      java.util.List<AgentRuntimeContext.AgentMessage> history,

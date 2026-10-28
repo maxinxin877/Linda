@@ -23,7 +23,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
 import com.minicoze.server.security.TraceIdContext;
 
@@ -33,23 +33,23 @@ import reactor.core.scheduler.Schedulers;
 /**
  * {@link PythonAgentClientServiceImpl} 的 traceId 跨线程传递回归测试。
  *
- * <p>🔴 <b>这个类是为一个真实缺陷写的</b>：原实现用
+ * 这个类是为一个真实缺陷写的：原实现用
  * {@code webClient...subscribe(onNext, onError, onComplete)} 消费 NDJSON 流，
- * <b>没指定 Scheduler</b>，三个回调全都跑在 Reactor 的 IO 线程
+ * 没指定 Scheduler，三个回调全都跑在 Reactor 的 IO 线程
  * （{@code reactor-http-nio-*}）上。MDC 与 {@link TraceIdContext} 都是 ThreadLocal，
  * 不会自动跨线程；{@code TraceMdcTaskDecorator} 只装饰 {@code traceExecutor} 提交的任务，
- * 覆盖不到 Reactor 的事件循环线程。<b>症状</b>：流式期间所有日志打成 {@code [traceId=-]}。
+ * 覆盖不到 Reactor 的事件循环线程。症状：流式期间所有日志打成 {@code [traceId=-]}。
  *
- * <p>🔴 <b>桩必须让回调真的跑在别的线程上，否则测不出任何问题</b>。
+ * 桩必须让回调真的跑在别的线程上，否则测不出任何问题。
  * 这是一个实际踩过的坑：最初用
  * <pre>{@code .exchangeFunction(r -> Mono.just(ClientResponse.create(...).body(...).build()))}</pre>
- * 结果回调在<b>调用线程</b>上同步执行（{@code Mono.just} 是同步发射的），
+ * 结果回调在调用线程上同步执行（{@code Mono.just} 是同步发射的），
  * 于是「去掉修复代码」测试依然全绿——假覆盖。
  * 改为 {@code Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())} 后，
  * 回调落到 {@code boundedElastic-N}，才真正复现缺陷。
  *
- * <p>本类的 {@link #callbacksRunOffCallerThread()} 是那条护栏：它断言回调线程
- * <b>不等于</b>调用线程。少了这一条，其余用例随时可能退化成假覆盖。
+ * 本类的 {@link #callbacksRunOffCallerThread()} 是那条护栏：它断言回调线程
+ * 不等于调用线程。少了这一条，其余用例随时可能退化成假覆盖。
  */
 @DisplayName("PythonAgentClient：traceId 跨 Reactor 线程传递")
 class PythonAgentClientTraceIdTest {
@@ -65,7 +65,7 @@ class PythonAgentClientTraceIdTest {
     /**
      * 造一个回调真的跑在别的线程上的 WebClient。
      *
-     * <p>{@code Mono.fromCallable(...).subscribeOn(boundedElastic)} 是复现缺陷的关键——
+     * {@code Mono.fromCallable(...).subscribeOn(boundedElastic)} 是复现缺陷的关键——
      * 换成 {@code Mono.just(...)} 会让回调同步跑在调用线程，测试将失去意义。
      */
     private WebClient asyncClientReturning(String... ndjsonLines) {
@@ -227,7 +227,7 @@ class PythonAgentClientTraceIdTest {
     /**
      * 与 {@link #onErrorIsNotSwallowed()} 成对：真正超时仍须是 50401。
      *
-     * <p>没有这一条，把兜底分支整个删掉也能让上面那条通过——那就成了另一种假覆盖。
+     * 没有这一条，把兜底分支整个删掉也能让上面那条通过——那就成了另一种假覆盖。
      */
     @Test
     @DisplayName("🔴 真正的超时仍必须是 50401（收窄兜底不能把真超时一起改掉）")

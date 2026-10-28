@@ -44,13 +44,28 @@
 { "code": 0, "message": "ok", "data": null }
 ```
 
-- 业务失败：HTTP 200 + `code != 0`。
-- 未捕获系统异常：HTTP 500，body 仍为上述统一结构。
-- **协议层错误（有意例外，E1 口径 2026-10-27）**：只有 `40100` / `40300` 用真状态码——
-  HTTP 401 + `code 40100`、HTTP 403 + `code 40300`，body 仍是统一结构。
-  这两条与 Filter / Security 层（`RestAuthenticationEntryPoint` / `RestAccessDeniedHandler` /
-  `InternalAuthFilter`）保持一致，避免「同一个码在 Service 层返 200、在 Security 层返 403」。
-  **其余所有业务码（含 40400 / 40901 / 440xx）一律 HTTP 200**，判结果只读 body 的 `code`。
+- **HTTP 状态码口径（方案 A，2026-10-28 拍板）**：状态码统一取团队错误码表第 3 列
+  （即 `ErrorCode.getHttpStatus()`），由 `GlobalExceptionHandler` 逐条映射：
+
+  | 码段 | HTTP 状态 | 说明 |
+  | --- | --- | --- |
+  | `401xx` | 401 | 与 Filter / Security 层一致，否则同码两层不一致 |
+  | `403xx` | 403 | 同上 |
+  | `404xx` | 404 | `40400` 资源不存在、`40401` 模型配置不存在 |
+  | `409xx` | 409 | 状态冲突：重复提交 / 会话已删 / 草稿冲突 / Agent 未发布 |
+  | `429xx` | 429 | 限流 |
+  | `5xxxx` | 500 / 502 / 504 | 内部错误 / 下游不可用 / 超时 |
+  | `400xx`、`440xx` | **200** | 这两个码段在错误码表里第 3 列本就标 200 |
+
+  **body 结构在所有情况下都不变**，仍是 `{code, message, data, traceId}`。
+  **判业务结果请只读 body 的 `code`，不要靠 HTTP 状态分流** —— 200 也可能失败，
+  404 也可能是业务码 40400 而非「路径不存在」。
+- 未捕获系统异常：HTTP 500 + `code 50000`，body 仍为上述统一结构。
+- 🔴 **前端必须同时适配**：`minicoze-web/src/utils/request.ts` 的 axios 失败分支要能从
+  `error.response.data` 取业务 `code` / `message`。否则业务码返真 4xx 时，前端只能显示
+  axios 固定文案「Request failed with status code 404」，后端写的中文提示全部丢失。
+- 本阶段固定错误码：`40000` 参数校验失败、`40100` 未认证或令牌无效、`40300` 无权限、`50000` 服务器内部错误。
+- 占位数据约定：**列表类接口 `data` 为 `[]`，单对象类接口 `data` 为 `null`，不混用。**
 - 本阶段固定错误码：`40000` 参数校验失败、`40100` 未认证或令牌无效、`40300` 无权限、`50000` 服务器内部错误。
 - 占位数据约定：**列表类接口 `data` 为 `[]`，单对象类接口 `data` 为 `null`，不混用。**
 

@@ -3,7 +3,7 @@ package com.minicoze.server.knowledge.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
 import java.time.Instant;
 import java.util.ArrayList;

@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.TraceStatus;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.common.model.agent.AgentInfo;
 import com.minicoze.server.common.model.agent.AgentMetaBundle;
@@ -31,7 +31,7 @@ import com.minicoze.server.conversation.service.TraceService;
 /**
  * {@link ApiChatService} 实现：外部链路的三段事务。
  *
- * <p>刻意不复用 {@link ChatServiceImpl}：主链路要建会话、分配 seq、插两条消息、校验会话归属，
+ * 刻意不复用 {@link ChatServiceImpl}：主链路要建会话、分配 seq、插两条消息、校验会话归属，
  * 外部链路只插链路。合成一个方法会长出大量 {@code if (isExternal)} 分支。
  */
 @Service
@@ -45,7 +45,7 @@ public class ApiChatServiceImpl implements ApiChatService {
     /**
      * 历史消息条数硬上限（兜底）。
      *
-     * <p>🔴 与 Agent 配置的 {@code historyTurns} 是两个概念：本上限是<b>防炸内存的最后一道闸</b>，
+     * 与 Agent 配置的 {@code historyTurns} 是两个概念：本上限是防炸内存的最后一道闸，
      * 与「几轮对话」无关。一条消息可达 4000 字符，1 万条约 40MB，加上模型侧再放大一次就 OOM。
      * 取 400 条 ≈ 200 轮，已高于 {@code MAX_HISTORY_TURNS}(100) 的两倍，正常流量触不到。
      */
@@ -77,7 +77,7 @@ public class ApiChatServiceImpl implements ApiChatService {
     /**
      * 铁律①：单事务，只插 agent_trace 一行。
      *
-     * <p>本方法内有两处 IO（查 Agent 配置、查模型连接），但外部链路无行锁
+     * 本方法内有两处 IO（查 Agent 配置、查模型连接），但外部链路无行锁
      * （不碰 conversation、不分配 seq），不会堵住其他请求。
      */
     @Override
@@ -214,11 +214,11 @@ public class ApiChatServiceImpl implements ApiChatService {
     /**
      * 把外部 messages 拆成「历史 + 本轮输入 + system 文本」。
      *
-     * <p>本轮输入取最后一条 user。它之后只允许 system：若出现 assistant，
+     * 本轮输入取最后一条 user。它之后只允许 system：若出现 assistant，
      * 模型还没看到本轮输入却已有回复，语义无法表达——报 40000 而非静默丢弃，
      * 否则调用方会以为多轮上下文生效了，实际每轮都从同一处开始。
      *
-     * <p>多条 system 按序换行拼接：最终只有一个 systemPrompt 位置，丢任何一条
+     * 多条 system 按序换行拼接：最终只有一个 systemPrompt 位置，丢任何一条
      * 都会让调用方的约束凭空消失。
      */
     private NormalizedMessages normalize(List<ApiChatMessageDTO> messages) {
@@ -288,10 +288,10 @@ public class ApiChatServiceImpl implements ApiChatService {
     /**
      * 历史兜底截断。两道闸：Agent 配置的轮数、以及绝对条数上限。
      *
-     * <p>外部链路的历史由调用方每次全量传入，E 侧不掌握会话，无法在查询层裁剪——
+     * 外部链路的历史由调用方每次全量传入，E 侧不掌握会话，无法在查询层裁剪——
      * 只能在这里兜，否则「传多少发多少」是唯一能撑爆内存与 token 的入口。
      *
-     * <p>🔴 <b>截断点必须落在 user 上</b>：history 是「user 问 / assistant 答」交替的序列，
+     * 截断点必须落在 user 上：history 是「user 问 / assistant 答」交替的序列，
      * 从中间切会让模型收到一段没有提问的「助手自说自话」，语义错乱且部分端点直接 400。
      * 所以从末尾往前数够 N 轮后，再向前找到最近的 user 边界才真正下刀。
      *
@@ -331,7 +331,7 @@ public class ApiChatServiceImpl implements ApiChatService {
     /**
      * 越权校验：Agent 是否属于调用方。
      *
-     * <p>api_key 只证明「你是谁」，不证明「Agent 是你的」。
+     * api_key 只证明「你是谁」，不证明「Agent 是你的」。
      * {@code createdBy} 为 null 时放行：本地 dev 通道没有 Agent 表，
      * 判 null 拒绝对会把上游少一个字段放大成全部不可用。
      */
@@ -356,9 +356,9 @@ public class ApiChatServiceImpl implements ApiChatService {
     /**
      * 把调用方的 system 合并进 Agent 配置的 systemPrompt。
      *
-     * <p>顺序 Agent 配置在前、调用方在后：前者是产品定义的行为约束，优先级更高。
+     * 顺序 Agent 配置在前、调用方在后：前者是产品定义的行为约束，优先级更高。
      *
-     * <p>必须重建而非就地改：record 不可变，且原对象来自核心 A 的查询结果，
+     * 必须重建而非就地改：record 不可变，且原对象来自核心 A 的查询结果，
      * 就地可变会让合并值跨调用累积拼接。
      */
     private AgentInfo mergeSystemPrompt(AgentInfo info, String callerSystem) {

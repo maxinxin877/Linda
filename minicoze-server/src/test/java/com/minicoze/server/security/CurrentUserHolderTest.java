@@ -16,12 +16,12 @@ import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 
 /**
  * {@link CurrentUserHolder} 测试。
  *
- * <p>重点覆盖<b>身份不合法时应返回 40100 而非冒泡成 50000</b> ——
+ * 重点覆盖身份不合法时应返回 40100 而非冒泡成 50000 ——
  * 这是本类存在的根本理由。
  */
 class CurrentUserHolderTest {

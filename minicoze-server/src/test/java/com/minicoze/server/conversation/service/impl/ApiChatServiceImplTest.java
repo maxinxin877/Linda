@@ -26,7 +26,7 @@ import org.springframework.dao.DuplicateKeyException;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.TraceStatus;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.common.model.agent.AgentInfo;
 import com.minicoze.server.conversation.dto.ApiChatMessageDTO;
@@ -41,15 +41,13 @@ import com.minicoze.server.conversation.service.TraceService;
 /**
  * {@link ApiChatServiceImpl} 测试。
  *
- * <p>🔴 重点防三类事故：
- * <ol>
- *   <li><b>越权</b>：拿到一个 api_key 就能跑别人名下的 Agent。
- *       归属校验写错方向（{@code userId.equals(createdBy)} 写成反向没问题，
- *       但判 null 时选错「放行/拒绝」就是事故）；</li>
- *   <li><b>system 消息重复</b>：外部 system 进了 messages → 模型收到两条 system → 端点 400；</li>
- *   <li><b>落库越界</b>：外部链路意外写了 conversation / message，把调用方的
- *       用户前端灌满空会话。</li>
- * </ol>
+ * 重点防三类事故：
+ * - 越权：拿到一个 api_key 就能跑别人名下的 Agent。
+ *   归属校验写错方向（{@code userId.equals(createdBy)} 写成反向没问题，
+ *   但判 null 时选错「放行/拒绝」就是事故）；
+ * - system 消息重复：外部 system 进了 messages → 模型收到两条 system → 端点 400；
+ * - 落库越界：外部链路意外写了 conversation / message，把调用方的
+ *   用户前端灌满空会话。
  */
 @ExtendWith(MockitoExtension.class)
 class ApiChatServiceImplTest {
@@ -100,7 +98,7 @@ class ApiChatServiceImplTest {
     /**
      * 只桩「查 Agent」，不桩 build。
      *
-     * <p>🐛 MockitoExtension 默认 STRICT_STUBS：未被调用的桩会判为
+     * 🐛 MockitoExtension 默认 STRICT_STUBS：未被调用的桩会判为
      * UnnecessaryStubbing 并让用例失败。越权校验在 build 之前就抛了异常，
      * 此时桩 build 反而报错——所以拆成两个方法，各取所需。
      */

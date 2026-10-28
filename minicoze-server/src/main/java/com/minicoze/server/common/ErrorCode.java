@@ -1,36 +1,13 @@
 package com.minicoze.server.common;
 
 /**
- * 全团队统一业务错误码。
- *
- * <p><b>事实来源</b>：飞书《团队错误码约束》表格 —— 全团队唯一真源，各模块共用，
- * <b>不得私自定义</b>。新增或修改须先在该表登记。
- *
- * <p><b>HTTP 状态码口径</b>（E1，2026-10-27 拍板）：<b>只有协议层的
- * {@link #UNAUTHORIZED} 与 {@link #FORBIDDEN} 用真状态码</b>（401 / 403），与 Filter /
- * Security 层保持一致；其余<b>一律 HTTP 200 + {@code code != 0}</b>，
- * 包括本枚举里第 3 个参数写着 404 / 409 / 504 的那些。
- *
- * <p>🔴 <b>第 3 个参数 {@code httpStatus} 目前不参与响应</b>：
- * {@code GlobalExceptionHandler} 只对 40100 / 40300 做特判，其余走 200。它保留下来仅作
- * 「团队表中该码建议的协议语义」参考，<b>不要据此判断线上行为</b>。
- * 详见 {@code GlobalExceptionHandler#handleBusinessException}。
- *
- * <p><b>码段分配</b>（由团队表约定，不要越段使用）：
- * <ul>
- *   <li>{@code 400xx} —— 认证注册（基础 A 为主）</li>
- *   <li>{@code 401xx} —— 未认证 / API Key</li>
- *   <li>{@code 403xx} —— 权限</li>
- *   <li>{@code 404xx} —— 资源不存在</li>
- *   <li>{@code 409xx} —— 状态冲突</li>
- *   <li>{@code 429xx} —— 限流</li>
- *   <li>{@code 440xx} —— 知识库 / 模型 / 插件 / 工作流（核心 A、B、C、D、F）</li>
- *   <li>{@code 5xxxx} —— 服务端与下游</li>
- * </ul>
- *
- * <p>🔴 <b>40000 与 40001 极易混淆，务必分清</b>：
- * {@code 40000} = 参数校验失败（<b>通用码，任何模块都能用</b>）；
- * {@code 40001} = <b>用户名已存在</b>，仅基础 A 注册模块专用。
+ * 全团队统一业务错误码。真源是飞书《团队错误码约束》表格，不得私自定义，新增须先登记。
+ * HTTP 状态码统一取第 3 个参数 httpStatus（2026-10-28 方案 A），由 GlobalExceptionHandler
+ * 按码逐条映射。按字段而不是按码段推断：新增码落在区间外时，区间推断会静默退成 200 且不报错，
+ * 字段漏了则编译期就发现。
+ * 码段分配：400xx 认证注册、401xx 未认证/API Key、403xx 权限、404xx 资源不存在、
+ * 409xx 状态冲突、429xx 限流、440xx 知识库/模型/插件/工作流、5xxxx 服务端与下游。
+ * 40000 与 40001 极易混淆：40000 是参数校验失败（通用），40001 是用户名已存在（仅注册模块）。
  * 参数校验一律用 40000。
  */
 public enum ErrorCode {
@@ -75,7 +52,7 @@ public enum ErrorCode {
 
     /**
      * 资源不存在。
-     * <p>🔴 对外查会话 / 消息 / 链路时，若资源不属于当前用户，<b>同样返回此码而非 40300</b> ——
+     * 对外查会话 / 消息 / 链路时，若资源不属于当前用户，同样返回此码而非 40300 ——
      * 否则「ID 存在但不属于你」会泄露资源存在性，攻击者可据此枚举他人会话 id。
      */
     NOT_FOUND(40400, "资源不存在", 404),
@@ -87,14 +64,14 @@ public enum ErrorCode {
 
     /**
      * 会话已软删除，不可继续对话。
-     * <p>典型：用户删了会话后又发消息。trace 反查命中 {@code ABORTED}（用户中途点了停止）
+     * 典型：用户删了会话后又发消息。trace 反查命中 {@code ABORTED}（用户中途点了停止）
      * 也复用此码——语义一致，都是「这条链路不能再往下走」。
      */
     CONVERSATION_DELETED(40900, "会话已软删除，不可继续对话", 409),
 
     /**
      * 重复提交：相同 traceId 已有链路记录。
-     * <p>典型：断网后重试时复用了同一 traceId，命中 {@code agent_trace} 主键（PG 23505）。
+     * 典型：断网后重试时复用了同一 traceId，命中 {@code agent_trace} 主键（PG 23505）。
      * trace_id 是主键，天然就是幂等键，故不再单独设计 {@code client_request_id}。
      */
     DUPLICATE_SUBMIT(40901, "重复提交：相同 traceId 已有链路记录", 409),
@@ -175,8 +152,7 @@ public enum ErrorCode {
     STREAM_TOO_LONG(50402, "流超长强制断流", 504),
 
     /**
-     * API Key 加密失败：加密服务异常 / 密钥不可用（基础 D）。
-     * <p>🔴 出现此码时**禁止降级为明文存储**，必须整体失败并回滚事务。
+     * API Key 加密失败：加密服务异常 / 密钥不可用。出现此码禁止降级为明文存储，必须整体失败并回滚。
      */
     API_KEY_ENCRYPT_FAILED(50001, "API Key 加密失败", 500);
 
@@ -198,14 +174,24 @@ public enum ErrorCode {
         return message;
     }
 
-    /**
-     * 应返回的 HTTP 状态码。
-     *
-     * <p>🔴 <b>当前不参与响应</b>：只有 40100 / 40300 会被
-     * {@code GlobalExceptionHandler} 特判成真状态码，其余一律 HTTP 200。
-     * 本方法保留作「团队表中该码建议的协议语义」参考，<b>不要据此判断线上行为</b>。
-     */
+    /** 响应时应返回的 HTTP 状态码，由 GlobalExceptionHandler 使用 */
     public int getHttpStatus() {
         return httpStatus;
+    }
+
+    /**
+     * 按业务码数值反查枚举，查不到返回 null。
+     * 必须有它：BusinessException 的 (int customCode, String) 构造器不带枚举对象
+     * （插件模块用了 42 处），不反查的话 new BusinessException(40400, msg) 会兜底 200，
+     * 而同码用枚举构造却返回 404，一个码两种状态。
+     * O(n) 扫描，n 约 40 且只在异常路径调用，可接受。
+     */
+    public static ErrorCode fromCode(int code) {
+        for (ErrorCode value : values()) {
+            if (value.code == code) {
+                return value;
+            }
+        }
+        return null;
     }
 }

@@ -1,7 +1,7 @@
 package com.minicoze.server.common;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
 import java.io.IOException;
@@ -22,12 +22,10 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 全局异常处理。
- *
- * <p>HTTP 状态码取 {@link ErrorCode#getHttpStatus()}（团队错误码表第 4 列逐条标注）。
- * 不用「按 code 范围推断」：新增码若落在所有区间外会静默变200，字段声明则漏了编译不过。
- *
- * <p>直接写响应体而不走 {@code @ResponseBody}：SSE 接口的 Accept 只有
- * {@code text/event-stream}，走内容协商会二次失败并抛栈。
+ * 状态码取 ErrorCode.getHttpStatus()，不用「按 code 段推断」：新增码落在区间外时区间推断会
+ * 静默变 200，字段漏了则编译不过。
+ * 手写响应体而不走 @ResponseBody：SSE 接口的 Accept 只有 text/event-stream，
+ * 走内容协商会二次失败并抛栈。
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -41,38 +39,38 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 业务异常。
-     *
-     * <p>🔴 <b>HTTP 状态码口径（E1，2026-10-27 拍板）</b>：只有<b>协议层</b>错误才用真状态码，
-     * 业务层一律 200 + {@code code != 0}。
-     * <ul>
-     *   <li>{@code 40100} → HTTP 401、{@code 40300} → HTTP 403：与
-     *       {@code RestAuthenticationEntryPoint} / {@code RestAccessDeniedHandler} /
-     *       {@code InternalAuthFilter} 这些<b>不经过本类</b>的路径保持一致。同一个码在两条
-     *       路径下返回不同 HTTP 状态，是联调时最难查的一类问题；</li>
-     *   <li>其余（40000 / 40400 / 40901 / 40903 / 440xx …）→ <b>一律 200</b>。
-     *       尤其 {@code 40400}：它在本模块承载「资源不属于当前用户」的语义（防止枚举他人
-     *       会话 id），做成真 404 会让前端无法区分「路径不存在」与「无权访问」。</li>
-     * </ul>
-     *
-     * <p>⚠️ 不要图省事改成 {@code ErrorCode.getHttpStatus()}：那会让 40400/40901/440xx
-     * 一起变成真 404/409，等于单方面改掉 {@code docs/api.md} 已定的约定。
+     * 业务异常。状态码按 ErrorCode 逐条取值：401xx→401、403xx→403、404xx→404、409xx→409、
+     * 429xx→429、5xxxx→500/502/504，400xx 与 440xx 段仍是 200。
+     * 改口径必须同步 docs/api.md 与前端 request.ts：后者原来只在 axios 成功分支读 body.code，
+     * 业务码返真 4xx 后会跳失败分支，只拿到固定文案，后端的中文提示全丢。
      */
     @ExceptionHandler(BusinessException.class)
     public void handleBusinessException(BusinessException ex, HttpServletResponse response) throws IOException {
         int code = ex.getCode();
+
+        // 正常路径带枚举对象，直接取状态位
+        ErrorCode errorCode = ex.getErrorCode();
+        if (errorCode == null) {
+            // customCode 构造器没有枚举对象，按码值反查，否则同码会退成 200
+            errorCode = ErrorCode.fromCode(code);
+        }
+
         HttpStatus status;
-        if (code == ErrorCode.UNAUTHORIZED.getCode()) {
-            status = HttpStatus.UNAUTHORIZED;
-        } else if (code == ErrorCode.FORBIDDEN.getCode()) {
-            status = HttpStatus.FORBIDDEN;
+        if (errorCode != null) {
+            // resolve 遇到非法值返回 null，setStatus(null) 会 NPE，必须挡住
+            status = HttpStatus.resolve(errorCode.getHttpStatus());
+            if (status == null) {
+                log.warn("ErrorCode {} 的 httpStatus={} 非法，兜底 200",
+                        errorCode.name(), errorCode.getHttpStatus());
+                status = HttpStatus.OK;
+            }
         } else {
             status = HttpStatus.OK;
         }
         write(response, status, Result.fail(code, ex.getMessage()));
     }
 
-    /** 2. @Valid 校验失败 */
+    /** @Valid 校验失败 */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public void handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
                                              HttpServletResponse response) throws IOException {
@@ -83,7 +81,7 @@ public class GlobalExceptionHandler {
                 detail.isEmpty() ? ErrorCode.PARAM_INVALID.getMessage() : detail));
     }
 
-    /** 3. 方法参数约束校验失败 */
+    /** 方法参数约束校验失败 */
     @ExceptionHandler(ConstraintViolationException.class)
     public void handleConstraintViolation(ConstraintViolationException ex,
                                           HttpServletResponse response) throws IOException {
@@ -91,7 +89,7 @@ public class GlobalExceptionHandler {
                 Result.fail(ErrorCode.PARAM_INVALID.getCode(), ex.getMessage()));
     }
 
-    /** 4. 请求体不可读（如 JSON 格式错误）：按参数问题处理 */
+    /** 请求体不可读（如 JSON 格式错误），按参数问题处理 */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public void handleMessageNotReadable(HttpMessageNotReadableException ex,
                                          HttpServletResponse response) throws IOException {
@@ -99,11 +97,9 @@ public class GlobalExceptionHandler {
         write(response, HttpStatus.OK, Result.fail(ErrorCode.PARAM_INVALID));
     }
 
-/**
-     * 路径 / 查询参数类型不匹配（如 {@code GET /api/models/abc}）。
-     *
-     * <p>属于参数问题，必须回 40000；不接这一条会落到兜底 {@code Exception} 变成 50000，
-     * 前端会误以为是服务端故障。
+    /**
+     * 路径 / 查询参数类型不匹配。必须回 40000，不接会落到兜底 Exception 变成 50000，
+     * 前端会当成服务端故障。
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public void handleTypeMismatch(MethodArgumentTypeMismatchException ex,
@@ -120,7 +116,7 @@ public class GlobalExceptionHandler {
         response.setStatus(HttpStatus.NOT_ACCEPTABLE.value());
     }
 
-    /** 6. 请求方法不支持（405） */
+    /** 请求方法不支持（405） */
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public void handleMethodNotSupported(HttpRequestMethodNotSupportedException ex,
                                          HttpServletResponse response) {
@@ -128,14 +124,14 @@ public class GlobalExceptionHandler {
         response.setStatus(HttpStatus.METHOD_NOT_ALLOWED.value());
     }
 
-    /** 7. 路径/静态资源不存在（404） */
+    /** 路径 / 静态资源不存在（404） */
     @ExceptionHandler(NoResourceFoundException.class)
     public void handleNoResourceFound(NoResourceFoundException ex, HttpServletResponse response) {
         log.debug("resource not found: {}", ex.getResourcePath());
         response.setStatus(HttpStatus.NOT_FOUND.value());
     }
 
-    /** 8. 🌟 兜底：未捕获的系统异常 */
+    /** 兜底：未捕获的系统异常 */
     @ExceptionHandler(Exception.class)
     public void handleException(Exception ex, HttpServletResponse response) throws IOException {
         log.error("unhandled exception", ex);
@@ -144,21 +140,17 @@ public class GlobalExceptionHandler {
 
     /**
      * 按错误码 + 自定义消息写响应。
-     *
-     * <p>📌 2026-10-28 补齐：基础 D（陈睿）的 {@code handleTypeMismatch} 调用了本方法，
-     * 但他是在自己分支的旧版 {@code GlobalExceptionHandler} 上写的，那时本方法存在；
-     * 我方 E1（统一 HTTP 状态码口径，4699d21）重构后只留下底层 {@link #write}，
-     * 合并时就成了「找不到符号」。
-     *
-     * <p>HTTP 状态取 {@code code.getHttpStatus()}——E1 之后错误码自带状态位，
-     * 这里不能硬编码 {@code HttpStatus.OK}，否则又会退回「业务失败一律 200」的旧口径。
-     * 🔴 {@code getHttpStatus()} 返回 {@code int} 而非 {@code HttpStatus}
-     * （E1 改造后的签名），所以要包一层 {@code HttpStatus.valueOf}。
+     * 用 resolve 而不是 valueOf：valueOf 遇到未注册的码会抛 IllegalArgumentException，
+     * 在异常处理链路里再抛会导致响应彻底空白。
      */
     private void writeWithCode(HttpServletResponse response, ErrorCode code, String message)
             throws IOException {
-        write(response, HttpStatus.valueOf(code.getHttpStatus()),
-                Result.fail(code.getCode(), message));
+        HttpStatus status = HttpStatus.resolve(code.getHttpStatus());
+        if (status == null) {
+            log.warn("ErrorCode {} 的 httpStatus={} 非法，兜底 200", code.name(), code.getHttpStatus());
+            status = HttpStatus.OK;
+        }
+        write(response, status, Result.fail(code.getCode(), message));
     }
 
     /** 直接写统一结构 JSON */

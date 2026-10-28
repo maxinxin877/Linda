@@ -497,10 +497,10 @@ if (createdBy != null && !createdBy.equals(userId)) {
     40903  Agent 尚未发布，不能正式运行
     40401  模型配置不存在或已删除
 
-  ⚠️【E1 口径订正 2026-10-27】上面原文曾标 (HTTP 409) / (HTTP 404)，
-  **现已改为 HTTP 200 + code != 0**。全团队只有 40100 / 40300 用真状态码，
-  其余一律 200。判断结果请只读 body 的 code，不要靠 HTTP 状态分流。
-  详见 docs/25 §8.1 与 GlobalExceptionHandler。
+  ⚠️【口径订正二 2026-10-28】改为**方案 A：状态码取 `ErrorCode.getHttpStatus()` 逐条映射**。
+  40903→409、40401→404、429xx→429、5xxxx→500/502/504；`400xx` 与 `440xx` 段仍是 200。
+  body 结构不变，**判结果请只读 body 的 code，不要靠 HTTP 状态分流**。
+  详见 docs/api.md §0 与 GlobalExceptionHandler。
 
 八、请求体：E 只收 agentId + messages
   isPreview 和 stream 我们都不接收，理由：两者都只有唯一合法值，是常量不是参数。

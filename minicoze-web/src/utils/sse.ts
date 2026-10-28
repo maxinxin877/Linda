@@ -83,7 +83,19 @@ export async function postSSE(
     });
 
     if (!response.ok || !response.body) {
-      throw new Error(`SSE 请求失败：HTTP ${response.status}`);
+      // 🔴 2026-10-28 起业务失败可能带真 4xx/409（后端按 ErrorCode.httpStatus 逐条映射）。
+      // 此时不进入 SSE，返回的是统一 JSON 信封（见 docs/24 §1.3），
+      // 必须把 body 里的业务 message 捞出来，否则只剩「HTTP 404」这种无信息量的文案。
+      let detail = `SSE 请求失败：HTTP ${response.status}`;
+      try {
+        const body = (await response.json()) as { code?: number; message?: string };
+        if (body && typeof body.code === 'number' && body.message) {
+          detail = body.message;
+        }
+      } catch {
+        // body 不是 JSON（例如网关返回的 HTML 错误页），保留原文案
+      }
+      throw new Error(detail);
     }
 
     const reader = response.body.getReader();

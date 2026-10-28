@@ -24,7 +24,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.model.BusinessException;
+import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentStreamEvent;
 import com.minicoze.server.config.HttpClientConfig;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
@@ -43,7 +43,7 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
     /**
      * 单条流的帧数上限，超限按 {@link ErrorCode#STREAM_TOO_LONG} 断流。
      *
-     * <p>默认 5 万帧且可配置：一帧≈一个 token，推理模型的思维链同样占 {@code max_tokens}，
+     * 默认 5 万帧且可配置：一帧≈一个 token，推理模型的思维链同样占 {@code max_tokens}，
      * 多轮工具调用又会重置预算——阈值定小会误伤正常长任务。它拦的是「模型死循环吐 token」
      * 这类失控，那种情况帧数会到几十万级。
      */
@@ -55,7 +55,7 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
     /**
      * traceId → 取消句柄。
      *
-     * <p>🔴 放在实现类而不是调用方：{@code run()} 阻塞期间句柄还没返回，
+     * 放在实现类而不是调用方：{@code run()} 阻塞期间句柄还没返回，
      * 而「用户点停止」恰恰是这段时间从另一线程进来的。有此表 stop 线程才能定位到流。
      */
     private final Map<String, StreamCancelHandle> inflight = new ConcurrentHashMap<>();
@@ -177,18 +177,18 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
     /**
      * 在回调线程上临时绑定 traceId，执行完毕立即还原。
      *
-     * <p>🔴 <b>为什么需要它</b>：{@code webClient...subscribe(...)} 未指定 Scheduler 时，
+     * 为什么需要它：{@code webClient...subscribe(...)} 未指定 Scheduler 时，
      * 三个回调都跑在 {@code reactor-http-nio-*} 线程上。MDC 与
      * {@link TraceIdContext} 都是 ThreadLocal，不会自动跨线程；而
      * {@code TraceMdcTaskDecorator} 只装饰 {@code traceExecutor} 提交的任务，
      * 覆盖不到 Reactor 的事件循环线程。结果就是流式期间所有日志打成 {@code [traceId=-]}。
      *
-     * <p>🔴 <b>必须用 try/finally 还原快照，而不是简单 clear</b>：Reactor 线程是复用的，
+     * 必须用 try/finally 还原快照，而不是简单 clear：Reactor 线程是复用的，
      * 直接 {@code clear()} 会连带清掉该线程上可能存在的其他上下文；忘记清理则会把本请求的
      * traceId 泄漏给复用该线程的下一个不相干请求。保存「执行前快照」并在 finally 还原，
      * 两种风险都规避。
      *
-     * <p>不用 {@code Hooks.onEachOperator} 或 {@code contextWrite}：前者影响全局所有流、
+     * 不用 {@code Hooks.onEachOperator} 或 {@code contextWrite}：前者影响全局所有流、
      * 埋雷太深；后者只能传 Reactor Context，读不到 {@link TraceIdContext} 这个 ThreadLocal。
      *
      * @param traceId 提交线程上捕获的 traceId；为 null 时只执行不绑定（非请求线程的正常情形）
