@@ -75,4 +75,5 @@ public class HttpClientConfig {
                 .filter(new TraceWebClientFilter(internalTokenProperties))
                 .build();
     }
+
 }

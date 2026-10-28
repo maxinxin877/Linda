@@ -175,8 +175,11 @@ minicoze:
     #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
     #    轮换期可同时配置 primary + previous，服务端暂不接受双值（待 B7 收敛）。
     token: ${AGENT_INTERNAL_TOKEN:}
-  # ===== 基础 D：模型管理（docs/13-模型管理模块接口与数据库开发稿.md）=====
+  # ===== model：模型管理（基础 D）=====
+  # 注意：核心 A 曾用 minicoze.model.base-url 走 HTTP 调模型接口，现已改为直接注入
+  #       ModelConfigService（2026-10-28），该配置项不再使用，已随 modelRestClient 一起清理。
   model:
+    # ----- 基础 D：API Key 加密 -----
     api-key:
       # AES-256-GCM 主密钥：Base64(32 字节)。生成：openssl rand -base64 32
       # 🔴 不入库、不进仓库、不进日志；未配置时 ApiKeyCryptoServiceImpl 构造器直接抛异常（应用起不来）。
@@ -238,3 +241,18 @@ logging:
   level:
     root: ${LOG_LEVEL:INFO}
     com.minicoze.server: ${LOG_LEVEL:INFO}
+
+# ==================== 阿里云 OSS 配置 ====================
+# 用途：文件上传服务（头像、文件、图片统一存储）
+# 密钥从环境变量读取（.env 文件），不硬编码
+# 文档：docs/file-upload-api.md
+aliyun:
+  oss:
+    # OSS 访问域名（华东1杭州）
+    endpoint: ${ALIYUN_OSS_ENDPOINT:oss-cn-hangzhou.aliyuncs.com}
+    # Bucket 名称
+    bucket: ${ALIYUN_OSS_BUCKET:minicoze-files}
+    # AccessKey ID（必须从环境变量读，不写默认值）
+    access-key-id: ${ALIYUN_OSS_ACCESS_KEY_ID}
+    # AccessKey Secret（必须从环境变量读，不写默认值）
+    access-key-secret: ${ALIYUN_OSS_ACCESS_KEY_SECRET}
