@@ -90,6 +90,10 @@ springdoc:
       display-name: 认证与用户
       packages-to-scan: com.minicoze.server.auth
       paths-to-match: /**
+    - group: openapi
+      display-name: 开放平台（Agent 运行 / API Key）
+      packages-to-scan: com.minicoze.server.openapi
+      paths-to-match: /**
 
 knife4j:
   # 关闭后 /doc.html 不可用（与 springdoc 开关共用 DOC_ENABLED）
@@ -118,10 +122,14 @@ minicoze:
 
   core-e:
     # true = 用本地假数据；核心 E 接口路径到位后改 false 并填 base-url
-    mock: true
+    #mock: true
+    mock: false
     # Mock 帧间延迟（毫秒）。0 = 立即推完；想看流式效果设 30~80。
     # ⚠️ 非 0 会切到 reactor 线程，日志里会没有 traceId，属预期
     mock-delay-ms: 0
+
+    base-url: ${CORE_E_BASE_URL:http://127.0.0.1:8081}
+    stream-timeout-ms: 310000
 
 
   internal:

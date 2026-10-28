@@ -97,11 +97,13 @@ public class AgentRunController {
                                      @Valid @RequestBody RunRequestDTO request
     ) {
         Long userId = requireUserId();
+        //在请求线程上取
+        String traceId = TraceIdContext.get();
         //调用上流拿到帧
         Flux<AgentSseFrame> upstream = agentRunService.stream(userId, agentId, request)
                 .timeout(Duration.ofSeconds(RUN_TIMEOUT_SECONDS))
                 .onErrorMap(TimeoutException.class, ex -> new BusinessException(ErrorCode.AGENT_TIMEOUT, "上游60s未返回完整结果"));
-        RunResponseVO vo = upstream.reduce(new RunAggregator(objectMapper, agentId), RunAggregator::accept)
+        RunResponseVO vo = upstream.reduce(new RunAggregator(objectMapper, agentId, traceId), RunAggregator::accept)
                 .map(RunAggregator::toVO)
                 .block();
 
@@ -309,6 +311,7 @@ public class AgentRunController {
     private static final class RunAggregator {
         private final ObjectMapper objectMapper;
         private final String agentId;
+        private final String traceId;
 
         private String messageId;
         private final StringBuilder content = new StringBuilder();
@@ -316,9 +319,10 @@ public class AgentRunController {
         private final Map<String, RunResponseVO.ToolCallVO> toolCalls = new LinkedHashMap<>();
         private RunResponseVO.UsageVO usage;
 
-        RunAggregator(ObjectMapper objectMapper, String agentId) {
+        RunAggregator(ObjectMapper objectMapper, String agentId, String traceId) {
             this.objectMapper = objectMapper;
             this.agentId = agentId;
+            this.traceId = traceId;
         }
 
         RunAggregator accept(AgentSseFrame frame) {
@@ -365,6 +369,12 @@ public class AgentRunController {
                             node.path("ttftMs").asInt(),
                             node.path("durationMs").asInt());
                 }
+                case "error" -> {
+                    //上游降级成error帧时，/run不能静默返回空内容
+                    int code = node.path("code").asInt(ErrorCode.UPSTREAM_ERROR.getCode());
+                    String message = node.path("message").asText("上游执行失败");
+                    throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "上游返回" + code + ":" + message);
+                }
                 default -> {
                     // 未知帧类型：透传策略下不应出现，忽略即可
                 }
@@ -381,8 +391,8 @@ public class AgentRunController {
                     references,
                     new ArrayList<>(toolCalls.values()),
                     usage,
-                    // requestId = 对外 traceId，Result 也会自动带一份
-                    TraceIdContext.get());
+                    this.traceId);
+            // requestId = 对外 traceId，Result 也会自动带一份
         }
     }
 }

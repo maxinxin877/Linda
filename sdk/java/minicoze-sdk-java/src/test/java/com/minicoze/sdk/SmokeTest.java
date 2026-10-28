@@ -7,13 +7,18 @@ import com.minicoze.sdk.model.request.RunRequest;
 import com.minicoze.sdk.model.response.RunResponse;
 
 public class SmokeTest {
-    private static final String API_KEY = "sk-plso6kjyy4yjff4x1wv2pcl1purdw3yo";
+    //key从环境变量读取，仓库不落明文
+    private static final String API_KEY = System.getenv("MINICOZE_API_KEY");
 
-    //    private static final String API_KEY = "sk-这里换你真实的 Key";
-    private static final String AGENT_ID = "123";
+
+    private static final String AGENT_ID = "100";
 
     public static void main(String[] args) {
-
+        if (API_KEY == null || API_KEY.isBlank()) {
+            System.err.println("请先设置环境变量 MINICOZE_API_KEY=sk-xxxx"
+                    + "（IDEA: Run → Edit Configurations → Environment variables）");
+            return;
+        }
         MinicozeClient client = MinicozeClient.builder()
                 .baseUrl("http://localhost:8080/api")
                 .apiKey(API_KEY)

@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * MiniCoze Agent SDK 入口。
@@ -39,6 +40,8 @@ public final class MinicozeClient {
 
     private static final String DEFAULT_BASE_URL = "http://localhost:8080/api";
     private static final String TRACE_HEADER = "X-Trace-Id";
+    private static final Pattern TRACE_ID_PATTERN = Pattern.compile("^[0-9a-f]{32}$");
+    ;
 
     private final String baseUrl;
     private final String apiKey;
@@ -72,7 +75,18 @@ public final class MinicozeClient {
      * @throws MinicozeException 任何失败（网络 / 非 2xx / 业务 code != 0）
      */
     public RunResponse run(String agentId, RunRequest request) {
-        String traceId = newTraceId();
+        return run(agentId, request, null);
+    }
+
+    /**
+     * 带自定义 traceId 的同步调用。
+     *
+     * <p>传同一个 traceId 便于全链路排查；传 null 则自动生成。
+     *
+     * @param traceId 32 位小写十六进制，或 null
+     */
+    public RunResponse run(String agentId, RunRequest request, String traceId) {
+        traceId = resolveTraceId(traceId);
         HttpRequest httpRequest = newRequest(agentId, "run", request, traceId)
                 .header("Accept", "application/json")
                 .timeout(runTimeout)          // ① /run 可以设超时
@@ -111,6 +125,7 @@ public final class MinicozeClient {
         }
     }
 
+
     // ==================== 流式 ====================
 
     /**
@@ -119,8 +134,15 @@ public final class MinicozeClient {
      * <p>⚠️ 回调在调用线程上同步执行，别在里面做耗时操作。
      */
     public void stream(String agentId, RunRequest request, StreamHandler handler) {
+        stream(agentId, request, handler, null);
+    }
+
+    /**
+     * 带自定义 traceId 的流式调用，语义同 {@link #run(String, RunRequest, String)}
+     */
+    public void stream(String agentId, RunRequest request, StreamHandler handler, String traceId) {
         Objects.requireNonNull(handler, "handler 不能为空");
-        String traceId = newTraceId();
+        traceId = resolveTraceId(traceId);
 
         HttpRequest httpRequest = newRequest(agentId, "stream", request, traceId)
                 .header("Accept", "text/event-stream")
@@ -145,16 +167,29 @@ public final class MinicozeClient {
                     continue;
                 }
 
+                boolean sawDone = false;
                 try (SseReader reader = new SseReader(resp.body())) {
                     StreamEvent event;
                     while ((event = reader.next()) != null) {
                         receivedAnyFrame = true;
-                        if (dispatch(event, handler)) {
-                            return;         // done / error 帧：正常收尾
+                        if (dispatch(event, handler, traceId)) {
+                            sawDone = true;     // 只有 done 帧算正常收尾
+                            break;
                         }
                     }
                 }
-                return;                     // EOF 但没有 done 帧：也当作结束
+                if (!sawDone) {
+                    // 🔴 流被关闭但没收到 done：核心 E 300s 静默断连就是这个形态（E 文档 §8.1）
+                    //    一帧都没收到 = 连接刚建就断，可重试；
+                    //    已经吐过帧就不能重试了，重试会让用户看到重复内容
+                    if (!receivedAnyFrame && canRetry(attempt, true)) {
+                        pause(retryPolicy.delayMsBeforeAttempt(attempt + 1));
+                        continue;
+                    }
+                    throw new MinicozeException(
+                            "连接已关闭但未收到 done 帧", 200, -1, traceId, null);
+                }
+                return;
 
             } catch (IOException e) {
                 // ③ 已经吐出过帧，绝不重试 —— 否则用户会看到重复内容
@@ -221,9 +256,12 @@ public final class MinicozeClient {
     }
 
     /**
-     * @return true 表示流应该结束
+     * 分发一帧。
+     *
+     * @return true 表示收到 done，流正常结束
+     * @throws MinicozeException error 帧 —— 上游用 error 替代 done，必须当失败抛出
      */
-    private boolean dispatch(StreamEvent event, StreamHandler handler) {
+    private boolean dispatch(StreamEvent event, StreamHandler handler, String traceId) {
         String type = event.type();
         if (type == null) {
             return false;
@@ -239,8 +277,13 @@ public final class MinicozeClient {
                 return true;
             }
             case "error" -> {
+                // 先回调（让调用方留现场），再抛 —— 只回调不抛的话，
+                // 没实现 onError 的使用者完全感知不到失败，stream() 会静默返回
                 handler.onError(event.data());
-                return true;
+                JsonNode d = event.data();
+                int code = d == null ? -1 : d.path("code").asInt(-1);
+                String msg = d == null ? "上游返回错误" : d.path("message").asText("上游返回错误");
+                throw new MinicozeException(msg, 200, code, traceId, null);
             }
             default -> {
                 // 未知帧类型：向后兼容，忽略
@@ -304,6 +347,18 @@ public final class MinicozeClient {
     private static String newTraceId() {
         // UUID 去掉横线就是 32 位小写 hex，正好满足服务端 ^[0-9a-f]{32}$
         return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private static String resolveTraceId(String traceId) {
+        if (traceId == null || traceId.isBlank()) {
+            return newTraceId();
+        }
+        String t = traceId.trim();
+        if (!TRACE_ID_PATTERN.matcher(t).matches()) {
+            throw new IllegalArgumentException(
+                    "traceId 必须是 32 位小写十六进制，如 0a1b2c3d4e5f60718293a4b5c6d7e8f9");
+        }
+        return t;
     }
 
     // ==================== Builder ====================

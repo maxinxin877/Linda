@@ -11,10 +11,17 @@ import com.minicoze.sdk.retry.RetryPolicy;
  */
 public class RateLimitCase {
 
-    private static final String API_KEY = "sk-plso6kjyy4yjff4x1wv2pcl1purdw3yo";
+    // Key 从环境变量读取，仓库里不落明文（架构文档 §13 验收项）
+    private static final String API_KEY = System.getenv("MINICOZE_API_KEY");
+
     private static final String AGENT_ID = "123";
 
     public static void main(String[] args) {
+        if (API_KEY == null || API_KEY.isBlank()) {
+            System.err.println("请先设置环境变量 MINICOZE_API_KEY=sk-xxxx"
+                    + "（IDEA: Run → Edit Configurations → Environment variables）");
+            return;
+        }
         MinicozeClient client = MinicozeClient.builder()
                 .baseUrl("http://localhost:8080/api")
                 .apiKey(API_KEY)
@@ -22,21 +29,17 @@ public class RateLimitCase {
                 .retryPolicy(RetryPolicy.disabled())
                 .build();
 
-        // 第一次：消耗掉唯一的名额
-        client.stream(AGENT_ID, RunRequest.of("hi"), new StreamHandler() {
-        });
-        System.out.println("[1st] 正常通过");
-
-        // 第二次：同一秒内，必被限流
+        // 前提：该 Key 的 daily_limit 已调小到今天已用次数以下，必被限流
         try {
             client.stream(AGENT_ID, RunRequest.of("hi"), new StreamHandler() {
             });
-            System.out.println("[429-case] 没被限流？不应该");
+            System.out.println("[quota-case] 没被限流？不应该");
         } catch (MinicozeException e) {
-            System.out.println("[429-case] code=" + e.getCode()
+            System.out.println("[quota-case] code=" + e.getCode()
                     + " httpStatus=" + e.getHttpStatus()
                     + " traceId=" + e.getTraceId()
                     + " msg=" + e.getMessage());
         }
     }
+
 }

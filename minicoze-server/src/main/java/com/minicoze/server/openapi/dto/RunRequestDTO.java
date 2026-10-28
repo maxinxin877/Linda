@@ -1,5 +1,6 @@
 package com.minicoze.server.openapi.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
@@ -21,12 +22,15 @@ public record RunRequestDTO(
         List<MessageDTO> messages,
 
         /** 同步接口恒 false，可省略；流式恒 true */
+        @Schema(description = "同步接口恒为 false，流式恒为 true；本期由端点决定，传值无效", example = "false")
         Boolean stream,
 
         /** 覆盖 AgentConfig；本期 Mock 不消费 */
+        @Schema(description = "本期不生效，仅接收。覆盖 Agent 配置用", example = "0.7")
         Float temperature,
 
         /** 覆盖 AgentConfig；本期 Mock 不消费 */
+        @Schema(description = "本期不生效，仅接收", example = "2048")
         Integer maxTokens
 ) {
 }
