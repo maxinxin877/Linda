@@ -150,26 +150,16 @@ function AppLayout() {
   const resetRoute = useResetRoute()
   
   return (
-    <Layout style={{minHeight:'100vh'}}>
-      {/* 侧边栏 */}
-      <Sider trigger={null} collapsible collapsed={collapsed} style={{background:'#F7F8FA'}}>
-        <div style={{ 
-          height: 32, 
-          margin: 16, 
-          borderRadius: 6,
-          display:'flex',
-          alignItems:'center',
-          justifyContent:'center' }}
-        >
-          {/* 点击logo可以返回欢迎页 */}
-          <MiniCozeLogo height={'60px'} onClick={resetRoute}/>
-        </div>
+    <Layout style={{ minHeight: '100vh' }}>
+      <Header>
         <Menu
-          theme="light"  
-          mode="inline"
-          style={{background:'transparent'}}
+          theme="dark"
+          mode="horizontal"
           selectedKeys={[location.pathname]}
-          items={menuItems}
+          items={[
+            { key: '/', label: <Link to="/">首页</Link> },
+            { key: '/chat', label: <Link to="/chat">对话</Link> }
+          ]}
         />
       </Sider>
 

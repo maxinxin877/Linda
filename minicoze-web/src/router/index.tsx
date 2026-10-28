@@ -3,24 +3,6 @@ import { createBrowserRouter } from 'react-router-dom';
 import AppLayout from '../layouts/AppLayout';
 import ChatPage from '../pages/ChatPage';
 import HomePage from '../pages/HomePage';
-import AppWelcomePage from '@/pages/AppWelcomePage';
-import AgentPage from '@/pages/AgentPage';
-import WorkflowPage from '@/pages/WorkflowPage';
-import SdkPage from '@/pages/SdkPage';
-import PluginPage from '@/pages/Plugin';
-import SettingPage from '@/pages/SettingPage';
-import FileListPage from '@/pages/FileListPage';
-import NoFoundPage from '@/pages/NoFoundPage';
-import KnowledgePage from '@/pages/KnowledgePage';
-import ModelsPage from '@/pages/models/ModelsPage';
-import ErrorBoundary from '@/components/status/ErrorBoundary';
-
-
-const boundaryWrapper = (
-  <ErrorBoundary>
-    <div/>
-  </ErrorBoundary>
-)
 
 // 路由占位：/ 首页、/chat 对话页
 const router = createBrowserRouter([
@@ -39,6 +21,8 @@ const router = createBrowserRouter([
     children: [
       // 对话页，独立入口
       { index: true, element: <ChatPage /> },         
+      { path: 'agents', element: <AgentsPage /> },
+      { path: 'agents/:agentId/edit', element: <AgentEditPage /> },
       { path: 'chat/:id', element: <ChatPage /> },   
       
       // 其他模块

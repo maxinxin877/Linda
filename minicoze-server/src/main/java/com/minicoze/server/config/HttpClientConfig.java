@@ -39,6 +39,7 @@ public class HttpClientConfig {
 
     @Value("${minicoze.ai.read-timeout-ms}")
     private int readTimeoutMs;
+    @Value("${minicoze.model.base-url:http://localhost:8080}") private String modelBaseUrl;
 
     /**
      * 同步调用 Bean：超时来自 AI_CONNECT_TIMEOUT / AI_READ_TIMEOUT。
@@ -75,4 +76,10 @@ public class HttpClientConfig {
                 .filter(new TraceWebClientFilter(internalTokenProperties))
                 .build();
     }
+
+    @Bean
+    public RestClient modelRestClient() {
+        return RestClient.builder().baseUrl(modelBaseUrl).build();
+    }
+
 }
