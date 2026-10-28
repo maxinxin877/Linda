@@ -3,6 +3,7 @@ package com.minicoze.server.knowledge.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -159,5 +160,75 @@ class MarkdownChunkerTest {
 
         assertThat(chunks).isNotEmpty();
         assertThat(chunks).allSatisfy(c -> assertThat(c.length()).isLessThanOrEqualTo(500));
+    }
+
+    @Test
+    @DisplayName("列表里的代码块不被从中间切断")
+    void codeBlockInListNotSplit() {
+        // 代码块每行都缩进两格，才能被 flexmark 认成列表项里的围栏代码块
+        String code = String.join("\n", IntStream.range(0, 60)
+                .mapToObj(i -> "  x" + (i % 10) + ";")
+                .toList());
+        String wholeBlock = "```java\n" + code + "\n  ```";
+        String md = "- " + "很长的说明文字".repeat(40) + "\n\n  ```java\n" + code + "\n  ```\n\n- 第二项\n";
+
+        List<String> chunks = chunker.chunk(md);
+
+        // 整块代码必须原样落在一个 chunk 里
+        assertThat(chunks).anySatisfy(c -> assertThat(c).contains(wholeBlock));
+        // 且不能出现「只有半个围栏」的碎片
+        assertThat(chunks).filteredOn(c -> c.contains("```")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("引用块里的代码块不被切断")
+    void codeBlockInBlockQuoteNotSplit() {
+        // flexmark 会把 "> ```java" 解析成 BlockQuote 里的 FencedCodeBlock，
+        // 代码正文每行仍带 "> " 前缀，围栏本身完整
+        String code = String.join("\n", IntStream.range(0, 60)
+                .mapToObj(i -> "> x" + (i % 10) + ";")
+                .toList());
+        String wholeBlock = "```java\n" + code + "\n> ```";
+        String md = "> " + "很长的说明文字".repeat(40) + "\n>\n> ```java\n" + code + "\n> ```\n";
+
+        List<String> chunks = chunker.chunk(md);
+
+        assertThat(chunks).anySatisfy(c -> assertThat(c).contains(wholeBlock));
+        assertThat(chunks).filteredOn(c -> c.contains("```")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("超长标题不会让 chunk 超过上限")
+    void longHeadingDoesNotBreakLimit() {
+        String title = "标".repeat(600);
+        String md = "# " + title + "\n\n正文内容。\n";
+
+        List<String> chunks = chunker.chunk(md);
+
+        assertThat(chunks).isNotEmpty();
+        assertThat(chunks).allSatisfy(c -> assertThat(c.length()).isLessThanOrEqualTo(500));
+    }
+
+    @Test
+    @DisplayName("多层超长标题链也不会撑破 chunk 上限")
+    void deepLongHeadingChainBounded() {
+        String md = "# " + "一".repeat(300) + "\n\n## " + "二".repeat(300) + "\n\n### " + "三".repeat(300)
+                + "\n\n正文。\n";
+
+        List<String> chunks = chunker.chunk(md);
+
+        assertThat(chunks).isNotEmpty();
+        assertThat(chunks).allSatisfy(c -> assertThat(c.length()).isLessThanOrEqualTo(500));
+    }
+
+    @Test
+    @DisplayName("两段之间保留空行")
+    void blankLineBetweenParagraphsPreserved() {
+        String md = "第一段。\n\n第二段。\n";
+
+        List<String> chunks = chunker.chunk(md);
+
+        assertThat(chunks).hasSize(1);
+        assertThat(chunks.get(0)).contains("第一段。\n\n第二段。");
     }
 }

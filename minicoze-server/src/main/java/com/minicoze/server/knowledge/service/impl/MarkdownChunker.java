@@ -9,6 +9,7 @@ import com.vladsch.flexmark.parser.Parser;
 import com.vladsch.flexmark.util.ast.Document;
 import com.vladsch.flexmark.util.ast.Node;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -22,6 +23,12 @@ import org.springframework.stereotype.Component;
  *
  * <p>切分规则：标题是硬边界（每个标题自带完整标题链作为上下文），代码块与表格是原子块
  * （不跨块切断，超长按行切开并标「（续）」），其余按段落累积到字符上限。
+ *
+ * <p>原子块的判定递归下沉到容器（列表、引用）里面：容器区间按原子块切开，
+ * 列表里的围栏代码块同样不会被拦腰截断。
+ *
+ * <p>标题链本身也计入 chunk 长度，所以标题链有上限（MAX_CHAIN），超长标题会被截短，
+ * 保证任何 chunk 都不超过 CHUNK_SIZE。
  */
 @Component
 public class MarkdownChunker {
@@ -31,6 +38,12 @@ public class MarkdownChunker {
 
     /** 超长块被切开后，续块的前缀标记 */
     private static final String CONTINUATION = "（续）";
+
+    /** 标题链最多占多少字符：至少要给正文留 MIN_BODY 的预算，否则 chunk 会超限 */
+    private static final int MIN_BODY = 100;
+
+    /** 标题链的字符上限（CHUNK_SIZE - MIN_BODY） */
+    private static final int MAX_CHAIN = CHUNK_SIZE - MIN_BODY;
 
     private static final Parser PARSER = Parser.builder()
             .extensions(List.of(TablesExtension.create()))
@@ -81,13 +94,46 @@ public class MarkdownChunker {
                 titles.put(level, heading.getText().toString().trim());
                 continue;
             }
-            String text = source(markdown, node);
-            if (text.isBlank()) {
+            String chain = titleChain(titles);
+            List<Node> atomics = new ArrayList<>();
+            collectAtomic(node, atomics);
+            if (atomics.isEmpty()) {
+                addBlock(blocks, markdown, node.getStartOffset(), node.getEndOffset(), chain, false);
                 continue;
             }
-            blocks.add(new Block(titleChain(titles), text, isAtomic(node)));
+            // 容器（列表/引用）里的原子块：用游标把容器区间按原子块切开，
+            // 原文每个字节只落一次，原子块自身不被拦腰截断
+            int cursor = node.getStartOffset();
+            for (Node atomic : atomics) {
+                int start = atomic.getStartOffset();
+                int end = atomic.getEndOffset();
+                addBlock(blocks, markdown, cursor, start, chain, false);
+                addBlock(blocks, markdown, start, end, chain, true);
+                cursor = end;
+            }
+            addBlock(blocks, markdown, cursor, node.getEndOffset(), chain, false);
         }
         return blocks;
+    }
+
+    /** 递归收集节点下的原子块（代码块/表格），按文档顺序；原子块内部不再往下找 */
+    private void collectAtomic(Node node, List<Node> out) {
+        if (isAtomic(node)) {
+            out.add(node);
+            return;
+        }
+        for (Node child : node.getChildren()) {
+            collectAtomic(child, out);
+        }
+    }
+
+    /** 按 offset 区间切一块出来；空白区间直接丢弃 */
+    private void addBlock(List<Block> blocks, String markdown, int start, int end, String chain, boolean atomic) {
+        String text = slice(markdown, start, end);
+        if (text.isBlank()) {
+            return;
+        }
+        blocks.add(new Block(chain, text, atomic));
     }
 
     /** 原子块独立成片；超长时按行切开，续片带「（续）」标记 */
@@ -100,11 +146,34 @@ public class MarkdownChunker {
         }
     }
 
-    /** 标题链：从外到内逐级展开，末尾留一个空行把标题与正文隔开 */
+    /**
+     * 标题链：从外到内逐级展开，末尾留一个空行把标题与正文隔开。
+     *
+     * <p>链长必须收敛到 MAX_CHAIN 以内：链本身也是 chunk 的一部分，标题再长也不能把
+     * chunk 顶破上限。先截最内层（层级最深）的标题文字，不够就逐层丢内层标题。
+     */
     private String titleChain(Map<Integer, String> titles) {
         if (titles.isEmpty()) {
             return "";
         }
+        Map<Integer, String> capped = new TreeMap<>(titles);
+        String chain = renderChain(capped);
+        while (chain.length() > MAX_CHAIN && !capped.isEmpty()) {
+            int deepest = Collections.max(capped.keySet());
+            String text = capped.get(deepest);
+            int overflow = chain.length() - MAX_CHAIN;
+            if (text.length() > overflow) {
+                capped.put(deepest, text.substring(0, text.length() - overflow));
+            } else {
+                capped.remove(deepest);
+            }
+            chain = renderChain(capped);
+        }
+        return capped.isEmpty() ? "" : chain;
+    }
+
+    /** 渲染标题链：每级一行，末尾再补一个空行把标题与正文隔开 */
+    private String renderChain(Map<Integer, String> titles) {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<Integer, String> entry : titles.entrySet()) {
             sb.append("#".repeat(entry.getKey())).append(' ').append(entry.getValue()).append('\n');
@@ -119,14 +188,18 @@ public class MarkdownChunker {
                 || node instanceof TableBlock;
     }
 
-    /** 按节点 offset 从原文截取（不走渲染器，避免丢失链接 URL / 代码缩进 / 表格结构） */
-    private String source(String markdown, Node node) {
-        int start = node.getStartOffset();
-        int end = node.getEndOffset();
+    /**
+     * 按 offset 区间从原文截取（不走渲染器，避免丢失链接 URL / 代码缩进 / 表格结构），
+     * 不动任何空白。
+     *
+     * <p>尾随换行不在这里剥：段落之间的空行靠它保留，最终的收尾交给
+     * {@link #flush} 和 {@link #emitAtomic}。
+     */
+    private String slice(String markdown, int start, int end) {
         if (start < 0 || end <= start || end > markdown.length()) {
             return "";
         }
-        return stripTrailingNewlines(markdown.substring(start, end));
+        return markdown.substring(start, end);
     }
 
     /** 只去掉尾随换行，不动其它空白（代码块的缩进要保留） */
