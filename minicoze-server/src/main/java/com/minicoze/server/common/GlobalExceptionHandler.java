@@ -1,7 +1,7 @@
 package com.minicoze.server.common;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.model.BusinessException; // 🌟 统一使用你的包路径
+import com.minicoze.server.common.model.BusinessException;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
 import java.io.IOException;
@@ -34,7 +34,6 @@ public class GlobalExceptionHandler {
     /** 🌟 1. 捕获业务异常（包括我们自定义的 40400、40901 等） */
     @ExceptionHandler(BusinessException.class)
     public void handleBusinessException(BusinessException ex, HttpServletResponse response) throws IOException {
-        // 按团队规范：业务失败 HTTP 200 + code != 0
         write(response, HttpStatus.OK, Result.fail(ex.getCode(), ex.getMessage()));
     }
 
@@ -57,7 +56,7 @@ public class GlobalExceptionHandler {
                 Result.fail(ErrorCode.PARAM_INVALID.getCode(), ex.getMessage()));
     }
 
-    /** 4. 请求体不可读（如 JSON 格式错误）：按参数问题处理 */
+    /** 4. 请求体不可读（如 JSON 格式错误） */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public void handleMessageNotReadable(HttpMessageNotReadableException ex,
                                          HttpServletResponse response) throws IOException {

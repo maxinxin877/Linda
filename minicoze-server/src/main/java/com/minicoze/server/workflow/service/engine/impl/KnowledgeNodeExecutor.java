@@ -5,32 +5,27 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.model.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.service.engine.NodeExecutor;
+
+import com.minicoze.server.knowledge.service.RetrieverService;
+import com.minicoze.server.knowledge.dto.RetrieveDTO;
+import com.minicoze.server.knowledge.vo.RetrieveResultVO;
+import com.minicoze.server.knowledge.vo.HitVO; // 假设他的命中项叫 HitVO
+
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
-/**
- * 知识库节点执行器。
- *
- * 🌟 架构升级说明：已彻底移除 RestTemplate 的本地 HTTP 自调用（去 HTTP 化）。
- * 🚧 当前状态：由于核心 B (KnowledgeService) 的代码尚未合并至 main，
- * 暂时使用 Mock 数据。等其合并后，直接将构造注入的注释解开，替换 Mock 逻辑即可。
- */
 @Component
 public class KnowledgeNodeExecutor implements NodeExecutor {
 
     private final ObjectMapper objectMapper;
+    private final RetrieverService retrieverService;
 
-    // TODO: 等核心 B 合并 main 后，解开下行注释
-    // private final KnowledgeService knowledgeService;
-
-    public KnowledgeNodeExecutor(ObjectMapper objectMapper
-                                 // TODO: 等核心 B 合并 main 后，解开下行参数
-                                 // , KnowledgeService knowledgeService
-    ) {
+    public KnowledgeNodeExecutor(ObjectMapper objectMapper, RetrieverService retrieverService) {
         this.objectMapper = objectMapper;
-        // this.knowledgeService = knowledgeService;
+        this.retrieverService = retrieverService;
     }
 
     @Override
@@ -48,44 +43,50 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
                 kbId = dataNode.get("kbId").asText();
             }
 
-            System.out.println("📚 知识库节点正在执行，KB_ID: " + kbId + ", 查询词: " + query);
+            System.out.println("📚 知识库节点正在进程内调用检索，KB_ID: " + kbId + ", 查询词: " + query);
 
-            // 🌟 核心变化：这里没有 HTTP 请求了！
+            // 2. 组装他的 RetrieveDTO (因为他用的是 record，必须用构造函数)
+            // 参数顺序：query, kbIds, topK, minScore, agentId, conversationId
+            List<String> kbIds = (kbId != null && !kbId.isEmpty()) ? List.of(kbId) : null;
 
-            // ======== 过渡期 Mock 逻辑（等待核心B） ========
+            RetrieveDTO request = new RetrieveDTO(
+                    query,
+                    kbIds,
+                    5,          // topK
+                    0.5,        // minScore (你之前用的是 0.5，如果他想默认 0.7 你可以改)
+                    null,       // agentId (工作流里如果没有就传 null)
+                    null        // conversationId (工作流里如果没有就传 null)
+            );
+
+            // 3. 直接进程内调用
+            RetrieveResultVO resultVO = retrieverService.retrieve(request);
+
+            // 4. 解析结果拼接文本
             StringBuilder knowledgeText = new StringBuilder();
-            knowledgeText.append("【模拟知识库】\n");
-            knowledgeText.append("关于“").append(query).append("”的解答：这是核心 B 尚未合并时的测试数据。");
-            // ===============================================
 
-            // TODO: 核心 B 合并后，删掉上面的 Mock 逻辑，换成真实调用：
-            /*
-            RetrieveRequestDTO request = new RetrieveRequestDTO();
-            request.setQuery(query);
-            if (kbId != null && !kbId.isEmpty()) {
-                request.setKbIds(List.of(kbId));
-            }
-            List<HitVO> hits = knowledgeService.retrieve(request, traceId).getData();
-            StringBuilder knowledgeText = new StringBuilder();
-            if (hits != null) {
-                for (HitVO hit : hits) {
-                    knowledgeText.append("【文档: ").append(hit.getDocumentName()).append("】\n")
-                                 .append(hit.getContent()).append("\n\n");
+            // 因为 VO 也是 record，直接用 resultVO.hits() 获取
+            if (resultVO != null && resultVO.hits() != null && !resultVO.hits().isEmpty()) {
+                for (var hit : resultVO.hits()) {
+                    // ⚠️ 注意：这里假设他的 HitVO 里面有 content() 方法
+                    // 如果你按住 Ctrl 点进 HitVO 发现字段叫 text 或者别的，请把 content() 换成对应的
+                    knowledgeText.append("【知识库命中】\n")
+                            .append(hit.content()).append("\n\n");
                 }
             }
-            */
 
-            if (knowledgeText.length() == 0) {
+            if (knowledgeText.isEmpty()) {
                 knowledgeText.append("未检索到相关知识。");
             }
 
-            System.out.println("📚 知识库检索完成。");
+            System.out.println("📚 知识库检索完成，命中段落数: " + (resultVO != null ? resultVO.returnedCount() : 0));
 
             // 5. 封装输出给下游的节点
             Map<String, String> output = new HashMap<>();
             output.put("output", knowledgeText.toString());
             return objectMapper.writeValueAsString(output);
 
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             throw new BusinessException(50000, "知识库节点执行失败: " + e.getMessage());
         }

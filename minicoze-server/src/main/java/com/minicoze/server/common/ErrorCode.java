@@ -165,7 +165,13 @@ public enum ErrorCode {
     AGENT_TIMEOUT(50401, "Agent 服务超时", 504),
 
     /** 流超长强制断流：单次响应超过 token 上限，保护下游与前端 */
-    STREAM_TOO_LONG(50402, "流超长强制断流", 504);
+    STREAM_TOO_LONG(50402, "流超长强制断流", 504),
+
+    /**
+     * API Key 加密失败：加密服务异常 / 密钥不可用（基础 D）。
+     * <p>🔴 出现此码时**禁止降级为明文存储**，必须整体失败并回滚事务。
+     */
+    API_KEY_ENCRYPT_FAILED(50001, "API Key 加密失败", 500);
 
     private final int code;
     private final String message;

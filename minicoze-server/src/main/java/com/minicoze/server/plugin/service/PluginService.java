@@ -48,4 +48,6 @@ public interface PluginService {
      */
     List<Map<String, Object>> getToolsByPluginIds(List<Long> pluginIds);
 
+    List<Map<String, Object>> getAllActiveTools();
+
 }

@@ -321,6 +321,48 @@ public class PluginServiceImpl implements PluginService {
         return result;
     }
 
+
+    @Override
+    public List<Map<String, Object>> getAllActiveTools() {
+        // 查全量，不需要传 ID
+        LambdaQueryWrapper<PluginToolEntity> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(PluginToolEntity::getStatus, "active")
+                .isNull(PluginToolEntity::getDeletedAt);
+
+        List<PluginToolEntity> toolList = toolMapper.selectList(wrapper);
+        if (CollectionUtils.isEmpty(toolList)) {
+            return new ArrayList<>();
+        }
+
+        List<Long> realPluginIdList = toolList.stream()
+                .map(PluginToolEntity::getPluginId)
+                .distinct()
+                .collect(Collectors.toList());
+
+        Map<Long, PluginEntity> pluginMap = pluginMapper.selectBatchIds(realPluginIdList)
+                .stream()
+                .filter(p -> "active".equals(p.getStatus()) && p.getDeletedAt() == null)
+                .collect(Collectors.toMap(PluginEntity::getId, p -> p));
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (PluginToolEntity tool : toolList) {
+            PluginEntity plugin = pluginMap.get(tool.getPluginId());
+            if (plugin == null) continue;
+
+            Map<String, Object> map = new HashMap<>();
+            map.put("pluginId", plugin.getId());
+            map.put("pluginCode", plugin.getCode());
+            map.put("pluginName", plugin.getName());
+            map.put("toolId", tool.getId());
+            map.put("toolCode", tool.getCode());
+            map.put("toolName", tool.getName());
+            map.put("description", tool.getDescription() != null ? tool.getDescription() : "");
+            map.put("parameters", toParametersMap(tool.getParameters())); // 用你写好的转 Map 方法
+            result.add(map);
+        }
+        return result;
+    }
+
     /**
      * 将 JsonNode 类型的 parameters 转为 Map，确保返回给大模型的类型是纯粹的 Map
      */
