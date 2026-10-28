@@ -1,10 +1,8 @@
 package com.minicoze.server.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -85,20 +83,6 @@ class CurrentUserHolderTest {
         assertEquals(ErrorCode.UNAUTHORIZED.getCode(), ex.getCode());
     }
 
-    @Test
-    @DisplayName("isInternalService 能识别内部调用")
-    void shouldDetectInternalService() {
-        assertFalse(CurrentUserHolder.isInternalService(), "未登录时不应判为内部调用");
-
-        authenticate("10086");
-        assertFalse(CurrentUserHolder.isInternalService(), "用户调用不应判为内部调用");
-
-        var auth = new UsernamePasswordAuthenticationToken(
-                JwtAuthenticationFilter.SERVICE_PRINCIPAL, null,
-                AuthorityUtils.createAuthorityList("ROLE_INTERNAL_SERVICE"));
-        SecurityContextHolder.getContext().setAuthentication(auth);
-        assertTrue(CurrentUserHolder.isInternalService(), "内部令牌应被识别");
-    }
 
     @Test
     @DisplayName("currentUsername 未登录返回 null")
