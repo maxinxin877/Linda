@@ -18,6 +18,8 @@ import com.minicoze.server.knowledge.vo.IndexStatusVO;
 import com.minicoze.server.knowledge.vo.PageVO;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.knowledge.vo.RegisterDocResultVO;
+import com.minicoze.server.knowledge.support.Ids;
+import com.minicoze.server.knowledge.support.FileSignatureValidator;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
@@ -63,9 +65,8 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     @Override
-    public RegisterDocResultVO register(String kbId, RegisterDocDTO dto) {
-        Long kbPk = Ids.parse(kbId, "kbId");
-        KnowledgeBaseEntity kb = requireActiveKb(kbPk);
+    public RegisterDocResultVO register(Long kbId, RegisterDocDTO dto) {
+        KnowledgeBaseEntity kb = requireActiveKb(kbId);
         String fileType = extension(dto.fileName());
         if (!ALLOWED_TYPES.contains(fileType)) {
             throw new BusinessException(ErrorCode.PARAM_INVALID,
@@ -76,11 +77,13 @@ public class DocumentServiceImpl implements DocumentService {
 
         // 同库同 file_hash 幂等：先算内容摘要（file_hash=sha256），命中直接回原 docId（44005）
         byte[] bytes = fileFetcher.fetch(dto.fileUrl());
+        // 登记时就地校验魔数：内容与扩展名不符直接 400，不落库、不产生垃圾文档
+        FileSignatureValidator.validate(bytes, fileType);
         String fileHash = sha256(bytes);
-        KnowledgeDocumentEntity duplicated = documentMapper.findActiveByKbAndHash(kbPk, fileHash);
+        KnowledgeDocumentEntity duplicated = documentMapper.findActiveByKbAndHash(kbId, fileHash);
         if (duplicated != null) {
             log.warn("[knowledge] 重复文件，幂等返回原 docId kbId={} docId={}",
-                    kbPk, duplicated.getId());
+                    kbId, duplicated.getId());
             return new RegisterDocResultVO(toVO(duplicated), true);
         }
 
@@ -105,10 +108,10 @@ public class DocumentServiceImpl implements DocumentService {
         } catch (DuplicateKeyException e) {
             // 并发登记同文件：DB 唯一索引 uq_doc_kb_hash_active 兜底。
             // 回原 docId，与串行去重路径同一语义（控制器翻成 code=44005）。
-            KnowledgeDocumentEntity concurrent = documentMapper.findActiveByKbAndHash(kbPk, fileHash);
+            KnowledgeDocumentEntity concurrent = documentMapper.findActiveByKbAndHash(kbId, fileHash);
             if (concurrent != null) {
                 log.warn("[knowledge] 并发登记同文件，幂等返回原 docId kbId={} docId={}",
-                        kbPk, concurrent.getId(), e);
+                        kbId, concurrent.getId(), e);
                 return new RegisterDocResultVO(toVO(concurrent), true);
             }
             throw e;
@@ -121,13 +124,12 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     @Override
-    public PageVO<DocVO> list(String kbId, int page, int pageSize, String status) {
-        Long kbPk = Ids.parse(kbId, "kbId");
-        requireActiveKb(kbPk);
+    public PageVO<DocVO> list(Long kbId, int page, int pageSize, String status) {
+        requireActiveKb(kbId);
         int safePage = Pages.checkPage(page);
         int safePageSize = Pages.checkPageSize(pageSize);
         LambdaQueryWrapper<KnowledgeDocumentEntity> wrapper = new LambdaQueryWrapper<KnowledgeDocumentEntity>()
-                .eq(KnowledgeDocumentEntity::getKbId, kbPk)
+                .eq(KnowledgeDocumentEntity::getKbId, kbId)
                 .isNull(KnowledgeDocumentEntity::getDeletedAt)
                 .orderByDesc(KnowledgeDocumentEntity::getCreatedAt)
                 .orderByDesc(KnowledgeDocumentEntity::getId);
@@ -145,17 +147,16 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     @Override
-    public IndexStatusVO indexStatus(String docId) {
-        return toIndexStatus(requireVisibleDocument(Ids.parse(docId, "docId")));
+    public IndexStatusVO indexStatus(Long docId) {
+        return toIndexStatus(requireVisibleDocument(docId));
     }
 
     @Override
     @Transactional
-    public void delete(String docId) {
-        Long id = Ids.parse(docId, "docId");
+    public void delete(Long docId) {
         // 先取当前用户再查文档：未登录先拿 401，不泄露文档存在性
         Long owner = currentOwner();
-        KnowledgeDocumentEntity doc = documentMapper.selectById(id);
+        KnowledgeDocumentEntity doc = documentMapper.selectById(docId);
         if (doc == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "文档不存在");
         }
@@ -167,9 +168,9 @@ public class DocumentServiceImpl implements DocumentService {
             return; // 幂等
         }
         Long userId = owner;
-        documentMapper.softDeleteById(id, userId);
-        chunkMapper.softDeleteByDocument(id);
-        chunkVectorMapper.physicalDeleteByDocument(id);
+        documentMapper.softDeleteById(docId, userId);
+        chunkMapper.softDeleteByDocument(docId);
+        chunkVectorMapper.physicalDeleteByDocument(docId);
         // document_count 只统计 READY 文档，因此只有 READY 的删除才 -1（floor 0 由 SQL 保证）
         if ("READY".equals(doc.getStatus())) {
             knowledgeBaseMapper.decrementDocumentCount(doc.getKbId());
@@ -177,9 +178,8 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     @Override
-    public IndexStatusVO reparse(String docId) {
-        Long id = Ids.parse(docId, "docId");
-        KnowledgeDocumentEntity doc = requireVisibleDocument(id);
+    public IndexStatusVO reparse(Long docId) {
+        KnowledgeDocumentEntity doc = requireVisibleDocument(docId);
         if (!"FAILED".equals(doc.getStatus())) {
             throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL, "仅 FAILED 状态的文档可重解析");
         }
@@ -187,10 +187,10 @@ public class DocumentServiceImpl implements DocumentService {
         // Job 在提交前就读到旧状态（甚至把 Job 新插入的 chunk 一并删掉）。
         // 这里每条语句顺序提交：删向量 → 删 chunk → 状态回 UPLOADED → 投递 Job，
         // Job 永远读到一致的已提交状态。
-        chunkVectorMapper.physicalDeleteByDocument(id);
-        chunkMapper.physicalDeleteByDocument(id);
+        chunkVectorMapper.physicalDeleteByDocument(docId);
+        chunkMapper.physicalDeleteByDocument(docId);
         documentMapper.update(null, new UpdateWrapper<KnowledgeDocumentEntity>()
-                .eq("id", id)
+                .eq("id", docId)
                 .isNull("deleted_at")
                 .set("status", "UPLOADED")
                 .set("failed_reason", null)
@@ -200,7 +200,7 @@ public class DocumentServiceImpl implements DocumentService {
                 .set("page_count", 0)
                 .set("parsed_chars", 0L)
                 .set("updated_at", LocalDateTime.now()));
-        documentIndexJob.runAsync(id);
+        documentIndexJob.runAsync(docId);
         return indexStatus(docId);
     }
 
