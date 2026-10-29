@@ -5,7 +5,6 @@ import com.minicoze.server.security.TraceIdContext;
 import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.RunWorkflowRequestDTO;
-import com.minicoze.server.workflow.service.AgentWorkflowBindingService;
 import com.minicoze.server.workflow.service.WorkflowService;
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
@@ -24,11 +23,9 @@ import java.util.Map;
 public class WorkflowController {
 
     private final WorkflowService workflowService;
-    private final AgentWorkflowBindingService bindingService;
 
-    public WorkflowController(WorkflowService workflowService, AgentWorkflowBindingService bindingService) {
+    public WorkflowController(WorkflowService workflowService) {
         this.workflowService = workflowService;
-        this.bindingService = bindingService;
     }
 
     @Operation(summary = "新建工作流", description = "创建新画布，状态默认为 draft")
@@ -66,7 +63,7 @@ public class WorkflowController {
         workflowService.deleteWorkflow(workflowId);
         return Result.success(null);
     }
-
+/*
     @Operation(summary = "查询工作流被哪些 Agent 绑定", description = "删除工作流前置校验，做删除保护")
     @GetMapping("/{workflowId}/bind-agents")
     public Result<Map<String, Object>> listAgentsByWorkflow(@PathVariable String workflowId) {
@@ -80,6 +77,8 @@ public class WorkflowController {
 
         return Result.success(data);
     }
+
+ */
 
     @Operation(summary = "执行工作流", description = "核心 E 或测试调用此接口运行工作流")
     @PostMapping("/run")
