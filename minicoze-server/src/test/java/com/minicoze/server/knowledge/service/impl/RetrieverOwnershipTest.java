@@ -17,7 +17,7 @@ import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.dto.RetrieveDTO;
 import com.minicoze.server.knowledge.dto.RetrieveTestDTO;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
-import com.minicoze.server.knowledge.mapper.AgentKbBindingMapper;
+import com.minicoze.server.knowledge.mapper.AgentKbBindingReadMapper;
 import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.RetrieveTraceMapper;
@@ -60,7 +60,7 @@ class RetrieverOwnershipTest {
     @Mock
     private RetrieveTraceMapper retrieveTraceMapper;
     @Mock
-    private AgentKbBindingMapper bindingMapper;
+    private AgentKbBindingReadMapper bindingMapper;
     @Mock
     private KnowledgeBaseService knowledgeBaseService;
     @Mock

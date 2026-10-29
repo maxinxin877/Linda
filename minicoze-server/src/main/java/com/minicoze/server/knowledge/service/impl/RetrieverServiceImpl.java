@@ -7,7 +7,7 @@ import com.minicoze.server.knowledge.dto.RetrieveTestDTO;
 import com.minicoze.server.knowledge.entity.AgentKbBindingEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.RetrieveTraceEntity;
-import com.minicoze.server.knowledge.mapper.AgentKbBindingMapper;
+import com.minicoze.server.knowledge.mapper.AgentKbBindingReadMapper;
 import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.service.Embedder;
@@ -62,7 +62,7 @@ public class RetrieverServiceImpl implements RetrieverService {
     private static final int SEARCH_TIMEOUT_SECONDS = 15;
 
     private final ChunkVectorMapper chunkVectorMapper;
-    private final AgentKbBindingMapper bindingMapper;
+    private final AgentKbBindingReadMapper bindingMapper;
     private final KnowledgeBaseService knowledgeBaseService;
     private final KnowledgeBaseMapper knowledgeBaseMapper;
     private final DirectEmbedder directEmbedder;
@@ -75,7 +75,7 @@ public class RetrieverServiceImpl implements RetrieverService {
     private double defaultMinScore;
 
     public RetrieverServiceImpl(ChunkVectorMapper chunkVectorMapper,
-                                AgentKbBindingMapper bindingMapper,
+                                AgentKbBindingReadMapper bindingMapper,
                                 KnowledgeBaseService knowledgeBaseService,
                                 KnowledgeBaseMapper knowledgeBaseMapper,
                                 DirectEmbedder directEmbedder,

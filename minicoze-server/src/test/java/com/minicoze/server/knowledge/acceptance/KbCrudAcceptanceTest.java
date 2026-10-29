@@ -170,6 +170,7 @@ class KbCrudAcceptanceTest extends RagIntegrationTestBase {
                 + "VALUES (?, ?, ?, 0, 'return policy')", chunkId, kbPk, docId);
         jdbc.update("INSERT INTO chunk_vector (chunk_id, embedding) VALUES (?, CAST(? AS vector))",
                 chunkId, vectorLiteral());
+        ensureAgent(agentId, TEST_USER_ID);
         jdbc.update("INSERT INTO agent_kb_binding (id, agent_id, knowledge_base_id) VALUES (?, ?, ?)",
                 bindingId, agentId, kbPk);
 

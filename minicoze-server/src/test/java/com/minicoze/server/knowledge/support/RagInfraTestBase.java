@@ -310,10 +310,22 @@ public abstract class RagInfraTestBase {
      * <p>绑定表归核心 A 所有，RAG 侧已无写入接口，测试只能自己造数据。
      */
     protected void insertBinding(long agentId, long kbId, Long createdBy) {
+        ensureAgent(agentId, createdBy);
         jdbc.update("INSERT INTO agent_kb_binding "
                         + "(id, agent_id, knowledge_base_id, enabled, created_by, created_at, updated_at) "
                         + "VALUES (?, ?, ?, TRUE, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
                 nextBindingId(), agentId, kbId, createdBy);
+    }
+
+    /**
+     * 补一条 Agent 行（已存在则跳过）。
+     *
+     * <p>绑定表的 DDL 归核心 A，{@code agent_id} 带 {@code REFERENCES agent(id)} 外键；
+     * RAG 侧的测试直接造绑定数据，agent 行没人建 —— 不先补这一行，插入就撞外键。
+     */
+    protected void ensureAgent(long agentId, Long createdBy) {
+        jdbc.update("INSERT INTO agent (id, created_by, name) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING",
+                agentId, createdBy == null ? TEST_USER_ID : createdBy, "rag-test-agent");
     }
 
     /** 解绑（软删），同样只能测试自己造 */
