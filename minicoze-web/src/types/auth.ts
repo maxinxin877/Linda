@@ -29,14 +29,6 @@ export interface ChangePasswordRequest {
   confirmPassword: string;
 }
 
-/** 工作空间简要信息 */
-export interface WorkspaceInfo {
-  id: number;
-  name: string;
-  description?: string;
-  type: string;
-}
-
 /** 当前登录用户信息 */
 export interface CurrentUser {
   id: number;
@@ -51,6 +43,4 @@ export interface CurrentUser {
   createdAt?: string;
   /** 权限列表，如 ["ROLE_USER"] */
   authorities?: string[];
-  /** 当前默认工作空间 */
-  workspace?: WorkspaceInfo;
 }

@@ -5,15 +5,18 @@
 export const TRACE_ID_HEADER = 'X-Trace-Id';
 
 /**
- * 生成一个 UUIDv7（RFC 9562）。
+ * 生成一个 UUIDv7（RFC 9562）的 32 位小写 hex 形式（去掉连字符）。
  *
- * 格式：xxxxxxxx-xxxx-7xxx-yxxx-xxxxxxxxxxxx（36 字符，含连字符）
+ * 契约要求 traceId 为 32 位小写 hex（见后端 TraceConstants.HEX32 与 docs/api.md §0.0），
+ * 带连字符的 36 字符 UUID 会被后端判为非法并兜底重生成，导致前后端 traceId 对不上。
+ *
+ * 字节布局：
  *  - 前 48 位：毫秒级 Unix 时间戳，保证按时间递增
  *  - version = 7（第 13 位固定为 '7'）
  *  - variant = 10xx（第 17 位固定为 '8'、'9'、'a' 或 'b'）
  *  - 剩余 74 位：密码学安全随机数
  *
- * 同一毫秒内两个 UUID 的排序由随机部分决定，但时间戳前缀已保证整体有序。
+ * 同一毫秒内两个 ID 的排序由随机部分决定，但时间戳前缀已保证整体有序。
  */
 export function generateTraceId(): string {
   const bytes = new Uint8Array(16);
@@ -41,6 +44,5 @@ export function generateTraceId(): string {
   // byte 8: 高 2 位 = variant 10，低 6 位保持随机
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
 
-  const h = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }

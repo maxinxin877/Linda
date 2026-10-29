@@ -2,7 +2,6 @@
 import React, { useState } from 'react';
 import { Layout, Typography, Space, Button, Card, Row, Col } from 'antd';
 import { Link } from 'react-router-dom';
-import styled from 'styled-components';
 import MiniCozeLogo from '../assets/miniCoze-logo.svg?react';
 import {
   MessageOutlined,
@@ -73,9 +72,9 @@ const AppFirstPage: React.FC = () => {
           background: 'linear-gradient(135deg, #fdfbfb 0%, #f0f2ff 100%)',
         }}
       >
-        <HeaderLeft>
+        <div style={{ display: 'flex', alignItems: 'center' }}>
           <MiniCozeLogo style={{ height: 60 }} />
-        </HeaderLeft>
+        </div>
       </Header>
 
       {/* ==================== 第一屏：欢迎 ==================== */}
@@ -276,9 +275,4 @@ function ModuleCard({module}:{module:ModuleItem}){
 
 
 export default AppFirstPage;
-
-const HeaderLeft = styled.div`
-  display: flex;
-  align-items: center;
-`;
 

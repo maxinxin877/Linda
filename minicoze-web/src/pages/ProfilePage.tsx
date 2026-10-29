@@ -132,9 +132,6 @@ export default function ProfilePage() {
               '—'
             )}
           </Descriptions.Item>
-          <Descriptions.Item label="工作空间">
-            {user.workspace ? `${user.workspace.name}（ID: ${user.workspace.id}）` : '—'}
-          </Descriptions.Item>
           <Descriptions.Item label="注册时间">{user.createdAt || '—'}</Descriptions.Item>
         </Descriptions>
       ) : (

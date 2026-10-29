@@ -9,12 +9,9 @@ import org.springframework.transaction.annotation.Transactional;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.auth.entity.User;
-import com.minicoze.server.auth.entity.Workspace;
 import com.minicoze.server.auth.mapper.UserMapper;
 import com.minicoze.server.auth.service.UserService;
-import com.minicoze.server.auth.service.WorkspaceService;
 import com.minicoze.server.auth.vo.CurrentUserVO;
-import com.minicoze.server.auth.vo.WorkspaceVO;
 
 /**
  * 用户服务实现。
@@ -23,12 +20,10 @@ import com.minicoze.server.auth.vo.WorkspaceVO;
 public class UserServiceImpl implements UserService {
 
     private final UserMapper userMapper;
-    private final WorkspaceService workspaceService;
     private final BCryptPasswordEncoder passwordEncoder;
 
-    public UserServiceImpl(UserMapper userMapper, WorkspaceService workspaceService) {
+    public UserServiceImpl(UserMapper userMapper) {
         this.userMapper = userMapper;
-        this.workspaceService = workspaceService;
         this.passwordEncoder = new BCryptPasswordEncoder();
     }
 
@@ -48,7 +43,6 @@ public class UserServiceImpl implements UserService {
         user.setCreatedAt(LocalDateTime.now());
         user.setUpdatedAt(LocalDateTime.now());
         userMapper.insert(user);
-        workspaceService.ensurePersonalWorkspace(user);
         return user;
     }
 
@@ -101,8 +95,6 @@ public class UserServiceImpl implements UserService {
             user.setUpdatedAt(LocalDateTime.now());
             userMapper.insert(user);
         }
-        // OAuth 首次登录等价于注册；存量账号缺空间时也在这里幂等补齐
-        workspaceService.ensurePersonalWorkspace(user);
         return user;
     }
 
@@ -149,19 +141,6 @@ public class UserServiceImpl implements UserService {
         vo.setNickname(user.getNickname());
         vo.setAvatar(user.getAvatar());
         vo.setCreatedAt(user.getCreatedAt());
-        vo.setWorkspace(toWorkspaceVO(workspaceService.findByUserId(user.getId())));
-        return vo;
-    }
-
-    private WorkspaceVO toWorkspaceVO(Workspace workspace) {
-        if (workspace == null) {
-            return null;
-        }
-        WorkspaceVO vo = new WorkspaceVO();
-        vo.setId(workspace.getId());
-        vo.setName(workspace.getName());
-        vo.setDescription(workspace.getDescription());
-        vo.setType(workspace.getType());
         return vo;
     }
 }

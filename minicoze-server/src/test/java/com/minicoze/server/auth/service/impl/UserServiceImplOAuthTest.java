@@ -15,7 +15,6 @@ import org.mockito.ArgumentCaptor;
 
 import com.minicoze.server.auth.entity.User;
 import com.minicoze.server.auth.mapper.UserMapper;
-import com.minicoze.server.auth.service.WorkspaceService;
 
 /**
  * {@link UserServiceImpl#findOrCreateOAuthUser} 的分支测试：首次登录新建、按邮箱绑定存量账号、
@@ -27,14 +26,12 @@ class UserServiceImplOAuthTest {
     private static final String EMAIL = "15605749009@163.com";
 
     private UserMapper userMapper;
-    private WorkspaceService workspaceService;
     private UserServiceImpl service;
 
     @BeforeEach
     void setUp() {
         userMapper = mock(UserMapper.class);
-        workspaceService = mock(WorkspaceService.class);
-        service = new UserServiceImpl(userMapper, workspaceService);
+        service = new UserServiceImpl(userMapper);
     }
 
     private User storedUser(String nickname, String avatar) {
@@ -50,7 +47,7 @@ class UserServiceImplOAuthTest {
     }
 
     @Test
-    @DisplayName("首次第三方登录：新建用户写入第三方昵称并补齐个人空间")
+    @DisplayName("首次第三方登录：新建用户写入第三方昵称")
     void createsUserWithProviderNickname() {
         when(userMapper.selectByOAuth("github", OAUTH_ID)).thenReturn(null);
         when(userMapper.selectByEmail(EMAIL)).thenReturn(null);
@@ -66,7 +63,6 @@ class UserServiceImplOAuthTest {
         assertEquals(OAUTH_ID, created.getOauthId());
         assertEquals("https://github.com/a.png", created.getAvatar());
         verify(userMapper, never()).updateById(any(User.class));
-        verify(workspaceService).ensurePersonalWorkspace(created);
     }
 
     @Test
@@ -86,7 +82,6 @@ class UserServiceImplOAuthTest {
         assertEquals("github", bound.getProvider());
         assertEquals(OAUTH_ID, bound.getOauthId());
         verify(userMapper, never()).insert(any(User.class));
-        verify(workspaceService).ensurePersonalWorkspace(bound);
     }
 
     @Test
@@ -103,7 +98,6 @@ class UserServiceImplOAuthTest {
         assertEquals("https://mine/a.png", bound.getAvatar());
         verify(userMapper, never()).insert(any(User.class));
         verify(userMapper, never()).updateById(any(User.class));
-        verify(workspaceService).ensurePersonalWorkspace(bound);
     }
 
     @Test
