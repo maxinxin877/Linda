@@ -18,7 +18,7 @@ import com.minicoze.server.agent.vo.PluginBindingVO;
 import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
 import java.util.List;
 
-public interface AgentService {
+public interface AgentService extends AgentResourceBindingQueryService {
 
     AgentDetailVO create(Long userId, CreateAgentRequestDTO request);
 
@@ -47,8 +47,5 @@ public interface AgentService {
     void savePluginBindings(Long userId, Long agentId, SavePluginBindingsRequestDTO request);
     void deletePluginBinding(Long userId, Long agentId, Long pluginId);
     AgentRuntimeConfigVO getRuntimeConfig(Long agentId, boolean isPreview);
-    List<Long> getEnabledPluginIds(Long agentId);
-    List<Long> getEnabledKnowledgeBaseIds(Long agentId);
-    List<Long> getEnabledWorkflowIds(Long agentId);
     PublishAgentVO publish(Long userId, Long agentId, PublishAgentRequestDTO request);
 }

@@ -209,11 +209,14 @@ minicoze:
       history-turns: ${DEV_LLM_HISTORY_TURNS:}
   # ===== 基础 D：模型管理（docs/13-模型管理模块接口与数据库开发稿.md）=====
   model:
-    # 知识库模块调本工程「模型管理」接口用的基地址（ModelHttpClientConfig 读它）。
-    # 🔴 核心 A 原先那个旧的 HTTP 模型客户端（agent/client/ModelConfigClient）已随
-    #    合并 g-jiayuan 一并删除（核心 A 改走 AgentService 内部查询），本项与它无关。
-    #    本地联调 mock 时指向 http://localhost:8080/api/mock-model-service。
-    base-url: ${MODEL_SERVICE_URL:http://localhost:8080}
+    # 📌 2026-10-29 再合并 g-jiayuan：这里原有的 base-url 已按对方删除。
+    #    🔴 注意不要和 knowledge.model-service.base-url 搞混——那是另一个人配置项：
+    #      · minicoze.model.base-url       ← 本处，曾仅供 A 的旧 HTTP 客户端，已删
+    #      · minicoze.knowledge.model-service.base-url ← 知识库真正读的那个
+    #        （knowledge/config/ModelHttpClientConfig 的 @Value 是
+    #         ${minicoze.model-service.base-url}，不是本项）
+    #    我曾误注成「知识库模块读它」，实测 grep 确认无任何 Java 读取本项，
+    #    删掉不影响知识库。
     api-key:
       # AES-256-GCM 主密钥：Base64(32 字节)。生成：openssl rand -base64 32
       # 🔴 不入库、不进仓库、不进日志；未配置时 ApiKeyCryptoServiceImpl 构造器直接抛异常（应用起不来）。

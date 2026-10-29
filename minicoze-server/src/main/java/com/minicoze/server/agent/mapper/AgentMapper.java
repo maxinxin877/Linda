@@ -11,15 +11,27 @@ import com.minicoze.server.agent.entity.AgentEntity;
 
 @Mapper
 public interface AgentMapper extends BaseMapper<AgentEntity> {
-    @Update("UPDATE agent SET published_version_id=#{versionId}, status='PUBLISHED', revision=revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=#{agentId} AND created_by=#{userId} AND deleted_at IS NULL AND revision=#{revision}")
-    int publish(@Param("userId") Long userId, @Param("agentId") Long agentId, @Param("versionId") Long versionId, @Param("revision") Long revision);
+    @Update("UPDATE agent SET published_version_id=#{versionId}, status='PUBLISHED', "
+            + "revision=revision+1, updated_at=CURRENT_TIMESTAMP WHERE id=#{agentId} "
+            + "AND created_by=#{userId} AND deleted_at IS NULL AND revision=#{revision}")
+    int publish(
+            @Param("userId") Long userId,
+            @Param("agentId") Long agentId,
+            @Param("versionId") Long versionId,
+            @Param("revision") Long revision);
     @Select("SELECT * FROM agent WHERE id = #{agentId} AND deleted_at IS NULL")
     AgentEntity selectActiveById(@Param("agentId") Long agentId);
 
-    @Update("UPDATE agent SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = #{agentId} AND created_by = #{userId} AND deleted_at IS NULL AND revision = #{revision}")
+    @Update("UPDATE agent SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP "
+            + "WHERE id = #{agentId} AND created_by = #{userId} "
+            + "AND deleted_at IS NULL AND revision = #{revision}")
     int bumpRevision(@Param("userId") Long userId, @Param("agentId") Long agentId, @Param("revision") Long revision);
 
-    @Update("UPDATE agent SET name = #{name}, description = #{description}, avatar_url = #{avatarUrl}, revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = #{agentId} AND created_by = #{userId} AND deleted_at IS NULL AND revision = #{revision}")
+    @Update("UPDATE agent SET name = #{name}, description = #{description}, "
+            + "avatar_url = #{avatarUrl}, revision = revision + 1, "
+            + "updated_at = CURRENT_TIMESTAMP WHERE id = #{agentId} "
+            + "AND created_by = #{userId} AND deleted_at IS NULL "
+            + "AND revision = #{revision}")
     int updateBasics(@Param("userId") Long userId, @Param("agentId") Long agentId,
                      @Param("revision") Long revision, @Param("name") String name,
                      @Param("description") String description, @Param("avatarUrl") String avatarUrl);
@@ -27,7 +39,9 @@ public interface AgentMapper extends BaseMapper<AgentEntity> {
     @Select("SELECT * FROM agent WHERE id = #{agentId} AND created_by = #{userId} AND deleted_at IS NULL")
     AgentEntity selectOwnedActive(@Param("userId") Long userId, @Param("agentId") Long agentId);
 
-    @Update("UPDATE agent SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = #{agentId} AND created_by = #{userId} AND deleted_at IS NULL")
+    @Update("UPDATE agent SET deleted_at = CURRENT_TIMESTAMP, "
+            + "updated_at = CURRENT_TIMESTAMP WHERE id = #{agentId} "
+            + "AND created_by = #{userId} AND deleted_at IS NULL")
     int softDeleteOwned(@Param("userId") Long userId, @Param("agentId") Long agentId);
 
     @Select("""

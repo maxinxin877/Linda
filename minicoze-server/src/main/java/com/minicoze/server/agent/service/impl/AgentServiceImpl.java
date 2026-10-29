@@ -211,6 +211,7 @@ public class AgentServiceImpl implements AgentService {
                 binding.setAgentId(agentId);
                 binding.setKnowledgeBaseId(kbId);
             }
+            binding.setCreatedBy(userId);
             binding.setEnabled(item.enabled() == null || item.enabled());
             binding.setTopK(item.topK());
             binding.setScoreThreshold(item.scoreThreshold());
@@ -241,6 +242,7 @@ public class AgentServiceImpl implements AgentService {
             Long workflowId = Long.valueOf(item.workflowId());
             AgentWorkflowBindingEntity binding = workflowBindingMapper.selectAny(agentId, workflowId);
             if (binding == null) { binding = new AgentWorkflowBindingEntity(); binding.setAgentId(agentId); binding.setWorkflowId(workflowId); }
+            binding.setCreatedBy(userId);
             binding.setEnabled(item.enabled() == null || item.enabled()); binding.setConfigJson(item.configJson());
             if (binding.getId() == null) workflowBindingMapper.insert(binding); else workflowBindingMapper.revive(binding);
         }
@@ -264,9 +266,47 @@ public class AgentServiceImpl implements AgentService {
         if (agentMapper.selectOwnedActive(userId, agentId) == null) throw new BusinessException(ErrorCode.NOT_FOUND);
     }
 
-    @Override public List<PluginBindingVO> getPluginBindings(Long userId, Long agentId) { requireAgent(userId,agentId); return agentPluginBindingMapper.selectAllActiveByAgentId(agentId).stream().map(e->new PluginBindingVO(e.getId().toString(),agentId.toString(),e.getPluginId().toString(),e.getEnabled(),e.getConfigJson(),e.getSortOrder(),e.getCreatedAt())).toList(); }
-    @Override @Transactional public void savePluginBindings(Long userId, Long agentId, SavePluginBindingsRequestDTO request) { requireAgent(userId,agentId); agentPluginBindingMapper.softDeleteActiveByAgentId(agentId); for(var item:request.items()){Long pid=Long.valueOf(item.pluginId());var e=agentPluginBindingMapper.selectAny(agentId,pid);if(e==null){e=new com.minicoze.server.agent.entity.AgentPluginBindingEntity();e.setAgentId(agentId);e.setPluginId(pid);}e.setEnabled(item.enabled()==null||item.enabled());e.setConfigJson(item.configJson());e.setSortOrder(item.sortOrder()==null?0:item.sortOrder());if(e.getId()==null)agentPluginBindingMapper.insert(e);else agentPluginBindingMapper.revive(e);}}
-    @Override public void deletePluginBinding(Long userId, Long agentId, Long pluginId) { requireAgent(userId,agentId); agentPluginBindingMapper.softDeleteOne(agentId,pluginId); }
+    @Override
+    public List<PluginBindingVO> getPluginBindings(Long userId, Long agentId) {
+        requireAgent(userId, agentId);
+        return agentPluginBindingMapper.selectAllActiveByAgentId(agentId).stream()
+                .map(e -> new PluginBindingVO(
+                        e.getId().toString(), agentId.toString(), e.getPluginId().toString(),
+                        e.getEnabled(), e.getConfigJson(), e.getSortOrder(), e.getCreatedAt()))
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public void savePluginBindings(
+            Long userId, Long agentId, SavePluginBindingsRequestDTO request) {
+        requireAgent(userId, agentId);
+        agentPluginBindingMapper.softDeleteActiveByAgentId(agentId);
+        for (var item : request.items()) {
+            Long pluginId = Long.valueOf(item.pluginId());
+            var entity = agentPluginBindingMapper.selectAny(agentId, pluginId);
+            if (entity == null) {
+                entity = new com.minicoze.server.agent.entity.AgentPluginBindingEntity();
+                entity.setAgentId(agentId);
+                entity.setPluginId(pluginId);
+            }
+            entity.setCreatedBy(userId);
+            entity.setEnabled(item.enabled() == null || item.enabled());
+            entity.setConfigJson(item.configJson());
+            entity.setSortOrder(item.sortOrder() == null ? 0 : item.sortOrder());
+            if (entity.getId() == null) {
+                agentPluginBindingMapper.insert(entity);
+            } else {
+                agentPluginBindingMapper.revive(entity);
+            }
+        }
+    }
+
+    @Override
+    public void deletePluginBinding(Long userId, Long agentId, Long pluginId) {
+        requireAgent(userId, agentId);
+        agentPluginBindingMapper.softDeleteOne(agentId, pluginId);
+    }
 
     @Override
     public AgentRuntimeConfigVO getRuntimeConfig(Long agentId, boolean isPreview) {
@@ -276,12 +316,24 @@ public class AgentServiceImpl implements AgentService {
         if (versionId == null) throw new BusinessException(ErrorCode.AGENT_NOT_PUBLISHED);
         AgentVersionEntity version = agentVersionMapper.selectByVersionId(agentId, versionId);
         if (version == null) throw new BusinessException(ErrorCode.NOT_FOUND);
-        CompletableFuture<List<Long>> plugins = CompletableFuture.supplyAsync(() -> agentPluginBindingMapper.selectActiveByAgentId(agentId).stream().map(e -> e.getPluginId()).toList(), traceExecutor);
-        CompletableFuture<List<Long>> kbs = CompletableFuture.supplyAsync(() -> kbBindingMapper.selectActive(agentId).stream().map(e -> e.getKnowledgeBaseId()).toList(), traceExecutor);
-        CompletableFuture<List<Long>> workflows = CompletableFuture.supplyAsync(() -> workflowBindingMapper.selectActive(agentId).stream().map(e -> e.getWorkflowId()).toList(), traceExecutor);
+        CompletableFuture<List<Long>> plugins = CompletableFuture.supplyAsync(
+                () -> agentPluginBindingMapper.selectActiveByAgentId(agentId).stream()
+                        .map(e -> e.getPluginId()).toList(),
+                traceExecutor);
+        CompletableFuture<List<Long>> kbs = CompletableFuture.supplyAsync(
+                () -> kbBindingMapper.selectActive(agentId).stream()
+                        .map(e -> e.getKnowledgeBaseId()).toList(),
+                traceExecutor);
+        CompletableFuture<List<Long>> workflows = CompletableFuture.supplyAsync(
+                () -> workflowBindingMapper.selectActive(agentId).stream()
+                        .map(e -> e.getWorkflowId()).toList(),
+                traceExecutor);
         try {
-            return new AgentRuntimeConfigVO(agentId.toString(), versionId.toString(), version.getSystemPrompt(),
-                    version.getModelConfigId() == null ? null : version.getModelConfigId().toString(), version.getModelProvider(), version.getModelName(),
+            return new AgentRuntimeConfigVO(
+                    agentId.toString(), stringValue(agent.getCreatedBy()), versionId.toString(),
+                    version.getSystemPrompt(),
+                    version.getModelConfigId() == null ? null : version.getModelConfigId().toString(),
+                    version.getModelProvider(), version.getModelName(),
                     version.getTemperature(), version.getTopP(), version.getMaxTokens(), version.getHistoryTurns(),
                     workflows.join(), kbs.join(), plugins.join());
         } catch (RuntimeException ex) {
@@ -335,15 +387,44 @@ public class AgentServiceImpl implements AgentService {
         published.setAgentId(agentId); published.setVersionNo(versionNo); published.setVersionType("PUBLISHED");
         published.setSystemPrompt(draft.getSystemPrompt()); published.setWelcomeMessage(draft.getWelcomeMessage());
         published.setModelConfigId(draft.getModelConfigId()); published.setModelProvider(draft.getModelProvider()); published.setModelName(draft.getModelName());
-        published.setTemperature(draft.getTemperature()); published.setTopP(draft.getTopP()); published.setMaxTokens(draft.getMaxTokens()); published.setHistoryTurns(draft.getHistoryTurns());
+        published.setTemperature(draft.getTemperature());
+        published.setTopP(draft.getTopP());
+        published.setMaxTokens(draft.getMaxTokens());
+        published.setHistoryTurns(draft.getHistoryTurns());
         published.setCreatedBy(userId); published.setPublishedAt(publishedAt); agentVersionMapper.insert(published);
-        Map<String,Object> config = new LinkedHashMap<>(); config.put("systemPrompt", published.getSystemPrompt()); config.put("welcomeMessage", published.getWelcomeMessage()); config.put("modelConfigId", published.getModelConfigId()); config.put("modelProvider", published.getModelProvider()); config.put("modelName", published.getModelName()); config.put("temperature", published.getTemperature()); config.put("topP", published.getTopP()); config.put("maxTokens", published.getMaxTokens()); config.put("historyTurns", published.getHistoryTurns());
-        AgentConfigSnapshotEntity snapshot = new AgentConfigSnapshotEntity(); snapshot.setAgentId(agentId); snapshot.setAgentVersionId(published.getId()); snapshot.setConfigJson(config); snapshot.setConfigHash(sha256(config.toString())); snapshotMapper.insert(snapshot);
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("systemPrompt", published.getSystemPrompt());
+        config.put("welcomeMessage", published.getWelcomeMessage());
+        config.put("modelConfigId", published.getModelConfigId());
+        config.put("modelProvider", published.getModelProvider());
+        config.put("modelName", published.getModelName());
+        config.put("temperature", published.getTemperature());
+        config.put("topP", published.getTopP());
+        config.put("maxTokens", published.getMaxTokens());
+        config.put("historyTurns", published.getHistoryTurns());
+        AgentConfigSnapshotEntity snapshot = new AgentConfigSnapshotEntity();
+        snapshot.setAgentId(agentId);
+        snapshot.setAgentVersionId(published.getId());
+        snapshot.setConfigJson(config);
+        snapshot.setConfigHash(sha256(config.toString()));
+        snapshotMapper.insert(snapshot);
         if (agentMapper.publish(userId, agentId, published.getId(), request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
         return new PublishAgentVO(agentId.toString(), published.getId().toString(), versionNo, "PUBLISHED", publishedAt);
     }
 
-    private String sha256(String value) { try { byte[] hash=MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)); StringBuilder out=new StringBuilder(); for(byte b:hash) out.append(String.format("%02x", b)); return out.toString(); } catch(Exception ex) { throw new IllegalStateException("无法生成配置哈希", ex); } }
+    private String sha256(String value) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder();
+            for (byte b : hash) {
+                out.append(String.format("%02x", b));
+            }
+            return out.toString();
+        } catch (Exception ex) {
+            throw new IllegalStateException("无法生成配置哈希", ex);
+        }
+    }
 
     private ModelConfigVO requireActiveModel(Long modelConfigId, Long viewerId) {
         ModelConfigVO model = modelConfigService.detail(modelConfigId, viewerId);

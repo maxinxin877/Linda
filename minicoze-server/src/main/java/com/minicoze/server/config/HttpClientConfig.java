@@ -76,11 +76,13 @@ public class HttpClientConfig {
                 .build();
     }
 
-    // 🔴 不要在这里再加 modelRestClient：knowledge 模块的 ModelHttpClientConfig
+// 🔴 不要在这里再加 modelRestClient：knowledge 模块的 ModelHttpClientConfig
     //    已经声明了同名 Bean（带 model-service 超时 + 内部令牌拦截器）。
     //    两个同名 Bean 会让应用启动直接失败（BeanDefinitionOverrideException），
     //    而且两者语义不同：knowledge 侧要的是「调本工程的模型管理接口」，
     //    不是「调上游服务商」。
     //    合并 g-jiayuan 前这里曾有一个裸 modelRestClient（只给核心 A 的旧
     //    HTTP 模型客户端用），那个客户端是无引用死代码，已随本次合并一并删除。
+    //    📌 2026-10-29 再合并 g-jiayuan：对方（39abfd8 起）也把这个 Bean 和
+    //    modelBaseUrl 字段删掉了，与本注释结论一致，无需再改。
 }

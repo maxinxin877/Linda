@@ -69,7 +69,9 @@ public class AgentController {
 
     @Operation(summary = "更新 Agent 基础信息")
     @PutMapping("/{agentId}")
-    public Result<AgentDetailVO> update(@PathVariable String agentId, @RequestBody @Valid UpdateAgentRequestDTO request) {
+    public Result<AgentDetailVO> update(
+            @PathVariable String agentId,
+            @RequestBody @Valid UpdateAgentRequestDTO request) {
         return Result.success(agentService.update(CurrentUserHolder.requireUserId(), parseId(agentId), request));
     }
 
@@ -81,7 +83,9 @@ public class AgentController {
 
     @Operation(summary = "保存 Agent 草稿")
     @PutMapping("/{agentId}/draft")
-    public Result<SaveDraftVO> saveDraft(@PathVariable String agentId, @RequestBody @Valid SaveDraftRequestDTO request) {
+    public Result<SaveDraftVO> saveDraft(
+            @PathVariable String agentId,
+            @RequestBody @Valid SaveDraftRequestDTO request) {
         return Result.success(agentService.saveDraft(CurrentUserHolder.requireUserId(), parseId(agentId), request));
     }
 
@@ -111,7 +115,9 @@ public class AgentController {
     }
 
     @PutMapping("/{agentId}/workflows")
-    public Result<Void> saveWorkflowBindings(@PathVariable String agentId, @RequestBody @Valid SaveWorkflowBindingsRequestDTO request) {
+    public Result<Void> saveWorkflowBindings(
+            @PathVariable String agentId,
+            @RequestBody @Valid SaveWorkflowBindingsRequestDTO request) {
         agentService.saveWorkflowBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request);
         return Result.success(null);
     }
@@ -123,14 +129,30 @@ public class AgentController {
     }
 
     @GetMapping("/{agentId}/plugins")
-    public Result<List<PluginBindingVO>> getPluginBindings(@PathVariable String agentId) { return Result.success(agentService.getPluginBindings(CurrentUserHolder.requireUserId(), parseId(agentId))); }
+    public Result<List<PluginBindingVO>> getPluginBindings(@PathVariable String agentId) {
+        return Result.success(
+                agentService.getPluginBindings(CurrentUserHolder.requireUserId(), parseId(agentId)));
+    }
     @PutMapping("/{agentId}/plugins")
-    public Result<Void> savePluginBindings(@PathVariable String agentId, @RequestBody @Valid SavePluginBindingsRequestDTO request) { agentService.savePluginBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request); return Result.success(null); }
+    public Result<Void> savePluginBindings(
+            @PathVariable String agentId,
+            @RequestBody @Valid SavePluginBindingsRequestDTO request) {
+        agentService.savePluginBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request);
+        return Result.success(null);
+    }
     @DeleteMapping("/{agentId}/plugins/{pluginId}")
-    public Result<Void> deletePluginBinding(@PathVariable String agentId, @PathVariable String pluginId) { agentService.deletePluginBinding(CurrentUserHolder.requireUserId(), parseId(agentId), parseId(pluginId)); return Result.success(null); }
+    public Result<Void> deletePluginBinding(
+            @PathVariable String agentId,
+            @PathVariable String pluginId) {
+        agentService.deletePluginBinding(
+                CurrentUserHolder.requireUserId(), parseId(agentId), parseId(pluginId));
+        return Result.success(null);
+    }
 
     @PostMapping("/{agentId}/publish")
-    public Result<PublishAgentVO> publish(@PathVariable String agentId, @RequestBody @Valid PublishAgentRequestDTO request) {
+    public Result<PublishAgentVO> publish(
+            @PathVariable String agentId,
+            @RequestBody @Valid PublishAgentRequestDTO request) {
         return Result.success(agentService.publish(CurrentUserHolder.requireUserId(), parseId(agentId), request));
     }
 

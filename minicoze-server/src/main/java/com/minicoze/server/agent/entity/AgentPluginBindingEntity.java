@@ -16,6 +16,7 @@ public class AgentPluginBindingEntity {
     private Long id;
     private Long agentId;
     private Long pluginId;
+    private Long createdBy;
     private Boolean enabled;
     @TableField(typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> configJson;
@@ -30,6 +31,8 @@ public class AgentPluginBindingEntity {
     public void setAgentId(Long agentId) { this.agentId = agentId; }
     public Long getPluginId() { return pluginId; }
     public void setPluginId(Long pluginId) { this.pluginId = pluginId; }
+    public Long getCreatedBy() { return createdBy; }
+    public void setCreatedBy(Long createdBy) { this.createdBy = createdBy; }
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }
     public Map<String, Object> getConfigJson() { return configJson; }
