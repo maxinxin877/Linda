@@ -477,6 +477,146 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
+    @DisplayName("🔴 三路共享 500ms 总预算：三路全慢时总耗时不是三者之和")
+    void threeRoutesShareOneTimeoutBudget() {
+        // 三路都故意慢 3 秒，远超 500ms 预算——目的是让「串行等待」这个缺陷真能发生。
+        // 旧写法每路各 get(500) 会依次等满三次 ≈ 1500ms；
+        // 新写法共享一个截止时间，总耗时 ≈ 500ms。
+        // 阈值取 1000ms：夹在两种行为中间，谁改回旧写法都会立刻变红。
+        PluginToolPort slowPlugin = ids -> {
+            sleepQuietly(3000);
+            return List.of();
+        };
+        WorkflowPort slowWorkflow = ids -> {
+            sleepQuietly(3000);
+            return List.of();
+        };
+        KnowledgeBasePort slowKb = ids -> {
+            sleepQuietly(3000);
+            return List.of();
+        };
+
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            AgentConfigServiceImpl service = new AgentConfigServiceImpl(
+                    providerOf((AgentInfoProvider) null),
+                    providerOf((ModelConnectionProvider) id ->
+                            new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k")),
+                    providerOf(slowPlugin),
+                    providerOf(slowWorkflow),
+                    providerOf(slowKb),
+                    pool);
+
+            AgentInfo info = new AgentInfo(7L, "sys", 3L, null, "m", 0.7, null, 8192,
+                    null, List.of(100L), List.of(300L), List.of(200L), 99L);
+
+            long start = System.nanoTime();
+            AgentRuntimeContext ctx = service.buildContext(
+                    info, List.of(), "你好", Map.of(), 1L, 8888L, AGENT_ID);
+            long costMs = (System.nanoTime() - start) / 1_000_000L;
+
+            assertTrue(costMs < 1000,
+                    "三路共享 500ms 总预算，实测 " + costMs + "ms；"
+                            + "接近 1500ms 说明又回到每路各等 500ms 的串行写法了");
+            // 三路全部超时 → 都降级，但仍不抛异常。
+            // knowledgeEnabled 这个键**始终存在**（buildExtra 无论降级与否都会写），
+            // 所以这里断言的是值 false，而不是断言键不存在。
+            assertEquals(false, ctx.agentConfig().extra().get("knowledgeEnabled"));
+            assertTrue(ctx.tools().isEmpty());
+            // 三路全超时 → 三条都进 degraded（顺序按装配顺序，稳定可断言）
+            assertEquals(List.of("plugins", "workflows", "kbs"),
+                    ctx.agentConfig().extra().get("degraded"),
+                    "三路都超时，三路都要留下降级记录");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("🔴 降级写进 extra.degraded，且只记真正降级的那一路")
+    void degradedRouteIsObservableInExtra() {
+        PluginToolPort failingPlugin = new PluginToolPortStub() {
+            @Override
+            public List<PluginToolMeta> listAvailableTools(List<Long> ids) {
+                throw new RuntimeException("核心 F 挂了");
+            }
+        };
+
+        AgentConfigServiceImpl service = new AgentConfigServiceImpl(
+                providerOf((AgentInfoProvider) null),
+                providerOf((ModelConnectionProvider) id ->
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k")),
+                providerOf(failingPlugin),
+                providerOf(new WorkflowPortStub()),   // 工作流正常
+                providerOf((KnowledgeBasePort) null),
+                POOL);
+
+        AgentInfo info = new AgentInfo(7L, "sys", 3L, null, "m", 0.7, null, 8192,
+                null, List.of(100L), List.of(), List.of(200L), 99L);
+
+        AgentRuntimeContext ctx = service.buildContext(
+                info, List.of(), "你好", Map.of(), 1L, 8888L, AGENT_ID);
+
+        // 🔴 断言「值」而非「键存在」：extra 里 degraded 若写成空列表，
+        //    看起来有键但什么信息都没有，等于没写
+        assertEquals(List.of("plugins"), ctx.agentConfig().extra().get("degraded"),
+                "插件路失败必须留下可观测的降级标记，否则用户只会觉得「插件忽然不调了」");
+    }
+
+    @Test
+    @DisplayName("没降级时不写 degraded 键，避免正常请求被误判为降级")
+    void noDegradedKeyWhenEverythingFine() {
+        AgentConfigServiceImpl service = new AgentConfigServiceImpl(
+                providerOf((AgentInfoProvider) null),
+                providerOf((ModelConnectionProvider) id ->
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k")),
+                providerOf(new PluginToolPortStub()),
+                providerOf(new WorkflowPortStub()),
+                providerOf((KnowledgeBasePort) null),
+                POOL);
+
+        AgentInfo info = new AgentInfo(7L, "sys", 3L, null, "m", 0.7, null, 8192,
+                null, List.of(100L), List.of(), List.of(200L), 99L);
+
+        AgentRuntimeContext ctx = service.buildContext(
+                info, List.of(), "你好", Map.of(), 1L, 8888L, AGENT_ID);
+
+        assertFalse(ctx.agentConfig().extra().containsKey("degraded"),
+                "三路都正常却带 degraded 键，会让 Python 侧误报降级");
+        assertEquals(2, ctx.tools().size(), "两路都成功，工具应齐全");
+    }
+
+    @Test
+    @DisplayName("没绑 ≠ 降级：三组 id 全空时不能报 degraded")
+    void emptyBindingsIsNotDegradation() {
+        AgentConfigServiceImpl service = serviceOf(
+                providerOf((AgentInfoProvider) null),
+                providerOf((ModelConnectionProvider) null),
+                providerOf(new PluginToolPortStub()),
+                providerOf(new WorkflowPortStub()),
+                providerOf((KnowledgeBasePort) null));
+
+        AgentRuntimeContext ctx = service.buildContext(
+                infoWithBindings(List.of(), List.of(), List.of()),
+                List.of(), "你好", Map.of(), 1L, 8888L, AGENT_ID);
+
+        // 一个都没绑是正常配置，不是「查失败了」。
+        // 混为一谈会让降级统计失去意义：全是没绑的 Agent 却显示大量降级。
+        assertFalse(ctx.agentConfig().extra().containsKey("degraded"),
+                "没绑任何工具不是降级，不能写 degraded");
+    }
+
+    /** 在测试桩里 sleep，用来制造「真的会超时」的场景 */
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
     @DisplayName("错误码 40401 的文案指向「模型配置」")
     void errorCodeIsModelConfigNotFound() {
         assertEquals(40401, ErrorCode.MODEL_CONFIG_NOT_FOUND.getCode());

@@ -229,12 +229,13 @@ public class AgentConfigServiceImpl implements AgentConfigService {
     // ============================================================
 
     /**
-     * 并行拉取三路工具元数据。三条纪律：
+     * 并行拉取三路工具元数据。四条纪律：
      * 
      *   -必须传 {@code traceExecutor}（否则丢 traceId）；-
      *   -必须 {@code get(timeout)} 而非 {@code join()}（join 无超时，慢查询会拖住整个对话）；-
-     *   -任何一路失败/超时只降级该路为空，不影响其他路，也不让对话失败——
-     *       工具与知识库是增强能力，缺了对话仍应正常进行。-
+     *   -三路<b>共享</b>一个 500ms 总预算，不是每路各 500ms（否则最坏 1500ms，
+     *       「并行」名不副实）；-任何一路失败/超时只降级该路为空，不影响其他路，
+     *       也不让对话失败——工具与知识库是增强能力，缺了对话仍应正常进行。-
      * 
      */
     private AgentMetaBundle loadMetaInParallel(AgentInfo info) {
@@ -284,42 +285,75 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 }, traceExecutor)
                 : CompletableFuture.completedFuture(List.of());
 
-        // 🔴 必须三个独立 try，不能用 allOf().join()：allOf 任一异常即整体抛
-        //    CompletionException，另两路的成功结果全丢，比串行还差
+        // 🔴 三路共用一个截止时间，而不是每路各等 500ms。
+        //    老写法是三个独立的 get(500)，三路全超时总耗时 1500ms —— 那时日志里
+        //    「三路并行，串行写法会是三者之和」就成了假话（实际正是三者之和）。
+        //    正常情况三路都在 10ms 内返回，用剩余预算对它们毫无影响；
+        //    只有对端真出问题时，才保证「最多拖 500ms」这个承诺成立。
+        final long deadline = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(META_TIMEOUT_MS);
+
+        // 也仍然是三个独立 try：异常隔离是第一位的。
+        // 用 allOf 的话任一路失败就整体抛，另两路的成功结果全丢，比串行还差。
         List<PluginToolMeta> pluginTools = List.of();
         List<WorkflowMeta> workflows = List.of();
         List<KnowledgeBaseMeta> bases = List.of();
+        // 记录本次「绑了但没查回来」的通道，最终写进 extra.degraded
+        List<String> degraded = new ArrayList<>();
+
         try {
-            pluginTools = pluginFuture.get(META_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            pluginTools = pluginFuture.get(remainingMs(deadline), TimeUnit.MILLISECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();   // 恢复中断标志
+            degraded.add("plugins");
             log.warn("[agent-config] 插件工具元数据查询被中断，本次不暴露插件工具");
         } catch (Exception ex) {
+            degraded.add("plugins");
             log.warn("[agent-config] 插件工具元数据查询失败/超时，本次不暴露插件工具", ex);
         }
         try {
-            workflows = workflowFuture.get(META_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            workflows = workflowFuture.get(remainingMs(deadline), TimeUnit.MILLISECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            degraded.add("workflows");
             log.warn("[agent-config] 工作流元数据查询被中断，本次不暴露工作流工具");
         } catch (Exception ex) {
+            degraded.add("workflows");
             log.warn("[agent-config] 工作流元数据查询失败/超时，本次不暴露工作流工具", ex);
         }
         try {
-            bases = kbFuture.get(META_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            bases = kbFuture.get(remainingMs(deadline), TimeUnit.MILLISECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            degraded.add("kbs");
             log.warn("[agent-config] 知识库元数据查询被中断，本次不启用知识库");
         } catch (Exception ex) {
+            degraded.add("kbs");
             log.warn("[agent-config] 知识库元数据查询失败/超时，本次不启用知识库", ex);
         }
 
         long costMs = (System.nanoTime() - startNanos) / 1_000_000L;
-        log.info("[agent-config] 元数据装配耗时 {}ms（三路并行，串行写法会是三者之和）"
-                        + " plugins={} workflows={} bases={} traceId={}",
-                costMs, pluginTools.size(), workflows.size(), bases.size(), TraceIdContext.get());
+        // 日志如实描述：只有本次真的没降级，「三路并行」这句话才成立；
+        // 一旦 degraded 非空就把实情写出来，避免排查慢请求时被误导。
+        log.info("[agent-config] 元数据装配耗时 {}ms（三路并行、共享 {}ms 总预算）"
+                        + " plugins={} workflows={} bases={} degraded={} traceId={}",
+                costMs, META_TIMEOUT_MS,
+                pluginTools.size(), workflows.size(), bases.size(), degraded,
+                TraceIdContext.get());
 
-        return new AgentMetaBundle(pluginTools, workflows, bases);
+        return new AgentMetaBundle(pluginTools, workflows, bases, List.copyOf(degraded));
+    }
+
+    /**
+     * 取「距离共享截止时间还剩多少毫秒」，至少给 1ms。
+     *
+     * <p>给 1 而非 0 或负数：{@code get(0, ...)} 的语义是<b>立即超时</b>，
+     * 传负数会抛 {@code IllegalArgumentException}。前一路吃光预算时，
+     * 后面几路应当是「立刻拿已算好的结果，拿不到就降级」，而不是抛参数异常。
+     */
+    private static long remainingMs(long deadlineNanos) {
+        long leftNanos = deadlineNanos - System.nanoTime();
+        return leftNanos <= 0 ? 1L : TimeUnit.NANOSECONDS.toMillis(leftNanos);
     }
 
     private static boolean hasIds(List<Long> ids) {
@@ -387,6 +421,16 @@ public class AgentConfigServiceImpl implements AgentConfigService {
      */
     private Map<String, Object> buildExtra(AgentMetaBundle bundle) {
         Map<String, Object> extra = new LinkedHashMap<>();
+
+        // 🔴 降级必须可观测：三路任一失败/超时只打 WARN 的话，用户感知是
+        //    「Agent 忽然不查知识库了」，而 agent_trace 里没有任何字段记录这件事，
+        //    只能靠 traceId 翻混杂的日志，事后无法统计降级频次。
+        //    放进 extra 透传给 Python：它能提示用户，也能在自身日志里留痕。
+        //    只在真降级时写，正常请求不多带一个空字段。
+        if (bundle.degraded() != null && !bundle.degraded().isEmpty()) {
+            extra.put("degraded", bundle.degraded());
+        }
+
         if (bundle.bases() == null || bundle.bases().isEmpty()) {
             extra.put("knowledgeEnabled", false);
             return extra;

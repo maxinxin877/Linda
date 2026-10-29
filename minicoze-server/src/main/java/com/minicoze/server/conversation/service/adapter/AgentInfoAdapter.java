@@ -65,21 +65,35 @@ public class AgentInfoAdapter implements AgentInfoProvider {
                 config.workflows(),
                 config.kbs(),
                 config.plugins(),
-                // A 侧不落回传 agentId（请求参数里本来就有），但 createdBy 是 agent 表的列，
-                // 外部 SDK 链路靠它做越权校验
+                // 🔴 createdBy 是 agent 表的列，外部 SDK 链路靠它做越权校验。
+                //    注意它在 VO 里排第 2 位（agentId 之后），不在末尾——
+                //    别照「放末尾」的旧印象去找。本类用的是访问器（config.createdBy()），
+                //    按名取值，所以 A 侧以后改字段顺序也不会串位。
                 resolveCreatedBy(config));
     }
 
     /**
-     * 取 Agent 归属用户。
+     * 取 Agent 归属用户（{@code agent.created_by}）。
      *
-     * <p>{@code AgentRuntimeConfigVO} 当前没有 createdBy 字段，运行配置契约里也不带它，
-     * 所以这里返回 null —— 按 {@code AgentInfo#createdBy} 的注释约定，
-     * null 表示「A 侧未提供」，外部 SDK 链路会跳过越权校验而不是全盘拒绝。
-     * 等核心 A 在契约里补出该字段后，本方法改成读它即可，调用方不用动。
+     * <p>📌 2026-10-29 核心 A 于 {@code 39abfd8} 把 {@code createdBy} 补进了
+     * {@code AgentRuntimeConfigVO}，本方法从之前的恒返 null 改为真实读取。
+     *
+     * <p><b>这条链路是 SDK 越权校验的唯一起点</b>：
+     * <pre>
+     * agent.created_by → 本方法 → AgentInfo#createdBy
+     *   → ApiChatServiceImpl#checkOwnership 与 api_key 反查出的 userId 比对
+     *   → 不一致返 40300
+     * </pre>
+     * 之前恒返 null 时 {@code checkOwnership} 恒走放行分支，
+     * <b>拿到任一 api_key 就能跑别人的 Agent</b>。
+     *
+     * <p>仍接受 null：{@code created_by} 列本身可空，且 A 侧用
+     * {@code stringValue()} 转换（null → null）。此时调用方按约定跳过校验而非全盘拒绝
+     * ——上游少一个字段不该放大成所有请求不可用。但「A 没给字段」与「字段值为 null」
+     * 现在是两件不同的事，前者已经不存在了。
      */
     private Long resolveCreatedBy(AgentRuntimeConfigVO config) {
-        return null;
+        return parseId(config.createdBy());
     }
 
     /** String → Long；null / 空串 / 非法值一律 null（契约上都是「未配置」） */
