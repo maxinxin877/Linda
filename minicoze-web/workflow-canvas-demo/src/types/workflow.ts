@@ -83,9 +83,52 @@ export type WorkflowDefinition = {
   edges: WorkflowEdge[]
 }
 
-export type WorkflowPayload = {
+export type WorkflowMetadata = {
+  workflowId: string
+  name: string
+  code: string
+  description: string
+  status?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export type WorkflowSummary = WorkflowMetadata & {
+  definition?: WorkflowDefinition
+}
+
+export type WorkflowRecord = WorkflowMetadata & {
+  definition: WorkflowDefinition
+}
+
+export type WorkflowListData = {
+  list: WorkflowSummary[]
+  total?: number
+}
+
+export type WorkflowCreatePayload = {
   name: string
   code: string
   description: string
   definition: WorkflowDefinition
+}
+
+export type WorkflowUpdatePayload = {
+  name: string
+  description: string
+  definition: WorkflowDefinition
+  status: string
+}
+
+export type RunWorkflowPayload = {
+  workflowId: string
+  toolCallId: string
+  inputParams: Record<string, unknown>
+}
+
+export type ApiResponse<T> = {
+  code: number
+  message: string
+  data: T
+  traceId?: string
 }

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type FormEvent } from 'react'
 import {
   ReactFlow,
   Background,
@@ -11,89 +11,30 @@ import {
   type Connection,
   type NodeTypes,
 } from '@xyflow/react'
+import { serializeWorkflowDefinition } from '../utils/workflowSerializer'
 import {
-  serializeWorkflow,
-  deserializeWorkflow,
-} from '../utils/workflowSerializer'
-import { getInitialWorkflow } from '../utils/workflowStorage'
+  buildWorkflowInputParams,
+  getRunParameterConfigurationErrors,
+} from '../utils/workflowRunParams'
 import {
-  getWorkflow,
-  runWorkflow,
-  saveWorkflow as saveWorkflowToBackend,
-  updateWorkflow,
-} from '../api/workflow'
+  formatRunResultValue,
+  summarizeWorkflowRunResult,
+} from '../utils/workflowRunResult'
+import ErrorToast from './ErrorToast'
 import WorkflowNode from './WorkflowNode'
 import type {
+  RunWorkflowPayload,
   WorkflowEdge,
   WorkflowNode as WorkflowNodeType,
   WorkflowNodeData,
   WorkflowNodeType as WorkflowNodeKind,
+  WorkflowInputField,
   WorkflowOutputField,
+  WorkflowRecord,
+  WorkflowUpdatePayload,
 } from '../types/workflow'
 import '@xyflow/react/dist/style.css'
 import '../styles/WorkflowEditor.css'
-
-// 初始节点
-const initialNodes: WorkflowNodeType[] = [
-  {
-    id: 'node_1',
-    type: 'start',
-    position: { x: 100, y: 200 },
-    data: {
-      inputs: [
-        {
-          name: 'input',
-          type: 'string',
-          required: true,
-          description: '用户输入',
-        },
-      ],
-    },
-  },
-  {
-    id: 'node_2',
-    type: 'llm',
-    position: { x: 350, y: 200 },
-    data: {
-      model: 'deepseek-v4-pro',
-      systemPrompt: '你是旅游规划师',
-      userPrompt: '请规划：{{node_1.input}}',
-      outputs: [
-        {
-          name: 'output',
-          type: 'string',
-        },
-      ],
-    },
-  },
-  {
-    id: 'node_3',
-    type: 'end',
-    position: { x: 600, y: 200 },
-    data: {
-      outputs: [
-        {
-          name: 'result',
-          value: '{{node_2.output}}',
-        },
-      ],
-    },
-  },
-]
-
- // 初始连线
-const initialEdges: WorkflowEdge[] = [
-  {
-    id: 'edge_1',
-    source: 'node_1',
-    target: 'node_2',
-  },
-  {
-    id: 'edge_2',
-    source: 'node_2',
-    target: 'node_3',
-  },
-]
 
 const nodeTitles: Record<WorkflowNodeKind, string> = {
   start: '开始',
@@ -222,7 +163,346 @@ function OutputFieldsEditor({
   )
 }
 
-function WorkflowEditor() {
+type WorkflowEditorProps = {
+  workflow: WorkflowRecord
+  onBack: () => void
+  onSave: (payload: WorkflowUpdatePayload) => Promise<WorkflowRecord>
+  onRun: (payload: RunWorkflowPayload) => Promise<unknown>
+  onDelete: () => Promise<void>
+}
+
+function createSnapshot(
+  name: string,
+  description: string,
+  status: string,
+  definition: ReturnType<typeof serializeWorkflowDefinition>,
+) {
+  return JSON.stringify({
+    name,
+    description,
+    status,
+    definition,
+  })
+}
+
+type RunParametersDialogProps = {
+  inputs: WorkflowInputField[]
+  running: boolean
+  onCancel: () => void
+  onSubmit: (inputParams: Record<string, unknown>) => void
+}
+
+function RunParametersDialog({
+  inputs,
+  running,
+  onCancel,
+  onSubmit,
+}: RunParametersDialogProps) {
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(inputs.map((input) => [input.name, ''])),
+  )
+  const [validationError, setValidationError] = useState('')
+
+  const configurationErrors = getRunParameterConfigurationErrors(inputs)
+
+  const updateValue = (name: string, value: string) => {
+    setValues((current) => ({ ...current, [name]: value }))
+    setValidationError('')
+  }
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+
+    if (running || configurationErrors.length > 0) {
+      return
+    }
+
+    const result = buildWorkflowInputParams(inputs, values)
+
+    if (!result.inputParams) {
+      setValidationError(result.error ?? '运行参数校验失败')
+      return
+    }
+
+    onSubmit(result.inputParams)
+  }
+
+  return (
+    <div className="workflow-run-dialog-backdrop">
+      <div
+        className="workflow-run-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="run-parameters-title"
+      >
+        <div className="workflow-run-dialog__header">
+          <div>
+            <h2 id="run-parameters-title">填写运行参数</h2>
+            <p>以下参数来自开始节点配置</p>
+          </div>
+          <button
+            type="button"
+            aria-label="关闭运行参数"
+            onClick={onCancel}
+            disabled={running}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m7 7 10 10M17 7 7 17" />
+            </svg>
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit}>
+          {inputs.length === 0 && (
+            <p className="workflow-run-dialog__empty">
+              当前开始节点没有运行参数，可以直接运行。
+            </p>
+          )}
+
+          {inputs.map((input, index) => {
+            const id = `run-parameter-${index}`
+            const unsupported =
+              input.type !== 'string' &&
+              input.type !== 'number' &&
+              input.type !== 'boolean'
+
+            return (
+              <div className="workflow-run-parameter" key={id}>
+                <label htmlFor={id}>
+                  <strong>{input.name || `参数 ${index + 1}`}</strong>
+                  <span>
+                    {input.type}
+                    {input.required ? ' · 必填' : ' · 可选'}
+                  </span>
+                </label>
+
+                {input.description && <p>{input.description}</p>}
+
+                {input.type === 'string' && (
+                  <input
+                    id={id}
+                    type="text"
+                    value={values[input.name] ?? ''}
+                    onChange={(event) =>
+                      updateValue(input.name, event.target.value)
+                    }
+                    disabled={running}
+                  />
+                )}
+
+                {input.type === 'number' && (
+                  <input
+                    id={id}
+                    type="number"
+                    step="any"
+                    value={values[input.name] ?? ''}
+                    onChange={(event) =>
+                      updateValue(input.name, event.target.value)
+                    }
+                    disabled={running}
+                  />
+                )}
+
+                {input.type === 'boolean' && (
+                  <select
+                    id={id}
+                    value={values[input.name] ?? ''}
+                    onChange={(event) =>
+                      updateValue(input.name, event.target.value)
+                    }
+                    disabled={running}
+                  >
+                    <option value="">请选择</option>
+                    <option value="true">true</option>
+                    <option value="false">false</option>
+                  </select>
+                )}
+
+                {unsupported && (
+                  <p className="workflow-run-dialog__unsupported">
+                    暂不支持该类型的运行输入，请联系工作流维护者或改用
+                    string、number、boolean。
+                  </p>
+                )}
+              </div>
+            )
+          })}
+
+          {configurationErrors.length > 0 && (
+            <p className="workflow-run-dialog__error" role="alert">
+              {configurationErrors.join('；')}
+            </p>
+          )}
+
+          {validationError && (
+            <ErrorToast
+              message={validationError}
+              onDismiss={() => setValidationError('')}
+            />
+          )}
+
+          <div className="workflow-run-dialog__actions">
+            <button type="button" onClick={onCancel} disabled={running}>
+              取消
+            </button>
+            <button
+              type="submit"
+              className="workflow-run-button"
+              disabled={running || configurationErrors.length > 0}
+            >
+              {running ? '运行中…' : '确认运行'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+type RunResultState =
+  | { status: 'running' }
+  | { status: 'success'; data: unknown }
+  | { status: 'error'; error: string }
+
+type RunResultPanelProps = {
+  result: RunResultState
+  onClose: () => void
+}
+
+function RunResultPanel({ result, onClose }: RunResultPanelProps) {
+  const successData = result.status === 'success' ? result.data : undefined
+  const summary =
+    result.status === 'success'
+      ? summarizeWorkflowRunResult(successData)
+      : null
+
+  return (
+    <aside className="workflow-run-result-panel" aria-live="polite">
+      <div className="workflow-run-result-panel__header">
+        <div>
+          <h2>运行结果</h2>
+          <span
+            className={`workflow-run-result-panel__status workflow-run-result-panel__status--${result.status}`}
+          >
+            {result.status === 'running'
+              ? '运行中'
+              : result.status === 'success'
+                ? '运行成功'
+                : '运行失败'}
+          </span>
+        </div>
+        <button
+          type="button"
+          aria-label="关闭运行结果"
+          onClick={onClose}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m7 7 10 10M17 7 7 17" />
+          </svg>
+        </button>
+      </div>
+
+      <div className="workflow-run-result-panel__body">
+        {result.status === 'running' && (
+          <div className="workflow-run-result-panel__loading">
+            <span className="workflow-run-result-panel__spinner" />
+            <p>正在执行工作流，请稍候…</p>
+          </div>
+        )}
+
+        {result.status === 'error' && (
+          <section className="workflow-run-result-panel__error">
+            <h3>执行失败</h3>
+            <pre>{result.error}</pre>
+          </section>
+        )}
+
+        {summary && (
+          <>
+            <section className="workflow-run-result-section">
+              <div className="workflow-run-result-section__title">
+                <h3>最终输出</h3>
+                {summary.primaryField && (
+                  <span>{summary.primaryField}</span>
+                )}
+              </div>
+              <pre>{formatRunResultValue(summary.primaryOutput)}</pre>
+            </section>
+
+            {summary.nodes.length > 0 && (
+              <section className="workflow-run-result-section">
+                <h3>节点执行详情</h3>
+                <div className="workflow-run-node-results">
+                  {summary.nodes.map((node, index) => (
+                    <article key={`${node.id}-${index}`}>
+                      <header>
+                        <strong>{node.name || node.id}</strong>
+                        {node.status && <span>{node.status}</span>}
+                      </header>
+                      {node.hasInput && (
+                        <div>
+                          <h4>输入</h4>
+                          <pre>{formatRunResultValue(node.input)}</pre>
+                        </div>
+                      )}
+                      {node.hasOutput && (
+                        <div>
+                          <h4>输出</h4>
+                          <pre>{formatRunResultValue(node.output)}</pre>
+                        </div>
+                      )}
+                      {node.error !== undefined && (
+                        <div className="workflow-run-node-results__error">
+                          <h4>错误</h4>
+                          <pre>{formatRunResultValue(node.error)}</pre>
+                        </div>
+                      )}
+                      {!node.hasInput &&
+                        !node.hasOutput &&
+                        node.error === undefined && (
+                          <details>
+                            <summary>节点原始数据</summary>
+                            <pre>{formatRunResultValue(node.raw)}</pre>
+                          </details>
+                        )}
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {summary.logs !== undefined && (
+              <section className="workflow-run-result-section">
+                <h3>执行日志{summary.logsField ? ` · ${summary.logsField}` : ''}</h3>
+                <pre>{formatRunResultValue(summary.logs)}</pre>
+              </section>
+            )}
+
+            {summary.duration && (
+              <p className="workflow-run-result-panel__duration">
+                耗时字段 {summary.duration.field}：
+                {formatRunResultValue(summary.duration.value)}
+              </p>
+            )}
+
+            <details className="workflow-run-result-json">
+              <summary>完整 JSON 响应</summary>
+              <pre>{formatRunResultValue(successData)}</pre>
+            </details>
+          </>
+        )}
+      </div>
+    </aside>
+  )
+}
+
+function WorkflowEditor({
+  workflow,
+  onBack,
+  onSave,
+  onRun,
+  onDelete,
+}: WorkflowEditorProps) {
   const [isEditingName, setIsEditingName] = useState(false)
 
   // 控制缩略图显示
@@ -231,72 +511,42 @@ function WorkflowEditor() {
   // 控制添加节点菜单显示
   const [showNodeMenu, setShowNodeMenu] = useState(false)
 
-  // 统一初始化工作流：优先读取本地保存的数据
-  const [initialWorkflow] = useState(() =>
-    getInitialWorkflow(initialNodes, initialEdges),
-  )
-
-  // 工作流名称
-  const [workflowName, setWorkflowName] = useState(
-    initialWorkflow.name,
-  )
-
-  // 工作流编码
-  const [workflowCode, setWorkflowCode] = useState(
-    initialWorkflow.code,
-  )
-
-  // 工作流描述
-  const [workflowDescription, setWorkflowDescription] = useState(
-    initialWorkflow.description,
-  )
-
-  // 节点状态
+  const [workflowName, setWorkflowName] = useState(workflow.name)
   const [nodes, setNodes, onNodesChange] =
-    useNodesState<WorkflowNodeType>(initialWorkflow.nodes)
-
-  // 选中节点状态
+    useNodesState<WorkflowNodeType>(workflow.definition.nodes)
   const [selectedNode, setSelectedNode] =
     useState<WorkflowNodeType | null>(null)
-
-  // 连线状态
   const [edges, setEdges, onEdgesChange] =
-    useEdgesState<WorkflowEdge>(initialWorkflow.edges)
+    useEdgesState<WorkflowEdge>(workflow.definition.edges)
+  const workflowDescription = workflow.description
+  const workflowStatus = workflow.status ?? 'draft'
+  const [savedSnapshot, setSavedSnapshot] = useState(() =>
+    createSnapshot(
+      workflow.name,
+      workflow.description,
+      workflowStatus,
+      workflow.definition,
+    ),
+  )
+  const [isSaving, setIsSaving] = useState(false)
+  const [isRunning, setIsRunning] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
+  const [actionMessage, setActionMessage] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [runDialogInputs, setRunDialogInputs] =
+    useState<WorkflowInputField[] | null>(null)
+  const [runResult, setRunResult] =
+    useState<RunResultState | null>(null)
+  const [runResultOpen, setRunResultOpen] = useState(false)
+  const currentDefinition = serializeWorkflowDefinition(nodes, edges)
+  const currentSnapshot = createSnapshot(
+    workflowName,
+    workflowDescription,
+    workflowStatus,
+    currentDefinition,
+  )
+  const isDirty = currentSnapshot !== savedSnapshot
 
-    const [workflowId, setWorkflowId] = useState<string | null>(null)
-    
-    // 运行当前画布中的工作流
-// 运行当前工作流
-// 运行当前工作流
-const handleRunWorkflow = async () => {
-  if (!workflowId) {
-    alert('请先点击“保存到后端”，保存成功后再运行工作流。')
-    return
-  }
-
-  try {
-    console.log('开始运行工作流，ID：', workflowId)
-
-    const result = await runWorkflow({
-      workflowId,
-      toolCallId: `call_${Date.now()}`,
-      inputParams: {
-        text: '这是一段测试文本，用来测试大模型总结。',
-      },
-    })
-
-    console.log('工作流运行响应：', result)
-    alert('已收到后端运行接口响应，请检查控制台中的结果。')
-  } catch (error) {
-    console.error('工作流运行失败：', error)
-
-    alert(
-      `运行失败：${
-        error instanceof Error ? error.message : '未知错误'
-      }`,
-    )
-  }
-}
 
 // 更新节点数据
 const updateNodeData = (
@@ -330,72 +580,6 @@ const updateNodeData = (
       : currentNode,
   )
 }
-    // 将当前画布保存到后端
-// 将当前画布保存到后端
-
-const handleSaveToBackend = async () => {
-  try {
-    const payload = {
-      name: workflowName,
-      code: workflowCode,
-      description: workflowDescription,
-      definition: { nodes, edges },
-    }
-
-    // 有 ID：更新已有工作流；没有 ID：创建新工作流
-    const result = workflowId
-      ? await updateWorkflow(workflowId, payload)
-      : await saveWorkflowToBackend(payload)
-
-    // 始终记录本次成功保存的工作流 ID
-    setWorkflowId(result.workflowId)
-
-    alert(
-      workflowId
-        ? '工作流更新成功！'
-        : `工作流创建成功！ID：${result.workflowId}`,
-    )
-  } catch (error) {
-    console.error('保存工作流失败：', error)
-    alert(
-      error instanceof Error
-        ? error.message
-        : '保存工作流失败，请稍后重试',
-    )
-  }
-}
-
-// 从后端加载指定的工作流
-const handleLoadRemoteWorkflow = async () => {
-  // 如果已经保存或加载过工作流，优先使用对应 ID
-  const targetWorkflowId = workflowId ?? '2113554429458354177'
-
-  try {
-    const workflow = await getWorkflow(targetWorkflowId)
-
-    setNodes(workflow.definition.nodes as WorkflowNodeType[])
-    setEdges(workflow.definition.edges as WorkflowEdge[])
-
-    setWorkflowName(workflow.name)
-    setWorkflowCode(workflow.code)
-    setWorkflowDescription(workflow.description)
-    setWorkflowId(workflow.workflowId)
-    setSelectedNode(null)
-
-    console.log('加载的工作流：', workflow)
-    alert('后端工作流加载成功！')
-  } catch (error) {
-    console.error('加载工作流失败：', error)
-
-    alert(
-      `加载失败：${
-        error instanceof Error ? error.message : '未知错误'
-      }`,
-    )
-  }
-}
-
-  // 创建连线
   const onConnect = useCallback(
     (connection: Connection) => {
       setEdges((currentEdges) =>
@@ -404,73 +588,134 @@ const handleLoadRemoteWorkflow = async () => {
     },
     [setEdges],
   )
-// 导出当前工作流为 JSON 文件
-const handleExportWorkflow = () => {
-  const json = serializeWorkflow(
-    nodes,
-    edges,
-    workflowName,
-    workflowCode,
-    workflowDescription,
-  )
 
-  const blob = new Blob([json], {
-    type: 'application/json',
-  })
+  const handleSave = async () => {
+    if (isSaving || isRunning || isDeleting) {
+      return
+    }
 
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
+    const name = workflowName.trim()
 
-  link.href = url
-  link.download = 'workflow.json'
-  link.click()
+    if (!name) {
+      setActionError('工作流名称不能为空')
+      return
+    }
 
-  URL.revokeObjectURL(url)
-}
+    const payload: WorkflowUpdatePayload = {
+      name,
+      description: workflowDescription,
+      definition: currentDefinition,
+      status: workflowStatus,
+    }
+    const savedAtStart = createSnapshot(
+      name,
+      workflowDescription,
+      workflowStatus,
+      payload.definition,
+    )
 
-// 从 JSON 文件导入工作流
-const handleImportWorkflow = (
-  event: React.ChangeEvent<HTMLInputElement>,
-) => {
-  const file = event.target.files?.[0]
+    setWorkflowName(name)
+    setIsSaving(true)
+    setActionError('')
+    setActionMessage('')
 
-  if (!file) return
-
-  const reader = new FileReader()
-
-  reader.onload = () => {
     try {
-      const json = String(reader.result)
-      const workflow = deserializeWorkflow(json)
-
-      setNodes(workflow.definition.nodes)
-      setEdges(workflow.definition.edges)
-      setWorkflowName(workflow.name)
-      setWorkflowCode(workflow.code)
-      setWorkflowDescription(workflow.description)
-      setSelectedNode(null)
-
-      alert('工作流导入成功')
+      await onSave(payload)
+      setSavedSnapshot(savedAtStart)
+      setActionMessage('保存成功')
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : '未知错误'
-
-      alert(`导入失败：${message}`)
+      setActionError(
+        error instanceof Error ? error.message : '保存工作流失败',
+      )
     } finally {
-      // 允许再次选择同一个文件
-      event.target.value = ''
+      setIsSaving(false)
     }
   }
 
-  reader.onerror = () => {
-    alert('文件读取失败')
-    event.target.value = ''
+  const handleOpenRunDialog = () => {
+    if (isRunning || isSaving || isDeleting) {
+      return
+    }
+
+    if (isDirty) {
+      setActionError('请先保存当前修改后再运行工作流')
+      return
+    }
+
+    const startNodes = nodes.filter((node) => node.type === 'start')
+
+    if (startNodes.length === 0) {
+      setActionError('未找到开始节点，无法运行工作流')
+      return
+    }
+
+    if (startNodes.length > 1) {
+      setActionError('当前运行仅支持一个开始节点')
+      return
+    }
+
+    setActionError('')
+    setActionMessage('')
+    setRunResult(null)
+    setRunResultOpen(false)
+    setRunDialogInputs(startNodes[0].data.inputs)
   }
 
-  reader.readAsText(file)
-}
+  const handleRunWorkflow = async (
+    inputParams: Record<string, unknown>,
+  ) => {
+    if (isRunning || isSaving || isDeleting) {
+      return
+    }
+
+    setIsRunning(true)
+    setActionError('')
+    setActionMessage('')
+    setRunDialogInputs(null)
+    setRunResult({ status: 'running' })
+    setRunResultOpen(true)
+
+    try {
+      const result = await onRun({
+        workflowId: workflow.workflowId,
+        toolCallId: `call_${Date.now()}`,
+        inputParams,
+      })
+      setRunResult({ status: 'success', data: result })
+      setActionMessage('运行请求已完成')
+    } catch (error) {
+      setRunResult({
+        status: 'error',
+        error:
+          error instanceof Error ? error.message : '运行工作流失败',
+      })
+    } finally {
+      setIsRunning(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (isDeleting || isSaving || isRunning) {
+      return
+    }
+
+    if (!window.confirm(`确定删除工作流“${workflowName}”吗？`)) {
+      return
+    }
+
+    setIsDeleting(true)
+    setActionError('')
+    setActionMessage('')
+
+    try {
+      await onDelete()
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : '删除工作流失败',
+      )
+      setIsDeleting(false)
+    }
+  }
   // 添加节点
   const addNode = (type: WorkflowNodeKind) => {
     const id = `node-${Date.now()}`
@@ -550,6 +795,18 @@ const handleImportWorkflow = (
       {/* 顶部 Header */}
       <header className="workflow-header">
         <div className="workflow-header__info">
+            <button
+              type="button"
+              className="workflow-back-button"
+              onClick={onBack}
+              aria-label="返回工作流列表"
+              title="返回工作流列表"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20 12H7M12 7l-5 5 5 5" />
+              </svg>
+            </button>
+
             {isEditingName ? (
               <input
                 className="workflow-name-input"
@@ -580,7 +837,11 @@ const handleImportWorkflow = (
                 title={isEditingName ? '完成' : '编辑工作流名称'}
               >
                 {isEditingName ? (
-                  <span className="workflow-name-done-icon">✓</span>
+                  <span className="workflow-name-done-icon">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m5 12 4 4L19 6" />
+                    </svg>
+                  </span>
                 ) : (
                   <svg
                     width="16"
@@ -598,53 +859,57 @@ const handleImportWorkflow = (
                   </svg>
                 )}
               </button>
+
           </div>
 
-        
         <div className="workflow-header-actions">
           <button
+            type="button"
             className="workflow-run-button"
-            onClick={handleRunWorkflow}
+            onClick={handleOpenRunDialog}
+            disabled={isRunning || isSaving || isDeleting}
           >
-            <span className="workflow-run-button__icon"></span>
-            运行工作流
+            <span className="workflow-run-button__icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m8 5 11 7-11 7V5Z" />
+              </svg>
+            </span>
+            {isRunning ? '运行中…' : '运行'}
+          </button>
+          <button
+            type="button"
+            className="workflow-save-button"
+            onClick={handleSave}
+            disabled={!isDirty || isSaving || isRunning || isDeleting}
+          >
+            {isSaving ? '保存中…' : isDirty ? '保存' : '已保存'}
+          </button>
+          <button
+            type="button"
+            className="workflow-delete-button"
+            onClick={handleDelete}
+            disabled={isSaving || isRunning || isDeleting}
+          >
+            {isDeleting ? '删除中…' : '删除'}
           </button>
         </div>
-
-          <div className="workflow-file-actions">
-            <button
-              type="button"
-              onClick={handleExportWorkflow}
-            >
-              导出 JSON
-            </button>
-
-            <label className="workflow-import-label">
-              导入 JSON
-              <input
-                type="file"
-                accept=".json,application/json"
-                onChange={handleImportWorkflow}
-                hidden
-              />
-            </label>
-
-            <button
-              type="button"
-              onClick={handleSaveToBackend}
-            >
-              保存到后端
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLoadRemoteWorkflow}
-            >
-              从后端加载
-            </button>
-          </div>
       </header>
 
+      {actionMessage && !actionError && (
+        <div
+          className="workflow-action-status workflow-action-status--success"
+          role="status"
+        >
+          {actionMessage}
+        </div>
+      )}
+
+      {actionError && (
+        <ErrorToast
+          message={actionError}
+          onDismiss={() => setActionError('')}
+        />
+      )}
 
       {/* 主画布 */}
       <main className="workflow-canvas">
@@ -692,10 +957,15 @@ const handleImportWorkflow = (
                   </h3>
 
                   <button
+                    type="button"
+                    aria-label="关闭节点配置"
+                    title="关闭节点配置"
                     onClick={() => {
                       setSelectedNode(null)}}
                   >
-                    ×
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m7 7 10 10M17 7 7 17" />
+                    </svg>
                   </button>
                 </div>
 
@@ -1175,7 +1445,13 @@ const handleImportWorkflow = (
               setShowNodeMenu((prev) => !prev)
             }
           >
-            <span className="toolbar-plus">＋</span>
+            <svg
+              className="toolbar-plus"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path d="M12 5v14M5 12h14" />
+            </svg>
             添加节点
           </button>
 
@@ -1190,11 +1466,40 @@ const handleImportWorkflow = (
               setShowMiniMap((prev) => !prev)
             }
           >
-            <span className="toolbar-thumbnail-icon">▦</span>
+            <svg
+              className="toolbar-thumbnail-icon"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <rect x="4" y="4" width="6" height="6" rx="1" />
+              <rect x="14" y="4" width="6" height="6" rx="1" />
+              <rect x="4" y="14" width="6" height="6" rx="1" />
+              <rect x="14" y="14" width="6" height="6" rx="1" />
+            </svg>
             缩略图
           </button>
         </div>
       </main>
+
+      {runDialogInputs && (
+        <RunParametersDialog
+          inputs={runDialogInputs}
+          running={isRunning}
+          onCancel={() => {
+            if (!isRunning) {
+              setRunDialogInputs(null)
+            }
+          }}
+          onSubmit={handleRunWorkflow}
+        />
+      )}
+
+      {runResultOpen && runResult && (
+        <RunResultPanel
+          result={runResult}
+          onClose={() => setRunResultOpen(false)}
+        />
+      )}
     </div>
   )
 }

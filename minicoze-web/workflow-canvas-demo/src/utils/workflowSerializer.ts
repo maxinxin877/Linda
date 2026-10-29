@@ -1,18 +1,84 @@
 import type {
   WorkflowEdge,
+  WorkflowDefinition,
   WorkflowInputBinding,
   WorkflowInputField,
   WorkflowNode,
   WorkflowNodeData,
   WorkflowNodeType,
   WorkflowOutputField,
-  WorkflowPayload,
 } from '../types/workflow'
 
-export type WorkflowSnapshot = WorkflowPayload
-
 export function generateWorkflowCode(): string {
-  return `flow_${Date.now()}`
+  const randomPart = globalThis.crypto
+    .getRandomValues(new Uint32Array(1))[0]
+    .toString(36)
+    .slice(0, 7)
+  const code = `flow_${Date.now()}_${randomPart}`
+
+  if (!/^[a-z0-9_]+$/.test(code) || code.length > 64) {
+    throw new Error('生成的工作流 code 不符合后端格式要求')
+  }
+
+  return code
+}
+
+export function createDefaultWorkflowDefinition(): WorkflowDefinition {
+  return {
+    nodes: [
+      {
+        id: 'node_1',
+        type: 'start',
+        position: { x: 100, y: 200 },
+        data: {
+          inputs: [
+            {
+              name: 'input',
+              type: 'string',
+              required: true,
+              description: '用户输入',
+            },
+          ],
+        },
+      },
+      {
+        id: 'node_2',
+        type: 'llm',
+        position: { x: 350, y: 200 },
+        data: {
+          model: 'deepseek-v4-pro',
+          systemPrompt: '你是一个工作流助手',
+          userPrompt: '{{node_1.input}}',
+          outputs: [{ name: 'output', type: 'string' }],
+        },
+      },
+      {
+        id: 'node_3',
+        type: 'end',
+        position: { x: 600, y: 200 },
+        data: {
+          outputs: [
+            {
+              name: 'result',
+              value: '{{node_2.output}}',
+            },
+          ],
+        },
+      },
+    ],
+    edges: [
+      {
+        id: 'edge_1',
+        source: 'node_1',
+        target: 'node_2',
+      },
+      {
+        id: 'edge_2',
+        source: 'node_2',
+        target: 'node_3',
+      },
+    ],
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -114,11 +180,18 @@ function normalizeOutputFields(
       throw new Error(`${itemContext} 必须是对象`)
     }
 
+    const type = readOptionalString(item.type, 'type', itemContext)
+    const outputValue = readOptionalString(
+      item.value,
+      'value',
+      itemContext,
+    )
+
     return {
       ...item,
       name: readString(item.name, 'name', itemContext),
-      type: readOptionalString(item.type, 'type', itemContext),
-      value: readOptionalString(item.value, 'value', itemContext),
+      ...(type === undefined ? {} : { type }),
+      ...(outputValue === undefined ? {} : { value: outputValue }),
     }
   })
 }
@@ -303,67 +376,43 @@ function normalizeEdge(value: unknown, index: number): WorkflowEdge {
   }
 }
 
-export function serializeWorkflow(
-  nodes: WorkflowNode[],
-  edges: WorkflowEdge[],
-  workflowName: string,
-  workflowCode: string,
-  workflowDescription = '',
-): string {
-  const snapshot: WorkflowSnapshot = {
-    name: workflowName,
-    code: workflowCode,
-    description: workflowDescription,
-    definition: {
-      nodes: nodes.map(({ id, type, position, data }) => ({
-        id,
-        type,
-        position: {
-          x: position.x,
-          y: position.y,
-        },
-        data,
-      })) as WorkflowNode[],
-      edges: edges.map(({ id, source, target }) => ({
-        id,
-        source,
-        target,
-      })),
-    },
-  }
-
-  return JSON.stringify(snapshot, null, 2)
-}
-
-export function deserializeWorkflow(json: string): WorkflowSnapshot {
-  const parsed: unknown = JSON.parse(json)
-
-  if (!isRecord(parsed)) {
-    throw new Error('工作流 JSON 格式不正确')
-  }
-
-  const name = readString(parsed.name, 'name', '工作流')
-  const code = readString(parsed.code, 'code', '工作流')
-  const description =
-    readOptionalString(parsed.description, 'description', '工作流') ?? ''
-
-  if (!isRecord(parsed.definition)) {
+export function normalizeWorkflowDefinition(
+  value: unknown,
+): WorkflowDefinition {
+  if (!isRecord(value)) {
     throw new Error('definition 必须是对象')
   }
 
-  const { nodes, edges } = parsed.definition
+  const { nodes, edges } = value
 
   if (!Array.isArray(nodes) || !Array.isArray(edges)) {
     throw new Error('definition 必须包含 nodes 和 edges 数组')
   }
 
   return {
-    name,
-    code,
-    description,
-    definition: {
-      nodes: nodes.map(normalizeNode),
-      edges: edges.map(normalizeEdge),
-    },
+    nodes: nodes.map(normalizeNode),
+    edges: edges.map(normalizeEdge),
+  }
+}
+
+export function serializeWorkflowDefinition(
+  nodes: WorkflowNode[],
+  edges: WorkflowEdge[],
+): WorkflowDefinition {
+  return {
+    nodes: nodes.map(({ id, type, position, data }) => ({
+      id,
+      type,
+      position: {
+        x: position.x,
+        y: position.y,
+      },
+      data,
+    })) as WorkflowNode[],
+    edges: edges.map(({ id, source, target }) => ({
+      id,
+      source,
+      target,
+    })),
   }
 }

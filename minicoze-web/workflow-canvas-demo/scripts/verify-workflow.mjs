@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict'
 import {
-  deserializeWorkflow,
-  serializeWorkflow,
+  createDefaultWorkflowDefinition,
+  generateWorkflowCode,
+  normalizeWorkflowDefinition,
+  serializeWorkflowDefinition,
 } from '../src/utils/workflowSerializer.ts'
+import {
+  buildWorkflowInputParams,
+  getRunParameterConfigurationErrors,
+} from '../src/utils/workflowRunParams.ts'
+import {
+  formatRunResultValue,
+  summarizeWorkflowRunResult,
+} from '../src/utils/workflowRunResult.ts'
 
 const backendExample = `{
   "name": "天气查询工作流",
@@ -67,77 +77,174 @@ const backendExample = `{
   }
 }`
 
-const imported = deserializeWorkflow(backendExample)
-const runtimeNodes = imported.definition.nodes.map((node) => ({
+const backendPayload = JSON.parse(backendExample)
+const imported = normalizeWorkflowDefinition(backendPayload.definition)
+const runtimeNodes = imported.nodes.map((node) => ({
   ...node,
   selected: true,
   dragging: false,
   measured: { width: 120, height: 48 },
 }))
 
-const exported = JSON.parse(
-  serializeWorkflow(
-    runtimeNodes,
-    imported.definition.edges,
-    imported.name,
-    imported.code,
-    imported.description,
-  ),
-)
+const exported = serializeWorkflowDefinition(runtimeNodes, imported.edges)
 
-assert.equal(exported.description, '包含完整节点数据结构')
-assert.deepEqual(Object.keys(exported.definition).sort(), ['edges', 'nodes'])
-assert.equal(exported.definition.nodes.length, 4)
+assert.deepEqual(Object.keys(exported).sort(), ['edges', 'nodes'])
+assert.equal(exported.nodes.length, 4)
 assert.deepEqual(
-  Object.keys(exported.definition.nodes[0]).sort(),
+  Object.keys(exported.nodes[0]).sort(),
   ['data', 'id', 'position', 'type'],
 )
 assert.deepEqual(
-  Object.keys(exported.definition.edges[0]).sort(),
+  Object.keys(exported.edges[0]).sort(),
   ['id', 'source', 'target'],
 )
 assert.equal(
-  exported.definition.nodes[1].data.userPrompt,
+  exported.nodes[1].data.userPrompt,
   '{{start_node.city}}的天气如何？请简短回答。',
 )
 assert.equal(
-  exported.definition.nodes[2].data.inputs[0].value,
+  exported.nodes[2].data.inputs[0].value,
   '{{start_node.city}}',
 )
 assert.equal(
-  exported.definition.nodes[3].data.outputs[0].value,
+  exported.nodes[3].data.outputs[0].value,
   '{{plugin_node.output}}',
 )
 
-const roundTripped = deserializeWorkflow(JSON.stringify(exported))
+const roundTripped = normalizeWorkflowDefinition(
+  JSON.parse(JSON.stringify(exported)),
+)
 assert.deepEqual(roundTripped, imported)
 
-const legacyImport = deserializeWorkflow(
-  JSON.stringify({
-    ...imported,
-    description: undefined,
-    definition: {
-      ...imported.definition,
-      nodes: imported.definition.nodes.map((node) =>
-        node.type === 'llm'
-          ? {
-              ...node,
-              data: {
-                ...node.data,
-                inputs: [
-                  { name: 'legacy_input', value: '{{start_node.city}}' },
-                ],
-              },
-            }
-          : node,
-      ),
-    },
-  }),
-)
+const legacyDefinition = normalizeWorkflowDefinition({
+  ...imported,
+  nodes: imported.nodes.map((node) =>
+    node.type === 'llm'
+      ? {
+          ...node,
+          data: {
+            ...node.data,
+            inputs: [
+              { name: 'legacy_input', value: '{{start_node.city}}' },
+            ],
+          },
+        }
+      : node,
+  ),
+})
 
-assert.equal(legacyImport.description, '')
-assert.deepEqual(legacyImport.definition.nodes[1].data.inputs, [
+assert.deepEqual(legacyDefinition.nodes[1].data.inputs, [
   { name: 'legacy_input', value: '{{start_node.city}}' },
 ])
+
+const defaultDefinition = createDefaultWorkflowDefinition()
+
+assert.deepEqual(
+  defaultDefinition.nodes.map((node) => node.type),
+  ['start', 'llm', 'end'],
+)
+assert.deepEqual(
+  defaultDefinition.edges.map((edge) => [edge.source, edge.target]),
+  [
+    ['node_1', 'node_2'],
+    ['node_2', 'node_3'],
+  ],
+)
+assert.deepEqual(
+  serializeWorkflowDefinition(
+    defaultDefinition.nodes,
+    defaultDefinition.edges,
+  ),
+  defaultDefinition,
+)
+assert.deepEqual(
+  normalizeWorkflowDefinition(
+    JSON.parse(JSON.stringify(defaultDefinition)),
+  ),
+  defaultDefinition,
+)
+
+const generatedCode = generateWorkflowCode()
+
+assert.match(generatedCode, /^[a-z0-9_]+$/)
+assert.ok(generatedCode.length <= 64)
+
+const runInputs = [
+  { name: 'city', type: 'string', required: true, description: '城市名称' },
+  { name: 'days', type: 'number', required: false, description: '' },
+  { name: 'enabled', type: 'boolean', required: true, description: '' },
+]
+
+assert.deepEqual(
+  buildWorkflowInputParams(runInputs, {
+    city: '广州',
+    days: '3',
+    enabled: 'true',
+  }).inputParams,
+  {
+    city: '广州',
+    days: 3,
+    enabled: true,
+  },
+)
+assert.equal(
+  buildWorkflowInputParams(runInputs, {
+    city: '',
+    days: '',
+    enabled: 'false',
+  }).error,
+  '请填写必填参数：city',
+)
+assert.match(
+  getRunParameterConfigurationErrors([
+    { name: 'file', type: 'file', required: true, description: '' },
+  ]).join(''),
+  /暂不支持输入类型/,
+)
+assert.match(
+  getRunParameterConfigurationErrors([
+    { name: 'city', type: 'string', required: true, description: '' },
+    { name: 'city', type: 'string', required: true, description: '' },
+  ]).join(''),
+  /参数名称不能重复/,
+)
+
+const structuredRunResult = summarizeWorkflowRunResult({
+  result: { temperature: 24 },
+  durationMs: 180,
+  nodeResults: [
+    {
+      nodeId: 'start_node',
+      status: 'success',
+      input: { city: '广州' },
+      output: { city: '广州' },
+    },
+  ],
+  logs: ['start', 'done'],
+})
+
+assert.deepEqual(structuredRunResult.primaryOutput, {
+  temperature: 24,
+})
+assert.equal(structuredRunResult.primaryField, 'result')
+assert.equal(structuredRunResult.nodes.length, 1)
+assert.equal(structuredRunResult.nodes[0].id, 'start_node')
+assert.deepEqual(structuredRunResult.nodes[0].output, {
+  city: '广州',
+})
+assert.deepEqual(structuredRunResult.logs, ['start', 'done'])
+assert.deepEqual(structuredRunResult.duration, {
+  field: 'durationMs',
+  value: 180,
+})
+assert.equal(
+  summarizeWorkflowRunResult('纯文本结果').primaryOutput,
+  '纯文本结果',
+)
+assert.equal(formatRunResultValue(null), 'null')
+assert.equal(
+  formatRunResultValue({ city: '广州' }),
+  '{\n  "city": "广州"\n}',
+)
 
 console.log('workflow serializer checks passed')

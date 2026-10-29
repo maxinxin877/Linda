@@ -17,6 +17,12 @@ export default defineConfig(({ mode }) => {
       host: true,
       port: Number(env.WEB_PORT) || 3000,
       strictPort: true,
+      proxy: {
+        '/api': {
+          target: 'http://localhost:8080',
+          changeOrigin: true,
+        },
+      },
     },
     build: {
       outDir: 'dist',
