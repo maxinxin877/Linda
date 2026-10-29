@@ -5,5 +5,5 @@ import com.minicoze.server.workflow.entity.AgentWorkflowBindingEntity;
 import org.apache.ibatis.annotations.Mapper;
 
 @Mapper
-public interface AgentWorkflowBindingMapper extends BaseMapper<AgentWorkflowBindingEntity> {
+public interface WorkflowBindingReadMapper extends BaseMapper<AgentWorkflowBindingEntity> {
 }

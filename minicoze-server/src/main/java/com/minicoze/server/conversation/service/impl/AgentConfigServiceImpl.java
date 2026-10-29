@@ -115,8 +115,13 @@ public class AgentConfigServiceImpl implements AgentConfigService {
     @Override
     public AgentRuntimeContext.AgentConfig build(AgentInfo info, AgentMetaBundle bundle, Long agentId) {
         if (info == null) {
-            // 核心 A 未接入 → 全空配置（占位，与改造前行为一致）
-            log.info("[agent-config] 核心 A 未接入，返回空配置 traceId={}", TraceIdContext.get());
+            // 📌 2026-10-29 合并核心 A 后语义已变：Adapter 已常驻容器（AgentInfoAdapter），
+            //    这里不再代表「核心 A 未接入」。正常链路下 info 不会是 null——
+            //    查不到 Agent / 未发布时核心 A 会直接抛 40400 / 40903。
+            //    保留本分支只为防御：万一 provider 被摘掉或返回 null，
+            //    让对话以「无工具、无系统提示词」的形式降级，而不是 NPE 打断整条链路。
+            log.warn("[agent-config] AgentInfoProvider 未返回配置，按空配置降级 traceId={}",
+                    TraceIdContext.get());
             return new AgentRuntimeContext.AgentConfig(
                     // 空配置也要带 agentId：工具流水按它归属，与配置是否接入无关
                     agentId, null, null, null, null, null,
@@ -155,7 +160,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
     @Override
     public int historyTurns(AgentInfo info) {
         if (info == null) {
-            log.info("[agent-config] 核心 A 未接入，历史轮数用默认值 {}", DEFAULT_HISTORY_TURNS);
+            log.warn("[agent-config] AgentInfoProvider 未返回配置，历史轮数用默认值 {}", DEFAULT_HISTORY_TURNS);
             return DEFAULT_HISTORY_TURNS;
         }
 

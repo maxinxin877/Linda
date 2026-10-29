@@ -17,7 +17,7 @@ import com.minicoze.server.knowledge.dto.BindingItemDTO;
 import com.minicoze.server.knowledge.dto.BindingReplaceDTO;
 import com.minicoze.server.knowledge.entity.AgentKbBindingEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
-import com.minicoze.server.knowledge.mapper.AgentKbBindingMapper;
+import com.minicoze.server.knowledge.mapper.KbBindingReadMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.vo.BindingVO;
 import com.minicoze.server.security.JwtAuthenticationFilter;
@@ -32,13 +32,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("挂库归属：只能挂自己的库、只能解自己的绑定")
 class BindingOwnershipTest {
 
     @Mock
-    private AgentKbBindingMapper bindingMapper;
+    private KbBindingReadMapper bindingMapper;
     @Mock
     private KnowledgeBaseMapper knowledgeBaseMapper;
 
@@ -79,7 +80,11 @@ class BindingOwnershipTest {
     private void loginInternal() {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(
-                        JwtAuthenticationFilter.SERVICE_PRINCIPAL, null, List.of()));
+                        JwtAuthenticationFilter.SERVICE_PRINCIPAL, null,
+                        // 🔴 必须带 ROLE_INTERNAL_SERVICE：CurrentUserHolder.isInternalService()
+                        //    除比对 principal 名字外还要校验该角色（合并核心 A 后收紧）。
+                        //    传 List.of() 会让内部通道判定失败，所有 internal 用例全红。
+                        List.of(new SimpleGrantedAuthority("ROLE_INTERNAL_SERVICE"))));
     }
 
     @Test

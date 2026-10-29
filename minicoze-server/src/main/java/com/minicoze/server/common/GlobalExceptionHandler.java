@@ -98,8 +98,10 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 路径 / 查询参数类型不匹配。必须回 40000，不接会落到兜底 Exception 变成 50000，
-     * 前端会当成服务端故障。
+     * 路径 / 查询参数类型不匹配（如 {@code GET /api/models/abc}）。
+     *
+     * 属于参数问题，必须回 40000；不接这一条会落到兜底 {@code Exception} 变成 50000，
+     * 前端会误以为是服务端故障。
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public void handleTypeMismatch(MethodArgumentTypeMismatchException ex,

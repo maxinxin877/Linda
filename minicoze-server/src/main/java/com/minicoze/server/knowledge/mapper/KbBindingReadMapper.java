@@ -10,7 +10,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 /** agent_kb_binding 持久层（纯注解，无 XML）。解绑 = 软删。 */
-public interface AgentKbBindingMapper extends BaseMapper<AgentKbBindingEntity> {
+public interface KbBindingReadMapper extends BaseMapper<AgentKbBindingEntity> {
 
     @Select("SELECT * FROM agent_kb_binding WHERE agent_id = #{agentId} AND deleted_at IS NULL ORDER BY created_at ASC")
     List<AgentKbBindingEntity> selectActiveByAgent(@Param("agentId") Long agentId);

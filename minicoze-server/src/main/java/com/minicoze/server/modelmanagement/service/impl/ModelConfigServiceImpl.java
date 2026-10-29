@@ -6,9 +6,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,8 +34,6 @@ import com.minicoze.server.modelmanagement.vo.ModelStatusVO;
 @Service
 public class ModelConfigServiceImpl implements ModelConfigService {
 
-    private static final Logger log = LoggerFactory.getLogger(ModelConfigServiceImpl.class);
-
     private static final String TYPE_CHAT = "chat";
     private static final String TYPE_EMBEDDING = "embedding";
     private static final String STATUS_ACTIVE = "active";
@@ -50,20 +45,20 @@ public class ModelConfigServiceImpl implements ModelConfigService {
     private final ApiKeyCryptoService apiKeyCryptoService;
     private final BaseUrlValidator baseUrlValidator;
     /** 核心 A 的引用反查：删除前确认没有 Agent 版本还在用它。
-     *  🔴 用 ObjectProvider 而非直接注入：核心 A 分支未合入时容器里没有实现，
-     *  直接注入会让整个应用启动失败。详见 {@link AgentReferencePort} 类注释。 */
-    private final ObjectProvider<AgentReferencePort> agentReferencePortProvider;
+     *  走本模块声明的端口而非直接依赖 AgentService：核心 A 的 Service 接口属于别人的模块，
+     *  这里只认端口，由 {@code AgentReferencePortAdapter} 转接。 */
+    private final AgentReferencePort agentReferencePort;
 
     public ModelConfigServiceImpl(ModelConfigMapper modelConfigMapper,
                                   ModelProviderMapper modelProviderMapper,
                                   ApiKeyCryptoService apiKeyCryptoService,
                                   BaseUrlValidator baseUrlValidator,
-                                  ObjectProvider<AgentReferencePort> agentReferencePortProvider) {
+                                  AgentReferencePort agentReferencePort) {
         this.modelConfigMapper = modelConfigMapper;
         this.modelProviderMapper = modelProviderMapper;
         this.apiKeyCryptoService = apiKeyCryptoService;
         this.baseUrlValidator = baseUrlValidator;
-        this.agentReferencePortProvider = agentReferencePortProvider;
+        this.agentReferencePort = agentReferencePort;
     }
 
     @Override
@@ -209,12 +204,9 @@ public class ModelConfigServiceImpl implements ModelConfigService {
     public void delete(Long id, Long userId) {
         ModelConfigEntity current = requireAlive(id);
         assertWritable(current, userId);
-        // 被 Agent 引用则拒绝删除（44009）。核心 A 未接入时跳过校验而非拒绝——
-        // 否则整个删除功能在核心 A 合并前不可用（见 AgentReferencePort 类注释）
-        AgentReferencePort agentRef = agentReferencePortProvider.getIfAvailable();
-        if (agentRef == null) {
-            log.info("[model-config] 核心 A 未接入，跳过 Agent 引用校验 modelConfigId={}", id);
-        } else if (agentRef.existsModelConfigReference(current.getId())) {
+        // 被 Agent 引用则拒绝删除（44009）。
+        // 核心 A 已合入（g-jiayuan 分支），适配器常驻容器，此处无需再判空。
+        if (agentReferencePort.existsModelConfigReference(current.getId())) {
             throw new BusinessException(ErrorCode.RESOURCE_IN_USE, "模型已被 Agent 引用，禁止删除");
         }
         LocalDateTime now = LocalDateTime.now();

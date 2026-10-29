@@ -19,7 +19,16 @@ import org.junit.jupiter.api.Test;
 class RetrievalAcceptanceTest extends RagIntegrationTestBase {
 
     private static final String SERVICE_TOKEN = "test-internal-token-0123456789abcdef";
-    private static final long AGENT_ID = 950000000000000001L;
+
+    /**
+     * 绑定类用例用的 Agent。
+     *
+     * <p>🔴 不能再用硬编码的假 id：绑定入口合并到核心 A 后，写操作会先校验
+     * {@code agent} 行归属，假 id 直接 40400（合并后这两个用例就是这么挂的）。
+     * 只在与绑定相关的两个用例里真建，其它用例 {@code agentId == null} 不建，
+     * 免得每个检索用例都白跑一次建 Agent。
+     */
+    private Long AGENT_ID;
 
     @Test
     @DisplayName("retrieve-test returns ranked hits without leaking vectors")
@@ -154,6 +163,7 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
     @Test
     @DisplayName("agentId scope follows bindings: bound -> hit, unbound -> 0 hits without error")
     void agentScopeFollowsBindings() {
+        AGENT_ID = createAgent("retrieval-scope-" + System.nanoTime());
         String kbId = createKb("AgentScope");
         createReadyTextDoc(kbId, Fixtures.text1200());
 
@@ -180,6 +190,7 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
     @Test
     @DisplayName("混合维度：同一个 Agent 绑定 1024 库与 1536 库，检索不报错且两个库都命中")
     void mixedDimensionAgentScope() {
+        AGENT_ID = createAgent("retrieval-mixed-" + System.nanoTime());
         String kb1024 = createKb("Mixed1024", StubModelCatalogConfig.ACTIVE_1024);
         createReadyTextDoc(kb1024, Fixtures.text1200());
         String kb1536 = createKb("Mixed1536", StubModelCatalogConfig.ACTIVE_1536);

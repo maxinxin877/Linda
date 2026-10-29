@@ -49,6 +49,12 @@ import com.minicoze.server.security.JwtTokenProvider;
         "minicoze.internal.token=test-internal-token-0123456789abcdef",
         "minicoze.embedding.allow-env-fallback=false",
         "minicoze.knowledge.embed-batch-size=2",
+        // 基础 D 接入后 ApiKeyCryptoServiceImpl 构造器 fail-fast：aes-key 为空直接抛异常，
+        // 整个 Spring 上下文起不来，所有继承本基类的验收用例会集体报
+        // 「ApplicationContext failure threshold exceeded」，看起来像断言不符，实则根本没启动。
+        // 这里显式给一个测试专用的 32 字节 Base64（"0123456789abcdef" 重复两次），
+        // 与 knowledge 业务无关，只是让容器能装配起来。
+        "minicoze.model.api-key.aes-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         "springdoc.api-docs.enabled=false",
         "knife4j.enable=false"
 })
@@ -103,8 +109,13 @@ public abstract class RagInfraTestBase {
 
     @BeforeEach
     void cleanDatabase() {
+        // agent / agent_version 也一起清：绑定类用例现在要真建 Agent（见 #createAgent），
+        // 不清理的话上一个用例的 Agent 会残留，用例之间互相干扰。
+        // 🔴 必须带 CASCADE：agent_version / agent_config_snapshot 对 agent 有外键，
+        //    裸 TRUNCATE 会报 "cannot truncate a table referenced in a foreign key constraint"。
         jdbc.execute("TRUNCATE TABLE knowledge_base, knowledge_document, knowledge_chunk, "
-                + "chunk_vector, agent_kb_binding, retrieve_trace");
+                + "chunk_vector, agent_kb_binding, retrieve_trace, "
+                + "agent, agent_version, agent_config_snapshot CASCADE");
     }
 
     /** HTTP response wrapper: status + parsed body + headers. */
@@ -282,6 +293,35 @@ public abstract class RagInfraTestBase {
                         + "WHERE c.document_id = ?",
                 Long.class, Long.parseLong(docId));
         return count == null ? 0L : count;
+    }
+
+    /**
+     * 建一个真实的 Agent 并返回它的 id。
+     *
+     * <p>🔴 为什么不能再用硬编码的假 agentId：
+     * 绑定表的 HTTP 入口合并后统一到核心 A 的 {@code AgentController}，而它的
+     * {@code saveKnowledgeBindings} 第一步就是 {@code agentMapper.selectOwnedActive(userId, agentId)}
+     * ——假 id 查不到行，直接 40400，测试会在「绑定」这一步就挂，
+     * 根本走不到后面要验的检索语义。
+     *
+     * <p>所以绑定类用例必须先真建 Agent。建完不要删（RAG 侧按 agent_id 读绑定，
+     * 与 Agent 行本身无关），各用例用不同名字避免撞唯一约束。
+     */
+    protected long createAgent(String name) {
+        Resp resp = post("/agents", Map.of("name", name));
+        assertThat(resp.code()).as("create agent: %s", resp.body()).isZero();
+        return Long.parseLong(resp.data().path("id").asText());
+    }
+
+    /**
+     * 以指定身份建 Agent（归属越权用例需要「B 的 Agent」）。
+     *
+     * @param headers 通常是 {@link #asUser(long)}；传 null 用默认身份
+     */
+    protected long createAgent(String name, Map<String, String> headers) {
+        Resp resp = post("/agents", Map.of("name", name), headers);
+        assertThat(resp.code()).as("create agent as other user: %s", resp.body()).isZero();
+        return Long.parseLong(resp.data().path("id").asText());
     }
 
     protected long activeBindingRows(long agentId, long kbId) {

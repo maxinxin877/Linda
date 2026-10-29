@@ -31,6 +31,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 /**
  * 知识库归属私有化的回归测试。
@@ -102,7 +103,11 @@ class KnowledgeBaseOwnershipTest {
     /** 内部服务身份：没有 userId，归属过滤必须豁免 */
     private void loginInternalService() {
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken("service:internal", null, List.of()));
+                new UsernamePasswordAuthenticationToken("service:internal", null,
+                        // 🔴 必须带 ROLE_INTERNAL_SERVICE：CurrentUserHolder.isInternalService()
+                        //    除比对 principal 名字外还要校验该角色（合并核心 A 后收紧）。
+                        //    传 List.of() 会让内部通道判定失败，internal 用例全部报 40100。
+                        List.of(new SimpleGrantedAuthority("ROLE_INTERNAL_SERVICE"))));
     }
 
     @Test

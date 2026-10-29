@@ -42,23 +42,30 @@ public final class CurrentUserHolder {
         }
     }
 
-    /**
-     * 是否为内部服务调用（供需要区分通道的场景）。
+/**
+     * 当前用户名；未登录返回 null。仅用于日志，不要用于业务判断。
      *
-     * 📌 2026-10-28 恢复：基础 D（陈睿 7396818）删掉了本方法，但
-     * {@link CurrentUserHolderTest#shouldDetectInternalService()} 仍在调用它，
-     * 导致该分支 {@code test-compile} 直接失败（生产代码无人引用 ≠ 测试无人引用）。
-     * 恢复而非删测试：本方法语义明确、成本极低，且「区分内部通道与用户通道」
-     * 是后续 Agent 引用校验 / 内部接口鉴权都要用的能力，删掉将来还得加回来。
+     * 注意与 {@link #isInternalService()} 的分工：本方法只管「有没有登录身份」，
+     * 不区分用户通道与内部服务通道。
      */
-    public static boolean isInternalService() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && JwtAuthenticationFilter.SERVICE_PRINCIPAL.equals(auth.getName());
-    }
-
-    /** 当前用户名；未登录返回 null。仅用于日志，不要用于业务判断 */
     public static String currentUsername() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         return (auth == null || !auth.isAuthenticated()) ? null : auth.getName();
+    }
+
+    /**
+     * 当前请求是否由内部服务令牌认证。
+     *
+     * 🔴 必须连 ROLE_INTERNAL_SERVICE 一起校验，不能只比对 principal 名字：
+     * 内部通道允许携带 X-User-Id 冒充用户在进程内调用，仅凭名字判断会把
+     * 「恰好同名的外部账号」也认成内部服务。
+     */
+    public static boolean isInternalService() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null
+                && auth.isAuthenticated()
+                && JwtAuthenticationFilter.SERVICE_PRINCIPAL.equals(auth.getName())
+                && auth.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_INTERNAL_SERVICE".equals(authority.getAuthority()));
     }
 }

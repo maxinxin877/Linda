@@ -8,7 +8,7 @@ import com.minicoze.server.workflow.dto.BindWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateBindingRequestDTO;
 import com.minicoze.server.workflow.entity.AgentWorkflowBindingEntity;
 import com.minicoze.server.workflow.entity.WorkflowEntity;
-import com.minicoze.server.workflow.mapper.AgentWorkflowBindingMapper;
+import com.minicoze.server.workflow.mapper.WorkflowBindingReadMapper;
 import com.minicoze.server.workflow.mapper.WorkflowMapper;
 import com.minicoze.server.workflow.service.AgentWorkflowBindingService;
 import com.minicoze.server.workflow.vo.BindingVO;
@@ -22,11 +22,11 @@ import java.util.stream.Collectors;
 @Service
 public class AgentWorkflowBindingServiceImpl implements AgentWorkflowBindingService {
 
-    private final AgentWorkflowBindingMapper bindingMapper;
+    private final WorkflowBindingReadMapper bindingMapper;
     private final WorkflowMapper workflowMapper;
     private final ObjectMapper objectMapper;
 
-    public AgentWorkflowBindingServiceImpl(AgentWorkflowBindingMapper bindingMapper,
+    public AgentWorkflowBindingServiceImpl(WorkflowBindingReadMapper bindingMapper,
                                            WorkflowMapper workflowMapper,
                                            ObjectMapper objectMapper) {
         this.bindingMapper = bindingMapper;

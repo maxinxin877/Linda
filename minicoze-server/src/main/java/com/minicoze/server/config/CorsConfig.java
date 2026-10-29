@@ -34,7 +34,7 @@ public class CorsConfig implements WebMvcConfigurer {
                 // 🔑 必须显式暴露：浏览器 JS 读不到未 expose 的自定义响应头，
                 // 前端就无法从响应头取 traceId（body 里也有，但排障时抓包更直接）
                 .exposedHeaders(TraceConstants.HEADER)
-                .allowCredentials(false)
+                .allowCredentials(true)
                 .maxAge(3600);
     }
 
@@ -47,7 +47,7 @@ public class CorsConfig implements WebMvcConfigurer {
         configuration.setAllowedHeaders(List.of("*"));
         // 与 addCorsMappings 保持一致，否则两个入口规则不同
         configuration.setExposedHeaders(List.of(TraceConstants.HEADER));
-        configuration.setAllowCredentials(false);
+        configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

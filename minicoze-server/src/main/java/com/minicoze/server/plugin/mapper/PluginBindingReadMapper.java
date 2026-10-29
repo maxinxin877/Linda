@@ -5,5 +5,5 @@ import com.minicoze.server.plugin.entity.AgentPluginBindingEntity;
 import org.apache.ibatis.annotations.Mapper;
 
 @Mapper
-public interface AgentPluginBindingMapper extends BaseMapper<AgentPluginBindingEntity> {
+public interface PluginBindingReadMapper extends BaseMapper<AgentPluginBindingEntity> {
 }
