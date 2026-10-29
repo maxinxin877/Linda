@@ -128,7 +128,6 @@ minicoze:
   # ===== 基础 D：模型管理（docs/13-模型管理模块接口与数据库开发稿.md）=====
   model:
     # 旧 Agent HTTP 模型客户端的兼容配置，Service 注入改造完成后可删除
-    base-url: ${MODEL_SERVICE_URL:http://localhost:8080}
     api-key:
       # AES-256-GCM 主密钥：Base64(32 字节)。生成：openssl rand -base64 32
       # 🔴 不入库、不进仓库、不进日志；未配置时 ApiKeyCryptoServiceImpl 构造器直接抛异常（应用起不来）。

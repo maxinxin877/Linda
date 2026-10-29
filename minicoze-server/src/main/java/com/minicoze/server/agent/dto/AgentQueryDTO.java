@@ -10,12 +10,12 @@ import jakarta.validation.constraints.Size;
 public record AgentQueryDTO(
         @Schema(description = "页码，从 1 开始", example = "1")
         @Min(value = 1, message = "page 必须大于等于 1")
-        int page,
+        Integer page,
 
         @Schema(description = "每页条数，最大 100", example = "20")
         @Min(value = 1, message = "pageSize 必须大于等于 1")
         @Max(value = 100, message = "pageSize 不能超过 100")
-        int pageSize,
+        Integer pageSize,
 
         @Schema(description = "按状态筛选", example = "PUBLISHED")
         @Pattern(regexp = "^(DRAFT|PUBLISHED|ARCHIVED)$", message = "status 不合法")
@@ -26,10 +26,10 @@ public record AgentQueryDTO(
         String name) {
 
     public AgentQueryDTO {
-        if (page == 0) {
+        if (page == null) {
             page = 1;
         }
-        if (pageSize == 0) {
+        if (pageSize == null) {
             pageSize = 20;
         }
     }
