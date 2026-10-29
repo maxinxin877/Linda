@@ -15,17 +15,21 @@ export default function ChatPage() {
     setFrames([]);
     setError(null);
     setRunning(true);
-    void postSSE(CHAT_STREAM_URL, { message: text }, {
-      onMessage: (data) => setFrames((prev) => [...prev, `message ${JSON.stringify(data)}`]),
-      onDone: (payload) => {
-        setFrames((prev) => [...prev, `done ${JSON.stringify(payload.data)}`]);
-        setRunning(false);
-      },
-      onError: (err) => {
-        setError(err.message);
-        setRunning(false);
+    void postSSE(
+      CHAT_STREAM_URL,
+      { message: text },
+      {
+        onMessage: (data) => setFrames((prev) => [...prev, `message ${JSON.stringify(data)}`]),
+        onDone: (payload) => {
+          setFrames((prev) => [...prev, `done ${JSON.stringify(payload.data)}`]);
+          setRunning(false);
+        },
+        onError: (err) => {
+          setError(err.message);
+          setRunning(false);
+        }
       }
-    });
+    );
   };
 
   return (

@@ -17,8 +17,20 @@ export default function AppLayout() {
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Header style={{ display: 'flex', alignItems: 'center', paddingInline: 24, background: '#1f1f1f' }}>
-        <div style={{ color: '#fff', fontSize: 18, fontWeight: 650, marginRight: 28, letterSpacing: '.3px' }}>miniCoze</div>
+      <Header
+        style={{ display: 'flex', alignItems: 'center', paddingInline: 24, background: '#1f1f1f' }}
+      >
+        <div
+          style={{
+            color: '#fff',
+            fontSize: 18,
+            fontWeight: 650,
+            marginRight: 28,
+            letterSpacing: '.3px'
+          }}
+        >
+          miniCoze
+        </div>
         <Menu
           theme="dark"
           mode="horizontal"
