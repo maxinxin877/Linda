@@ -2,7 +2,6 @@ package com.minicoze.server.workflow.controller;
 
 import com.minicoze.server.common.Result;
 import com.minicoze.server.security.TraceIdContext;
-import com.minicoze.server.workflow.vo.BindingVO;
 import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.RunWorkflowRequestDTO;

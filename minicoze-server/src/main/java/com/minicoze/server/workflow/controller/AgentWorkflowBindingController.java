@@ -1,18 +1,8 @@
 package com.minicoze.server.workflow.controller;
 
-import com.minicoze.server.common.Result;
-import com.minicoze.server.workflow.dto.BindWorkflowRequestDTO;
-import com.minicoze.server.workflow.dto.UpdateBindingRequestDTO;
 import com.minicoze.server.workflow.service.AgentWorkflowBindingService;
-import com.minicoze.server.workflow.vo.BindingVO;
-import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
 @Tag(name = "工作流-Agent绑定", description = "Agent 挂载、解绑、启停工作流的接口")
 @RestController
@@ -24,7 +14,7 @@ public class AgentWorkflowBindingController {
     public AgentWorkflowBindingController(AgentWorkflowBindingService bindingService) {
         this.bindingService = bindingService;
     }
-
+/*
     @Operation(summary = "绑定工作流", description = "Agent 画布添加工作流工具")
     @PostMapping
     public Result<BindingVO> bind(@Valid @RequestBody BindWorkflowRequestDTO request) {
@@ -63,4 +53,5 @@ public class AgentWorkflowBindingController {
 
         return Result.success(data);
     }
+ */
 }
