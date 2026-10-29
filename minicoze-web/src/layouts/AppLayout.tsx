@@ -68,8 +68,11 @@ function AppLayout() {
     // 知识库：侧边栏显示知识库目录 + 文件资源
     if (path.startsWith('/app/knowledge')) {
       return [
-        { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
-        { key: '/app/knowledge/files', icon: <FileOutlined />, label: <Link to="/app/knowledge/files">文件资源</Link> },
+        { key: '/app/knowledge', 
+          icon: <DatabaseOutlined />, 
+          label: <Link to="/app/knowledge">知识库</Link>, 
+        },
+        { key: '/app/knowledge/files', icon: <FileOutlined />, label: <Link to="/app/knowledge/files">文件资源</Link>,style: { paddingLeft: '48px' }  },
       ];
     }
 
