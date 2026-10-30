@@ -22,6 +22,9 @@ from app.core.logging import setup_logging
 from app.core.trace import install, install_logging_trace
 from app.agent import router as agent_router
 
+# 工作流 LLM 节点用的同步对话端点（POST /ai/chat），与 agent.router 的流式入口并存
+from app.routes.chat_routes import router as chat_router
+
 # 2. 导入组长写的总系统路由（里面包含了健康检查，以及可能已经挂载好的 /ai 前缀）
 from app.system.router import router as system_router
 
@@ -57,9 +60,16 @@ install(app)
 #   system.router → GET /ai/health（对外唯一接口，compose healthcheck 依赖）
 #                  + /ai/tools/*（核心 F 插件工具执行）
 #   agent.router  → POST /internal/agent/run（Java 专用，契约定稿为 NDJSON）
+#   chat_routes   → POST /ai/chat（工作流 LLM 节点专用，同步一问一答）
 #
-# 🔴 不挂载 app/routes/chat_routes.py：那是与 agent/router.py 并行的**第二套对话实现**
-#    （自己 new OpenAI 客户端、同步阻塞、非流式、请求体另定义一套），
-#    与冻结契约 /internal/agent/run 重复。核心 E 的对话入口只有 agent.router 一个。
+# 🔴 两条对话入口并存是刻意的，不是重复实现：
+#    - agent.router 是**核心 E 的对话入口**（流式 NDJSON），
+#      支撑流式渲染、/chat/stop 中断、断流续写、终态回填、TTFT 统计，不可替换。
+#    - chat_routes 是**工作流 LlmNodeExecutor 的同步调用端**：
+#      Java 侧 LlmNodeExecutor 走 RestTemplate.postForObject 拿单个 JSON（读 reply 字段），
+#      那条链路不需要也不想解析 NDJSON。砍掉任何一个都会有功能整段 404：
+#      砍 agent.router → 主对话链路全挂；砍 chat_routes → 所有 LLM 节点执行全挂。
+#    两者请求体、响应体、并发模型都不同，故不做合并。
 app.include_router(system_router)
 app.include_router(agent_router.router)
+app.include_router(chat_router, prefix="/ai")

@@ -105,6 +105,18 @@ class AdapterTest {
             public Long getPluginIdByToolCode(String toolCode) {
                 throw new UnsupportedOperationException();
             }
+
+            /**
+             * 核心 F 在 5e17b90 新增的「全量启用插件工具」查询。
+             *
+             * <p>对话侧的装配只按 agent 绑定的 pluginIds 批量取（走 getToolsByPluginIds），
+             * 不该退化成全表扫描——这里必须抛，一旦哪个适配器误用了它，
+             * 用例会立刻炸掉而不是静默返回全量数据。
+             */
+            @Override
+            public List<Map<String, Object>> getAllActiveTools() {
+                throw new UnsupportedOperationException();
+            }
         };
     }
 
@@ -307,6 +319,17 @@ class AdapterTest {
                 // 🔴 返回类型随核心 C 的 B3 修复一起改成 Map（原 String）：
                 //    核心 C 现在返回 {runId, success, result}，本桩只用于装配验证，
                 //    不关心内容，抛异常表示「本用例不该走到执行路径」。
+                throw new UnsupportedOperationException();
+            }
+
+            /**
+             * 核心 C 在 5e17b90 新增的「全量启用工作流」查询。
+             *
+             * <p>与 getAllActiveTools 同理：对话侧只按 agent 绑定的 workflowIds 批量取，
+             * 绝不能退化成不按 created_by 过滤的全表查询（那会读到别人的工作流）。
+             */
+            @Override
+            public List<Map<String, Object>> getAllActiveWorkflows() {
                 throw new UnsupportedOperationException();
             }
         };

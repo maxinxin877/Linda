@@ -1,4 +1,4 @@
-package com.minicoze.server.common.exception;
+package com.minicoze.server.common.model;
 import java.util.List;
 import java.util.Map;
 
