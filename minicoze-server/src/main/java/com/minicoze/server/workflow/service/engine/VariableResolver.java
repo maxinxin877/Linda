@@ -2,6 +2,7 @@ package com.minicoze.server.workflow.service.engine;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException; // 引入你们的统一异常
 
 import java.util.Map;
@@ -27,7 +28,7 @@ public class VariableResolver {
 
             // 1. 如果上游节点根本不存在，或者输出为空
             if (nodeOutput == null || nodeOutput.trim().isEmpty()) {
-                throw new BusinessException(40000, "变量解析失败：节点 [" + nodeId + "] 尚未执行或输出为空");
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "变量解析失败：节点 [" + nodeId + "] 尚未执行或输出为空");
             }
 
             try {
@@ -56,7 +57,7 @@ public class VariableResolver {
             }
 
             if (replacement == null) {
-                throw new BusinessException(40000, "变量解析失败：节点 [" + nodeId + "] 的输出中找不到字段 [" + field + "]");
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "变量解析失败：节点 [" + nodeId + "] 的输出中找不到字段 [" + field + "]");
             }
 
             // 转义 JSON 特殊字符（双引号、反斜杠、换行符）

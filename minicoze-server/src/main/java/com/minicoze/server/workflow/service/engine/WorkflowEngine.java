@@ -2,6 +2,7 @@ package com.minicoze.server.workflow.service.engine;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.entity.WorkflowRunNodeEntity;
@@ -82,7 +83,7 @@ public class WorkflowEngine {
                 nodeEntity.setDurationMs((int)(System.currentTimeMillis() - startTime));
                 nodeEntity.setEndedAt(LocalDateTime.now());
                 nodeMapper.updateById(nodeEntity);
-                throw new BusinessException(50000, "节点执行失败 [" + nodeId + "]: " + e.getMessage());
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "节点执行失败 [" + nodeId + "]: " + e.getMessage());
             }
         }
 
@@ -126,6 +127,6 @@ public class WorkflowEngine {
     }
 
     private CanvasGraphDTO.Node findNodeById(CanvasGraphDTO graph, String id) {
-        return graph.getNodes().stream().filter(n -> n.getId().equals(id)).findFirst().orElseThrow(() -> new BusinessException(40400, "节点不存在: " + id));
+        return graph.getNodes().stream().filter(n -> n.getId().equals(id)).findFirst().orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "节点不存在: " + id));
     }
 }

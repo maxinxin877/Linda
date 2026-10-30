@@ -3,6 +3,7 @@ package com.minicoze.server.workflow.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
@@ -39,7 +40,7 @@ public class WorkflowServiceImpl implements WorkflowService {
     @Override
     public WorkflowDetailVO createWorkflow(CreateWorkflowRequestDTO request) {
         Long count = workflowMapper.selectCount(new LambdaQueryWrapper<WorkflowEntity>().eq(WorkflowEntity::getCode, request.getCode()));
-        if (count > 0) throw new BusinessException(40901, "工作流 code 已存在");
+        if (count > 0) throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT, "工作流 code 已存在");
 
         WorkflowEntity entity = new WorkflowEntity();
         entity.setCode(request.getCode());
@@ -101,7 +102,7 @@ public class WorkflowServiceImpl implements WorkflowService {
             // 用 treeToValue 解析 JsonNode
             graph = objectMapper.treeToValue(workflow.getDefinition(), CanvasGraphDTO.class);
         } catch (Exception e) {
-            throw new BusinessException(50000, "画布 JSON 格式错误");
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "画布 JSON 格式错误");
         }
 
         WorkflowRunEntity runEntity = new WorkflowRunEntity();
@@ -141,7 +142,7 @@ public class WorkflowServiceImpl implements WorkflowService {
             runEntity.setErrorMessage(e.getMessage());
             runEntity.setEndedAt(LocalDateTime.now());
             workflowRunMapper.updateById(runEntity);
-            throw new BusinessException(50000, "工作流执行失败: " + e.getMessage());
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "工作流执行失败: " + e.getMessage());
         }
     }
 
@@ -199,10 +200,10 @@ public class WorkflowServiceImpl implements WorkflowService {
         try {
             id = Long.valueOf(workflowId);
         } catch (NumberFormatException e) {
-            throw new BusinessException(40400, "工作流不存在");
+            throw new BusinessException(ErrorCode.NOT_FOUND, "工作流不存在");
         }
         WorkflowEntity entity = workflowMapper.selectById(id);
-        if (entity == null || entity.getDeletedAt() != null) throw new BusinessException(40400, "工作流不存在");
+        if (entity == null || entity.getDeletedAt() != null) throw new BusinessException(ErrorCode.NOT_FOUND, "工作流不存在");
         return entity;
     }
 

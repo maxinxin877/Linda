@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
 import com.minicoze.server.plugin.dto.CreatePluginToolRequestDTO;
@@ -57,7 +58,7 @@ public class PluginServiceImpl implements PluginService {
     public PluginDetailVO createPlugin(CreatePluginRequestDTO request) {
         Long count = pluginMapper.selectCount(new LambdaQueryWrapper<PluginEntity>()
                 .eq(PluginEntity::getCode, request.getCode()));
-        if (count > 0) throw new BusinessException(40901, "插件 code 已存在");
+        if (count > 0) throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT, "插件 code 已存在");
 
         PluginEntity entity = new PluginEntity();
         entity.setName(request.getName());
@@ -98,7 +99,7 @@ public class PluginServiceImpl implements PluginService {
         Long count = toolMapper.selectCount(new LambdaQueryWrapper<PluginToolEntity>()
                 .eq(PluginToolEntity::getPluginId, plugin.getId())
                 .eq(PluginToolEntity::getCode, request.getCode()));
-        if (count > 0) throw new BusinessException(40901, "该插件下工具 code 已存在");
+        if (count > 0) throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT, "该插件下工具 code 已存在");
 
         PluginToolEntity tool = new PluginToolEntity();
         tool.setPluginId(plugin.getId());
@@ -146,14 +147,14 @@ public class PluginServiceImpl implements PluginService {
                 .eq(PluginToolEntity::getPluginId, Long.valueOf(pluginId))
                 .eq(PluginToolEntity::getCode, toolCode)
                 .isNull(PluginToolEntity::getDeletedAt));
-        if (tool == null) throw new BusinessException(40400, "该插件下工具不存在");
+        if (tool == null) throw new BusinessException(ErrorCode.NOT_FOUND, "该插件下工具不存在");
 
         Long agentIdVal = null;
         if (agentId != null && !agentId.isBlank()) {
             try {
                 agentIdVal = Long.valueOf(agentId);
             } catch (NumberFormatException e) {
-                throw new BusinessException(40000, "agentId 格式非法: " + agentId);
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "agentId 格式非法: " + agentId);
             }
         }
 
@@ -220,23 +221,23 @@ public class PluginServiceImpl implements PluginService {
     @Override
     public Long getPluginIdByCode(String pluginCode) {
         if (pluginCode == null || pluginCode.isBlank()) {
-            throw new BusinessException(40000, "plugin_code 不能为空");
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "plugin_code 不能为空");
         }
         PluginEntity plugin = pluginMapper.selectOne(new LambdaQueryWrapper<PluginEntity>()
                 .eq(PluginEntity::getCode, pluginCode)
                 .isNull(PluginEntity::getDeletedAt)
                 .last("LIMIT 1"));
         if (plugin == null) {
-            throw new BusinessException(40400, "插件不存在: " + pluginCode);
+            throw new BusinessException(ErrorCode.NOT_FOUND, "插件不存在: " + pluginCode);
         }
         return plugin.getId();
     }
 
     @Override
     public String getToolCodeByPluginAndCode(Long pluginId, String toolCode, String fullToolCode) {
-        if (pluginId == null) throw new BusinessException(40000, "pluginId 不能为空");
+        if (pluginId == null) throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 不能为空");
         if (toolCode == null || toolCode.isBlank()) {
-            throw new BusinessException(40000, "tool_code 不能为空");
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "tool_code 不能为空");
         }
 
         PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
@@ -256,7 +257,7 @@ public class PluginServiceImpl implements PluginService {
         }
 
         if (tool == null) {
-            throw new BusinessException(40400, "该插件下工具不存在: " + toolCode);
+            throw new BusinessException(ErrorCode.NOT_FOUND, "该插件下工具不存在: " + toolCode);
         }
         return tool.getCode();
     }
@@ -267,7 +268,7 @@ public class PluginServiceImpl implements PluginService {
                 .eq(PluginToolEntity::getCode, toolCode)
                 .isNull(PluginToolEntity::getDeletedAt)
                 .last("LIMIT 1"));
-        if (tool == null) throw new BusinessException(40400, "未知工具: " + toolCode);
+        if (tool == null) throw new BusinessException(ErrorCode.NOT_FOUND, "未知工具: " + toolCode);
         return tool.getPluginId();
     }
 
@@ -380,8 +381,8 @@ public class PluginServiceImpl implements PluginService {
     // ==================== 私有工具方法 ====================
 
     private PluginToolEntity requireTool(String pluginId, String toolId) {
-        if (pluginId == null || pluginId.isBlank()) throw new BusinessException(40000, "pluginId 不能为空");
-        if (toolId == null || toolId.isBlank()) throw new BusinessException(40000, "toolId 不能为空");
+        if (pluginId == null || pluginId.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 不能为空");
+        if (toolId == null || toolId.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "toolId 不能为空");
 
         PluginToolEntity tool;
         try {
@@ -390,9 +391,9 @@ public class PluginServiceImpl implements PluginService {
                     .eq(PluginToolEntity::getId, Long.valueOf(toolId))
                     .isNull(PluginToolEntity::getDeletedAt));
         } catch (NumberFormatException e) {
-            throw new BusinessException(40000, "pluginId 或 toolId 格式非法");
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 或 toolId 格式非法");
         }
-        if (tool == null) throw new BusinessException(40400, "工具不存在或不属于该插件");
+        if (tool == null) throw new BusinessException(ErrorCode.NOT_FOUND, "工具不存在或不属于该插件");
         return tool;
     }
 
@@ -407,22 +408,22 @@ public class PluginServiceImpl implements PluginService {
             String fieldName = field.asText();
             JsonNode value = (args == null) ? null : args.get(fieldName);
             if (value == null || value.isNull() || value.asText().isBlank()) {
-                throw new BusinessException(40000, "缺少必填参数: " + fieldName);
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "缺少必填参数: " + fieldName);
             }
         }
     }
 
     private PluginEntity getPluginOrThrow(String idStr) {
-        if (idStr == null || idStr.isBlank()) throw new BusinessException(40000, "pluginId 不能为空");
+        if (idStr == null || idStr.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 不能为空");
         Long id;
         try {
             id = Long.valueOf(idStr);
         } catch (NumberFormatException e) {
-            throw new BusinessException(40000, "pluginId 格式非法");
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 格式非法");
         }
         PluginEntity entity = pluginMapper.selectById(id);
         if (entity == null || entity.getDeletedAt() != null) {
-            throw new BusinessException(40400, "插件不存在");
+            throw new BusinessException(ErrorCode.NOT_FOUND, "插件不存在");
         }
         return entity;
     }

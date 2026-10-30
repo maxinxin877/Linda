@@ -1,5 +1,6 @@
 package com.minicoze.server.workflow.service.engine;
 
+import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 
@@ -14,7 +15,7 @@ public class DagParser {
      */
     public static List<String> getExecutionOrder(CanvasGraphDTO graph) {
         if (graph.getNodes() == null || graph.getNodes().isEmpty()) {
-            throw new BusinessException(40000, "画布不能为空");
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "画布不能为空");
         }
 
         Map<String, Integer> inDegree = new HashMap<>();
@@ -25,7 +26,7 @@ public class DagParser {
         for (CanvasGraphDTO.Node node : graph.getNodes()) {
             String id = node.getId();
             if (id == null || id.trim().isEmpty()) {
-                throw new BusinessException(40000, "存在没有 ID 的节点");
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "存在没有 ID 的节点");
             }
             allNodeIds.add(id);
             inDegree.put(id, 0);
@@ -39,7 +40,7 @@ public class DagParser {
                 String target = edge.getTarget();
 
                 if (!inDegree.containsKey(source) || !inDegree.containsKey(target)) {
-                    throw new BusinessException(40000, "连线指向了不存在的节点: " + source + " -> " + target);
+                    throw new BusinessException(ErrorCode.PARAM_INVALID, "连线指向了不存在的节点: " + source + " -> " + target);
                 }
 
                 adjList.get(source).add(target);
@@ -59,7 +60,7 @@ public class DagParser {
 
         // 验证规则：必须只有一个起点（防止两个毫无关联的开始节点）
         if (startCount != 1) {
-            throw new BusinessException(40000, "工作流必须有且仅有一个开始节点");
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "工作流必须有且仅有一个开始节点");
         }
 
         // 4. 拓扑排序（BFS）
@@ -78,7 +79,7 @@ public class DagParser {
 
         // 5. 环检测
         if (executionOrder.size() != allNodeIds.size()) {
-            throw new BusinessException(40000, "工作流存在循环依赖（有环），无法执行");
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "工作流存在循环依赖（有环），无法执行");
         }
 
         return executionOrder;
