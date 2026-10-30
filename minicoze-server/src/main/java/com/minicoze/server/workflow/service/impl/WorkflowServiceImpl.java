@@ -164,7 +164,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         return workflows.stream()
                 .map(w -> {
                     Map<String, Object> map = new HashMap<>();
-                    map.put("id", w.getId());
+                    map.put("id", String.valueOf(w.getId()));
                     map.put("code", w.getCode());
                     map.put("name", w.getName());
                     map.put("description", w.getDescription() != null ? w.getDescription() : "");

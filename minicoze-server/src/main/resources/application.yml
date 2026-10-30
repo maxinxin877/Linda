@@ -1,7 +1,7 @@
 # minicoze-server/src/main/resources/application.yml
 # 全部敏感配置走环境变量；本文件不含任何真实口令
 server:
-  port: 8081
+  port: 8080
   servlet:
     # 对外路径 = context-path(/api) + Controller 路径（/health -> /api/health）
     context-path: /api
@@ -21,12 +21,11 @@ spring:
   main:
     # 显式声明 Servlet 栈：引入 webflux 仅为获取 WebClient
     web-application-type: servlet
-    allow-bean-definition-overriding: true  # 🌟 允许后注册的覆盖先注册的
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   datasource:
     # 完整 URL 优先；未设置时由 POSTGRES_HOST/PORT/DB 组合
-    url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/minicoze?stringtype=unspecified}"
+    url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}}"
     username: ${POSTGRES_USER:minicoze}
     password: ${POSTGRES_PASSWORD:minicoze}
     driver-class-name: org.postgresql.Driver
@@ -44,9 +43,24 @@ spring:
     # 已有表但无迁移历史时按版本 0 基线，保证 V1 不会被 baseline 静默跳过
     baseline-on-migrate: true
     baseline-version: 0
-    validate-on-migrate: false
+    validate-on-migrate: true
+    # 🔴 out-of-order=true：允许「版本号小于已应用版本」的迁移被补执行。
+    #
+    # 【为什么必须开】团队是 6 人并行开发、各自一个专属版本号，谁先合谁先跑。
+    # 于是「我的 V1.4」很可能晚于「别人的 V1.6.0」才到达 —— Flyway 默认判定为
+    # 乱序（out-of-order）并直接拒绝启动，报错：
+    #     Detected resolved migration not applied to database: 1.4.
+    # 这个报错会**卡住整个应用的启动**（flywayInitializer 依赖失败 → 上下文起不来），
+    # 属于「版本号分配」这种纯协作问题不该导致的可用性事故。
+    #
+    # 【安全吗】Flyway 的乱序执行仍按版本号升序逐个执行，语义不变，只是允许插队。
+    # 配合本项目脚本全部使用 CREATE TABLE IF NOT EXISTS，重复执行也是安全的。
+    #
+    # ⚠️ 团队规范「禁占他人版本号」仍然有效 —— 本开关解决的是**执行顺序**问题，
+    #    不是**版本号分配**问题。
+    out-of-order: true
     # 禁止 clean，避免误删库
-    clean-disabled: false
+    clean-disabled: true
     # 数据库未就绪时重试连接，减少启动竞态失败
     connect-retries: 10
     connect-retries-interval: 3
@@ -79,14 +93,18 @@ springdoc:
       display-name: minicoze-server（后端骨架）
       packages-to-scan: com.minicoze.server
       paths-to-match: /**
-    - group: knowledge
-      display-name: 知识库（RAG）
-      packages-to-scan: com.minicoze.server.knowledge
+    - group: conversation
+      display-name: 对话（核心 E）
+      packages-to-scan: com.minicoze.server.conversation
       paths-to-match: /**
     - group: model
       display-name: 模型管理
       packages-to-scan: com.minicoze.server.modelmanagement
-
+      paths-to-match: /**
+    - group: knowledge
+      display-name: 知识库（RAG）
+      packages-to-scan: com.minicoze.server.knowledge
+      paths-to-match: /**
 
 knife4j:
   # 关闭后 /doc.html 不可用（与 springdoc 开关共用 DOC_ENABLED）
@@ -151,7 +169,7 @@ minicoze:
     retrieve-trace-retention-days: ${KNOWLEDGE_TRACE_RETENTION_DAYS:90}
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
-    allowed-origins: "*"
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
   internal:
     # Java↔Python 内部通道令牌，走 HTTP 头 X-Service-Token。
     # 未配置时应用启动失败（StartupConfigValidator fail-fast）：
@@ -160,12 +178,30 @@ minicoze:
     #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
     #    轮换期可同时配置 primary + previous，服务端暂不接受双值（待 B7 收敛）。
     token: ${AGENT_INTERNAL_TOKEN:}
-  # ===== 基础 D：模型管理 =====
+  # 🔴 本地开发临时通道：核心 A（agent/agent_version 表）与核心 D（model_config 表）
+  #    都还没落地，模型连接信息无处可取。开了这个开关，DevLlmConfig 会用下面的
+  #    配置项直接顶替两个 Provider，让对话链路能先跑起来。
+  #    ⚠️ 队友的实现合并后**关掉这个开关**（或删掉 DevLlmConfig）——
+  #    两个 ModelConnectionProvider 实现同时存在会让 ObjectProvider 抛
+  #    NoUniqueBeanDefinitionException，应用直接起不来。
+  #    📌 2026-10-28 更新：基础 D（陈睿）的 ModelConnectionProvider 适配实现已落地，
+  #    本开关现在**必须保持 false**，否则 ObjectProvider.getIfAvailable() 必抛多实现异常。
+  dev:
+    llm:
+      enabled: ${DEV_LLM_ENABLED:false}
+      # OpenAI 兼容端点，不含 /chat/completions
+      base-url: ${DEV_LLM_BASE_URL:https://api.deepseek.com/v1}
+      # 🔴 只从环境变量注入，禁止写进本文件或提交进仓库
+      api-key: ${DEV_LLM_API_KEY:}
+      model-name: ${DEV_LLM_MODEL_NAME:deepseek-v4-pro}
+      # 假的 model_config.id，只为让 AgentConfigServiceImpl 不短路
+      model-config-id: ${DEV_LLM_MODEL_CONFIG_ID:1}
+      # 本地调试用的历史上下文轮数。核心 A 接入后由 agent_version.history_turns 决定，此项失效。
+      # 留空 = 用服务端默认 10 轮；0 = 明确不带历史
+      history-turns: ${DEV_LLM_HISTORY_TURNS:}
+  # ===== 基础 D：模型管理（docs/13-模型管理模块接口与数据库开发稿.md）=====
   model:
-    # 旧 Agent HTTP 模型客户端的兼容配置，Service 注入改造完成后可删除
-    base-url: ${MODEL_SERVICE_URL:http://localhost:8080}
     api-key:
-      # AES-256-GCM 主密钥...
       # AES-256-GCM 主密钥：Base64(32 字节)。生成：openssl rand -base64 32
       # 🔴 不入库、不进仓库、不进日志；未配置时 ApiKeyCryptoServiceImpl 构造器直接抛异常（应用起不来）。
       #    绝不允许"没配密钥就存明文"。
@@ -200,7 +236,8 @@ minicoze:
       - /swagger-ui/**
       - /webjars/**
       - /v3/api-docs/**
-      - /workflows/**
+      # 内部通道：不放行 JWT，由 InternalAuthFilter 校验 X-Service-Token
+      - /internal/**
   jwt:
     # HS256 密钥，至少 32 字节；APP_ENV=prod 时使用默认值会启动失败
     secret: ${JWT_SECRET:minicoze-dev-only-secret-please-change-me-32bytes}

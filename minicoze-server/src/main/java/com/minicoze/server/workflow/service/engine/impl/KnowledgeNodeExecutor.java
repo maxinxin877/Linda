@@ -10,6 +10,8 @@ import com.minicoze.server.knowledge.service.RetrieverService;
 import com.minicoze.server.knowledge.dto.RetrieveDTO;
 import com.minicoze.server.knowledge.vo.RetrieveResultVO;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
@@ -18,6 +20,8 @@ import java.util.Map;
 
 @Component
 public class KnowledgeNodeExecutor implements NodeExecutor {
+
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeNodeExecutor.class);
 
     private final ObjectMapper objectMapper;
     private final RetrieverService retrieverService;
@@ -42,19 +46,29 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
                 kbId = dataNode.get("kbId").asText();
             }
 
-            System.out.println("📚 知识库节点正在进程内调用检索，KB_ID: " + kbId + ", 查询词: " + query);
+            // 🌟 核心修复：从上游解析 agentId，并转为 Long 类型以适配核心 B 的最新契约
+            Long agentIdVal = 1001L;
+            try {
+                if (dataNode.hasNonNull("agentId")) {
+                    agentIdVal = Long.valueOf(dataNode.get("agentId").asText());
+                }
+            } catch (Exception ignored) {
+                log.warn("解析 agentId 失败，使用默认值 1001L", ignored);
+            }
 
-            // 2. 组装他的 RetrieveDTO (因为他用的是 record，必须用构造函数)
-            // 参数顺序：query, kbIds, topK, minScore, agentId, conversationId
+            log.info("📚 知识库节点正在进程内调用检索，KB_ID: {}, 查询词: {}, TraceId: {}", kbId, query, traceId);
+
+            // 2. 组装 RetrieveDTO
+            // 参数顺序：query, kbIds, topK, minScore, agentId(Long), conversationId(Long)
             List<String> kbIds = (kbId != null && !kbId.isEmpty()) ? List.of(kbId) : null;
 
             RetrieveDTO request = new RetrieveDTO(
                     query,
                     kbIds,
                     5,          // topK
-                    0.5,        // minScore (你之前用的是 0.5，如果他想默认 0.7 你可以改)
-                    null,       // agentId (工作流里如果没有就传 null)
-                    null        // conversationId (工作流里如果没有就传 null)
+                    0.7,        // 🌟 核心修复：按团队规范改用默认值 0.7
+                    agentIdVal, // 🌟 核心修复：传入 Long 类型的真实 agentId
+                    null        // conversationId (工作流里暂无，传 null)
             );
 
             // 3. 直接进程内调用
@@ -63,11 +77,8 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
             // 4. 解析结果拼接文本
             StringBuilder knowledgeText = new StringBuilder();
 
-            // 因为 VO 也是 record，直接用 resultVO.hits() 获取
             if (resultVO != null && resultVO.hits() != null && !resultVO.hits().isEmpty()) {
                 for (var hit : resultVO.hits()) {
-                    // ⚠️ 注意：这里假设他的 HitVO 里面有 content() 方法
-                    // 如果你按住 Ctrl 点进 HitVO 发现字段叫 text 或者别的，请把 content() 换成对应的
                     knowledgeText.append("【知识库命中】\n")
                             .append(hit.content()).append("\n\n");
                 }
@@ -77,7 +88,8 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
                 knowledgeText.append("未检索到相关知识。");
             }
 
-            System.out.println("📚 知识库检索完成，命中段落数: " + (resultVO != null ? resultVO.returnedCount() : 0));
+            log.info("📚 知识库检索完成，命中段落数: {}, TraceId: {}",
+                    (resultVO != null ? resultVO.returnedCount() : 0), traceId);
 
             // 5. 封装输出给下游的节点
             Map<String, String> output = new HashMap<>();
@@ -87,6 +99,7 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
+            log.error("知识库节点执行失败, traceId: {}", traceId, e);
             throw new BusinessException(50000, "知识库节点执行失败: " + e.getMessage());
         }
     }

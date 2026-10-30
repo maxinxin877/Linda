@@ -350,14 +350,14 @@ public class PluginServiceImpl implements PluginService {
             if (plugin == null) continue;
 
             Map<String, Object> map = new HashMap<>();
-            map.put("pluginId", plugin.getId());
+            map.put("pluginId", String.valueOf(plugin.getId()));
             map.put("pluginCode", plugin.getCode());
             map.put("pluginName", plugin.getName());
-            map.put("toolId", tool.getId());
+            map.put("toolId", String.valueOf(tool.getId()));
             map.put("toolCode", tool.getCode());
             map.put("toolName", tool.getName());
             map.put("description", tool.getDescription() != null ? tool.getDescription() : "");
-            map.put("parameters", toParametersMap(tool.getParameters())); // 用你写好的转 Map 方法
+            map.put("parameters", toParametersMap(tool.getParameters()));
             result.add(map);
         }
         return result;
