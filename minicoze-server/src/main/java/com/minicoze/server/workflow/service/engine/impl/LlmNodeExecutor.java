@@ -1,6 +1,7 @@
 package com.minicoze.server.workflow.service.engine.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.service.engine.NodeExecutor;
@@ -24,7 +25,6 @@ import java.util.Map;
 @Component
 public class LlmNodeExecutor implements NodeExecutor {
 
-    // 🌟 使用原生 SLF4J 声明 Logger，替代 Lombok
     private static final Logger log = LoggerFactory.getLogger(LlmNodeExecutor.class);
 
     private final ObjectMapper objectMapper;
@@ -58,14 +58,14 @@ public class LlmNodeExecutor implements NodeExecutor {
             }
 
             if (modelConfigIdStr == null || modelConfigIdStr.isEmpty()) {
-                throw new BusinessException(40000, "LLM节点未配置模型ID (modelConfigId)");
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "LLM节点未配置模型ID (modelConfigId)");
             }
 
             Long modelConfigId = Long.parseLong(modelConfigIdStr);
             ModelCredentialsVO cred = modelGatewayService.credentials(modelConfigId);
 
             if (cred == null || cred.apiKey() == null) {
-                throw new BusinessException(50000, "获取模型配置失败，API Key 为空");
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "获取模型配置失败，API Key 为空");
             }
 
             Map<String, Object> requestBody = new HashMap<>();
@@ -74,7 +74,6 @@ public class LlmNodeExecutor implements NodeExecutor {
             requestBody.put("system_prompt", systemPrompt);
             requestBody.put("model", cred.modelName());
 
-            // 🌟 移除泄露 API Key 的 Header，保留安全透传
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("X-Trace-Id", traceId);
@@ -84,15 +83,14 @@ public class LlmNodeExecutor implements NodeExecutor {
                     cred.modelName(), modelConfigId, traceId);
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
-
-            // 🌟 使用动态配置的地址
             String pythonUrl = aiBaseUrl + "/ai/chat";
 
             @SuppressWarnings("unchecked")
             Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
 
             if (response == null || !response.containsKey("reply")) {
-                throw new BusinessException(50000, "Python 服务返回格式错误，缺少 reply 字段");
+                // 🌟 这里原来写了 50000，现已替换
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Python 服务返回格式错误，缺少 reply 字段");
             }
 
             String reply = (String) response.get("reply");
@@ -106,7 +104,7 @@ public class LlmNodeExecutor implements NodeExecutor {
             throw e;
         } catch (Exception e) {
             log.error("LLM 节点执行失败, traceId: {}", traceId, e);
-            throw new BusinessException(50000, "LLM 节点执行失败: " + e.getMessage());
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "LLM 节点执行失败: " + e.getMessage());
         }
     }
 

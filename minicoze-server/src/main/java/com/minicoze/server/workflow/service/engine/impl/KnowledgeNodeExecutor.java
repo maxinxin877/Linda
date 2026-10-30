@@ -2,6 +2,7 @@ package com.minicoze.server.workflow.service.engine.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.service.engine.NodeExecutor;
@@ -34,7 +35,6 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
     @Override
     public String execute(CanvasGraphDTO.Node node, String inputData, String traceId) {
         try {
-            // 1. 解析前端配置的 query 和 kbId
             String query = inputData;
             String kbId = "";
 
@@ -46,7 +46,6 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
                 kbId = dataNode.get("kbId").asText();
             }
 
-            // 🌟 核心修复：从上游解析 agentId，并转为 Long 类型以适配核心 B 的最新契约
             Long agentIdVal = 1001L;
             try {
                 if (dataNode.hasNonNull("agentId")) {
@@ -58,23 +57,19 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
 
             log.info("📚 知识库节点正在进程内调用检索，KB_ID: {}, 查询词: {}, TraceId: {}", kbId, query, traceId);
 
-            // 2. 组装 RetrieveDTO
-            // 参数顺序：query, kbIds, topK, minScore, agentId(Long), conversationId(Long)
             List<String> kbIds = (kbId != null && !kbId.isEmpty()) ? List.of(kbId) : null;
 
             RetrieveDTO request = new RetrieveDTO(
                     query,
                     kbIds,
-                    5,          // topK
-                    0.7,        // 🌟 核心修复：按团队规范改用默认值 0.7
-                    agentIdVal, // 🌟 核心修复：传入 Long 类型的真实 agentId
-                    null        // conversationId (工作流里暂无，传 null)
+                    5,
+                    0.7,
+                    agentIdVal,
+                    null
             );
 
-            // 3. 直接进程内调用
             RetrieveResultVO resultVO = retrieverService.retrieve(request);
 
-            // 4. 解析结果拼接文本
             StringBuilder knowledgeText = new StringBuilder();
 
             if (resultVO != null && resultVO.hits() != null && !resultVO.hits().isEmpty()) {
@@ -91,7 +86,6 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
             log.info("📚 知识库检索完成，命中段落数: {}, TraceId: {}",
                     (resultVO != null ? resultVO.returnedCount() : 0), traceId);
 
-            // 5. 封装输出给下游的节点
             Map<String, String> output = new HashMap<>();
             output.put("output", knowledgeText.toString());
             return objectMapper.writeValueAsString(output);
@@ -100,7 +94,8 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
             throw e;
         } catch (Exception e) {
             log.error("知识库节点执行失败, traceId: {}", traceId, e);
-            throw new BusinessException(50000, "知识库节点执行失败: " + e.getMessage());
+            // 🌟 这里原来写了 50000，现已替换
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "知识库节点执行失败: " + e.getMessage());
         }
     }
 
