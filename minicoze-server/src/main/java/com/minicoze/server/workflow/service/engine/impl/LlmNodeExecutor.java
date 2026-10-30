@@ -89,7 +89,6 @@ public class LlmNodeExecutor implements NodeExecutor {
             Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
 
             if (response == null || !response.containsKey("reply")) {
-                // 🌟 这里原来写了 50000，现已替换
                 throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Python 服务返回格式错误，缺少 reply 字段");
             }
 
