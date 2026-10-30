@@ -29,25 +29,25 @@ import com.minicoze.server.config.SecurityConfig;
 import com.minicoze.server.common.constant.TraceConstants;
 
 /**
- * 🔴 内部通道的<b>全链路</b>验证：{@code /internal/**} 到底有没有被护住。
+ * 内部通道的全链路验证：{@code /internal/**} 到底有没有被护住。
  *
- * <p><b>为什么必须用真实内嵌容器而不是 MockMvc</b>：本项目的 {@code InternalAuthFilter}
- * 是通过 {@code FilterRegistrationBean} 注册成<b>容器级 Servlet 过滤器</b>（order -110），
- * 排在 Spring Security 链（-100）<b>之前</b>。MockMvc 的 {@code webAppContextSetup}
+ * 为什么必须用真实内嵌容器而不是 MockMvc：本项目的 {@code InternalAuthFilter}
+ * 是通过 {@code FilterRegistrationBean} 注册成容器级 Servlet 过滤器（order -110），
+ * 排在 Spring Security 链（-100）之前。MockMvc 的 {@code webAppContextSetup}
  * 不会自动把容器级过滤器挂进链里，只挂 {@code springSecurityFilterChain} ——
  * 用 MockMvc 测出来的「/internal 被拦住」可能只是 Security 链的
  * {@code authenticated()} 在起作用，而 InternalAuthFilter 根本没跑。
  *
- * <p>用随机端口起真实 Tomcat 后，请求会依次经过
+ * 用随机端口起真实 Tomcat 后，请求会依次经过
  * {@code TraceIdFilter → InternalAuthFilter → springSecurityFilterChain → Controller}，
  * 与生产完全一致。
  *
- * <p><b>本测试要证明的事</b>：{@code /internal/**} 出现在
+ * 本测试要证明的事：{@code /internal/**} 出现在
  * {@code minicoze.security.permit-all} 白名单里（15 号文档 C2 担心「削弱纵深防御」），
- * <b>并不会</b>让内部接口对全网敞开 —— 因为真正的鉴权在 {@code InternalAuthFilter}，
+ * 并不会让内部接口对全网敞开 —— 因为真正的鉴权在 {@code InternalAuthFilter}，
  * 它校验 {@code X-Service-Token}，与 Spring Security 的白名单正交。
  *
- * <p>判别关键：<b>带上正确的 X-Service-Token 但不带用户 JWT，必须能进到 Controller</b>
+ * 判别关键：带上正确的 X-Service-Token 但不带用户 JWT，必须能进到 Controller
  * （返回 200）。若这条不成立，说明 permitAll 白名单把 JWT 也一并放掉了，
  * 那才是真的「纵深防御被削弱」。
  */
@@ -145,10 +145,10 @@ class InternalChannelChainTest {
     }
 
     /**
-     * 最小 Web 应用：只装配<b>真实的</b>鉴权链（SecurityConfig + InternalAuthFilterConfig）
-     * 与两个 stub 控制器，<b>不引入数据源</b>（因此不需要 Docker）。
+     * 最小 Web 应用：只装配真实的鉴权链（SecurityConfig + InternalAuthFilterConfig）
+     * 与两个 stub 控制器，不引入数据源（因此不需要 Docker）。
      *
-     * <p>stub 控制器刻意与真实端点同路径（{@code /internal/knowledge/retrieve}），
+     * stub 控制器刻意与真实端点同路径（{@code /internal/knowledge/retrieve}），
      * 以便验证的是「过滤链行为」而不是业务逻辑。
      */
     @SpringBootConfiguration

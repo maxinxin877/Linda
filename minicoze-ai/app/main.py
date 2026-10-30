@@ -20,12 +20,10 @@ from fastapi import FastAPI
 from app.core.config import settings
 from app.core.logging import setup_logging
 from app.core.trace import install, install_logging_trace
+from app.agent import router as agent_router
 
 # 2. 导入组长写的总系统路由（里面包含了健康检查，以及可能已经挂载好的 /ai 前缀）
 from app.system.router import router as system_router
-
-# 3. 导入你自己的业务路由
-from app.routes.chat_routes import router as chat_router
 
 logger = logging.getLogger("minicoze-ai")
 
@@ -55,10 +53,13 @@ app = FastAPI(
 install_logging_trace()
 install(app)
 
-# ====== 挂载路由区 ======
-# 1. 挂载组长的系统路由（包含健康检查和你的 plugin_routes，因为组长在他的 router.py 里挂载了你的）
+# 路由挂载：模块层一级包 = 一个业务模块
+#   system.router → GET /ai/health（对外唯一接口，compose healthcheck 依赖）
+#                  + /ai/tools/*（核心 F 插件工具执行）
+#   agent.router  → POST /internal/agent/run（Java 专用，契约定稿为 NDJSON）
+#
+# 🔴 不挂载 app/routes/chat_routes.py：那是与 agent/router.py 并行的**第二套对话实现**
+#    （自己 new OpenAI 客户端、同步阻塞、非流式、请求体另定义一套），
+#    与冻结契约 /internal/agent/run 重复。核心 E 的对话入口只有 agent.router 一个。
 app.include_router(system_router)
-
-# 2. 挂载你的大模型对话路由
-# 注意：你的 chat_routes.py 里写了 prefix="/chat"，这里加 /ai，最终就是 /ai/chat
-app.include_router(chat_router, prefix="/ai")
+app.include_router(agent_router.router)

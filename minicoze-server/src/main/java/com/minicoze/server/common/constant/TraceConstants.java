@@ -5,13 +5,13 @@ import java.util.regex.Pattern;
 /**
  * 全链路 traceId 与内部鉴权常量。
  *
- * <p>traceId 为 32 位小写 hex，经 {@code X-Trace-Id} 全链路透传。
- * <b>生成权唯一归前端</b>；Java 只做格式校验 + 兜底生成，Python 与 B/C/F 只透传不生成。
+ * traceId 为 32 位小写 hex，经 {@code X-Trace-Id} 全链路透传。
+ * 生成权唯一归前端；Java 只做格式校验 + 兜底生成，Python 与 B/C/F 只透传不生成。
  *
- * <p>⚠️ 头名只允许存在这一份常量。HTTP 头大小写不敏感，但代码里写两种拼法
+ * 头名只允许存在这一份常量。HTTP 头大小写不敏感，但代码里写两种拼法
  * 会让 grep、抓包和文档各说各话。
  *
- * <p>内部通道头名统一 {@code X-Service-Token}（2026-10-19 拍板），
+ * 内部通道头名统一 {@code X-Service-Token}（2026-10-19 拍板），
  * 旧方案 {@code X-Agent-Token} 已废弃，他方仍发旧名一律 401。
  */
 public final class TraceConstants {
@@ -34,12 +34,12 @@ public final class TraceConstants {
     /**
      * 唯一合法格式：32 位小写 hex。
      *
-     * <p>⚠️ 本正则按<b>值域</b>校验，与 DB 列宽是两件事：核心 E 的
+     * 本正则按值域校验，与 DB 列宽是两件事：核心 E 的
      * {@code agent_trace}/{@code message} 已是 {@code VARCHAR(32)}，但核心 B
      * {@code retrieve_trace}、核心 C {@code workflow_run}、核心 F
      * {@code plugin_invocation} 的文档仍写 {@code VARCHAR(64)}（跨模块待办 X3）。
      * X3 闭环前若 B/C/F 真发 64 位，本正则判非法 → Java 兜底重生成 →
-     * <b>链路静默断链</b>，这是当前最大的隐性风险。
+     * 链路静默断链，这是当前最大的隐性风险。
      */
     public static final Pattern HEX32 = Pattern.compile("^[0-9a-f]{32}$");
 

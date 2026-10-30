@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 健康检查：对外路径 /api/health（context-path=/api + @RequestMapping("/health")）。
- * <p>不使用 Spring Boot Actuator，自行实现；返回结构与 Python 侧保持一致。
+ * 不使用 Spring Boot Actuator，自行实现；返回结构与 Python 侧保持一致。
  */
 @Tag(name = "健康检查", description = "服务存活探针（不使用 Spring Boot Actuator）")
 @RestController

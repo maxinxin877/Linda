@@ -17,9 +17,17 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+/**
+ * 全局异常处理。
+ * 状态码取 ErrorCode.getHttpStatus()，不用「按 code 段推断」：新增码落在区间外时区间推断会
+ * 静默变 200，字段漏了则编译不过。
+ * 手写响应体而不走 @ResponseBody：SSE 接口的 Accept 只有 text/event-stream，
+ * 走内容协商会二次失败并抛栈。
+ */
 @SuppressWarnings("unused")
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -32,13 +40,34 @@ public class GlobalExceptionHandler {
         this.objectMapper = objectMapper;
     }
 
-    /** 1. 捕获业务异常 */
+    /**
+     * 业务异常。状态码按 ErrorCode 逐条取值。
+     */
     @ExceptionHandler(BusinessException.class)
     public void handleBusinessException(BusinessException ex, HttpServletResponse response) throws IOException {
-        write(response, HttpStatus.OK, Result.fail(ex.getCode(), ex.getMessage()));
+        int code = ex.getCode();
+
+        // 正常路径带枚举对象，直接取状态位
+        ErrorCode errorCode = ex.getErrorCode();
+        if (errorCode == null) {
+            // customCode 构造器没有枚举对象，按码值反查，否则同码会退成 200
+            errorCode = ErrorCode.fromCode(code);
+        }
+
+        HttpStatus status;
+        if (errorCode != null) {
+            status = HttpStatus.resolve(errorCode.getHttpStatus());
+            if (status == null) {
+                log.warn("ErrorCode {} 的 httpStatus={} 非法，兜底 200", errorCode.name(), errorCode.getHttpStatus());
+                status = HttpStatus.OK;
+            }
+        } else {
+            status = HttpStatus.OK;
+        }
+        write(response, status, Result.fail(code, ex.getMessage()));
     }
 
-    /** 2. @Valid 校验失败 */
+    /** @Valid 校验失败 */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public void handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
                                              HttpServletResponse response) throws IOException {
@@ -49,7 +78,7 @@ public class GlobalExceptionHandler {
                 detail.isEmpty() ? ErrorCode.PARAM_INVALID.getMessage() : detail));
     }
 
-    /** 3. 方法参数约束校验失败 */
+    /** 方法参数约束校验失败 */
     @ExceptionHandler(ConstraintViolationException.class)
     public void handleConstraintViolation(ConstraintViolationException ex,
                                           HttpServletResponse response) throws IOException {
@@ -57,7 +86,7 @@ public class GlobalExceptionHandler {
                 Result.fail(ErrorCode.PARAM_INVALID.getCode(), ex.getMessage()));
     }
 
-    /** 4. 请求体不可读（如 JSON 格式错误） */
+    /** 请求体不可读（如 JSON 格式错误），按参数问题处理 */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public void handleMessageNotReadable(HttpMessageNotReadableException ex,
                                          HttpServletResponse response) throws IOException {
@@ -65,16 +94,18 @@ public class GlobalExceptionHandler {
         write(response, HttpStatus.OK, Result.fail(ErrorCode.PARAM_INVALID));
     }
 
-    /** 5. 路径 / 查询参数类型不匹配（核心A引入） */
+    /**
+     * 路径 / 查询参数类型不匹配。
+     * 属于参数问题，必须回 40000。
+     */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public void handleTypeMismatch(MethodArgumentTypeMismatchException ex,
                                    HttpServletResponse response) throws IOException {
         log.warn("argument type mismatch: name={} value={}", ex.getName(), ex.getValue());
-        // 因为你没有 writeWithCode，这里直接复用你的 write 方法
-        write(response, HttpStatus.OK, Result.fail(ErrorCode.PARAM_INVALID.getCode(), "参数 " + ex.getName() + " 格式非法"));
+        writeWithCode(response, ErrorCode.PARAM_INVALID, "参数 " + ex.getName() + " 格式非法");
     }
 
-    /** 6. Accept 头无法满足（406） */
+    /** Accept 头无法满足（406）：不写 body，且不计入兜底 500 */
     @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
     public void handleNotAcceptable(HttpMediaTypeNotAcceptableException ex,
                                     HttpServletResponse response) {
@@ -82,7 +113,7 @@ public class GlobalExceptionHandler {
         response.setStatus(HttpStatus.NOT_ACCEPTABLE.value());
     }
 
-    /** 7. 请求方法不支持（405） */
+    /** 请求方法不支持（405） */
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public void handleMethodNotSupported(HttpRequestMethodNotSupportedException ex,
                                          HttpServletResponse response) {
@@ -90,18 +121,72 @@ public class GlobalExceptionHandler {
         response.setStatus(HttpStatus.METHOD_NOT_ALLOWED.value());
     }
 
-    /** 8. 路径/静态资源不存在（404） */
+    /** 路径 / 静态资源不存在（404） */
     @ExceptionHandler(NoResourceFoundException.class)
     public void handleNoResourceFound(NoResourceFoundException ex, HttpServletResponse response) {
         log.debug("resource not found: {}", ex.getResourcePath());
         response.setStatus(HttpStatus.NOT_FOUND.value());
     }
 
-    /** 9. 兜底：未捕获的系统异常 */
+    /**
+     * 客户端在响应写完之前就断开了。
+     */
+    @ExceptionHandler({IOException.class, AsyncRequestNotUsableException.class})
+    public void handleClientAbort(Exception ex, HttpServletResponse response) {
+        if (isClientAbort(ex)) {
+            log.debug("client aborted before response completed: {}", ex.getMessage());
+            return;
+        }
+        log.error("unhandled io exception", ex);
+        if (!response.isCommitted()) {
+            response.setStatus(HttpStatus.INTERNAL_SERVER_ERROR.value());
+        }
+    }
+
+    /** 兜底：未捕获的系统异常 */
     @ExceptionHandler(Exception.class)
     public void handleException(Exception ex, HttpServletResponse response) throws IOException {
         log.error("unhandled exception", ex);
         write(response, HttpStatus.INTERNAL_SERVER_ERROR, Result.fail(ErrorCode.INTERNAL_ERROR));
+    }
+
+    /**
+     * 判断异常是不是「客户端已断开」这一类。
+     */
+    private static boolean isClientAbort(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            if (t instanceof AsyncRequestNotUsableException) {
+                return true;
+            }
+            if (t.getClass().getName().endsWith("ClientAbortException")) {
+                return true;
+            }
+            String msg = t.getMessage();
+            if (msg != null
+                    && (msg.contains("Connection reset by peer")
+                    || msg.contains("Broken pipe")
+                    || msg.contains("你的主机中的软件中止了一个已建立的连接")
+                    || msg.contains("An established connection was aborted"))) {
+                return true;
+            }
+            if (t == t.getCause()) {
+                break;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 按错误码 + 自定义消息写响应。
+     */
+    private void writeWithCode(HttpServletResponse response, ErrorCode code, String message)
+            throws IOException {
+        HttpStatus status = HttpStatus.resolve(code.getHttpStatus());
+        if (status == null) {
+            log.warn("ErrorCode {} 的 httpStatus={} 非法，兜底 200", code.name(), code.getHttpStatus());
+            status = HttpStatus.OK;
+        }
+        write(response, status, Result.fail(code.getCode(), message));
     }
 
     /** 直接写统一结构 JSON */

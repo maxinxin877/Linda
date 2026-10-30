@@ -13,16 +13,27 @@ const instance = axios.create({
   headers: { 'Content-Type': 'application/json' }
 });
 
-// 响应拦截器：自动解析 {code,message,data}；code !== 0 时用 AntD message 提示并 reject
+// 响应拦截器：把统一结构 {code,message,data} 归一化后交给 unwrap 判定业务码
 instance.interceptors.response.use(
   (response: AxiosResponse) => response,
   (error: AxiosError) => {
+    // 🔴 2026-10-28 起业务失败可能带真 4xx/5xx（后端按 ErrorCode.httpStatus 逐条映射），
+    // axios 会直接走这个失败分支，response 被包在 error.response 里。
+    // 若不在这里把 body 里的业务 message 捞出来，前端只能显示 axios 的固定文案
+    // 「Request failed with status code 404」，后端精心写的中文提示全部丢失。
+    const body = error.response?.data as ApiResult<unknown> | undefined;
+    if (body && typeof body.code === 'number' && body.code !== 0) {
+      // 是业务错误而非网络错误：用后端文案提示，并把 body 透传给上层
+      showError(body.message || `请求失败（code=${body.code}）`);
+      return Promise.reject(new Error(body.message || `code=${body.code}`));
+    }
+    // 真正的网络/超时/非统一结构响应
     showError(error.message || '网络异常');
     return Promise.reject(error);
   }
 );
 
-/** 校验业务码：非 0 视为业务失败（HTTP 仍为 200），提示并抛错 */
+/** 校验业务码：非 0 视为业务失败，提示并抛错（HTTP 状态可能是 200，也可能是 4xx/5xx） */
 function unwrap<T>(promise: Promise<AxiosResponse<ApiResult<T>>>): Promise<T> {
   return promise.then((response) => {
     const result = response.data;

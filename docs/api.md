@@ -44,9 +44,28 @@
 { "code": 0, "message": "ok", "data": null }
 ```
 
-- 业务失败：HTTP 200 + `code != 0`。
-- 未捕获系统异常：HTTP 500，body 仍为上述统一结构。
-- **认证/授权失败（有意例外）**：HTTP 401 + `code 40100`、HTTP 403 + `code 40300`，body 仍是统一结构（协议层错误用状态码表达）。
+- **HTTP 状态码口径（方案 A，2026-10-28 拍板）**：状态码统一取团队错误码表第 3 列
+  （即 `ErrorCode.getHttpStatus()`），由 `GlobalExceptionHandler` 逐条映射：
+
+  | 码段 | HTTP 状态 | 说明 |
+  | --- | --- | --- |
+  | `401xx` | 401 | 与 Filter / Security 层一致，否则同码两层不一致 |
+  | `403xx` | 403 | 同上 |
+  | `404xx` | 404 | `40400` 资源不存在、`40401` 模型配置不存在 |
+  | `409xx` | 409 | 状态冲突：重复提交 / 会话已删 / 草稿冲突 / Agent 未发布 |
+  | `429xx` | 429 | 限流 |
+  | `5xxxx` | 500 / 502 / 504 | 内部错误 / 下游不可用 / 超时 |
+  | `400xx`、`440xx` | **200** | 这两个码段在错误码表里第 3 列本就标 200 |
+
+  **body 结构在所有情况下都不变**，仍是 `{code, message, data, traceId}`。
+  **判业务结果请只读 body 的 `code`，不要靠 HTTP 状态分流** —— 200 也可能失败，
+  404 也可能是业务码 40400 而非「路径不存在」。
+- 未捕获系统异常：HTTP 500 + `code 50000`，body 仍为上述统一结构。
+- 🔴 **前端必须同时适配**：`minicoze-web/src/utils/request.ts` 的 axios 失败分支要能从
+  `error.response.data` 取业务 `code` / `message`。否则业务码返真 4xx 时，前端只能显示
+  axios 固定文案「Request failed with status code 404」，后端写的中文提示全部丢失。
+- 本阶段固定错误码：`40000` 参数校验失败、`40100` 未认证或令牌无效、`40300` 无权限、`50000` 服务器内部错误。
+- 占位数据约定：**列表类接口 `data` 为 `[]`，单对象类接口 `data` 为 `null`，不混用。**
 - 本阶段固定错误码：`40000` 参数校验失败、`40100` 未认证或令牌无效、`40300` 无权限、`50000` 服务器内部错误。
 - 占位数据约定：**列表类接口 `data` 为 `[]`，单对象类接口 `data` 为 `null`，不混用。**
 
@@ -200,7 +219,14 @@ X-Trace-Id: <32 位小写 hex>
 
 - `conversationId`：**可选**。不传 = 新会话（服务端延迟创建）。
 - `variables{}`：变量透传给运行时，由 `AgentRuntimeContext` 带往 Python。
-- BIGINT ID 一律以**字符串**出现（避免 JS 大数精度丢失）。
+- 🔴 **上下文历史轮数不由前端传**，由 Agent 版本配置决定：
+  `agent_version.history_turns`（核心 A 的字段）。
+  **「轮」= 一问一答 = 2 条消息**（USER + ASSISTANT）。
+  未配置时用服务端默认 10 轮；配 0 表示明确不带历史；上限 100 轮。
+- **BIGINT ID 在浏览器侧一律以字符串出现**（避免 JS 大数精度丢失）。
+  这是**序列化形态**，不是类型：Java 侧 DTO/VO 的字段类型是 `Long`，
+  出参由 `JacksonConfig` 全局转成字符串，入参则由 Jackson 自动把字符串转回 `Long`。
+  前端继续按字符串处理即可，形态与之前完全一致。
 
 ### 6.2 SSE 响应
 
@@ -221,7 +247,7 @@ X-Accel-Buffering: no
 | 事件 | 触发时机 | 关键字段 | 来源 |
 | --- | --- | --- | --- |
 | `start` | 流开始 | `conversationId`、`messageId`、`seq` | **Java 发** |
-| `token` | 增量文本 | `delta` | Python |
+| `token` | 增量文本 | `text` | Python |
 | `tool_call` | 模型请求调工具 | `toolName`、`arguments` | Python |
 | `tool_result` | 工具执行完 | `toolName`、`status`、`output` | Python |
 | `reference` | 知识库引用 | `chunkId`、`documentName`、`score` | Python |
@@ -230,6 +256,20 @@ X-Accel-Buffering: no
 
 ⚠️ **`start` 帧由 Java 侧下发**，不经 Python：conversationId / messageId / seq 只有落库后才确定。
 Python 只发 6 类，Java 侧负责把链路 B 的NDJSON **映射**为链路 A 的 SSE（协议转换发生在 Java）。
+
+⚠️ **推理模型的 `token` 帧带 `reasoning` 标记**：
+推理模型（DeepSeek-V4-Pro 等）的正式答案在 `delta.content`，
+思考过程在 `delta.reasoning_content`——两个字段。
+思考过程也走 `token` 事件，但载荷多一个 `"reasoning": true`：
+
+```
+event: token
+data: {"code":0,"message":"ok","data":{"text":"让我想想…","reasoning":true}}
+```
+
+前端据此**区别渲染**（如灰色小字折叠），**不要把它拼进正文**。
+服务端侧也已保证：带 `reasoning` 标记的帧**不会**累加进 `message.content`
+（思维链不是正文，用户刷新后看到的应该是干净的答案）。
 
 帧序列示意：
 
@@ -295,6 +335,23 @@ data: {"code":50000,"message":"internal error","data":null}
   `start` 帧由 Java 侧生成后随链路 A 的 SSE 下发（conversationId / messageId / seq 落库后才确定）
 
 调用链：`前端 --SSE--> Spring Boot --NDJSON--> http://ai-service:8000/internal/agent/run`。
+
+### 8.1 模型连接信息按 Agent 动态下发
+
+🔴 `agentConfig` 里带**模型服务商的连接信息**，Python 据此动态请求，**不读固定配置项**：
+
+| 字段 | 来源 | 说明 |
+|---|---|---|
+| `baseUrl` | `model_config.base_url` ?? `model_provider.base_url` | OpenAI 兼容端点，不含 `/chat/completions`；为空则继承服务商 |
+| `apiKey` | `model_config.api_key_cipher` + `api_key_iv` 解密 | **明文**，仅用于拼 `Authorization: Bearer`；⚠️ 禁止进日志/出参 |
+| `modelName` | `model_config.model_name` | 实际调用标识，如 `qwen-plus` / `deepseek-chat` |
+| `modelId` | `model_config.id` | 落库用（`agent_trace.model_id`） |
+
+解析链：`agent_version.model_config_id` → `model_config` → （必要时）`model_provider`。
+
+理由：不同 Agent 可挂不同服务商（百炼 / DeepSeek / Kimi…），用固定配置项会锁死成一家；
+且「静默回落到默认地址」可能打到别的服务商（花错钱 / 泄露 Key），所以缺配置时
+Python 直接报「模型服务地址未配置」。
 
 路由约束：
 - `AI_SERVICE_URL` 不含任何路径前缀（形如 `http://localhost:8000`），路径由代码内用常量拼接

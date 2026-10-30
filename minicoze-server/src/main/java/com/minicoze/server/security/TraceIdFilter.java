@@ -16,15 +16,15 @@ import jakarta.servlet.http.HttpServletResponse;
 /**
  * 服务端 traceId 入口过滤器（① 解析/兜底 + ② 写 MDC + ④ 响应头回写）。
  *
- * <p>⚠️ <b>绝不声明为 {@code @Component}</b>：Filter 类型的 Bean 会被Servlet 容器
- * 再自动注册一次，与 {@code FilterRegistrationBean} 叠加后<b>执行两遍</b> ——
+ * 绝不声明为 {@code @Component}：Filter 类型的 Bean 会被Servlet 容器
+ * 再自动注册一次，与 {@code FilterRegistrationBean} 叠加后执行两遍 ——
  * 第一遍绑定的 traceId 被第二遍的 finally 清掉，表现为「日志里偶发没有 traceId」。
  * 注册见 {@code config.TraceWebConfig}（手动 new + 显式注册）。
  *
- * <p>⚠️ <b>必须覆盖 ASYNC 派发</b>：SSE（{@code SseEmitter}）走异步派发，
+ * 必须覆盖 ASYNC 派发：SSE（{@code SseEmitter}）走异步派发，
  * 默认 {@code OncePerRequestFilter} 会跳过，导致流结束时日志没有 traceId。
  *
- * <p><b>order = -100</b>（见注册处）：必须早于 {@code JwtAuthenticationFilter}，
+ * order = -100（见注册处）：必须早于 {@code JwtAuthenticationFilter}，
  * 这样认证失败（401）时日志里也有 traceId。
  */
 public class TraceIdFilter extends OncePerRequestFilter {
@@ -85,7 +85,8 @@ public class TraceIdFilter extends OncePerRequestFilter {
 
     /**
      * 把 traceId 写进响应头。
-     * <p>响应已提交时 {@code setHeader} 会被容器忽略（部分容器抛状态异常），
+     *
+     * 响应已提交时 {@code setHeader} 会被容器忽略（部分容器抛状态异常），
      * 这里显式判断 + 捕获，保证不影响业务返回。
      */
     private void writeBackHeader(HttpServletResponse response, String traceId) {

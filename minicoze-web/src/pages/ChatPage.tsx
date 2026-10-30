@@ -16,7 +16,6 @@ import type { ModuleItem } from '@/types';
 
 const { Title, Paragraph } = Typography;
 
-
 function ChatPage() {
  
   const modules = [

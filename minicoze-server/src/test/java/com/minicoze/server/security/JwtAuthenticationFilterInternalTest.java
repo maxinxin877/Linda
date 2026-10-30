@@ -18,12 +18,12 @@ import com.minicoze.server.config.InternalTokenProperties;
 import com.minicoze.server.config.JwtProperties;
 
 /**
- * {@link JwtAuthenticationFilter} 的<b>内部通道</b>认证分支测试。
+ * {@link JwtAuthenticationFilter} 的内部通道认证分支测试。
  *
- * <p>只覆盖内部通道这部分 —— 用户 JWT 分支依赖 jjwt 签发，完整覆盖需另写
+ * 只覆盖内部通道这部分 —— 用户 JWT 分支依赖 jjwt 签发，完整覆盖需另写
  * 「签发→解析」集成测试，此处不重复。
  *
- * <p>🔴 纯 Mockito/纯 Spring MVC Mock，<b>不连数据库</b>：用
+ * 纯 Mockito/纯 Spring MVC Mock，不连数据库：用
  * {@code @SpringBootTest} 会因本机 PG 凭据与 {@code application.yml} 默认值
  * 不一致而全挂（见 MEMORY 记录）。
  */

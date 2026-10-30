@@ -18,11 +18,19 @@ import org.junit.jupiter.api.Test;
 class MilestonesE2ETest extends RagIntegrationTestBase {
 
     private static final String SERVICE_TOKEN = "test-internal-token-0123456789abcdef";
-    private static final long AGENT_ID = 970000000000000001L;
+
+    /**
+     * 绑定段用的 Agent，在用例开头真建（见 {@link #createAgent(String)}）。
+     *
+     * <p>🔴 原先是硬编码的假 id；绑定入口合并到核心 A 后写操作会先校验 agent 行归属，
+     * 假 id 直接 40400，M4 段会在「绑定」这一步就挂。
+     */
+    private Long AGENT_ID;
 
     @Test
     @DisplayName("M1-M4: KB lifecycle, PDF ingest, retrieval with trace, bind/unbind/rebind")
     void milestones() {
+        AGENT_ID = createAgent("milestones-" + System.nanoTime());
         // ---------- M1: create -> list -> detail -> rename -> delete ----------
         String m1 = createKb("M1-KB");
         assertThat(get("/knowledge-bases").data().path("total").asLong()).isEqualTo(1);
@@ -83,8 +91,9 @@ class MilestonesE2ETest extends RagIntegrationTestBase {
         assertThat(delete("/agents/" + AGENT_ID + "/knowledge-bases/" + m2).code()).isZero();
         assertThat(internalHitCount()).isZero();
 
-        assertThat(post("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("knowledgeBaseId", Long.parseLong(m2))).code()).isZero();
+        // A 侧无单条 POST，重绑用 PUT 全量表达
+        assertThat(put("/agents/" + AGENT_ID + "/knowledge-bases",
+                Map.of("items", List.of(Map.of("knowledgeBaseId", Long.parseLong(m2))))).code()).isZero();
         assertThat(internalHitCount()).isGreaterThanOrEqualTo(1);
     }
 

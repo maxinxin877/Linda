@@ -8,7 +8,7 @@ import com.minicoze.server.knowledge.dto.BindingItemDTO;
 import com.minicoze.server.knowledge.dto.BindingReplaceDTO;
 import com.minicoze.server.knowledge.entity.AgentKbBindingEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
-import com.minicoze.server.knowledge.mapper.AgentKbBindingMapper;
+import com.minicoze.server.knowledge.mapper.KbBindingReadMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.service.BindingService;
 import com.minicoze.server.knowledge.vo.BindingSaveVO;
@@ -42,11 +42,11 @@ public class BindingServiceImpl implements BindingService {
 
     private static final Logger log = LoggerFactory.getLogger(BindingServiceImpl.class);
 
-    private final AgentKbBindingMapper bindingMapper;
+    private final KbBindingReadMapper bindingMapper;
     private final KnowledgeBaseMapper knowledgeBaseMapper;
 
 
-    public BindingServiceImpl(AgentKbBindingMapper bindingMapper,
+    public BindingServiceImpl(KbBindingReadMapper bindingMapper,
                               KnowledgeBaseMapper knowledgeBaseMapper) {
         this.bindingMapper = bindingMapper;
         this.knowledgeBaseMapper = knowledgeBaseMapper;

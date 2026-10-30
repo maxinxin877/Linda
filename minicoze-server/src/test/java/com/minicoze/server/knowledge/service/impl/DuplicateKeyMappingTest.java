@@ -19,7 +19,7 @@ import com.minicoze.server.knowledge.dto.RegisterDocDTO;
 import com.minicoze.server.knowledge.entity.AgentKbBindingEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
-import com.minicoze.server.knowledge.mapper.AgentKbBindingMapper;
+import com.minicoze.server.knowledge.mapper.KbBindingReadMapper;
 import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
@@ -62,7 +62,7 @@ class DuplicateKeyMappingTest {
     @Mock
     private ChunkVectorMapper chunkVectorMapper;
     @Mock
-    private AgentKbBindingMapper bindingMapper;
+    private KbBindingReadMapper bindingMapper;
     @Mock
     private ModelCatalogClient modelCatalogClient;
     @Mock

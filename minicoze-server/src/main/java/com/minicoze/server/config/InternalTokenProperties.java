@@ -6,11 +6,11 @@ import org.springframework.stereotype.Component;
 /**
  * 内部通道配置（Java↔Python）。
  *
- * <p><b>🔴 token 未配置时必须启动失败</b>（见构造器）。绝不能「未配置则放行」——
+ * token 未配置时必须启动失败（见构造器）。绝不能「未配置则放行」——
  * 那是把生产环境一键洞开：任何人绕过 Nginx 直连容器内网就能调内部接口。
  * 与 {@code JwtTokenProvider} 对开发默认密钥的处理是同一条原则。
  *
- * <p>配置来源（{@code application.yml}）：
+ * 配置来源（{@code application.yml}）：
  * <pre>
  * minicoze:
  *   internal:

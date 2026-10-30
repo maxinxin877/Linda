@@ -97,6 +97,10 @@ springdoc:
       display-name: 对话（核心 E）
       packages-to-scan: com.minicoze.server.conversation
       paths-to-match: /**
+    - group: agent
+      display-name: 智能体（核心 A）
+      packages-to-scan: com.minicoze.server.agent
+      paths-to-match: /**
     - group: model
       display-name: 模型管理
       packages-to-scan: com.minicoze.server.modelmanagement
@@ -104,6 +108,10 @@ springdoc:
     - group: knowledge
       display-name: 知识库（RAG）
       packages-to-scan: com.minicoze.server.knowledge
+      paths-to-match: /**
+    - group: auth
+      display-name: 认证与用户
+      packages-to-scan: com.minicoze.server.auth
       paths-to-match: /**
 
 knife4j:
@@ -178,14 +186,14 @@ minicoze:
     #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
     #    轮换期可同时配置 primary + previous，服务端暂不接受双值（待 B7 收敛）。
     token: ${AGENT_INTERNAL_TOKEN:}
-  # 🔴 本地开发临时通道：核心 A（agent/agent_version 表）与核心 D（model_config 表）
-  #    都还没落地，模型连接信息无处可取。开了这个开关，DevLlmConfig 会用下面的
+# 🔴 本地开发临时通道：核心 A（agent/agent_version 表）与核心 D（model_config 表）
+  #    都还没落地时，模型连接信息无处可取。开了这个开关，DevLlmConfig 会用下面的
   #    配置项直接顶替两个 Provider，让对话链路能先跑起来。
   #    ⚠️ 队友的实现合并后**关掉这个开关**（或删掉 DevLlmConfig）——
   #    两个 ModelConnectionProvider 实现同时存在会让 ObjectProvider 抛
   #    NoUniqueBeanDefinitionException，应用直接起不来。
-  #    📌 2026-10-28 更新：基础 D（陈睿）的 ModelConnectionProvider 适配实现已落地，
-  #    本开关现在**必须保持 false**，否则 ObjectProvider.getIfAvailable() 必抛多实现异常。
+  #    📌 2026-10-29 更新：核心 A（g-jiayuan）与基础 D（陈睿）均已合入，
+  #    本开关**必须保持 false**，否则 ObjectProvider.getIfAvailable() 必抛多实现异常。
   dev:
     llm:
       enabled: ${DEV_LLM_ENABLED:false}
@@ -196,11 +204,19 @@ minicoze:
       model-name: ${DEV_LLM_MODEL_NAME:deepseek-v4-pro}
       # 假的 model_config.id，只为让 AgentConfigServiceImpl 不短路
       model-config-id: ${DEV_LLM_MODEL_CONFIG_ID:1}
-      # 本地调试用的历史上下文轮数。核心 A 接入后由 agent_version.history_turns 决定，此项失效。
+      # 本地调试用的历史上下文轮数。核心 A 已接入，改由 agent_version.history_turns 决定，此项失效。
       # 留空 = 用服务端默认 10 轮；0 = 明确不带历史
       history-turns: ${DEV_LLM_HISTORY_TURNS:}
   # ===== 基础 D：模型管理（docs/13-模型管理模块接口与数据库开发稿.md）=====
   model:
+    # 📌 2026-10-29 再合并 g-jiayuan：这里原有的 base-url 已按对方删除。
+    #    🔴 注意不要和 knowledge.model-service.base-url 搞混——那是另一个人配置项：
+    #      · minicoze.model.base-url       ← 本处，曾仅供 A 的旧 HTTP 客户端，已删
+    #      · minicoze.knowledge.model-service.base-url ← 知识库真正读的那个
+    #        （knowledge/config/ModelHttpClientConfig 的 @Value 是
+    #         ${minicoze.model-service.base-url}，不是本项）
+    #    我曾误注成「知识库模块读它」，实测 grep 确认无任何 Java 读取本项，
+    #    删掉不影响知识库。
     api-key:
       # AES-256-GCM 主密钥：Base64(32 字节)。生成：openssl rand -base64 32
       # 🔴 不入库、不进仓库、不进日志；未配置时 ApiKeyCryptoServiceImpl 构造器直接抛异常（应用起不来）。

@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 /**
  * 模型管理配置（minicoze.model.*）。
  *
- * <p>与 {@link InternalTokenProperties} 同一原则：**密钥缺失不降级**。
+ * 与 {@link InternalTokenProperties} 同一原则：**密钥缺失不降级**。
  * {@code api-key.aes-key} 为空时由 {@code ApiKeyCryptoServiceImpl} 构造器直接抛异常，
  * 应用起不来 —— 绝不能"没配密钥就存明文"。
  *
@@ -64,7 +64,7 @@ public class ModelProperties {
 
         /**
          * 是否允许 http 与内网 / 回环地址。
-         * <p>🔴 默认 false。只有本地用 mock 模型服务联调时才置 true，生产必须 false。
+         * 默认 false。只有本地用 mock 模型服务联调时才置 true，生产必须 false。
          */
         private boolean allowPrivateBaseUrl = false;
 
