@@ -189,6 +189,120 @@ class ChatControllerHistoryTest {
         assertEquals("a2", history.get(3).content());
     }
 
+    // ============================================================
+    // P2-1：空内容不进上下文（2026-10-29）
+    // ============================================================
+
+    @Test
+    @DisplayName("🔴 空的 assistant 历史不得发给模型（Python 侧会真的收下它）")
+    void blankAssistantIsDropped() throws Exception {
+        // 真实成因：上一轮「还没出 token 就点停止」或「Python 直接报错」，
+        // assistant 行留下 content=''。而 Python 侧 runtime.py 的规则是
+        //     if not content and msg.role != "ASSISTANT": continue
+        // ——空 assistant 不在跳过之列，会被真的发给模型：白烧 token 还让模型困惑。
+        // 外部链路的 normalize() 早就有这层过滤，主链路此前漏了。
+        List<MessageEntity> rows = List.of(
+                msg(1, "USER", "q1", "t1", "COMPLETED"),
+                msg(2, "ASSISTANT", "", "t1", "FAILED"),
+                msg(3, "USER", "q2", "t2", "COMPLETED"),
+                msg(4, "ASSISTANT", "a2", "t2", "COMPLETED"));
+
+        var history = historyOf(rows, 10, "trace-current");
+
+        assertEquals(3, history.size(), "空 assistant 应被丢弃：" + history);
+        assertTrue(history.stream().noneMatch(m -> m.content() == null || m.content().isBlank()),
+                "历史里仍有空内容：" + history);
+        assertEquals("q1", history.get(0).content());
+        assertEquals("q2", history.get(1).content());
+        assertEquals("a2", history.get(2).content());
+    }
+
+    @Test
+    @DisplayName("🔴 纯空白的 content 也要丢（blank 不只是 empty）")
+    void whitespaceOnlyContentIsDropped() throws Exception {
+        List<MessageEntity> rows = List.of(
+                msg(1, "USER", "q1", "t1", "COMPLETED"),
+                msg(2, "ASSISTANT", "   \n\t ", "t1", "COMPLETED"),
+                msg(3, "USER", "q2", "t2", "COMPLETED"),
+                msg(4, "ASSISTANT", "a2", "t2", "COMPLETED"));
+
+        var history = historyOf(rows, 10, "trace-current");
+
+        assertEquals(3, history.size(), "纯空白也应视为空：" + history);
+    }
+
+    @Test
+    @DisplayName("content 为 null 时不能 NPE（DB 允许 null，判空必须在过滤里）")
+    void nullContentDoesNotThrow() throws Exception {
+        List<MessageEntity> rows = List.of(
+                msg(1, "USER", "q1", "t1", "COMPLETED"),
+                msg(2, "ASSISTANT", null, "t1", "COMPLETED"));
+
+        var history = historyOf(rows, 10, "trace-current");
+
+        assertEquals(1, history.size(), "null 内容应被过滤而不是抛异常：" + history);
+    }
+
+    // ============================================================
+    // P2-2：字符预算闸（2026-10-29）
+    // ============================================================
+
+    @Test
+    @DisplayName("🔴 历史总字符超预算 → 从最近往回保留，且截断点落在 USER 上")
+    void oversizedHistoryIsTrimmedByChars() throws Exception {
+        // 预算 200_000 字符。3 轮 × 10 万字符 = 30 万，必然超预算。
+        // 从后往前加：a3(10万) + q3(10万) = 20 万，正好等于预算 → 不 break；
+        // 再加 a2 就 30 万 → break，起点落在 q3（USER）上。
+        String chunk = "x".repeat(100_000);
+        List<MessageEntity> rows = List.of(
+                msg(1, "USER", chunk, "t1", "COMPLETED"),
+                msg(2, "ASSISTANT", chunk, "t1", "COMPLETED"),
+                msg(3, "USER", chunk, "t2", "COMPLETED"),
+                msg(4, "ASSISTANT", chunk, "t2", "COMPLETED"),
+                msg(5, "USER", chunk, "t3", "COMPLETED"),
+                msg(6, "ASSISTANT", chunk, "t3", "COMPLETED"));
+
+        var history = historyOf(rows, 10, "trace-current");
+
+        int total = history.stream().mapToInt(m -> m.content().length()).sum();
+        assertTrue(total <= 200_000, "总字符 " + total + " 超了预算 200000");
+        // 🔴 截断点必须落在 USER：从中间切会让模型收到「没有提问的助手自说自话」，
+        //    语义错乱，部分上游端点直接 400
+        assertEquals("USER", history.get(0).role(),
+                "截断后第一条不是 USER，模型会收到半轮对话：" + history.get(0).role());
+        assertEquals(2, history.size(), "应保留最近 1 整轮（q3 + a3）：" + history.size());
+    }
+
+    @Test
+    @DisplayName("🔴 单条就超预算时至少留一条（不能返回空历史）")
+    void singleOversizedMessageIsKept() throws Exception {
+        // 一条就 30 万字符，超了 20 万预算
+        String huge = "y".repeat(300_000);
+        List<MessageEntity> rows = List.of(
+                msg(1, "USER", huge, "t1", "COMPLETED"),
+                msg(2, "ASSISTANT", "短回答", "t1", "COMPLETED"));
+
+        var history = historyOf(rows, 10, "trace-current");
+
+        assertTrue(!history.isEmpty(),
+                "单条超预算就返回空历史，会让「有历史却不带」更难排查");
+        assertEquals("USER", history.get(0).role(), "起点仍应是 USER");
+    }
+
+    @Test
+    @DisplayName("预算内不截断（别把正常历史误砍）")
+    void historyUnderCharBudgetIsUntouched() throws Exception {
+        List<MessageEntity> rows = List.of(
+                msg(1, "USER", "q1", "t1", "COMPLETED"),
+                msg(2, "ASSISTANT", "a1", "t1", "COMPLETED"),
+                msg(3, "USER", "q2", "t2", "COMPLETED"),
+                msg(4, "ASSISTANT", "a2", "t2", "COMPLETED"));
+
+        var history = historyOf(rows, 10, "trace-current");
+
+        assertEquals(4, history.size(), "远远没到预算却被截断了：" + history);
+    }
+
     /**
      * 只桩 {@code listRecentByConversation} 的 MessageService。
      *

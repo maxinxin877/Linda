@@ -33,8 +33,10 @@ public record TraceVO(
         @Schema(description = "父链路 id。工具/工作流内部再发起的链路会用 parentTraceId 挂回来，顶层对话为 null")
         String parentTraceId,
 
-        @Schema(description = "链路来源：WEB（浏览器对话）/ API（外部 SDK）/ SUB（子链路）",
-                allowableValues = {"WEB", "API", "SUB"}, example = "WEB")
+        @Schema(description = "链路来源：WEB_UI（浏览器对话）/ SDK_API（外部 SDK）。"
+                + "🔴 取值见 TraceSource 常量类，不要按「WEB / API」猜——"
+                + "此前文档写的就是 WEB/API/SUB，与实际写入值不符，按它做数据对账会查出 0 行",
+                allowableValues = {"WEB_UI", "SDK_API"}, example = "WEB_UI")
         String traceSource,
 
         @Schema(description = "链路状态：RUNNING / SUCCEEDED / FAILED / ABORTED / TIMEOUT。"

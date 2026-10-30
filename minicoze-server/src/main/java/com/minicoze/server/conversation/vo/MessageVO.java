@@ -37,8 +37,10 @@ public record MessageVO(
                 + "PG TIMESTAMP 撞时钟分辨率，一次发送的多行 created_at 极易相同", example = "3")
         Integer seq,
 
-        @Schema(description = "消息状态：SUCCEEDED（正常结束）/ FAILED（失败）/ ABORTED（用户中断）",
-                allowableValues = {"SUCCEEDED", "FAILED", "ABORTED"}, example = "SUCCEEDED")
+        @Schema(description = "消息状态：STREAMING（生成中）/ COMPLETED（正常结束）/ FAILED（失败）/ "
+                + "ABORTED（用户中断）。🔴 SUCCEEDED 是 agent_trace 的状态、不是 message 的，"
+                + "两表取值域不同（DB CHECK 约束见 V1.4），别混用",
+                allowableValues = {"STREAMING", "COMPLETED", "FAILED", "ABORTED"}, example = "COMPLETED")
         String status,
 
         @Schema(description = "创建时间，ISO-8601 带 +08:00 偏移（字符串，不是毫秒时间戳）",

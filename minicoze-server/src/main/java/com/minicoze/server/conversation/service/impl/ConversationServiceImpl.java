@@ -63,6 +63,12 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public boolean rename(Long id, Long userId, String title) {
+        // 🔴 判 null 与截断一起做：接口是 public 的，@Valid 的 @NotBlank 只保护 HTTP 入口，
+        //    内部调用（含将来的批处理、数据迁移）传 null 会在这里 NPE。
+        //    下面注释原本就写了「@Size 校验可能被绕过（如内部调用）」——同一个理由对 null 也成立。
+        if (title == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "title 不能为空");
+        }
         // 截断到 255（与 title 列宽一致）——@Size 校验可能被绕过（如内部调用）
         String safe = title.length() > 255 ? title.substring(0, 255) : title;
         return conversationMapper.rename(id, userId, safe, LocalDateTime.now()) > 0;

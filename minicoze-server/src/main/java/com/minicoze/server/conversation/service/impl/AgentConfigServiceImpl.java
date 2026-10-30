@@ -153,6 +153,42 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 buildExtra(bundle));
     }
 
+    /**
+     * 只装配落库所需字段，<b>不解密模型凭据</b>。专供事务 + 行锁内的 prepare 阶段。
+     *
+     * <p>为什么不复用 {@link #build}：它会调 {@link #resolveConnection}，
+     * 那是「基础 D 查库 + AES 解密 apiKey」两跳 IO，而 prepare 持有会话行锁。
+     * 一次 10ms 的解密，在并发场景下会被放大成「同会话请求全排在 FOR UPDATE 上」。
+     *
+     * <p>本方法刻意<b>不</b>查 modelName 的兜底来源：{@code AgentInfo#modelName}
+     * 来自 Agent 版本快照，正是要落 {@code agent_trace.model_name} 的值；
+     * 拿不到就留 null，比为了兜一个展示字段去解密凭据划算。
+     */
+    @Override
+    public AgentRuntimeContext.AgentConfig buildForTrace(AgentInfo info, Long agentId) {
+        if (info == null) {
+            return new AgentRuntimeContext.AgentConfig(
+                    agentId, null, null, null, null, null,
+                    "", null, null, 8192, null, Map.of());
+        }
+        return new AgentRuntimeContext.AgentConfig(
+                agentId,
+                info.versionId(),
+                info.modelConfigId(),
+                // 只有这一路，且不触发 IO：modelName 直接来自 A 的快照
+                info.modelName(),
+                // baseUrl / apiKey 留空：落库用不到，streamTo 阶段才真正解密
+                null,
+                null,
+                info.systemPrompt() == null ? "" : info.systemPrompt(),
+                info.temperature(),
+                info.topP(),
+                info.maxTokens() != null ? info.maxTokens() : 8192,
+                info.modelProvider(),
+                // 工具元数据同理：prepare 阶段不查（AgentMetaBundle.empty() 由调用方传）
+                Map.of());
+    }
+
     // ============================================================
     // ② 历史轮数
     // ============================================================

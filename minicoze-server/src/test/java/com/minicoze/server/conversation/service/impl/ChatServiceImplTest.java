@@ -67,9 +67,10 @@ class ChatServiceImplTest {
         when(seqAllocator.nextSeqs(anyLong(), org.mockito.ArgumentMatchers.eq(2)))
                 .thenReturn(java.util.List.of(1, 2));
         // 核心 A 未接入时 versionId 为 null，这里给一个空壳配置即可。
-        // 🔴 签名已改为 build(AgentInfo, AgentMetaBundle, Long agentId)
-        when(agentConfigService.build(
-                org.mockito.ArgumentMatchers.any(),
+        // 🔴 签名已改为 buildForTrace(AgentInfo, Long agentId)——prepare() 跑在
+        //    事务 + 会话行锁内，不能解密模型凭据（那是 streamTo 阶段的事），
+        //    所以它拿到的是「只够落库」的最小配置：base_url / api_key 恒为 null。
+        when(agentConfigService.buildForTrace(
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new com.minicoze.server.common.model.AgentRuntimeContext.AgentConfig(

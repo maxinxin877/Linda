@@ -48,3 +48,15 @@ Thumbs.db
 specs/
 review/
 .cursor/
+
+# 本地 E2E 验证脚本与自签证书（含私钥，严禁入库）
+e2e_*.py
+e2e_*.sh
+e2e-key.pem
+e2e-cert.pem
+
+# 审计/联调过程文档（docs/28-31）按团队约定保留本地，不入库
+docs/28-*.md
+docs/29-*.md
+docs/30-*.md
+docs/31-*.md

@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.MessageStatus;
 import com.minicoze.server.common.constant.TraceConstants;
+import com.minicoze.server.common.constant.TraceSource;
 import com.minicoze.server.common.constant.TraceStatus;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
@@ -130,10 +131,12 @@ public class ChatServiceImpl implements ChatService {
                 ? null
                 : infoProvider.find(agentId, req.isPreviewFlag());
 
-        // ⚠️ 传空 bundle：prepare 全程在事务 + 会话行锁内，绝不能在此发起工具元数据查询——
-        //    等 500ms 等于把行锁多握 500ms，同会话并发请求会全堵在 FOR UPDATE 上。
+        // 🔴 用 buildForTrace 而不是 build：本方法在事务 + 会话行锁（FOR UPDATE）内，
+        //    而 build 会调 ModelConnectionProvider 做「查库 + AES 解密 apiKey」两跳 IO。
+        //    prepare 只需要 versionId / modelId / modelName（都是落库字段），
+        //    这三者从 AgentInfo 直接可取，解密留到 streamTo 阶段（那里不在事务内）。
         AgentRuntimeContext.AgentConfig config =
-                agentConfigService.build(agentInfo, AgentMetaBundle.empty(), agentId);
+                agentConfigService.buildForTrace(agentInfo, agentId);
 
         // seq 一次分配两个：分两次调用各自 SELECT MAX(seq)，同事务内可能拿到同一个值 → 自撞号
         List<Integer> seqs = seqAllocator.nextSeqs(conversationId, 2);
@@ -171,7 +174,7 @@ public class ChatServiceImpl implements ChatService {
         trace.setConversationId(conversationId);
         trace.setAgentId(agentId);
         trace.setUserId(userId);
-        trace.setTraceSource("WEB_UI");
+        trace.setTraceSource(TraceSource.WEB_UI);
         trace.setStatus(TraceStatus.RUNNING);
         trace.setInputText(content);
         trace.setModelId(config.modelId());

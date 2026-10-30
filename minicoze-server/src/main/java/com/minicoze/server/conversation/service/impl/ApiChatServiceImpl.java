@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.constant.TraceSource;
 import com.minicoze.server.common.constant.TraceStatus;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
@@ -57,8 +58,6 @@ public class ApiChatServiceImpl implements ApiChatService {
     private static final String ROLE_SYSTEM = "SYSTEM";
 
     private static final String SYSTEM_SEPARATOR = "\n\n";
-
-    private static final String TRACE_SOURCE_SDK_API = "SDK_API";
 
     private final TraceService traceService;
     private final AgentConfigService agentConfigService;
@@ -113,10 +112,11 @@ public class ApiChatServiceImpl implements ApiChatService {
         List<AgentRuntimeContext.AgentMessage> history =
                 trimHistory(normalized.history(), agentConfigService.historyTurns(mergedInfo), traceId);
 
-        // 只取 modelId / modelName 两个落库字段，故传空 bundle 避免事务内多路并行查询。
-        // 不影响本次运行：streamTo 阶段会用完整 bundle 重建上下文
+        // 只取 modelId / modelName 两个落库字段，故不解密凭据、不查工具元数据。
+        // 外部链路虽然无行锁（不碰 conversation、不分配 seq），但同样不该为落库去解密 apiKey
+        // ——streamTo 阶段会用完整配置重建上下文
         AgentRuntimeContext.AgentConfig config =
-                agentConfigService.build(mergedInfo, AgentMetaBundle.empty(), agentId);
+                agentConfigService.buildForTrace(mergedInfo, agentId);
 
         String inputText = truncate(normalized.lastUserText(), CONTENT_MAX);
         LocalDateTime now = LocalDateTime.now();
@@ -127,7 +127,7 @@ public class ApiChatServiceImpl implements ApiChatService {
         trace.setConversationId(null);
         trace.setAgentId(agentId);
         trace.setUserId(userId);
-        trace.setTraceSource(TRACE_SOURCE_SDK_API);
+        trace.setTraceSource(TraceSource.SDK_API);
         trace.setStatus(TraceStatus.RUNNING);
         trace.setInputText(inputText);
         trace.setModelId(config.modelId());

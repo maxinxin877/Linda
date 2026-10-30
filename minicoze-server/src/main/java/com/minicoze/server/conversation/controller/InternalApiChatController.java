@@ -2,11 +2,11 @@ package com.minicoze.server.conversation.controller;
 
 import java.util.Map;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -18,6 +18,7 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.SseEventType;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.config.TraceExecutorConfig;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
 import com.minicoze.server.conversation.dto.ApiChatRequestDTO;
 import com.minicoze.server.conversation.service.AgentConfigService;
@@ -46,7 +47,8 @@ import jakarta.validation.Valid;
  * context-path 是 /api，对外实际是 {@code POST /api/internal/agent/sdk-stream}。
  *
  * 与 {@link ChatController} 的差别：user_id 取自 {@code X-User-Id}（D 从 api_key 反查）；
- * 不落 conversation / message；没有停止接口，调用方靠断开连接停止。
+ * 不落 conversation / message；没有停止接口，调用方靠断开连接停止
+ * ——<b>断开连接现在真的会停止</b>（三个 SSE 回调里补了断流，见 {@link #cancelledByCaller}）。
  */
 @Tag(name = "对话-外部 SDK 入口",
         description = "供核心 D（API Key 体系）进程内调用的对话入口。鉴权走 X-Service-Token，不走 JWT")
@@ -71,18 +73,26 @@ public class InternalApiChatController {
     private final AgentConfigService agentConfigService;
     private final PythonAgentClientService pythonAgentClient;
     private final SseEventPublisher ssePublisher;
-    private final Executor traceExecutor;
+
+    /**
+     * 流式专用线程池。
+     *
+     * <p>🔴 与 {@code ChatController} 共用 {@code streamExecutor}，绝不能退回
+     * {@code traceExecutor}——后者承载带 500ms 硬超时的短查询，
+     * 混入长阻塞的流式任务会让工具元数据集体超时（详见 {@link TraceExecutorConfig}）。
+     */
+    private final Executor streamExecutor;
 
     public InternalApiChatController(ApiChatService apiChatService,
                                      AgentConfigService agentConfigService,
                                      PythonAgentClientService pythonAgentClient,
                                      SseEventPublisher ssePublisher,
-                                     @Qualifier("traceExecutor") Executor traceExecutor) {
+                                     @Qualifier(TraceExecutorConfig.STREAM_EXECUTOR_NAME) Executor streamExecutor) {
         this.apiChatService = apiChatService;
         this.agentConfigService = agentConfigService;
         this.pythonAgentClient = pythonAgentClient;
         this.ssePublisher = ssePublisher;
-        this.traceExecutor = traceExecutor;
+        this.streamExecutor = streamExecutor;
     }
 
     /**
@@ -141,34 +151,46 @@ public class InternalApiChatController {
         // 终态抢占权：整条流只能有一个责任方写终态
         StreamOutcome outcome = new StreamOutcome();
 
-        // 🔴 三个回调必须在 traceExecutor.execute 之前注册。顺序反了会有「流已跑完、
+        // 🔴 三个回调必须在 streamExecutor.execute 之前注册。顺序反了会有「流已跑完、
         //    回调还没挂上」的窗口 → 客户端断开就没人写终态 → agent_trace 永久 RUNNING
         emitter.onError(ex -> {
             if (outcome.claim()) {
                 log.warn("[api-chat] SSE 连接异常，补写终态 traceId={} reason={}",
                         prep.traceId(), ex.toString());
-                apiChatService.fail(prep, ErrorCode.UPSTREAM_ERROR.getCode(),
-                        "SSE 连接异常：" + ex.getMessage());
+                safeFail(prep, ErrorCode.UPSTREAM_ERROR.getCode(), "SSE 连接异常：" + ex.getMessage());
+                cancelledByCaller(prep);
             }
         });
         emitter.onTimeout(() -> {
             if (outcome.claim()) {
                 log.warn("[api-chat] SSE 超时（{}ms），补写终态 traceId={}",
                         SSE_TIMEOUT_MS, prep.traceId());
-                apiChatService.timeout(prep);
+                safeTimeout(prep);
+                cancelledByCaller(prep);
             }
         });
         emitter.onCompletion(() -> {
             // 正常结束时流线程已 claim；此处只兜「emitter 未经流线程收尾」
             if (outcome.claim()) {
                 log.warn("[api-chat] SSE 已关闭但未写终态，补写 traceId={}", prep.traceId());
-                apiChatService.fail(prep, ErrorCode.UPSTREAM_ERROR.getCode(),
-                        "SSE 连接已关闭，流未正常结束");
+                safeFail(prep, ErrorCode.UPSTREAM_ERROR.getCode(), "SSE 连接已关闭，流未正常结束");
+                cancelledByCaller(prep);
             }
         });
 
         // 铁律②：流式期间【绝不开事务】，整段在异步线程里做 token 内存聚合
-        traceExecutor.execute(() -> streamTo(emitter, prep, outcome));
+        try {
+            streamExecutor.execute(() -> streamTo(emitter, prep, outcome));
+        } catch (TaskRejectedException ex) {
+            // 流式池饱和：先写终态（否则 agent_trace 永久 RUNNING），再下发 error 帧
+            log.error("[api-chat] 流式线程池已满，拒绝本次请求 traceId={}", prep.traceId(), ex);
+            if (outcome.claim()) {
+                ssePublisher.sendError(emitter, ErrorCode.RATE_LIMITED.getCode(),
+                        "服务繁忙，请稍后重试");
+                safeFail(prep, ErrorCode.RATE_LIMITED.getCode(), "流式并发已达上限，请求被拒绝");
+            }
+            emitter.complete();
+        }
 
         return emitter;
     }
@@ -224,11 +246,24 @@ public class InternalApiChatController {
                     case SseEventType.REFERENCE -> ssePublisher.sendReference(emitter, event.data());
                     case SseEventType.DONE -> {
                         summary[0] = AgentRunSummary.from(event.data());
-                        ssePublisher.sendDone(emitter, event.data());
                         // 铁律③：终态单事务。可能已被 onError/onTimeout 抢先写过，
                         // 再写会把 FAILED/TIMEOUT 覆盖成 SUCCEEDED
                         if (outcome.claim()) {
-                            apiChatService.finish(prep, buffer.toString(), summary[0]);
+                            // 🔴 必须就地兜住：本方法跑在 Reactor 的事件回调里，
+                            //    外面 dispatch() 的 catch (Exception) 会把这里抛的一切吞掉。
+                            //    异常一旦冒出去、claim 又已用掉，agent_trace 就永久 RUNNING。
+                            //
+                            // 🔴 done 帧必须等终态真的写成功之后再发：
+                            //    提前发的话，一旦终态降级成 FAILED，SDK 已经收到 done、
+                            //    认为本轮成功，而后台记的是一条 FAILED，两边永久不一致。
+                            if (safeFinish(prep, buffer.toString(), summary[0])) {
+                                ssePublisher.sendDone(emitter, event.data());
+                            } else {
+                                // 已降级成 FAILED。契约要求 done 与 error 只出现其一，
+                                // done 既不发就必须发 error，否则 SDK 会一直等下一帧。
+                                ssePublisher.sendError(emitter, ErrorCode.INTERNAL_ERROR.getCode(),
+                                        "回答已生成，但保存失败，请稍后重试");
+                            }
                         } else {
                             log.info("[api-chat] 终态已被回调抢先写入，跳过 finish traceId={}",
                                     prep.traceId());
@@ -242,36 +277,111 @@ public class InternalApiChatController {
                         String msg = str(event.data(), "message");
                         ssePublisher.sendError(emitter, code, msg);
                         if (outcome.claim()) {
-                            apiChatService.fail(prep, code, msg);
+                            safeFail(prep, code, msg);
                         }
                     }
                     default -> log.debug("[api-chat] 忽略未知事件类型 type={}", event.type());
                 }
             });
 
-            // 🔴 客户端断开后 run() 可能「正常返回」而非抛异常（dispose 直接结束流），
-            //    走不到下面的 catch。此处只补日志：终态可能已被 onCompletion 抢先写入
+            // 🔴 调用方断开后 run() 可能「正常返回」而非抛异常（dispose 直接结束流），
+            //    走不到下面的 catch。终态可能已被 onCompletion 抢先写入，这里抢一次
+            //    只为让 finally 的 complete() 不再重复补写，避免打出假告警。
             if (handle[0].isCancelled()) {
                 log.info("[api-chat] 调用方已断开，流被取消 traceId={} 已聚合 {} 字符",
                         prep.traceId(), buffer.length());
+                outcome.claim();
             }
         } catch (BusinessException ex) {
             if (outcome.claim()) {
                 log.warn("[api-chat] 流式失败 code={} message={} traceId={}",
                         ex.getCode(), ex.getMessage(), prep.traceId());
                 ssePublisher.sendError(emitter, ex.getCode(), ex.getMessage());
-                apiChatService.fail(prep, ex.getCode(), ex.getMessage());
+                safeFail(prep, ex.getCode(), ex.getMessage());
             }
         } catch (Exception ex) {
             if (outcome.claim()) {
                 log.error("[api-chat] 流式异常 traceId={}", prep.traceId(), ex);
                 ssePublisher.sendError(emitter, ErrorCode.INTERNAL_ERROR.getCode(),
                         ErrorCode.INTERNAL_ERROR.getMessage());
-                apiChatService.fail(prep, ErrorCode.INTERNAL_ERROR.getCode(), ex.getMessage());
+                safeFail(prep, ErrorCode.INTERNAL_ERROR.getCode(), ex.getMessage());
             }
         } finally {
             // 幂等：emitter 已关闭时重复 complete() 安全
             emitter.complete();
+        }
+    }
+
+    /**
+     * 调用方已经走了，别再让模型白跑。
+     *
+     * <p>本类注释原写「调用方靠断开连接停止」——但三个 SSE 回调此前只写终态、<b>不断流</b>，
+     * 所以断开连接其实并不会让 Python 停止：Reactor 订阅还活着，模型会一直生成到
+     * 自然结束或 {@code done.await} 的 305s 超时，白烧 token 并独占一个流式线程。
+     *
+     * <p>顺序与 {@code ChatController#stop} 一致：先落终态、再断流。
+     * {@code cancelByTraceId} 对 null / 未知 traceId 安全返回 false，重复调用幂等。
+     */
+    private void cancelledByCaller(ApiChatPrepare prep) {
+        try {
+            boolean broken = pythonAgentClient.cancelByTraceId(prep.traceId());
+            log.info("[api-chat] 调用方已断开，模型侧已断流={} traceId={}", broken, prep.traceId());
+        } catch (Exception ex) {
+            log.warn("[api-chat] 断流失败（终态已写）traceId={}", prep.traceId(), ex);
+        }
+    }
+
+    /**
+     * 写成功终态，异常就地兜住并转写失败终态。
+     *
+     * <p>同 {@code ChatController#safeFinish}：调用点在 Reactor 回调里，
+     * 异常会被 {@code dispatch()} 吞掉，而 claim 已用掉 → 终态永久悬挂。
+     *
+     * <p>🔴 返回值不是装饰：调用方据它决定发 {@code done} 还是 {@code error}。
+     * 返回 {@code false} 表示已降级成 FAILED，此时照旧发 done 会让 SDK
+     * 以为本轮成功（不重试、不提示），而后台记的是一条 FAILED。
+     *
+     * @return true = SUCCEEDED 已落库；false = 已降级成 FAILED（或降级也失败）
+     */
+    private boolean safeFinish(ApiChatPrepare prep, String text, AgentRunSummary summary) {
+        try {
+            apiChatService.finish(prep, text, summary);
+            return true;
+        } catch (Exception ex) {
+            log.error("[api-chat] 成功终态写入失败，转写失败终态 traceId={}", prep.traceId(), ex);
+            // 🔴 返回值必须是 false，不能写 return safeFail(...)：
+            //    两个方法的 boolean 语义不同——safeFail 返回「FAILED 是否写成功」，
+            //    本方法要回答的是「SUCCEEDED 是否写成功」。降级成功时 safeFail 返回 true，
+            //    透传出去会让调用方误以为成功终态已落库，照旧发 done 帧（即 N2）。
+            safeFail(prep, ErrorCode.INTERNAL_ERROR.getCode(),
+                    "终态写入失败：" + ex.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 写失败终态，绝不外抛。见 {@link #safeFinish}
+     *
+     * @return true = FAILED 确实落库；false = 连降级都失败，记录已悬挂
+     */
+    private boolean safeFail(ApiChatPrepare prep, Integer code, String message) {
+        try {
+            apiChatService.fail(prep, code, message);
+            return true;
+        } catch (Exception ex) {
+            log.error("[api-chat] 🔴 终态写入失败，agent_trace 将永久 RUNNING，需人工修复 traceId={}",
+                    prep.traceId(), ex);
+            return false;
+        }
+    }
+
+    /** 写超时终态，绝不外抛。见 {@link #safeFinish} */
+    private void safeTimeout(ApiChatPrepare prep) {
+        try {
+            apiChatService.timeout(prep);
+        } catch (Exception ex) {
+            log.error("[api-chat] 🔴 超时终态写入失败，agent_trace 将永久 RUNNING，需人工修复 traceId={}",
+                    prep.traceId(), ex);
         }
     }
 

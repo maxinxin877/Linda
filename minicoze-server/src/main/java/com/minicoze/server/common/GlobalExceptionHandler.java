@@ -17,6 +17,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -133,11 +134,79 @@ public class GlobalExceptionHandler {
         response.setStatus(HttpStatus.NOT_FOUND.value());
     }
 
+    /**
+     * 客户端在响应写完之前就断开了（关标签页 / 刷新 / 切页 / 网络中断）。
+     *
+     * <p>🔴 这类异常<b>不是故障</b>，必须单独拦掉，绝不能落进下面的兜底分支。
+     * 用户正常操作就会触发：SSE 流式期间关掉页面，服务端下一次 {@code emitter.send}
+     * 必然写失败。实测（真环境，slow 模式收 3 token 后断 TCP）在兜底分支里留下的是
+     * 一条 {@code [ERROR] unhandled exception} + 40 多行 Netty/Tomcat 栈，
+     * 而正常业务日志一条 WARN 都没有——生产上纯属噪音，还会把告警阈值刷穿，
+     * 真正该报的 ERROR 被埋掉。
+     *
+     * <p>这里必须回 200 且<b>不写响应体</b>：连接已经不在了，写什么都会再抛一次；
+     * 而 {@link #write} 里的 {@code isCommitted} 判断只能挡住「已提交」的情况，
+     * 挡不住「没提交但对端已关」。
+     *
+     * <p>为什么按类型 + 消息双判：Spring 在 Servlet 层把 Tomcat 的
+     * {@code ClientAbortException} 包成 {@link IOException}，
+     * 而 {@code AsyncRequestNotUsableException} 是 Spring 6.1 新增的专用类型（本仓库是 6.1.x）。
+     * 两者的 cause 链在不同容器/版本上不一致，所以既看类型也看消息关键字。
+     */
+    @ExceptionHandler({IOException.class, AsyncRequestNotUsableException.class})
+    public void handleClientAbort(Exception ex, HttpServletResponse response) {
+        if (isClientAbort(ex)) {
+            // 客户端已走，本条链路的内容落库由 Controller 的回调负责收尾，这里只记一笔
+            log.debug("client aborted before response completed: {}", ex.getMessage());
+            // 不再 setStatus / write：连接已断，任何写操作都会二次抛异常
+            return;
+        }
+        // 不是客户端断开，就是真的 IO 故障（磁盘、序列化等）——必须报出来
+        log.error("unhandled io exception", ex);
+        if (!response.isCommitted()) {
+            response.setStatus(HttpStatus.INTERNAL_SERVER_ERROR.value());
+        }
+    }
+
     /** 兜底：未捕获的系统异常 */
     @ExceptionHandler(Exception.class)
     public void handleException(Exception ex, HttpServletResponse response) throws IOException {
         log.error("unhandled exception", ex);
         write(response, HttpStatus.INTERNAL_SERVER_ERROR, Result.fail(ErrorCode.INTERNAL_ERROR));
+    }
+
+    /**
+     * 判断异常是不是「客户端已断开」这一类。
+     *
+     * <p>沿 cause 链逐层找，不只看最外层：Spring 会把容器异常包一到两层，
+     * 只看 {@code ex.getClass()} 会漏判，于是又回到「兜底打 ERROR」的老路。
+     *
+     * <p>关键字兼顾中英文：中文 Windows + JDK 的本地化消息是
+     * 「你的主机中的软件中止了一个已建立的连接」，Linux/CI 上是
+     * "Connection reset by peer" / "Broken pipe"。
+     */
+    private static boolean isClientAbort(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            if (t instanceof AsyncRequestNotUsableException) {
+                return true;
+            }
+            // Tomcat 的 ClientAbortException 在 tomcat-embed 里，这里按类名判，避免硬依赖
+            if (t.getClass().getName().endsWith("ClientAbortException")) {
+                return true;
+            }
+            String msg = t.getMessage();
+            if (msg != null
+                    && (msg.contains("Connection reset by peer")
+                    || msg.contains("Broken pipe")
+                    || msg.contains("你的主机中的软件中止了一个已建立的连接")
+                    || msg.contains("An established connection was aborted"))) {
+                return true;
+            }
+            if (t == t.getCause()) {
+                break;
+            }
+        }
+        return false;
     }
 
     /**
