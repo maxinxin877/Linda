@@ -55,8 +55,12 @@ e2e_*.sh
 e2e-key.pem
 e2e-cert.pem
 
-# 审计/联调过程文档（docs/28-31）按团队约定保留本地，不入库
+# 审计/联调过程文档（docs/28-35）按团队约定保留本地，不入库
 docs/28-*.md
 docs/29-*.md
 docs/30-*.md
 docs/31-*.md
+docs/32-*.md
+docs/33-*.md
+docs/34-*.md
+docs/35-*.md

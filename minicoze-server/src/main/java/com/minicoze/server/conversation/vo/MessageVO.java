@@ -23,8 +23,11 @@ public record MessageVO(
         @Schema(description = "这条消息所属链路的 id（32 位小写 hex），可用于查 /traces/{traceId} 看执行明细")
         String traceId,
 
-        @Schema(description = "角色：user（用户）/ assistant（助手）", allowableValues = {"user", "assistant"},
-                example = "user")
+        @Schema(description = "角色。🔴 一律【大写】：USER（用户）/ ASSISTANT（助手），"
+                + "另有 SYSTEM / TOOL（DB CHECK 约束见 V1.4）。"
+                + "此前误写成小写 user/assistant，前端按 Swagger 写 role === \"user\" 恒为 false",
+                allowableValues = {"USER", "ASSISTANT", "SYSTEM", "TOOL"},
+                example = "USER")
         String role,
 
         @Schema(description = "消息正文。assistant 消息只存最终答案，思维链不入库", example = "帮我总结一下这段代码的作用")
