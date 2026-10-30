@@ -2,8 +2,8 @@ package com.minicoze.server.conversation.service;
 
 import java.util.List;
 
-import com.minicoze.server.common.model.AgentRuntimeContext;
-import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.exception.AgentRuntimeContext;
+import com.minicoze.server.common.exception.agent.AgentInfo;
 
 /**
  * 外部链路准备阶段的产物。

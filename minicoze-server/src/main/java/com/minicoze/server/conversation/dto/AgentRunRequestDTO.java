@@ -1,6 +1,6 @@
 package com.minicoze.server.conversation.dto;
 
-import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.common.exception.AgentRuntimeContext;
 
 /**
  * 链路 B 请求包装：context + 限流参数。

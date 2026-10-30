@@ -1,4 +1,4 @@
-package com.minicoze.server.common.model.agent;
+package com.minicoze.server.common.exception.agent;
 
 /**
  * 知识库元数据（核心 B 生产，核心 E 消费）。

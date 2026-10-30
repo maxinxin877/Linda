@@ -20,7 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
 import com.minicoze.server.common.exception.BusinessException;
-import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.exception.agent.AgentInfo;
 
 /**
  * {@link AgentInfoAdapter} 单测：只验「跨模块翻译」这一段，不起 Spring 容器。

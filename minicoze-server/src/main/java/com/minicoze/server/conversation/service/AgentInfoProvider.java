@@ -1,6 +1,6 @@
 package com.minicoze.server.conversation.service;
 
-import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.exception.agent.AgentInfo;
 
 /**
  * Agent 配置提供者（核心 A 实现）。

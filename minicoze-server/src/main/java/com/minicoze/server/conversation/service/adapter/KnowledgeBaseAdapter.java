@@ -7,7 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import com.minicoze.server.common.model.agent.KnowledgeBaseMeta;
+import com.minicoze.server.common.exception.agent.KnowledgeBaseMeta;
 import com.minicoze.server.conversation.service.KnowledgeBasePort;
 import com.minicoze.server.knowledge.service.KnowledgeBaseQueryService;
 import com.minicoze.server.knowledge.vo.KbBriefVO;

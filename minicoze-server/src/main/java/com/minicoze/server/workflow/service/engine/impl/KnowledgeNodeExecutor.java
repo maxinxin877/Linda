@@ -94,7 +94,7 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
             throw e;
         } catch (Exception e) {
             log.error("知识库节点执行失败, traceId: {}", traceId, e);
-            // 🌟 这里原来写了 50000，现已替换
+
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "知识库节点执行失败: " + e.getMessage());
         }
     }
