@@ -6,7 +6,6 @@ import ChatPage from '@/pages/ChatPage';
 import HomePage from '@/pages/HomePage';
 import AgentsPage from '@/pages/AgentsPage';
 import AgentEditPage from '@/pages/AgentEditPage';
-import AgentPage from '@/pages/AgentPage';
 import ModelsPage from '@/pages/models/ModelsPage';
 import WorkflowPage from '@/pages/WorkflowPage';
 import SdkPage from '@/pages/SdkPage';
@@ -46,7 +45,7 @@ const router = createBrowserRouter([
 
       // 其他模块
       { path: 'home', element: <HomePage /> },
-      { path: 'agent', element: <AgentPage /> },
+      { path: 'agent', element: <AgentsPage /> },
       { path: 'models', element: <ModelsPage /> },
       { path: 'workflow', element: <WorkflowPage /> },
       { path: 'plugin', element: <PluginPage /> },

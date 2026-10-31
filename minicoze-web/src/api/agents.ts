@@ -25,6 +25,12 @@ export interface AgentDraft { agentId: string; draftVersionId: string; revision:
 export const getDraft = (id: string) => http.get<AgentDraft>(`/agents/${id}/draft`);
 export const saveDraft = (id: string, data: Omit<AgentDraft, 'agentId' | 'draftVersionId'>) => http.put<AgentDraft>(`/agents/${id}/draft`, data);
 export const getBindings = (id: string, type: 'plugins' | 'knowledge-bases' | 'workflows') => http.get<unknown[]>(`/agents/${id}/${type}`);
+export interface PluginOption { id: string; name: string; code: string; status: string; }
+export interface WorkflowOption { workflowId: string; name: string; code: string; status: string; }
+export const getPlugins = () => http.get<{ list: PluginOption[] }>('/plugins', { params: { page: 1, pageSize: 100 } });
+export const getWorkflows = () => http.get<{ list: WorkflowOption[] }>('/workflows');
+export const savePluginBindings = (id: string, items: Array<{ pluginId: string; enabled: boolean; sortOrder: number }>) => http.put<void>(`/agents/${id}/plugins`, { items });
+export const saveWorkflowBindings = (id: string, items: Array<{ workflowId: string; enabled: boolean; configJson?: Record<string, unknown> }>) => http.put<void>(`/agents/${id}/workflows`, { items });
 export interface ModelConfig { id: string; providerCode: string; providerName?: string; name: string; modelName: string; status: string; }
 export interface ModelConfigPage { items?: ModelConfig[]; list?: ModelConfig[]; total: number; }
 export const getModelConfigs = () => http.get<ModelConfigPage>('/models', { params: { page: 1, pageSize: 100, onlyAvailable: true } });

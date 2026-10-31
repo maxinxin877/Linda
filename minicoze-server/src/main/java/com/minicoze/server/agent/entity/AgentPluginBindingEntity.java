@@ -7,7 +7,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import com.minicoze.server.common.mybatis.JsonbTypeHandler;
 
 @TableName(value = "agent_plugin_binding", autoResultMap = true)
 public class AgentPluginBindingEntity {
@@ -17,7 +17,7 @@ public class AgentPluginBindingEntity {
     private Long agentId;
     private Long pluginId;
     private Boolean enabled;
-    @TableField(typeHandler = JacksonTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private Map<String, Object> configJson;
     private Integer sortOrder;
     private LocalDateTime createdAt;
