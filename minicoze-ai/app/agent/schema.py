@@ -1,6 +1,6 @@
 """跨进程契约：Java → Python 的请求体，以及 Python → Java 的 6 类事件。
 
-🔴 **字段名必须与 Java 侧逐字一致**（``com.minicoze.server.common.model.AgentRuntimeContext``），
+🔴 **字段名必须与 Java 侧逐字一致**（``com.minicoze.server.common.exception.AgentRuntimeContext``），
 改一个字母就是 400。Java 侧用 Jackson 序列化，camelCase 直出，
 所以这里也用 camelCase 作为 Python 字段名（**不要**再用 alias 二次转换）。
 

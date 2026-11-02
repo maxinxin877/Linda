@@ -25,7 +25,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
-import com.minicoze.server.common.model.AgentStreamEvent;
+import com.minicoze.server.common.exception.AgentStreamEvent;
 import com.minicoze.server.config.HttpClientConfig;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
 import com.minicoze.server.conversation.service.PythonAgentClientService;

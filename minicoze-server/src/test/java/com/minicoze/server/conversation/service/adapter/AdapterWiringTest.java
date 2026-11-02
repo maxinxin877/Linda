@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.model.AgentRuntimeContext;
-import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.exception.AgentRuntimeContext;
+import com.minicoze.server.common.exception.agent.AgentInfo;
 import com.minicoze.server.conversation.service.AgentInfoProvider;
 import com.minicoze.server.conversation.service.KnowledgeBasePort;
 import com.minicoze.server.conversation.service.ModelConnectionProvider;

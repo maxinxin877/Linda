@@ -10,7 +10,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.exception.agent.AgentInfo;
 import com.minicoze.server.conversation.service.AgentInfoProvider;
 import com.minicoze.server.conversation.service.ModelConnectionProvider;
 

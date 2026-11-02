@@ -11,8 +11,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
-import com.minicoze.server.common.model.AgentRuntimeContext;
-import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.exception.AgentRuntimeContext;
+import com.minicoze.server.common.exception.agent.AgentInfo;
 import com.minicoze.server.conversation.service.adapter.KnowledgeBaseAdapter;
 import com.minicoze.server.conversation.service.impl.AgentConfigServiceImpl;
 import com.minicoze.server.knowledge.service.KnowledgeBaseQueryService;

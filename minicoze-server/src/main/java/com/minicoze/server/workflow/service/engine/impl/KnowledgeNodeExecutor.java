@@ -46,13 +46,16 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
                 kbId = dataNode.get("kbId").asText();
             }
 
-            Long agentIdVal = 1001L;
+            // 🌟 强校验：如果没有 agentId，直接报错
+            if (!dataNode.hasNonNull("agentId") || dataNode.get("agentId").asText().isBlank()) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "知识库节点执行失败：缺失 agentId，无法进行检索");
+            }
+
+            Long agentIdVal;
             try {
-                if (dataNode.hasNonNull("agentId")) {
-                    agentIdVal = Long.valueOf(dataNode.get("agentId").asText());
-                }
-            } catch (Exception ignored) {
-                log.warn("解析 agentId 失败，使用默认值 1001L", ignored);
+                agentIdVal = Long.valueOf(dataNode.get("agentId").asText());
+            } catch (NumberFormatException e) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "知识库节点执行失败：agentId 格式非法");
             }
 
             log.info("📚 知识库节点正在进程内调用检索，KB_ID: {}, 查询词: {}, TraceId: {}", kbId, query, traceId);
@@ -94,7 +97,7 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
             throw e;
         } catch (Exception e) {
             log.error("知识库节点执行失败, traceId: {}", traceId, e);
-            // 🌟 这里原来写了 50000，现已替换
+
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "知识库节点执行失败: " + e.getMessage());
         }
     }
