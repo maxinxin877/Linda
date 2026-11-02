@@ -116,7 +116,7 @@ class KnowledgeBaseOwnershipTest {
         login(9001L);
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
-        assertThatThrownBy(() -> service().get("5"))
+        assertThatThrownBy(() -> service().get(5L))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND));
@@ -128,7 +128,7 @@ class KnowledgeBaseOwnershipTest {
         login(9001L);
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
 
-        assertThat(service().get("5").kbId()).isEqualTo("5");
+        assertThat(service().get(5L).kbId()).isEqualTo("5");
     }
 
     @Test
@@ -137,7 +137,7 @@ class KnowledgeBaseOwnershipTest {
         login(9001L);
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
-        assertThatThrownBy(() -> service().delete("5"))
+        assertThatThrownBy(() -> service().delete(5L))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND));
@@ -153,7 +153,7 @@ class KnowledgeBaseOwnershipTest {
         login(9001L);
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
-        assertThatThrownBy(() -> service().update("5",
+        assertThatThrownBy(() -> service().update(5L,
                 new com.minicoze.server.knowledge.dto.UpdateKbDTO("renamed", null, null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
@@ -169,7 +169,7 @@ class KnowledgeBaseOwnershipTest {
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
         ArgumentCaptor<Long> deletedBy = ArgumentCaptor.forClass(Long.class);
 
-        service().delete("5");
+        service().delete(5L);
 
         verify(knowledgeBaseMapper).softDelete(eq(5L), deletedBy.capture());
         assertThat(deletedBy.getValue()).isEqualTo(9001L);
@@ -184,7 +184,7 @@ class KnowledgeBaseOwnershipTest {
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L, "DISABLED"));
         ArgumentCaptor<Long> deletedBy = ArgumentCaptor.forClass(Long.class);
 
-        service().delete("5");
+        service().delete(5L);
 
         verify(knowledgeBaseMapper).softDelete(eq(5L), deletedBy.capture());
         assertThat(deletedBy.getValue()).isEqualTo(9001L);
@@ -196,7 +196,7 @@ class KnowledgeBaseOwnershipTest {
         login(9001L);
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L, "DISABLED"));
 
-        assertThatThrownBy(() -> service().get("5"))
+        assertThatThrownBy(() -> service().get(5L))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND));
@@ -224,6 +224,6 @@ class KnowledgeBaseOwnershipTest {
         loginInternalService();
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
-        assertThat(service().get("5").kbId()).isEqualTo("5");
+        assertThat(service().get(5L).kbId()).isEqualTo("5");
     }
 }

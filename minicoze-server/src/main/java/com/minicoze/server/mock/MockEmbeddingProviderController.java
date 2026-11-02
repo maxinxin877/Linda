@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p><pre>
  * POST /mock-model-service/provider/v1/embeddings
- *   header: Authorization: Bearer mock
+ *   header: Authorization: Bearer {@code MockEmbeddingCredentialProvider#MOCK_API_KEY}
  *   body:   { "model": "text-embedding-v4", "input": ["文本1", "文本2"] }
  *   → { "data": [ { "index":0, "embedding":[...] }, ... ] }
  * </pre>

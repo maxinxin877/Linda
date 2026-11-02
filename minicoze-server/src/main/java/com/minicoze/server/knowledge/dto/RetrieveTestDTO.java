@@ -13,6 +13,6 @@ public record RetrieveTestDTO(
         @Schema(description = "topK（1~20），缺省 5", example = "5")
         Integer topK,
 
-        @Schema(description = "最小相似度（0~1），缺省 0.7", example = "0.7")
+        @Schema(description = "最小相似度（0~1），缺省 0.35", example = "0.35")
         Double minScore) {
 }

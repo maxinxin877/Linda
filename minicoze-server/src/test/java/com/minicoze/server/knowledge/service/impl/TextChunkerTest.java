@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 @DisplayName("默认切片器：500/50 绝对字符")
 class TextChunkerTest {
 
-    private final TextChunker chunker = new TextChunker();
+    private final TextChunker chunker = new TextChunker(new MarkdownChunker());
 
     @Test
     @DisplayName("短文本 → 单片，不丢字符")
@@ -57,5 +57,36 @@ class TextChunkerTest {
     void emptyInput_noChunks() {
         assertThat(chunker.chunk("")).isEmpty();
         assertThat(chunker.chunk(null)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("md 走结构感知切片：按标题分节，不按字符盲切")
+    void markdownUsesStructureAwareChunking() {
+        String md = """
+                # 标题一
+
+                正文一。
+
+                # 标题二
+
+                正文二。
+                """;
+
+        List<String> chunks = chunker.chunk(md, "md");
+
+        assertThat(chunks).hasSize(2);
+        assertThat(chunks.get(0)).startsWith("# 标题一");
+        assertThat(chunks.get(1)).startsWith("# 标题二");
+    }
+
+    @Test
+    @DisplayName("非 md 文件仍走字符窗口，行为不变")
+    void nonMarkdownKeepsWindowChunking() {
+        String text = "a".repeat(1200);
+
+        List<String> chunks = chunker.chunk(text, "txt");
+
+        assertThat(chunks).hasSize(3);
+        assertThat(chunks.get(0)).hasSize(500);
     }
 }

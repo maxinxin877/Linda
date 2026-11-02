@@ -10,17 +10,18 @@ import com.minicoze.server.knowledge.entity.RetrieveTraceEntity;
 import com.minicoze.server.knowledge.mapper.KbBindingReadMapper;
 import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
-import com.minicoze.server.knowledge.mapper.RetrieveTraceMapper;
 import com.minicoze.server.knowledge.service.Embedder;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.service.RetrieverService;
 import com.minicoze.server.knowledge.vo.HitVO;
 import com.minicoze.server.knowledge.vo.RetrieveResultVO;
+import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,58 +30,76 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 检索实现（2.11 retrieve-test / 2.12 内部 retrieve）。
  *
- * <p>冻结优先级：请求 topK/minScore > 绑定行 > 全局默认（5 / 0.7）；
- * 多库 effectiveTopK = max(非空绑定值)，effectiveMinScore = min(非空绑定值)。
+ * <p>冻结优先级：请求 topK/minScore &gt; 绑定行 &gt; 全局默认（5 / 默认分）。
+ * <b>每个知识库用自己的 topK 与 scoreThreshold</b>：绑定行上的参数是「挂到这个 Agent
+ * 的这个库」的参数，聚合成一个全局值再套到所有库上，等于让 A 库的阈值管到 B 库。
  *
- * <p>两个入口都写 retrieve_trace（trace_id 32 位 hex、conversation_id 原样、returned_count/top1_score）。
+ * <p>🔑 事务边界：<b>向量化和 trace 都不在检索事务里</b>。
+ * 向量化是外部 HTTP（几百毫秒到数秒），包在事务里会长时间占住连接池；
+ * trace 是旁路证据，独立事务写（{@link RetrieveTraceWriter}），失败不影响检索结果。
+ * 检索本身只有一个短事务：{@code set_config('hnsw.iterative_scan', ...)} 必须和
+ * 检索 SQL 在同一个事务里（它是事务级设置）。
+ *
+ * <p>多模型合并：同一向量空间内按余弦分（可比），跨向量空间用 RRF 按名次融合
+ * （原始分跨模型不可比）。见 {@link HitMerger}。
  */
 @Service
 public class RetrieverServiceImpl implements RetrieverService {
 
     private static final Logger log = LoggerFactory.getLogger(RetrieverServiceImpl.class);
     private static final int DEFAULT_TOP_K = 5;
-    private static final double DEFAULT_MIN_SCORE = 0.7D;
     private static final int MAX_KB_IDS = 50;
     private static final String STATUS_ACTIVE = "ACTIVE";
+    /** 检索事务超时：HNSW 扫描不该拖住连接池 */
+    private static final int SEARCH_TIMEOUT_SECONDS = 15;
 
     private final ChunkVectorMapper chunkVectorMapper;
-    private final RetrieveTraceMapper retrieveTraceMapper;
     private final KbBindingReadMapper bindingMapper;
     private final KnowledgeBaseService knowledgeBaseService;
     private final KnowledgeBaseMapper knowledgeBaseMapper;
     private final DirectEmbedder directEmbedder;
     private final ObjectProvider<EnvEmbedder> envEmbedderProvider;
+    private final RetrieveTraceWriter traceWriter;
+    private final TransactionTemplate searchTransaction;
+
+    /** 默认最小相似度：随 Embedding 模型标定（0.35 是百炼 text-embedding-v4 的实测值），换模型要重标 */
+    @Value("${minicoze.knowledge.retrieve.default-min-score:0.35}")
+    private double defaultMinScore;
 
     public RetrieverServiceImpl(ChunkVectorMapper chunkVectorMapper,
-                                RetrieveTraceMapper retrieveTraceMapper,
                                 KbBindingReadMapper bindingMapper,
                                 KnowledgeBaseService knowledgeBaseService,
+                                KnowledgeBaseMapper knowledgeBaseMapper,
                                 DirectEmbedder directEmbedder,
                                 ObjectProvider<EnvEmbedder> envEmbedderProvider,
-                                KnowledgeBaseMapper knowledgeBaseMapper) {
+                                RetrieveTraceWriter traceWriter,
+                                PlatformTransactionManager transactionManager) {
         this.chunkVectorMapper = chunkVectorMapper;
-        this.retrieveTraceMapper = retrieveTraceMapper;
         this.bindingMapper = bindingMapper;
         this.knowledgeBaseService = knowledgeBaseService;
+        this.knowledgeBaseMapper = knowledgeBaseMapper;
         this.directEmbedder = directEmbedder;
         this.envEmbedderProvider = envEmbedderProvider;
-        this.knowledgeBaseMapper = knowledgeBaseMapper;
+        this.traceWriter = traceWriter;
+        this.searchTransaction = new TransactionTemplate(transactionManager);
+        this.searchTransaction.setTimeout(SEARCH_TIMEOUT_SECONDS);
     }
 
     @Override
-    @Transactional
-    public RetrieveResultVO retrieveTest(String kbId, RetrieveTestDTO dto) {
-        Long kbPk = Ids.parse(kbId, "kbId");
-        KnowledgeBaseEntity kb = requireOwnedKb(kbPk);
+    public RetrieveResultVO retrieveTest(Long kbId, RetrieveTestDTO dto) {
+        KnowledgeBaseEntity kb = requireOwnedKb(kbId);
         int topK = checkTopK(dto.topK());
         double minScore = checkMinScore(dto.minScore());
-        return doRetrieve(dto.query(), List.of(kb), List.of(kb.getId()), null, topK, minScore, null);
+        return doRetrieve(dto.query(), List.of(kb), Map.of(kb.getId(), new KbParams(topK, minScore)),
+                null, topK, minScore, null);
     }
 
     /**
@@ -99,7 +118,7 @@ public class RetrieverServiceImpl implements RetrieverService {
     private KnowledgeBaseEntity requireOwnedKb(Long kbId) {
         // 内部服务通道豁免：内部身份没有 userId（principal 非数字），
         // 取不到归属主体，硬比会把内部调用全部打成 44001
-        if (CurrentUserHolder.isInternalService()) {
+        if (InternalCaller.isInternalService()) {
             return requireActiveKb(kbId);
         }
         // 先取用户身份再查库：否则未登录请求会因为「库不存在 / 库存在」
@@ -122,10 +141,9 @@ public class RetrieverServiceImpl implements RetrieverService {
     }
 
     @Override
-    @Transactional
     public RetrieveResultVO retrieve(RetrieveDTO dto) {
         List<Long> requestedKbIds = parseKbIds(dto.kbIds());
-        Long agentId = dto.agentId();
+        Long agentId = Ids.parseOrNull(dto.agentId(), "agentId");
         if (requestedKbIds.isEmpty() && agentId == null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "kbIds 与 agentId 至少传一个");
         }
@@ -150,7 +168,7 @@ public class RetrieverServiceImpl implements RetrieverService {
         if (targetKbIds.isEmpty()) {
             // 无可检索库：正常返回 0 命中，不报错（review/14 §5）
             writeTrace(dto.query(), List.of(), requestedTopK > 0 ? requestedTopK : DEFAULT_TOP_K,
-                    requestedMinScore >= 0 ? requestedMinScore : DEFAULT_MIN_SCORE, agentId,
+                    requestedMinScore >= 0 ? requestedMinScore : defaultMinScore, agentId,
                     dto.conversationId(), List.of(), null, 0L);
             return new RetrieveResultVO(dto.query(), 0, null, List.of());
         }
@@ -161,56 +179,106 @@ public class RetrieverServiceImpl implements RetrieverService {
         int effectiveTopK = requestedTopK > 0 ? requestedTopK : resolveTopK(bindings, targetKbIds);
         double effectiveMinScore =
                 requestedMinScore >= 0 ? requestedMinScore : resolveMinScore(bindings, targetKbIds);
-        return doRetrieve(dto.query(), kbs, targetKbIds, agentId, effectiveTopK, effectiveMinScore,
+        Map<Long, KbParams> params = resolveKbParams(kbs, bindings, requestedTopK, requestedMinScore);
+        return doRetrieve(dto.query(), kbs, params, agentId, effectiveTopK, effectiveMinScore,
                 dto.conversationId());
+    }
+
+    /**
+     * 每个库一套检索参数：请求级参数优先，其次绑定行上的参数，最后全局默认。
+     *
+     * <p>绑定行上的 topK/scoreThreshold 是「这个 Agent 挂这个库时的检索参数」，
+     * 聚合成一个全局值再套到所有库上会让 A 库的阈值管到 B 库。
+     */
+    private Map<Long, KbParams> resolveKbParams(List<KnowledgeBaseEntity> kbs,
+                                                 List<AgentKbBindingEntity> bindings,
+                                                 int requestedTopK,
+                                                 double requestedMinScore) {
+        Map<Long, AgentKbBindingEntity> bindingByKb = new HashMap<>();
+        for (AgentKbBindingEntity binding : bindings) {
+            if (Boolean.TRUE.equals(binding.getEnabled())) {
+                bindingByKb.putIfAbsent(binding.getKnowledgeBaseId(), binding);
+            }
+        }
+        Map<Long, KbParams> params = new HashMap<>();
+        for (KnowledgeBaseEntity kb : kbs) {
+            AgentKbBindingEntity binding = bindingByKb.get(kb.getId());
+            int topK = requestedTopK > 0
+                    ? requestedTopK
+                    : (binding != null && binding.getTopK() != null
+                            ? binding.getTopK() : DEFAULT_TOP_K);
+            double minScore = requestedMinScore >= 0
+                    ? requestedMinScore
+                    : (binding != null && binding.getScoreThreshold() != null
+                            ? binding.getScoreThreshold().doubleValue() : defaultMinScore);
+            params.put(kb.getId(), new KbParams(topK, minScore));
+        }
+        return params;
     }
 
     private RetrieveResultVO doRetrieve(String query,
                                         List<KnowledgeBaseEntity> kbs,
-                                        List<Long> targetKbIds,
+                                        Map<Long, KbParams> params,
                                         Long agentId,
                                         int topK,
                                         double minScore,
-                                        Long conversationId) {
+                                        String conversationId) {
         long start = System.currentTimeMillis();
-        List<Long> kbIds = targetKbIds == null || targetKbIds.isEmpty()
-                ? kbs.stream().map(KnowledgeBaseEntity::getId).toList()
-                : targetKbIds;
+        List<Long> kbIds = kbs.stream().map(KnowledgeBaseEntity::getId).toList();
 
-        // pgvector >= 0.8：低选择率过滤（单库 / 单 agent 绑定）需 iterative_scan 保住 topK 召回
-        enableIterativeScanIfSupported();
-
-        // 🔴 按 (模型, 维度) 分组检索：不同维度的向量不能互相比较
+        // 🔴 按 (模型, 维度) 分组：不同维度的向量不能互相比较
         //    （pgvector 会报 different vector dimensions），不同模型的向量也不在同一空间。
-        //    每组各自向量化一次 query、各查一次，最后按 score 合并截断。
-        List<ScoredHit> scored = new ArrayList<>();
-        for (Map.Entry<EmbedKey, List<Long>> group : groupByModelAndDim(kbs).entrySet()) {
-            EmbedKey key = group.getKey();
-            float[] queryVector = embedQuery(key, query);
-            List<ChunkVectorMapper.HitRow> rows = chunkVectorMapper.search(
-                    toVectorLiteral(queryVector), group.getValue(), agentId, minScore, topK, key.dim());
-            for (ChunkVectorMapper.HitRow row : rows) {
-                double score = 1.0D - (row.getDistance() == null ? 1.0D : row.getDistance());
-                scored.add(new ScoredHit(new HitVO(
-                        Ids.str(row.getChunkId()),
-                        row.getContent(),
-                        Ids.str(row.getDocumentId()),
-                        row.getDocumentName(),
-                        Ids.str(row.getKbId()),
-                        row.getKbName(),
-                        score), row.getChunkId()));
-            }
+        //    每组各自向量化一次 query、再按库查询。
+        Map<EmbedKey, List<KnowledgeBaseEntity>> spaces = groupByVectorSpace(kbs);
+
+        // 🔴 向量化在事务外：外部 HTTP 几百毫秒到数秒，包在事务里会占住连接池
+        Map<EmbedKey, float[]> queryVectors = new LinkedHashMap<>();
+        for (EmbedKey key : spaces.keySet()) {
+            queryVectors.put(key, embedQuery(key, query));
         }
-        // 各组分别按 score 降序返回，合并后需要重新排序并截断到 topK
-        scored.sort(Comparator.comparingDouble((ScoredHit s) -> s.hit().score()).reversed());
-        List<HitVO> hits = new ArrayList<>();
-        List<Long> hitChunkIds = new ArrayList<>();
-        for (ScoredHit s : scored) {
-            if (hits.size() >= topK) {
-                break;
-            }
-            hits.add(s.hit());
-            hitChunkIds.add(s.chunkId());
+
+        // 检索：单个短事务。set_config('hnsw.iterative_scan') 是事务级设置，
+        // 必须与检索 SQL 同事务，否则开关不生效。
+        Map<EmbedKey, List<HitMerger.ScoredHit>> spaceHits =
+                searchTransaction.execute(status -> {
+                    enableIterativeScanIfSupported();
+                    Map<EmbedKey, List<HitMerger.ScoredHit>> result = new LinkedHashMap<>();
+                    for (Map.Entry<EmbedKey, List<KnowledgeBaseEntity>> space : spaces.entrySet()) {
+                        EmbedKey key = space.getKey();
+                        float[] queryVector = queryVectors.get(key);
+                        List<HitMerger.ScoredHit> hits = new ArrayList<>();
+                        for (KnowledgeBaseEntity kb : space.getValue()) {
+                            KbParams kbParams = params.get(kb.getId());
+                            List<ChunkVectorMapper.HitRow> rows = chunkVectorMapper.search(
+                                    toVectorLiteral(queryVector), List.of(kb.getId()), agentId,
+                                    kbParams.minScore(), kbParams.topK(), key.dim());
+                            for (ChunkVectorMapper.HitRow row : rows) {
+                                double score = 1.0D - (row.getDistance() == null ? 1.0D : row.getDistance());
+                                hits.add(new HitMerger.ScoredHit(new HitVO(
+                                        Ids.str(row.getChunkId()),
+                                        row.getContent(),
+                                        Ids.str(row.getDocumentId()),
+                                        row.getDocumentName(),
+                                        Ids.str(row.getKbId()),
+                                        row.getKbName(),
+                                        score), row.getChunkId()));
+                            }
+                        }
+                        // 同一向量空间内余弦分可比，直接降序
+                        hits.sort(Comparator.comparingDouble((HitMerger.ScoredHit h) -> h.hit().score())
+                                .reversed());
+                        result.put(key, hits);
+                    }
+                    return result;
+                });
+
+        List<List<HitMerger.ScoredHit>> spaceLists = new ArrayList<>(spaceHits.values());
+        List<HitMerger.ScoredHit> merged = HitMerger.merge(spaceLists, topK);
+        List<HitVO> hits = new ArrayList<>(merged.size());
+        List<Long> hitChunkIds = new ArrayList<>(merged.size());
+        for (HitMerger.ScoredHit item : merged) {
+            hits.add(item.hit());
+            hitChunkIds.add(item.chunkId());
         }
         Float top1Score = hits.isEmpty() ? null : (float) hits.get(0).score();
         long latency = System.currentTimeMillis() - start;
@@ -225,12 +293,12 @@ public class RetrieverServiceImpl implements RetrieverService {
      * <p>同组 = 同一模型 + 同一维度 = 同一向量空间，可以放进一次查询里比。
      * ENV 兜底的库没有 modelId（为 null），靠维度区分。
      */
-    private Map<EmbedKey, List<Long>> groupByModelAndDim(List<KnowledgeBaseEntity> kbs) {
-        Map<EmbedKey, List<Long>> groups = new LinkedHashMap<>();
+    private Map<EmbedKey, List<KnowledgeBaseEntity>> groupByVectorSpace(List<KnowledgeBaseEntity> kbs) {
+        Map<EmbedKey, List<KnowledgeBaseEntity>> groups = new LinkedHashMap<>();
         for (KnowledgeBaseEntity kb : kbs) {
             Integer dim = kb.getEmbeddingDim();
             EmbedKey key = new EmbedKey(kb.getEmbeddingModelId(), dim == null ? 0 : dim);
-            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(kb.getId());
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(kb);
         }
         return groups;
     }
@@ -285,17 +353,19 @@ public class RetrieverServiceImpl implements RetrieverService {
     }
 
     /** 检索分组键：同一模型 + 同一维度 = 同一向量空间 */
-    private record EmbedKey(Long modelId, int dim) {}
+    private record EmbedKey(Long modelId, int dim) {
+    }
 
-    /** 命中行 + 原始 chunkId（排序时必须成对移动，trace 记录的是 chunkId） */
-    private record ScoredHit(HitVO hit, Long chunkId) {}
+    /** 单库的检索参数：topK + 最小相似度 */
+    private record KbParams(int topK, double minScore) {
+    }
 
     private void writeTrace(String query,
                             List<Long> kbIds,
                             int topK,
                             double minScore,
                             Long agentId,
-                            Long conversationId,
+                            String conversationId,
                             List<Long> hitChunkIds,
                             Float top1Score,
                             long latencyMs) {
@@ -312,7 +382,13 @@ public class RetrieverServiceImpl implements RetrieverService {
         trace.setAgentId(agentId);
         trace.setLatencyMs((int) latencyMs);
         trace.setCreatedAt(LocalDateTime.now());
-        retrieveTraceMapper.insert(trace);
+        try {
+            // trace 是旁路证据：写失败不能让检索跟着失败
+            traceWriter.write(trace);
+        } catch (Exception e) {
+            log.warn("[knowledge] retrieve_trace 写入失败 traceId={} error={}", trace.getTraceId(),
+                    e.getMessage());
+        }
     }
 
     /** trace_id 严格 32 位小写 hex */
@@ -393,7 +469,7 @@ public class RetrieverServiceImpl implements RetrieverService {
                 min = min == null ? value : Math.min(min, value);
             }
         }
-        return min == null ? DEFAULT_MIN_SCORE : min;
+        return min == null ? defaultMinScore : min;
     }
 
     private int checkTopK(Integer topK) {
@@ -405,7 +481,7 @@ public class RetrieverServiceImpl implements RetrieverService {
     }
 
     private double checkMinScore(Double minScore) {
-        double value = minScore == null ? DEFAULT_MIN_SCORE : minScore;
+        double value = minScore == null ? defaultMinScore : minScore;
         if (value < 0.0D || value > 1.0D) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "minScore 必须为 0..1");
         }

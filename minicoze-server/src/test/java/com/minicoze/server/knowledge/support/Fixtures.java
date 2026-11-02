@@ -7,6 +7,8 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 
 /** Deterministic document fixtures: txt content and a real one-page PDF. */
 public final class Fixtures {
@@ -52,5 +54,18 @@ public final class Fixtures {
     public static byte[] pdfWithKeywords() {
         String text = KEYWORD_TEXT + " Return policy details are documented here.";
         return pdf(text);
+    }
+
+    /** A real .docx file (POI), used to cover the docx parser end to end. */
+    public static byte[] docx(String text) {
+        try (XWPFDocument document = new XWPFDocument()) {
+            XWPFParagraph paragraph = document.createParagraph();
+            paragraph.createRun().setText(text);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            document.write(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException("failed to build docx fixture", e);
+        }
     }
 }

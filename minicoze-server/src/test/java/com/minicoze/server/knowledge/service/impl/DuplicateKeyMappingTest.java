@@ -156,7 +156,7 @@ class DuplicateKeyMappingTest {
 
         BindingServiceImpl service = new BindingServiceImpl(bindingMapper, knowledgeBaseMapper);
 
-        assertThat(service.addOne(77L, new BindingItemDTO(5L, null, null, null))).isNotNull();
+        assertThat(service.addOne(77L, new BindingItemDTO("5", null, null, null))).isNotNull();
         verify(bindingMapper).revive(31L, true, null, null);
     }
 
@@ -171,7 +171,7 @@ class DuplicateKeyMappingTest {
 
         BindingServiceImpl service = new BindingServiceImpl(bindingMapper, knowledgeBaseMapper);
 
-        assertThat(service.addOne(77L, new BindingItemDTO(5L, null, null, null))).isNotNull();
+        assertThat(service.addOne(77L, new BindingItemDTO("5", null, null, null))).isNotNull();
         verify(bindingMapper, never()).revive(anyLong(), anyBoolean(), any(), any());
         verify(bindingMapper, never()).insert(any(AgentKbBindingEntity.class));
     }
@@ -183,7 +183,8 @@ class DuplicateKeyMappingTest {
     void registerDocDuplicateKeyReturnsOriginalDoc() {
         login(9001L);
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
-        when(fileFetcher.fetch("https://x/a.pdf")).thenReturn("hello".getBytes(StandardCharsets.UTF_8));
+        when(fileFetcher.fetch("https://x/a.pdf"))
+                .thenReturn("%PDF-1.7 hello".getBytes(StandardCharsets.ISO_8859_1));
         KnowledgeDocumentEntity existing = new KnowledgeDocumentEntity();
         existing.setId(101L);
         existing.setKbId(5L);
@@ -200,7 +201,7 @@ class DuplicateKeyMappingTest {
         DocumentServiceImpl service = new DocumentServiceImpl(documentMapper, chunkMapper,
                 chunkVectorMapper, knowledgeBaseMapper, documentIndexJob, fileFetcher);
 
-        RegisterDocResultVO vo = service.register("5",
+        RegisterDocResultVO vo = service.register(5L,
                 new RegisterDocDTO("77", "a.pdf", "https://x/a.pdf", null));
 
         assertThat(vo.duplicated()).isTrue();
@@ -213,7 +214,8 @@ class DuplicateKeyMappingTest {
     void registerDocDuplicateKeyWithoutOriginalRowRethrows() {
         login(9001L);
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
-        when(fileFetcher.fetch("https://x/a.pdf")).thenReturn("hello".getBytes(StandardCharsets.UTF_8));
+        when(fileFetcher.fetch("https://x/a.pdf"))
+                .thenReturn("%PDF-1.7 hello".getBytes(StandardCharsets.ISO_8859_1));
         when(documentMapper.findActiveByKbAndHash(anyLong(), anyString())).thenReturn(null);
         doThrow(new DuplicateKeyException("uq_doc_kb_hash_active"))
                 .when(documentMapper).insert(any(KnowledgeDocumentEntity.class));
@@ -221,7 +223,7 @@ class DuplicateKeyMappingTest {
         DocumentServiceImpl service = new DocumentServiceImpl(documentMapper, chunkMapper,
                 chunkVectorMapper, knowledgeBaseMapper, documentIndexJob, fileFetcher);
 
-        assertThatThrownBy(() -> service.register("5",
+        assertThatThrownBy(() -> service.register(5L,
                 new RegisterDocDTO("77", "a.pdf", "https://x/a.pdf", null)))
                 .isInstanceOf(DuplicateKeyException.class);
         verify(documentIndexJob, never()).runAsync(anyLong());
@@ -240,7 +242,7 @@ class DuplicateKeyMappingTest {
 
         BindingServiceImpl service = new BindingServiceImpl(bindingMapper, knowledgeBaseMapper);
 
-        assertThatThrownBy(() -> service.addOne(77L, new BindingItemDTO(5L, null, null, null)))
+        assertThatThrownBy(() -> service.addOne(77L, new BindingItemDTO("5", null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.PARAM_INVALID));

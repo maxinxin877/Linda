@@ -15,12 +15,12 @@ public interface KnowledgeBaseService {
     PageVO<KbVO> list(int page, int pageSize, String keyword);
 
     /** 2.3：exists && !deleted && status=ACTIVE，否则 44001 */
-    KbVO get(String kbId);
+    KbVO get(Long kbId);
 
-    KbVO update(String kbId, UpdateKbDTO dto);
+    KbVO update(Long kbId, UpdateKbDTO dto);
 
     /** 2.5：软删 + 级联（documents/chunks/vectors/bindings） */
-    void delete(String kbId);
+    void delete(Long kbId);
 
     /** 模块内其它 Service 使用：存在且 ACTIVE，否则 44001 */
     KnowledgeBaseEntity requireActive(Long kbId);

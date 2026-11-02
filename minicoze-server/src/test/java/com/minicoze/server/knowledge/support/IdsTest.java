@@ -1,4 +1,4 @@
-package com.minicoze.server.knowledge.service.impl;
+package com.minicoze.server.knowledge.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

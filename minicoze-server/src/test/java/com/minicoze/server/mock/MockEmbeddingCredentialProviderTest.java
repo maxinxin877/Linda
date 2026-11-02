@@ -34,7 +34,7 @@ class MockEmbeddingCredentialProviderTest {
         EmbeddingCredentialProvider.EmbeddingCredential credential =
                 provider.getCredential(1900000000000000001L);
 
-        assertThat(credential.apiKey()).isEqualTo("mock");
+        assertThat(credential.apiKey()).isEqualTo("mock-key-123456");
         assertThat(credential.modelName()).isEqualTo("text-embedding-v4");
         assertThat(credential.baseUrl()).isEqualTo(
                 "http://localhost:18080/api/mock-model-service/provider/v1");

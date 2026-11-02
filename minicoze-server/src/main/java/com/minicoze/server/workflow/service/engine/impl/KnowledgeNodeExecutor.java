@@ -67,7 +67,7 @@ public class KnowledgeNodeExecutor implements NodeExecutor {
                     kbIds,
                     5,
                     0.7,
-                    agentIdVal,
+                    String.valueOf(agentIdVal),
                     null
             );
 

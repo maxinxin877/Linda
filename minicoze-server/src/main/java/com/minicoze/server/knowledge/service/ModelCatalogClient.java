@@ -3,13 +3,13 @@ package com.minicoze.server.knowledge.service;
 import java.util.List;
 
 /**
- * 模型管理（基础 D）客户端 —— <b>只管元数据</b>。
+ * 模型管理（基础 D）目录 —— <b>只管元数据</b>。
  *
- * <p>按 review/15 §6 方案 B，列表走模型管理的正式接口：
- * <pre>
- * 列表  GET  {base-url}/models?modelType=embedding&amp;onlyAvailable=true   （分页，RAG 翻页拉全）
- * </pre>
- * 列表只读元数据（不含任何凭据）；失败码在 RAG 边界翻译为团队码，绝不透传对方的码。
+ * <p>目录来源是<b>进程内调用基础 D 的 Service</b>（{@code ModelManagementCatalogProvider}）：
+ * 同一 Spring 工程内的两个模块，目录查询不必绕 HTTP；
+ * 基础 D 的列表接口是面向前端的（只认用户身份），内部服务身份走不通。
+ *
+ * <p>列表只读元数据（不含任何凭据）。
  *
  * <p>🔴 <b>这里不再有向量化委托</b>：向量化改为 RAG 直连模型服务商
  * （凭据由模型管理注入，见 {@link EmbeddingCredentialProvider}），

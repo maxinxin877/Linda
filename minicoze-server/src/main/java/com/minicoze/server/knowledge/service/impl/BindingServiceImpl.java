@@ -11,6 +11,7 @@ import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.mapper.KbBindingReadMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.service.BindingService;
+import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.vo.BindingSaveVO;
 import com.minicoze.server.knowledge.vo.BindingVO;
 import com.minicoze.server.security.CurrentUserHolder;
@@ -62,7 +63,7 @@ public class BindingServiceImpl implements BindingService {
         }
         Set<Long> kbIds = new LinkedHashSet<>();
         for (BindingItemDTO item : items) {
-            kbIds.add(item.knowledgeBaseId());
+            kbIds.add(Ids.parse(item.knowledgeBaseId(), "knowledgeBaseId"));
         }
         validateKbsExist(kbIds);
 
@@ -70,16 +71,16 @@ public class BindingServiceImpl implements BindingService {
         for (BindingItemDTO item : items) {
             upsert(agentId, item);
         }
-        return new BindingSaveVO(agentId, items.size());
+        return new BindingSaveVO(Ids.str(agentId), items.size());
     }
 
     @Override
     @Transactional
     public BindingSaveVO addOne(Long agentId, BindingItemDTO dto) {
-        Long kbId = dto.knowledgeBaseId();
+        Long kbId = Ids.parse(dto.knowledgeBaseId(), "knowledgeBaseId");
         validateKbsExist(List.of(kbId));
         upsert(agentId, dto);
-        return new BindingSaveVO(agentId, 1);
+        return new BindingSaveVO(Ids.str(agentId), 1);
     }
 
     @Override
@@ -121,7 +122,7 @@ public class BindingServiceImpl implements BindingService {
                 }
                 // runtime 模式只返回轻量字段（review/14 §3.3）
                 result.add(new BindingVO(
-                        binding.getKnowledgeBaseId(),
+                        Ids.str(binding.getKnowledgeBaseId()),
                         null,
                         true,
                         null,
@@ -143,7 +144,7 @@ public class BindingServiceImpl implements BindingService {
                 invalidReason = "KNOWLEDGE_BASE_DISABLED";
             }
             result.add(new BindingVO(
-                    binding.getKnowledgeBaseId(),
+                    Ids.str(binding.getKnowledgeBaseId()),
                     kb == null ? null : kb.getName(),
                     enabled,
                     status,
@@ -181,7 +182,7 @@ public class BindingServiceImpl implements BindingService {
 
     /** 复用历史行（复活）优先，避免同一 (agent, kb) 产生多条历史垃圾行 */
     private void upsert(Long agentId, BindingItemDTO item) {
-        Long kbId = item.knowledgeBaseId();
+        Long kbId = Ids.parse(item.knowledgeBaseId(), "knowledgeBaseId");
         boolean enabled = item.enabled() == null || item.enabled();
         AgentKbBindingEntity existing = bindingMapper.selectAnyByAgentAndKb(agentId, kbId);
         if (existing != null) {
@@ -289,7 +290,7 @@ public class BindingServiceImpl implements BindingService {
 
     /** 内部服务通道豁免归属过滤（内部身份没有 userId） */
     private boolean ownerEnforced() {
-        return !CurrentUserHolder.isInternalService();
+        return !InternalCaller.isInternalService();
     }
 
     /** 当前用户通道的归属用户 id；内部服务通道返回 null（表示不校验归属） */

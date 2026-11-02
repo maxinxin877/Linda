@@ -47,14 +47,13 @@ import com.minicoze.server.security.JwtTokenProvider;
         "minicoze.security.enabled=true",
         "minicoze.app-env=test",
         "minicoze.internal.token=test-internal-token-0123456789abcdef",
+        // 基础 D 合入后：API Key 加密主密钥必配，否则 ApiKeyCryptoServiceImpl 构造器抛异常、应用起不来
+        // Base64("0123456789abcdef0123456789abcdef") —— 测试专用，非任何环境真实密钥
+        "minicoze.model.api-key.aes-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         "minicoze.embedding.allow-env-fallback=false",
         "minicoze.knowledge.embed-batch-size=2",
-        // 基础 D 接入后 ApiKeyCryptoServiceImpl 构造器 fail-fast：aes-key 为空直接抛异常，
-        // 整个 Spring 上下文起不来，所有继承本基类的验收用例会集体报
-        // 「ApplicationContext failure threshold exceeded」，看起来像断言不符，实则根本没启动。
-        // 这里显式给一个测试专用的 32 字节 Base64（"0123456789abcdef" 重复两次），
-        // 与 knowledge 业务无关，只是让容器能装配起来。
-        "minicoze.model.api-key.aes-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+        // 测试用 file server 跑在 127.0.0.1：SSRF 加固默认拦私网，测试里显式放行
+        "minicoze.knowledge.file-fetch.allow-private-addresses=true",
         "springdoc.api-docs.enabled=false",
         "knife4j.enable=false"
 })
@@ -109,13 +108,16 @@ public abstract class RagInfraTestBase {
 
     @BeforeEach
     void cleanDatabase() {
-        // agent / agent_version 也一起清：绑定类用例现在要真建 Agent（见 #createAgent），
+        // agent / agent_version 也一起清：绑定类用例现在要真建 Agent（见 createAgent），
         // 不清理的话上一个用例的 Agent 会残留，用例之间互相干扰。
-        // 🔴 必须带 CASCADE：agent_version / agent_config_snapshot 对 agent 有外键，
-        //    裸 TRUNCATE 会报 "cannot truncate a table referenced in a foreign key constraint"。
+        // 必须带 CASCADE：agent_version / agent_config_snapshot 对 agent 有外键，
+        // 裸 TRUNCATE 会报 "cannot truncate a table referenced in a foreign key constraint"。
         jdbc.execute("TRUNCATE TABLE knowledge_base, knowledge_document, knowledge_chunk, "
                 + "chunk_vector, agent_kb_binding, retrieve_trace, "
                 + "agent, agent_version, agent_config_snapshot CASCADE");
+        // 模型目录现在来自真实基础 D（进程内调用），用例自己往 model_config 塞行；
+        // 不清就会串到别的用例（容器是静态的，全类共享一个库）
+        jdbc.execute("TRUNCATE TABLE model_config");
     }
 
     /** HTTP response wrapper: status + parsed body + headers. */
@@ -298,13 +300,13 @@ public abstract class RagInfraTestBase {
     /**
      * 建一个真实的 Agent 并返回它的 id。
      *
-     * <p>🔴 为什么不能再用硬编码的假 agentId：
-     * 绑定表的 HTTP 入口合并后统一到核心 A 的 {@code AgentController}，而它的
-     * {@code saveKnowledgeBindings} 第一步就是 {@code agentMapper.selectOwnedActive(userId, agentId)}
+     * 为什么不能再用硬编码的假 agentId：
+     * 绑定表的 HTTP 入口合并后统一到核心 A 的 AgentController，而它的
+     * saveKnowledgeBindings 第一步就是 agentMapper.selectOwnedActive(userId, agentId)
      * ——假 id 查不到行，直接 40400，测试会在「绑定」这一步就挂，
      * 根本走不到后面要验的检索语义。
      *
-     * <p>所以绑定类用例必须先真建 Agent。建完不要删（RAG 侧按 agent_id 读绑定，
+     * 所以绑定类用例必须先真建 Agent。建完不要删（RAG 侧按 agent_id 读绑定，
      * 与 Agent 行本身无关），各用例用不同名字避免撞唯一约束。
      */
     protected long createAgent(String name) {
@@ -316,7 +318,7 @@ public abstract class RagInfraTestBase {
     /**
      * 以指定身份建 Agent（归属越权用例需要「B 的 Agent」）。
      *
-     * @param headers 通常是 {@link #asUser(long)}；传 null 用默认身份
+     * @param headers 通常是 asUser(long)；传 null 用默认身份
      */
     protected long createAgent(String name, Map<String, String> headers) {
         Resp resp = post("/agents", Map.of("name", name), headers);

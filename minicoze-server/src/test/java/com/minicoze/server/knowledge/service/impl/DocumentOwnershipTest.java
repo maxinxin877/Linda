@@ -133,7 +133,7 @@ class DocumentOwnershipTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L, "READY"));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
-        assertThatThrownBy(() -> service().indexStatus("101"))
+        assertThatThrownBy(() -> service().indexStatus(101L))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.NOT_FOUND));
@@ -146,7 +146,7 @@ class DocumentOwnershipTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L, "READY"));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
-        assertThatThrownBy(() -> service().delete("101"))
+        assertThatThrownBy(() -> service().delete(101L))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.NOT_FOUND));
@@ -163,7 +163,7 @@ class DocumentOwnershipTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L, "FAILED"));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
-        assertThatThrownBy(() -> service().reparse("101"))
+        assertThatThrownBy(() -> service().reparse(101L))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.NOT_FOUND));
@@ -180,7 +180,7 @@ class DocumentOwnershipTest {
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
         when(chunkVectorMapper.countByDocument(101L)).thenReturn(3L);
 
-        IndexStatusVO vo = service().indexStatus("101");
+        IndexStatusVO vo = service().indexStatus(101L);
 
         assertThat(vo.docId()).isEqualTo("101");
         assertThat(vo.status()).isEqualTo("READY");
@@ -193,7 +193,7 @@ class DocumentOwnershipTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L, "READY"));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
 
-        service().delete("101");
+        service().delete(101L);
 
         verify(documentMapper).softDeleteById(101L, 9001L);
         verify(chunkMapper).softDeleteByDocument(101L);
@@ -208,7 +208,7 @@ class DocumentOwnershipTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L, "READY"));
         when(chunkVectorMapper.countByDocument(101L)).thenReturn(1L);
 
-        IndexStatusVO vo = service().indexStatus("101");
+        IndexStatusVO vo = service().indexStatus(101L);
 
         assertThat(vo.docId()).isEqualTo("101");
         verify(knowledgeBaseMapper, never()).selectById(anyLong());
@@ -220,7 +220,7 @@ class DocumentOwnershipTest {
         login(9001L);
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
-        assertThatThrownBy(() -> service().list("5", 1, 20, null))
+        assertThatThrownBy(() -> service().list(5L, 1, 20, null))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND));
@@ -238,7 +238,7 @@ class DocumentOwnershipTest {
         page.setTotal(1);
         when(documentMapper.selectPage(any(), any())).thenReturn(page);
 
-        var vo = service().list("5", 1, 20, null);
+        var vo = service().list(5L, 1, 20, null);
 
         assertThat(vo.total()).isEqualTo(1);
         assertThat(vo.list()).hasSize(1);

@@ -13,6 +13,7 @@ import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
 import com.minicoze.server.knowledge.vo.KbVO;
 import com.minicoze.server.knowledge.vo.PageVO;
+import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.security.CurrentUserHolder;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -152,15 +153,14 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     @Override
-    public KbVO get(String kbId) {
-        return toVO(requireOwned(Ids.parse(kbId, "kbId")));
+    public KbVO get(Long kbId) {
+        return toVO(requireOwned(kbId));
     }
 
     @Override
     @Transactional
-    public KbVO update(String kbId, com.minicoze.server.knowledge.dto.UpdateKbDTO dto) {
-        Long id = Ids.parse(kbId, "kbId");
-        KnowledgeBaseEntity entity = requireOwned(id);
+    public KbVO update(Long kbId, com.minicoze.server.knowledge.dto.UpdateKbDTO dto) {
+        KnowledgeBaseEntity entity = requireOwned(kbId);
         if (dto.embeddingModelId() != null || dto.embeddingModel() != null || dto.embeddingDim() != null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID,
                     "不允许修改 embeddingModelId/embeddingModel/embeddingDim，换模只能整库重建");
@@ -170,11 +170,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "name 不能为空");
         }
         if (newName != null && !newName.equals(entity.getName())
-                && knowledgeBaseMapper.countActiveByName(newName, id) > 0) {
+                && knowledgeBaseMapper.countActiveByName(newName, kbId) > 0) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NAME_EXISTS, "库名已存在");
         }
         LambdaUpdateWrapper<KnowledgeBaseEntity> update = new LambdaUpdateWrapper<KnowledgeBaseEntity>()
-                .eq(KnowledgeBaseEntity::getId, id)
+                .eq(KnowledgeBaseEntity::getId, kbId)
                 .set(KnowledgeBaseEntity::getUpdatedAt, LocalDateTime.now());
         if (newName != null) {
             update.set(KnowledgeBaseEntity::getName, newName);
@@ -190,19 +190,18 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     @Override
     @Transactional
-    public void delete(String kbId) {
-        Long id = Ids.parse(kbId, "kbId");
+    public void delete(Long kbId) {
         // 删除不要求 ACTIVE：否则用户停用自己的库之后就再也删不掉了
-        requireOwnedExisting(id);
+        requireOwnedExisting(kbId);
         Long userId = CurrentUserHolder.requireUserId();
-        knowledgeBaseMapper.softDelete(id, userId);
-        documentService.softDeleteByKb(id);
-        bindingService.softDeleteByKb(id);
+        knowledgeBaseMapper.softDelete(kbId, userId);
+        documentService.softDeleteByKb(kbId);
+        bindingService.softDeleteByKb(kbId);
     }
 
     /** 内部服务通道豁免归属过滤（内部身份没有 userId）；用户通道按 created_by 过滤 */
     private boolean ownerEnforced() {
-        return !CurrentUserHolder.isInternalService();
+        return !InternalCaller.isInternalService();
     }
 
     /** 取当前用户 id；内部通道返回 null（不校验归属） */

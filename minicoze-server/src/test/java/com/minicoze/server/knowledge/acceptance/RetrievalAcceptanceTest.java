@@ -144,7 +144,7 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
 
         for (int i = 0; i < 2; i++) {
             Resp resp = post("/internal/knowledge/retrieve",
-                    Map.of("query", Fixtures.QUERY, "kbIds", List.of(kbId), "conversationId", 777L),
+                    Map.of("query", Fixtures.QUERY, "kbIds", List.of(kbId), "conversationId", "777"),
                     Map.of("X-Service-Token", SERVICE_TOKEN, "X-Trace-Id", traceId));
             assertThat(resp.code()).isZero();
         }
@@ -161,6 +161,38 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
     }
 
     @Test
+    @DisplayName("conversationId is stored verbatim: non-numeric session ids are not parsed")
+    void conversationIdIsStoredVerbatim() {
+        String kbId = createKb("ConvId");
+        createReadyTextDoc(kbId, Fixtures.text1200());
+        String conversationId = "conv-" + java.util.UUID.randomUUID();
+
+        Resp resp = post("/internal/knowledge/retrieve",
+                Map.of("query", Fixtures.QUERY, "kbIds", List.of(kbId), "conversationId", conversationId),
+                Map.of("X-Service-Token", SERVICE_TOKEN));
+        assertThat(resp.code()).isZero();
+
+        String stored = jdbc.queryForObject(
+                "SELECT conversation_id FROM retrieve_trace WHERE conversation_id = ?",
+                String.class, conversationId);
+        assertThat(stored).isEqualTo(conversationId);
+    }
+
+    @Test
+    @DisplayName("conversationId longer than the DDL column (64) is rejected with 40000")
+    void conversationIdLongerThanColumnIsRejected() {
+        String kbId = createKb("ConvIdLong");
+        createReadyTextDoc(kbId, Fixtures.text1200());
+
+        Resp resp = post("/internal/knowledge/retrieve",
+                Map.of("query", Fixtures.QUERY, "kbIds", List.of(kbId),
+                        "conversationId", "x".repeat(65)),
+                Map.of("X-Service-Token", SERVICE_TOKEN));
+
+        assertThat(resp.code()).isEqualTo(40000);
+    }
+
+    @Test
     @DisplayName("agentId scope follows bindings: bound -> hit, unbound -> 0 hits without error")
     void agentScopeFollowsBindings() {
         AGENT_ID = createAgent("retrieval-scope-" + System.nanoTime());
@@ -168,11 +200,11 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
         createReadyTextDoc(kbId, Fixtures.text1200());
 
         Resp bound = put("/agents/" + AGENT_ID + "/knowledge-bases",
-                Map.of("items", List.of(Map.of("knowledgeBaseId", Long.parseLong(kbId)))));
+                Map.of("items", List.of(Map.of("knowledgeBaseId", kbId))));
         assertThat(bound.code()).as("bind: %s", bound.body()).isZero();
 
         Resp withBinding = post("/internal/knowledge/retrieve",
-                Map.of("query", Fixtures.QUERY, "agentId", AGENT_ID),
+                Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID)),
                 Map.of("X-Service-Token", SERVICE_TOKEN));
         assertThat(withBinding.code()).as("retrieve bound: %s", withBinding.body()).isZero();
         assertThat(withBinding.data().path("returnedCount").asInt()).isGreaterThanOrEqualTo(1);
@@ -181,7 +213,7 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
         assertThat(unbound.code()).as("unbind: %s", unbound.body()).isZero();
 
         Resp withoutBinding = post("/internal/knowledge/retrieve",
-                Map.of("query", Fixtures.QUERY, "agentId", AGENT_ID),
+                Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID)),
                 Map.of("X-Service-Token", SERVICE_TOKEN));
         assertThat(withoutBinding.code()).as("retrieve unbound: %s", withoutBinding.body()).isZero();
         assertThat(withoutBinding.data().path("returnedCount").asInt()).isZero();
@@ -198,12 +230,12 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
 
         Resp bound = put("/agents/" + AGENT_ID + "/knowledge-bases",
                 Map.of("items", List.of(
-                        Map.of("knowledgeBaseId", Long.parseLong(kb1024)),
-                        Map.of("knowledgeBaseId", Long.parseLong(kb1536)))));
+                        Map.of("knowledgeBaseId", kb1024),
+                        Map.of("knowledgeBaseId", kb1536))));
         assertThat(bound.code()).as("bind: %s", bound.body()).isZero();
 
         Resp resp = post("/internal/knowledge/retrieve",
-                Map.of("query", Fixtures.QUERY, "agentId", AGENT_ID),
+                Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID)),
                 Map.of("X-Service-Token", SERVICE_TOKEN));
         assertThat(resp.code()).as("retrieve mixed dims: %s", resp.body()).isZero();
 

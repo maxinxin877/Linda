@@ -2,43 +2,30 @@ package com.minicoze.server.knowledge.acceptance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.minicoze.server.knowledge.service.EmbeddingCredentialProvider;
-import com.minicoze.server.knowledge.support.FakeEmbeddingProviderServer;
-import com.minicoze.server.knowledge.support.FakeModelServer;
-import com.minicoze.server.knowledge.support.RagInfraTestBase;
+import com.minicoze.server.knowledge.support.RagIntegrationTestBase;
 import com.minicoze.server.knowledge.support.StubModelCatalogConfig;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 
 /**
  * 知识库归属私有化验收（review/11 §2.1–2.5 + §2.7 / §2.13a / §2.15 的归属口径）。
  *
- * <p>场景：用户 A（{@link RagInfraTestBase#TEST_USER_ID}）建库，用户 B（9002）越权访问。
- * <ul>
- *   <li>B 的库列表里看不到 A 的库；详情 / 改名 / 删除一律 44001（不区分「不存在」与「别人的」）；</li>
- *   <li>B 挂不了 A 的库（44001）；A 挂上之后 B 解绑被拒（40300），绑定行仍然有效；</li>
- *   <li>B 看不到 A 的库的文档列表（44001）。</li>
- * </ul>
+ * 场景：用户 A（{@link RagInfraTestBase#TEST_USER_ID}）建库，用户 B（9002）越权访问。
+ * - B 的库列表里看不到 A 的库；详情 / 改名 / 删除一律 44001（不区分「不存在」与「别人的」）；
+ * - B 操作 A 的 Agent 一律 40400；A 自己的绑定 / 解绑正常；
+ * - B 看不到 A 的库的文档列表（44001）。
  *
- * <p>建库需要模型管理侧可查：用 {@link FakeModelServer} 起一个假的模型服务
- * （与 {@link EmbeddingDirectCallAcceptanceTest} 同一套夹具），本用例只关心归属口径，
- * 不关心模型管理本身。
+ * 建库需要模型目录可查：合入基础 D 后目录改为进程内读取 model_config，
+ * 因此继承 {@link RagIntegrationTestBase} 用 StubModelCatalogConfig 的进程内目录，
+ * 不再起 HTTP 假模型服务（旧的 FakeModelServer 随合并删除）。
  *
- * <p>🔴 <b>本用例需要 Docker</b>：{@link RagInfraTestBase} 用 Testcontainers 起真实
- * pgvector（{@code pgvector/pgvector:pg16}）跑 Flyway 迁移。本机 Docker 未启动，
- * <b>该用例在本环境无法执行</b>（只能编译通过），属于环境限制而非用例缺陷。
+ * 需要 Docker：{@link RagInfraTestBase} 用 Testcontainers 起真实 pgvector
+ * （pgvector/pgvector:pg16）跑 Flyway 迁移。
  */
 @DisplayName("知识库归属私有化验收")
-@Import(KbOwnershipAcceptanceTest.EmbeddingCredentialStub.class)
-class KbOwnershipAcceptanceTest extends RagInfraTestBase {
+class KbOwnershipAcceptanceTest extends RagIntegrationTestBase {
 
     /** 用户 B：与默认用户 A（9001）不同的真实 JWT 身份 */
     private static final long USER_B = 9002L;
@@ -46,51 +33,12 @@ class KbOwnershipAcceptanceTest extends RagInfraTestBase {
     /**
      * 被用于越权尝试的 Agent，用例内真建（见 {@link #createAgent(String)}）。
      *
-     * <p>绑定入口合并到核心 A 后，写绑定会先校验 agent 行归属，假 id 直接 40400。
+     * 绑定入口合并到核心 A 后，写绑定会先校验 agent 行归属，假 id 直接 40400。
      */
     private Long AGENT_ID;
 
-    /** 假模型服务里的可用 1024 维模型 id */
-    private static final String MODEL_ACTIVE_1024 = String.valueOf(FakeModelServer.ACTIVE_MODEL_ID);
-
-    private static final FakeModelServer MODEL = new FakeModelServer();
-
-    /**
-     * 向量化凭据桩。
-     *
-     * <p>🔴 <b>只补 EmbeddingCredentialProvider，故意不挂整个 {@link StubModelCatalogConfig}</b>：
-     * 本类走真实 {@code ModelCatalogClientImpl} + {@link FakeModelServer}（模型 id 7001），
-     * 而 Stub 的目录客户端只认 9001/9003/9005 —— 挂上去会把目录查询也替掉，
-     * {@code createKb("...", 7001)} 立刻变成「模型不存在」，反而把本来能过的用例弄挂。
-     *
-     * <p>这里只解决「入库文档向量化时拿不到凭据」这一个缺口：凭据指向进程内的
-     * {@link FakeEmbeddingProviderServer}，模型名与 FakeModelServer 的
-     * {@code fake-embed-1024} 对齐，维度按 1024 返回。
-     */
-    @TestConfiguration
-    static class EmbeddingCredentialStub {
-
-        private static final String STUB_API_KEY = "stub-key";
-
-        /** 与 FakeModelServer 里 ACTIVE_MODEL_ID 的 modelName 一致，服务商按名字出向量 */
-        private static final String MODEL_NAME = "fake-embed-1024";
-
-        private static final FakeEmbeddingProviderServer PROVIDER = new FakeEmbeddingProviderServer(
-                (text, dim) -> StubModelCatalogConfig.vectorOf(text, dim),
-                (model) -> 1024);
-
-        @Bean
-        @Primary
-        public EmbeddingCredentialProvider fakeEmbeddingCredentialProvider() {
-            return modelConfigId -> new EmbeddingCredentialProvider.EmbeddingCredential(
-                    STUB_API_KEY, PROVIDER.baseUrl(), MODEL_NAME);
-        }
-    }
-
-    @DynamicPropertySource
-    static void modelProperties(DynamicPropertyRegistry registry) {
-        registry.add("minicoze.model-service.base-url", MODEL::baseUrl);
-    }
+    /** 进程内 stub 目录里的可用 1024 维模型 id */
+    private static final String MODEL_ACTIVE_1024 = StubModelCatalogConfig.ACTIVE_1024;
 
     @Test
     @DisplayName("B 看不到 A 的库：列表不出现 + 详情/改名/删除都是 44001，A 自己仍可读")

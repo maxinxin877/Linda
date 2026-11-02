@@ -38,7 +38,7 @@ public record ModelConfigCreateDTO(
                 example = "sk-xxxxxxxxxxxxxxxxxxxxxxxx")
         @NotBlank(message = "apiKey 不能为空")
         @Size(min = 8, max = 512, message = "apiKey 长度须为 8~512")
-        @Pattern(regexp = "^[A-Za-z0-9._-]+$", message = "apiKey 只能包含字母、数字、点、下划线、连字符")
+        @Pattern(regexp = "^[A-Za-z0-9._-]+$", message = "apiKey 只能包含字母、数字、下划线、连字符、小数点")
         String apiKey,
 
         @Schema(description = "备注")

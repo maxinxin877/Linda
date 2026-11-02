@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
  */
 @Schema(description = "Agent 挂库关系")
 public record BindingVO(
-        @Schema(description = "知识库 ID") Long knowledgeBaseId,
+        @Schema(description = "知识库 ID（字符串雪花）") String knowledgeBaseId,
         @Schema(description = "知识库名（management）") String kbName,
         @Schema(description = "是否启用") Boolean enabled,
         @Schema(description = "知识库状态（management）") String status,
