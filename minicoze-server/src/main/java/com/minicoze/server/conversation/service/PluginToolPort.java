@@ -2,7 +2,7 @@ package com.minicoze.server.conversation.service;
 
 import java.util.List;
 
-import com.minicoze.server.common.exception.agent.PluginToolMeta;
+import com.minicoze.server.common.model.agent.PluginToolMeta;
 
 /**
  * 插件工具元数据端口（数据来源：核心 F）。

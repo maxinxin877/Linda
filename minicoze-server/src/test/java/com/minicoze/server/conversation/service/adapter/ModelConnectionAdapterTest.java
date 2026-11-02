@@ -16,8 +16,8 @@ import org.springframework.beans.factory.ObjectProvider;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
-import com.minicoze.server.common.exception.agent.AgentInfo;
-import com.minicoze.server.common.exception.agent.AgentMetaBundle;
+import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.model.agent.AgentMetaBundle;
 import com.minicoze.server.conversation.service.AgentInfoProvider;
 import com.minicoze.server.conversation.service.KnowledgeBasePort;
 import com.minicoze.server.conversation.service.ModelConnectionProvider;
@@ -291,7 +291,7 @@ class ModelConnectionAdapterTest {
      * 把 {@code AgentRuntimeContext.AgentConfig} 的访问包一层，
      * 免得测试里到处写 {@code ctx.agentConfig().xxx()}。
      */
-    private record AgentRuntimeContextOf(com.minicoze.server.common.exception.AgentRuntimeContext.AgentConfig c) {
+    private record AgentRuntimeContextOf(com.minicoze.server.common.model.AgentRuntimeContext.AgentConfig c) {
         AgentRuntimeContextOf {
             if (c == null) {
                 throw new AssertionError("AgentConfig 不该为 null");

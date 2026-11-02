@@ -1,6 +1,6 @@
 package com.minicoze.server.conversation.service;
 
-import com.minicoze.server.common.exception.agent.AgentInfo;
+import com.minicoze.server.common.model.agent.AgentInfo;
 
 /**
  * 准备阶段的产物：一次「发送」在事务内落库后能拿到的全部句柄。

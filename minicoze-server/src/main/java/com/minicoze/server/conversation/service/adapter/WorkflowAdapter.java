@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.minicoze.server.common.exception.agent.WorkflowMeta;
+import com.minicoze.server.common.model.agent.WorkflowMeta;
 import com.minicoze.server.conversation.service.WorkflowPort;
 import com.minicoze.server.workflow.service.WorkflowService;
 

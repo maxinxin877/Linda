@@ -10,7 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.minicoze.server.common.exception.AgentRuntimeContext;
+import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.conversation.entity.MessageEntity;
 
 /**

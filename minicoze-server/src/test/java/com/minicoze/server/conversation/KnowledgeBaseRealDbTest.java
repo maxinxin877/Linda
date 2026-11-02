@@ -9,7 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 
-import com.minicoze.server.common.exception.agent.KnowledgeBaseMeta;
+import com.minicoze.server.common.model.agent.KnowledgeBaseMeta;
 import com.minicoze.server.conversation.service.adapter.KnowledgeBaseAdapter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

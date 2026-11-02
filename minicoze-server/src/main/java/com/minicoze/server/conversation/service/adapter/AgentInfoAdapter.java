@@ -4,7 +4,7 @@ import org.springframework.stereotype.Component;
 
 import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
-import com.minicoze.server.common.exception.agent.AgentInfo;
+import com.minicoze.server.common.model.agent.AgentInfo;
 import com.minicoze.server.conversation.service.AgentInfoProvider;
 
 /**

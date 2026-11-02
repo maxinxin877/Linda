@@ -73,7 +73,7 @@ class ChatServiceImplTest {
         when(agentConfigService.buildForTrace(
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any()))
-                .thenReturn(new com.minicoze.server.common.exception.AgentRuntimeContext.AgentConfig(
+                .thenReturn(new com.minicoze.server.common.model.AgentRuntimeContext.AgentConfig(
                         1L, 7L, null, null, null, null, "", 0.7, null, 4096, null, Map.of()));
     }
 

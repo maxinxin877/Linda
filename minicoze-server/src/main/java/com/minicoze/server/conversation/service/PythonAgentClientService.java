@@ -2,7 +2,7 @@ package com.minicoze.server.conversation.service;
 
 import java.util.function.Consumer;
 
-import com.minicoze.server.common.exception.AgentStreamEvent;
+import com.minicoze.server.common.model.AgentStreamEvent;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
 
 /**

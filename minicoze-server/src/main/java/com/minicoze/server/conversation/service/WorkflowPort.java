@@ -2,7 +2,7 @@ package com.minicoze.server.conversation.service;
 
 import java.util.List;
 
-import com.minicoze.server.common.exception.agent.WorkflowMeta;
+import com.minicoze.server.common.model.agent.WorkflowMeta;
 
 /**
  * 工作流元数据端口（数据来源：核心 C）。定义在本模块的理由见 {@link PluginToolPort}：

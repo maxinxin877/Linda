@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
-import com.minicoze.server.common.exception.agent.KnowledgeBaseMeta;
+import com.minicoze.server.common.model.agent.KnowledgeBaseMeta;
 import com.minicoze.server.knowledge.service.KnowledgeBaseQueryService;
 import com.minicoze.server.knowledge.vo.KbBriefVO;
 

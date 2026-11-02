@@ -1,4 +1,4 @@
-package com.minicoze.server.common.exception.agent;
+package com.minicoze.server.common.model.agent;
 
 import java.util.List;
 

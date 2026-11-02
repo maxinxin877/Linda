@@ -143,7 +143,7 @@ class DevLlmConfigConditionalTest {
         //    不是函数式接口。DevLlmConfig 的注释里也记过这个坑。
         AgentInfoProvider realA = new AgentInfoProvider() {
             @Override
-            public com.minicoze.server.common.exception.agent.AgentInfo find(
+            public com.minicoze.server.common.model.agent.AgentInfo find(
                     Long agentId, boolean isPreview) {
                 return null;
             }

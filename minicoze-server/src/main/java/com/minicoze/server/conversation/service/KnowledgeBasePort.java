@@ -2,7 +2,7 @@ package com.minicoze.server.conversation.service;
 
 import java.util.List;
 
-import com.minicoze.server.common.exception.agent.KnowledgeBaseMeta;
+import com.minicoze.server.common.model.agent.KnowledgeBaseMeta;
 
 /**
  * 知识库元数据端口（数据来源：核心 B）。定义在本模块的理由见 {@link PluginToolPort}。

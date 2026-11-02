@@ -15,8 +15,8 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.minicoze.server.common.exception.agent.PluginToolMeta;
-import com.minicoze.server.common.exception.agent.WorkflowMeta;
+import com.minicoze.server.common.model.agent.PluginToolMeta;
+import com.minicoze.server.common.model.agent.WorkflowMeta;
 import com.minicoze.server.plugin.service.PluginService;
 import com.minicoze.server.workflow.service.WorkflowService;
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;

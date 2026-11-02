@@ -21,10 +21,10 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.minicoze.server.common.constant.SseEventType;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.exception.AgentRuntimeContext;
-import com.minicoze.server.common.exception.AgentStreamEvent;
-import com.minicoze.server.common.exception.agent.AgentInfo;
-import com.minicoze.server.common.exception.agent.AgentMetaBundle;
+import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.common.model.AgentStreamEvent;
+import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.model.agent.AgentMetaBundle;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
 import com.minicoze.server.conversation.dto.ChatRequestDTO;
 import com.minicoze.server.conversation.entity.MessageEntity;

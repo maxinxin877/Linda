@@ -1,8 +1,8 @@
 package com.minicoze.server.conversation.service;
 
-import com.minicoze.server.common.exception.AgentRuntimeContext;
-import com.minicoze.server.common.exception.agent.AgentInfo;
-import com.minicoze.server.common.exception.agent.AgentMetaBundle;
+import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.model.agent.AgentMetaBundle;
 
 /**
  * 装配 {@link AgentRuntimeContext}。

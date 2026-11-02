@@ -1,4 +1,4 @@
-package com.minicoze.server.common.exception;
+package com.minicoze.server.common.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -9,7 +9,7 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.minicoze.server.common.exception.agent.AgentInfo;
+import com.minicoze.server.common.model.agent.AgentInfo;
 
 /**
  * AgentInfo 契约测试（2026-10-27）。

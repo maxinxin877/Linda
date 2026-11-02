@@ -1,4 +1,4 @@
-package com.minicoze.server.common.exception;
+package com.minicoze.server.common.model;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;

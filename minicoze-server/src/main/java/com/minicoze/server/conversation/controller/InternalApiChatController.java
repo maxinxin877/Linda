@@ -17,7 +17,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.SseEventType;
 import com.minicoze.server.common.exception.BusinessException;
-import com.minicoze.server.common.exception.AgentRuntimeContext;
+import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.config.TraceExecutorConfig;
 import com.minicoze.server.conversation.dto.AgentRunRequestDTO;
 import com.minicoze.server.conversation.dto.ApiChatRequestDTO;
