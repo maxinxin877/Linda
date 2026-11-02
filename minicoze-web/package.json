@@ -8,19 +8,22 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "format": "prettier --write \"src/**/*.{ts,tsx,css}\""
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
+    "test:sse": "node scripts/sse.parser.test.mjs"
   },
   "dependencies": {
     "antd": "5.21.6",
     "axios": "1.7.7",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "react-router-dom": "6.26.2"
+    "react-router-dom": "6.26.2",
+    "styled-components": "^6.6.0"
   },
   "devDependencies": {
     "@eslint/js": "9.13.0",
     "@types/react": "18.3.11",
     "@types/react-dom": "18.3.1",
+    "@types/styled-components": "^5.1.36",
     "@vitejs/plugin-react": "4.3.2",
     "eslint": "9.13.0",
     "eslint-plugin-react-hooks": "5.0.0",
