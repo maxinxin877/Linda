@@ -12,8 +12,10 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -74,6 +76,22 @@ public class GlobalExceptionHandler {
                                          HttpServletResponse response) throws IOException {
         log.warn("request body not readable: {}", ex.getMessage());
         write(response, ErrorCode.PARAM_INVALID.getHttpStatus(), Result.fail(ErrorCode.PARAM_INVALID));
+    }
+
+    /** 必填请求参数缺失（如 /auth/oauth/callback 漏 provider）：客户端错误，不能落兜底 500 */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public void handleMissingParam(MissingServletRequestParameterException ex,
+                                   HttpServletResponse response) throws IOException {
+        log.warn("missing request parameter: {}", ex.getParameterName());
+        writeWithCode(response, ErrorCode.PARAM_INVALID, "缺少必要参数: " + ex.getParameterName());
+    }
+
+    /** 参数类型不匹配（如把非数字传给 Long 参数）：同属客户端参数错误 */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public void handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+                                   HttpServletResponse response) throws IOException {
+        log.warn("argument type mismatch: name={} value={}", ex.getName(), ex.getValue());
+        writeWithCode(response, ErrorCode.PARAM_INVALID, "参数类型不正确: " + ex.getName());
     }
 
     /** Accept 头无法满足（406）：不写 body，且不计入兜底 500 */

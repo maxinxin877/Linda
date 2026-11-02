@@ -1,6 +1,7 @@
 // minicoze-web/src/utils/request.ts
 import axios, { type AxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import type { ApiResult } from '../types/api';
+import type { CurrentUser } from '../types/auth';
 import { showError } from './message';
 import { refreshToken } from '../api/auth';
 import { setAuthenticated } from './token';
@@ -15,6 +16,22 @@ const instance = axios.create({
   headers: { 'Content-Type': 'application/json' },
   withCredentials: true // 允许携带 httpOnly Cookie
 });
+
+/**
+ * 单飞刷新：`_retry` 挂在各自的 AxiosRequestConfig 上，不是全局锁。
+ * 页面并发 3 个请求全 401（/auth/me、对话列表、Agent 列表）时会打出 3 次
+ * POST /auth/refresh 并下发 3 组 Cookie，这里复用同一个 Promise 只刷一次。
+ */
+let refreshing: Promise<CurrentUser> | null = null;
+
+function refreshOnce(): Promise<CurrentUser> {
+  if (!refreshing) {
+    refreshing = refreshToken().finally(() => {
+      refreshing = null;
+    });
+  }
+  return refreshing;
+}
 
 // 请求拦截器：每次请求自动带上 X-Trace-Id，方便后端链路追踪
 instance.interceptors.request.use((config) => {
@@ -40,7 +57,7 @@ instance.interceptors.response.use(
     if (status === 401 && !originalRequest._retry && !isAuthUrl && !isLoginPage) {
       originalRequest._retry = true;
       try {
-        await refreshToken();
+        await refreshOnce();
         return instance(originalRequest);
       } catch (refreshError) {
         setAuthenticated(false);

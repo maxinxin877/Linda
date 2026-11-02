@@ -57,14 +57,18 @@ public class JwtTokenProvider {
      *
      * <p>🔴 刻意不签发 username 等可变属性：令牌无过期机制，改了邮箱后旧令牌里的
      * username 仍是旧值，必然与库不一致。需要用户信息走 {@code GET /api/auth/me}。
+     *
+     * <p>{@code tv} 是令牌版本号，认证过滤器逐请求与库中值比对：改密后 +1，
+     * 此前签发的访问令牌立即失效（审查报告 P2 3.3）。
      */
-    public String createToken(Long userId, List<String> roles) {
+    public String createToken(Long userId, List<String> roles, long tokenVersion) {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(userId.toString())
                 .issuer(properties.getIssuer())
                 .claim("roles", roles)
                 .claim("type", "access")
+                .claim("tv", tokenVersion)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(properties.getExpireSeconds())))
                 // 显式固定算法：jjwt 默认按密钥长度自动选 HS256/384/512，会导致换密钥时算法漂移
@@ -72,14 +76,21 @@ public class JwtTokenProvider {
                 .compact();
     }
 
-    /** 签发刷新令牌；sub 同样存用户 ID，claim 结构与访问令牌一致仅 type 不同 */
-    public String createRefreshToken(Long userId, List<String> roles) {
+    /**
+     * 签发刷新令牌；sub 与 {@code tv} 同访问令牌，额外带标准 {@code jti}。
+     *
+     * <p>{@code jti} 会被写进 {@code user.refresh_jti}：刷新时只认库里那一张，
+     * 用过一次的旧刷新令牌立即作废（审查报告 P2 3.7）。
+     */
+    public String createRefreshToken(Long userId, List<String> roles, long tokenVersion, String jti) {
         Instant now = Instant.now();
         return Jwts.builder()
+                .id(jti)
                 .subject(userId.toString())
                 .issuer(properties.getIssuer())
                 .claim("roles", roles)
                 .claim("type", "refresh")
+                .claim("tv", tokenVersion)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(properties.getExpireSeconds() * 24)))
                 .signWith(secretKey, Jwts.SIG.HS256)

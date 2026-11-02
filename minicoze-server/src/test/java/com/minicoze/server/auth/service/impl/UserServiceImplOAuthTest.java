@@ -2,6 +2,7 @@ package com.minicoze.server.auth.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -12,9 +13,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import com.minicoze.server.auth.entity.User;
 import com.minicoze.server.auth.mapper.UserMapper;
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.exception.BusinessException;
 
 /**
  * {@link UserServiceImpl#findOrCreateOAuthUser} 的分支测试：首次登录新建、按邮箱绑定存量账号、
@@ -114,5 +118,32 @@ class UserServiceImplOAuthTest {
         assertEquals("github_331543425", created.getUsername());
         assertEquals("github_331543425", created.getNickname());
         verify(userMapper, never()).selectByEmail(any());
+    }
+
+    @Test
+    @DisplayName("🔴 昵称传空白串 → 40000，绝不静默清空（报告 P3 4.4）")
+    void rejectsBlankNickname() {
+        when(userMapper.selectById(2L)).thenReturn(storedUser("凝", null));
+
+        var ex = assertThrows(BusinessException.class,
+                () -> service.updateProfile(2L, "   ", null));
+
+        assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex.getCode(),
+                "空白昵称必须明确报错，存成空串会被前端悄悄回落到 username");
+        verify(userMapper, never()).updateById(any(User.class));
+    }
+
+    @Test
+    @DisplayName("🔴 改密成功后同事务吊销全部旧令牌（报告 P2 3.3）")
+    void revokesAllTokensAfterPasswordChange() {
+        User user = storedUser("凝", null);
+        user.setPassword(new BCryptPasswordEncoder().encode("old-pass"));
+        user.setRefreshJti("jti-current");
+        when(userMapper.selectById(2L)).thenReturn(user);
+
+        service.changePassword(2L, "old-pass", "new-pass");
+
+        verify(userMapper).updateById(user);
+        verify(userMapper).revokeTokens(2L);
     }
 }

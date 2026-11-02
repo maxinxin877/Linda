@@ -79,8 +79,8 @@ export default function ProfilePage() {
       pwdForm.resetFields();
       setPwdModalOpen(false);
       // 修改密码后建议重新登录
-      setTimeout(() => {
-        logout();
+      setTimeout(async () => {
+        await logout();
         navigate('/login');
       }, 1500);
     } catch {
@@ -147,7 +147,11 @@ export default function ProfilePage() {
           <Form.Item
             label="昵称"
             name="nickname"
-            rules={[{ max: 128, message: '昵称不能超过 128 字符' }]}
+            rules={[
+              // 后端会拒绝空白昵称（40000），这里先拦住，别等提交后才报错
+              { required: true, whitespace: true, message: '昵称不能为空' },
+              { max: 128, message: '昵称不能超过 128 字符' }
+            ]}
           >
             <Input placeholder="请输入昵称" />
           </Form.Item>

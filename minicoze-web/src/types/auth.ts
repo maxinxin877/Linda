@@ -31,7 +31,8 @@ export interface ChangePasswordRequest {
 
 /** 当前登录用户信息 */
 export interface CurrentUser {
-  id: number;
+  /** 用户 ID：后端按项目约定序列化为字符串，避免 JS number 精度丢失 */
+  id: string;
   /** 用户名，当前与 email 相同 */
   username: string;
   email: string;

@@ -21,8 +21,10 @@ export default function LoginPage() {
   useEffect(() => {
     const error = searchParams.get('error');
     if (error) {
+      // searchParams.get() 已解码一次，不能再 decodeURIComponent：
+      // 文案含裸 % 时（如 "100%"、GitHub 的 error_description）会抛 URIError 把页面搞白
       // 使用全局 message 代理（由 main.tsx 注入 AntD App 实例）
-      message.error(decodeURIComponent(error));
+      message.error(error);
     }
 
     const lastEmail = getLastLoginEmail();

@@ -48,16 +48,21 @@ function withSuspense(element: React.ReactNode) {
 }
 
 const router = createBrowserRouter([
-  // 根路径 + 欢迎页：打开网站先落地到这里
-  { path: '/', element: withSuspense(<WelcomePage />) },
-
-  // 登录 / 注册（访客守卫）
+  // 根路径 + 欢迎页：打开网站先落地到这里。
+  // 用 index 路由而不是「再来一条 path: '/'」——两条同 path 的路由同时命中 /，
+  // 只靠 score 排序 + 声明顺序解析，调整顺序或加子路由就会悄悄改掉落地页
   {
     path: '/',
-    element: withSuspense(<GuestGuard />),
     children: [
-      { path: 'login', element: withSuspense(<LoginPage />) },
-      { path: 'register', element: withSuspense(<RegisterPage />) }
+      { index: true, element: withSuspense(<WelcomePage />) },
+      {
+        // 无 path 的布局路由：只给子路由套访客守卫，本身不参与路径匹配
+        element: withSuspense(<GuestGuard />),
+        children: [
+          { path: 'login', element: withSuspense(<LoginPage />) },
+          { path: 'register', element: withSuspense(<RegisterPage />) }
+        ]
+      }
     ]
   },
 
