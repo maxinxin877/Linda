@@ -25,7 +25,8 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   datasource:
     # 完整 URL 优先；未设置时由 POSTGRES_HOST/PORT/DB 组合
-    url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}}"
+    #url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}}"
+    url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}?stringtype=unspecified}"
     username: ${POSTGRES_USER:minicoze}
     password: ${POSTGRES_PASSWORD:minicoze}
     driver-class-name: org.postgresql.Driver
@@ -39,6 +40,7 @@ spring:
   flyway:
     # 纯前端联调（无库）可置 FLYWAY_ENABLED=false；生产必须 true
     enabled: ${FLYWAY_ENABLED:true}
+    #enabled: false
     locations: classpath:db/migration
     # 已有表但无迁移历史时按版本 0 基线，保证 V1 不会被 baseline 静默跳过
     baseline-on-migrate: true
