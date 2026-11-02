@@ -41,6 +41,7 @@ from app.agent.schema import (
     AgentTool,
     SseEventType,
 )
+from app.agent.text_guard import ToolCallMarkupFilter
 from app.client.llm import LlmClient, ToolCallDelta
 from app.core.trace import current_trace_id
 from app.errors import AgentError, ErrorCode
@@ -145,6 +146,10 @@ class AgentRuntime:
             #    「LLM 调用轮数」变成「分片数」，落库后完全对不上真实成本。
             self._llm_call_count += 1
 
+            # 本轮正文的伪工具调用标记过滤（见 app/agent/text_guard.py）：
+            # 模型在拿不到 tools 时会把调用意图当普通文本吐出来，不能让它进正文。
+            text_guard = ToolCallMarkupFilter()
+
             async for delta in self.llm.stream_chat(
                 messages=messages,
                 model=self.config.model_name or None,
@@ -156,8 +161,10 @@ class AgentRuntime:
                 if delta.content:
                     if self._ttft_ms is None:
                         self._ttft_ms = int((time.monotonic() - self._started_at) * 1000)
-                    assistant_text_parts.append(delta.content)
-                    yield RuntimeEvent(SseEventType.TOKEN, {"text": delta.content})
+                    visible = text_guard.feed(delta.content)
+                    if visible:
+                        assistant_text_parts.append(visible)
+                        yield RuntimeEvent(SseEventType.TOKEN, {"text": visible})
                 elif delta.reasoning:
                     # 🔴 推理模型的思考过程。
                     #    走同一个 token 事件但带 reasoning=true 标记——
@@ -174,6 +181,16 @@ class AgentRuntime:
                 if delta.finish_reason:
                     finish_reason = delta.finish_reason
                 self._accumulate_usage(delta.usage)
+
+            # 流末尾把过滤器压着的尾巴放出来；被丢弃的块只记日志，不进正文
+            tail = text_guard.flush()
+            if tail:
+                assistant_text_parts.append(tail)
+                yield RuntimeEvent(SseEventType.TOKEN, {"text": tail})
+            if text_guard.suppressed:
+                logger.warning("[runtime] 模型正文里出现原始工具调用标记，已丢弃"
+                               "（tools 未下发或轮数触顶）traceId=%s",
+                               self.context.trace_id)
 
             assistant_text = "".join(assistant_text_parts)
 

@@ -89,12 +89,12 @@ async def invoke_tool(plugin_id: str, tool_code: str, request: Request) -> JSONR
     })
 
 
-@mock_app.post("/api/knowledge/retrieve")
+@mock_app.post("/api/internal/knowledge/retrieve")
 async def retrieve_knowledge(request: Request) -> JSONResponse:
-    """核心 B RAG v2.1 §2.12：POST /api/knowledge/retrieve"""
+    """核心 B RAG v2.1 §2.12：POST /api/internal/knowledge/retrieve"""
     body = await request.json()
     RECEIVED["knowledge"] = {
-        "path": "/api/knowledge/retrieve",
+        "path": "/api/internal/knowledge/retrieve",
         "body": body,
         "serviceToken": request.headers.get("x-service-token", ""),
     }
@@ -251,8 +251,8 @@ async def check_knowledge_client() -> None:
         await client.aclose()
 
     got = RECEIVED.get("knowledge", {})
-    check("路径是 /api/knowledge/retrieve",
-          got.get("path") == "/api/knowledge/retrieve",
+    check("路径是 /api/internal/knowledge/retrieve",
+          got.get("path") == "/api/internal/knowledge/retrieve",
           f"path={got.get('path')}")
     body = got.get("body", {})
     check("请求体含 query/agentId/conversationId",

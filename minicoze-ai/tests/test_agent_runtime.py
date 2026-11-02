@@ -465,6 +465,46 @@ async def test_streaming_tool_call_fragments_are_merged():
 
 
 @pytest.mark.asyncio
+async def test_degraded_round_drops_raw_tool_call_markup():
+    """降级轮里模型把调用意图当正文吐出来时，标记不能进 token 帧。
+
+    实测 deepseek-v4-pro：tools 被清空后它输出 ``<｜tool_calls>...``，
+    原样推给前端就是一堆尖括号（docs/40 第九节 P2-7）。
+    """
+    markup = ('<｜tool_calls>\n<｜｜invoke name="weather__get">\n'
+              '</｜｜invoke>\n</｜tool_calls>')
+    request = build_request_with_tools([{
+        "name": "weather__get",
+        "description": "查天气",
+        "parameters": {"type": "object", "properties": {}},
+        "refId": 200,
+    }])
+    request.tool_call_limit = 1
+
+    llm = FakeLlm([
+        [LlmDelta(tool_calls=[ToolCallDelta(id="c1", name="weather__get",
+                                            arguments="{}", index=0)],
+                  finish_reason="tool_calls")],
+        # 降级轮：先给一句正文，再吐标记，再给收尾正文。
+        # 同一轮必须是同一个列表（FakeLlm 的一个元素 = 一次 LLM 调用）。
+        [
+            LlmDelta(content="开始回答\n"),
+            LlmDelta(content=markup[:12]),
+            LlmDelta(content=markup[12:]),
+            LlmDelta(content="回答结束", finish_reason="stop"),
+        ],
+    ])
+
+    events = await collect(request, llm)
+    tokens = "".join(e["data"]["text"] for e in events
+                     if e["type"] == SseEventType.TOKEN)
+    assert "tool_calls" not in tokens
+    assert "invoke" not in tokens
+    # 标记块前后的正文一个字都不能少
+    assert tokens == "开始回答\n回答结束"
+
+
+@pytest.mark.asyncio
 async def test_knowledge_tool_only_exposed_when_bound():
     """没绑知识库时不给模型 knowledge_search 工具。"""
     llm = FakeLlm([[LlmDelta(content="ok", finish_reason="stop")]])

@@ -36,7 +36,9 @@ def java_url(path: str) -> str:
     return f"{settings.java_base_url.rstrip('/')}{settings.java_context_path.rstrip('/')}{path}"
 
 #: 检索路径。不含 context-path(/api)，由 :func:`java_url` 统一拼接。
-KNOWLEDGE_RETRIEVE_PATH = "/knowledge/retrieve"
+#: 核心 B 把它注册在内部通道下（InternalAuthFilter 保护 /internal/**），
+#: 少了 internal 段会被 Spring 直接判 404，而不是 401/40000。
+KNOWLEDGE_RETRIEVE_PATH = "/internal/knowledge/retrieve"
 
 
 class KnowledgeSearchUnavailable(RuntimeError):

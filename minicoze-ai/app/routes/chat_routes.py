@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import List, Dict, Any
 import json
@@ -11,10 +11,27 @@ load_dotenv()
 
 router = APIRouter(prefix="/chat", tags=["AI 对话"])
 
-client = OpenAI(
-    api_key=os.getenv("DEEPSEEK_API_KEY"),
-    base_url=os.getenv("DEEPSEEK_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-)
+#: 客户端懒加载用。缺 DEEPSEEK_API_KEY 时**只在真正调用 /ai/chat 时报错**，
+#: 不能在 import 期就抛——这个路由只服务工作流 LLM 节点，把它做成启动期强依赖，
+#: 会让没配该 key 的环境整个服务起不来（主对话链路跟着挂，问题现场离这里很远）。
+_client: OpenAI | None = None
+
+
+def _get_client() -> OpenAI:
+    global _client
+    if _client is None:
+        api_key = os.getenv("DEEPSEEK_API_KEY")
+        if not api_key:
+            raise HTTPException(status_code=503,
+                                detail="DEEPSEEK_API_KEY 未配置，/ai/chat 不可用")
+        _client = OpenAI(
+            api_key=api_key,
+            base_url=os.getenv("DEEPSEEK_BASE_URL",
+                              "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        )
+    return _client
+
+
 DEFAULT_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-v4.1-flash")
 
 class ChatRequest(BaseModel):
@@ -41,7 +58,7 @@ def chat_with_tools(request: ChatRequest):
     messages.extend(request.history)
     messages.append({'role': 'user', 'content': request.message})
     
-    response = client.chat.completions.create(
+    response = _get_client().chat.completions.create(
         model=request.model,
         messages=messages,
         tools=tools,
@@ -79,7 +96,7 @@ def chat_with_tools(request: ChatRequest):
             "content": json.dumps(tool_result, ensure_ascii=False)
         })
         
-        second_response = client.chat.completions.create(
+        second_response = _get_client().chat.completions.create(
             model=request.model,
             messages=messages
         )
