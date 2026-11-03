@@ -53,7 +53,8 @@ function FileUploader({
                 message.success('上传成功');
 
                 const uploaded = { url: res.fileUrl, name: (file as File).name } as UploadFile;
-                onUploadSuccess?.(uploaded, uploaded);
+                // antd 的 onUploadSuccess 签名是 (response, xhr?)：第一个是服务端响应，不是文件
+                onUploadSuccess?.(res.fileUrl, undefined);
                 onSuccess?.(res.fileUrl, uploaded);
             }
         }catch(error){
