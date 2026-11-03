@@ -6,7 +6,12 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
-/** agent_kb_binding Agent 挂库关系（直绑 agent_id，无版本；解绑 = 软删）。 */
+/**
+ * agent_kb_binding Agent 挂库关系（直绑 agent_id，无版本；解绑 = 软删）。
+ *
+ * <p>🔴 该表归 Agent 模块（核心 A）所有，RAG <b>只读</b>：本实体只用于检索时
+ * 按 agent 过滤绑定库、复用绑定上的 topK / 阈值，写入一律走核心 A 的接口。
+ */
 @TableName("agent_kb_binding")
 public class AgentKbBindingEntity {
 

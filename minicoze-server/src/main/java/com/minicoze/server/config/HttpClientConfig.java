@@ -85,4 +85,5 @@ public class HttpClientConfig {
     //    HTTP 模型客户端用），那个客户端是无引用死代码，已随本次合并一并删除。
     //    📌 2026-10-29 再合并 g-jiayuan：对方（39abfd8 起）也把这个 Bean 和
     //    modelBaseUrl 字段删掉了，与本注释结论一致，无需再改。
+    //    📌 2026-11-03 合并 merge-preview：对方同样没有恢复该 Bean，结论不变。
 }

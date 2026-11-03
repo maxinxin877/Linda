@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.knowledge.support.Fixtures;
 import com.minicoze.server.knowledge.support.RagIntegrationTestBase;
 import com.minicoze.server.knowledge.support.TestFileServer;
-import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -88,10 +87,10 @@ class MilestonesE2ETest extends RagIntegrationTestBase {
         // ---------- M4: bind -> hit; unbind -> miss; rebind -> hit ----------
         assertThat(internalHitCount()).isGreaterThanOrEqualTo(1);
 
-        assertThat(delete("/agents/" + AGENT_ID + "/knowledge-bases/" + m2).code()).isZero();
+        softDeleteBinding(AGENT_ID, Long.parseLong(m2));
         assertThat(internalHitCount()).isZero();
 
-        // A 侧无单条 POST，重绑用 PUT 全量表达
+// A 侧无单条 POST，重绑用 PUT 全量表达
         assertThat(put("/agents/" + AGENT_ID + "/knowledge-bases",
                 Map.of("items", List.of(Map.of("knowledgeBaseId", Long.parseLong(m2))))).code()).isZero();
         assertThat(internalHitCount()).isGreaterThanOrEqualTo(1);

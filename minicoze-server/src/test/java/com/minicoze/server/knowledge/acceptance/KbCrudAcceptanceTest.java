@@ -155,7 +155,7 @@ class KbCrudAcceptanceTest extends RagIntegrationTestBase {
     }
 
     @Test
-    @DisplayName("delete cascades: kb/doc/chunk soft-deleted, vectors removed, binding unwound")
+    @DisplayName("delete cascades: kb/doc/chunk soft-deleted, vectors removed, binding left untouched")
     void deleteCascade() {
         String kbId = createKb("Cascade");
         long kbPk = Long.parseLong(kbId);
@@ -170,6 +170,7 @@ class KbCrudAcceptanceTest extends RagIntegrationTestBase {
                 + "VALUES (?, ?, ?, 0, 'return policy')", chunkId, kbPk, docId);
         jdbc.update("INSERT INTO chunk_vector (chunk_id, embedding) VALUES (?, CAST(? AS vector))",
                 chunkId, vectorLiteral());
+        ensureAgent(agentId, TEST_USER_ID);
         jdbc.update("INSERT INTO agent_kb_binding (id, agent_id, knowledge_base_id) VALUES (?, ?, ?)",
                 bindingId, agentId, kbPk);
 
@@ -184,9 +185,11 @@ class KbCrudAcceptanceTest extends RagIntegrationTestBase {
                 Long.class, chunkId)).isEqualTo(1L);
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM chunk_vector WHERE chunk_id = ?", Long.class, chunkId)).isZero();
+        // 绑定表归核心 A 所有，RAG 不写：删库不再级联软删绑定行。
+        // 残留行不会被误用 —— 检索要求知识库自身 status = ACTIVE，库已删即不命中。
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM agent_kb_binding WHERE id = ? AND deleted_at IS NOT NULL",
-                Long.class, bindingId)).isEqualTo(1L);
+                Long.class, bindingId)).isZero();
 
         assertThat(get("/knowledge-bases/" + kbId).code()).isEqualTo(44001);
         assertThat(delete("/knowledge-bases/" + kbId).code()).isEqualTo(44001);

@@ -1,164 +1,159 @@
 # minicoze-server/src/main/resources/application.yml
-# 鍏ㄩ儴鏁忔劅閰嶇疆璧扮幆澧冨彉閲忥紱鏈枃浠朵笉鍚换浣曠湡瀹炲彛浠?
+# 全部敏感配置走环境变量；本文件不含任何真实口令
 server:
   port: 8080
   servlet:
-    # 瀵瑰璺緞 = context-path(/api) + Controller 璺緞锛?health -> /api/health锛?
+    # 对外路径 = context-path(/api) + Controller 路径（/health -> /api/health）
     context-path: /api
-  # 璁╂帴鍙ｆ枃妗ｇ殑 servers銆侀噸瀹氬悜绛夋纭瘑鍒粡 Nginx 杞彂鐨勫崗璁?涓绘満锛堜粎 Nginx 鑳借闂悗绔紝瀹夊叏锛?
+  # 让接口文档的 servers、重定向等正确识别经 Nginx 转发的协议/主机（仅 Nginx 能访问后端，安全）
   forward-headers-strategy: framework
 
 spring:
   application:
     name: minicoze-server
-  # 鏈湴鐩村惎鏃惰嚜鍔ㄨ鍙栥€屾湰鏈哄瘑閽ユ枃浠躲€?env.local锛堝凡 gitignore锛夛紝鏃犻渶鎵嬪姩 set 鐜鍙橀噺銆?
-  # 涓や釜鍊欓€夎矾寰勶細浠?minicoze-server 鐩綍鍚姩鐢ㄥ墠鑰咃紝浠庝粨搴撴牴鐩綍鍚姩鐢ㄥ悗鑰咃紱閮戒笉瀛樺湪鍒欒烦杩囥€?
-  # 鈿狅笍 鍙厑璁稿湪 .env.local 閲屾斁鏈満瀵嗛挜锛涚姝㈡妸鏍?.env 鐨?docker 鍊硷紙SPRING_DATASOURCE_URL銆丄I_SERVICE_URL 绛夛級鎶勮繘鍘伙紝
-  #    閭ｄ簺鍊奸噷鐨勪富鏈哄悕锛坧ostgres / ai-service锛夊彧鏈夊鍣ㄧ綉缁滆兘瑙ｆ瀽锛屾妱杩涙潵浼氬鑷存湰鏈鸿繛涓嶄笂搴撱€?
-  # 鈿狅笍 .env.local 涓嶅叆搴擄紙.gitignore 宸叉湁 `.env.local` 瑙勫垯锛夛紝Secret 鍙瓨鍦ㄤ簬鏈満涓?GitHub 鍚庡彴銆?
+  # 本地直启时自动读取「本机密钥文件」.env.local（已 gitignore），无需手动 set 环境变量。
+  # 两个候选路径：从 minicoze-server 目录启动用前者，从仓库根目录启动用后者；都不存在则跳过。
+  # ⚠️ 只允许在 .env.local 里放本机密钥；禁止把根 .env 的 docker 值（SPRING_DATASOURCE_URL、AI_SERVICE_URL 等）抄进去，
+  #    那些值里的主机名（postgres / ai-service）只有容器网络能解析，抄进来会导致本机连不上库。
+  # ⚠️ .env.local 不入库（.gitignore 已有 `.env.local` 规则），Secret 只存在于本机与 GitHub 后台。
   config:
     import: optional:file:.env.local[.properties],optional:file:../.env.local[.properties]
   main:
-    # 鏄惧紡澹版槑 Servlet 鏍堬細寮曞叆 webflux 浠呬负鑾峰彇 WebClient
+    # 显式声明 Servlet 栈：引入 webflux 仅为获取 WebClient
     web-application-type: servlet
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   datasource:
-    # 瀹屾暣 URL 浼樺厛锛涙湭璁剧疆鏃剁敱 POSTGRES_HOST/PORT/DB 缁勫悎
-    #url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}}"
+    # 完整 URL 优先；未设置时由 POSTGRES_HOST/PORT/DB 组合
+    # stringtype=unspecified 不能省：MyBatis-Plus 写 jsonb 列时按 varchar 传参，
+    # 缺了这个参数 PG 会报 "column xxx is of type json but expression is of type
+    # character varying"，表现为建插件工具、建工作流一律 50000。
     url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}?stringtype=unspecified}"
     username: ${POSTGRES_USER:minicoze}
     password: ${POSTGRES_PASSWORD:minicoze}
     driver-class-name: org.postgresql.Driver
     hikari:
-      # 鏁版嵁搴撴湭灏辩华鏃惰繛鎺ユ睜涓嶉樆濉炲惎鍔紱浣?Flyway 寮€鍚椂浠嶉渶杩炲簱鍋氳縼绉伙紙瑙佷笅鏂?flyway 娈碉級
+      # 数据库未就绪时连接池不阻塞启动；但 Flyway 开启时仍需连库做迁移（见下方 flyway 段）
       initialization-fail-timeout: -1
       connection-timeout: 3000
       maximum-pool-size: 5
       minimum-idle: 1
-  # 鏁版嵁搴撹縼绉伙細鑴氭湰浣嶄簬 classpath:db/migration锛屽懡鍚?V{鐗堟湰}__{鎻忚堪}.sql
+  # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本号}__{描述}.sql
+  # ⚠️ 版本号由团队「一人一个专属版本号」分配（V1.0~V1.9），禁止占用他人版本号，
+  #    对照表见 docs/08-后端包结构与命名规范.md §6.1。
   flyway:
-    # 绾墠绔仈璋冿紙鏃犲簱锛夊彲缃?FLYWAY_ENABLED=false锛涚敓浜у繀椤?true
+    # 纯前端联调（无库）可置 FLYWAY_ENABLED=false；生产必须 true
     enabled: ${FLYWAY_ENABLED:true}
-    #enabled: false
     locations: classpath:db/migration
-    # 宸叉湁琛ㄤ絾鏃犺縼绉诲巻鍙叉椂鎸夌増鏈?0 鍩虹嚎锛屼繚璇?V1 涓嶄細琚?baseline 闈欓粯璺宠繃
+    # 已有表但无迁移历史时按版本 0 基线。
+    # ⚠️ 因基线脚本本身是 V0，V0 不大于 baseline-version，会被判定为「已由基线覆盖」而跳过。
+    #这正是期望行为：V0 仅是打通迁移链路的占位脚本（SELECT 1），跳过无副作用。
+    # 真正的业务脚本用团队分配的专属版本号（V1.0 ~ V1.9），且须遵守团队数据库强制规范。
     baseline-on-migrate: true
     baseline-version: 0
     validate-on-migrate: true
-    # 馃敶 out-of-order=true锛氬厑璁搞€岀増鏈彿灏忎簬宸插簲鐢ㄧ増鏈€嶇殑杩佺Щ琚ˉ鎵ц銆?
-    #
-    # 銆愪负浠€涔堝繀椤诲紑銆戝洟闃熸槸 6 浜哄苟琛屽紑鍙戙€佸悇鑷竴涓笓灞炵増鏈彿锛岃皝鍏堝悎璋佸厛璺戙€?
-    # 浜庢槸銆屾垜鐨?V1.4銆嶅緢鍙兘鏅氫簬銆屽埆浜虹殑 V1.6.0銆嶆墠鍒拌揪 鈥斺€?Flyway 榛樿鍒ゅ畾涓?
-    # 涔卞簭锛坥ut-of-order锛夊苟鐩存帴鎷掔粷鍚姩锛屾姤閿欙細
-    #     Detected resolved migration not applied to database: 1.4.
-    # 杩欎釜鎶ラ敊浼?*鍗′綇鏁翠釜搴旂敤鐨勫惎鍔?*锛坒lywayInitializer 渚濊禆澶辫触 鈫?涓婁笅鏂囪捣涓嶆潵锛夛紝
-    # 灞炰簬銆岀増鏈彿鍒嗛厤銆嶈繖绉嶇函鍗忎綔闂涓嶈瀵艰嚧鐨勫彲鐢ㄦ€т簨鏁呫€?
-    #
-    # 銆愬畨鍏ㄥ悧銆慒lyway 鐨勪贡搴忔墽琛屼粛鎸夌増鏈彿鍗囧簭閫愪釜鎵ц锛岃涔変笉鍙橈紝鍙槸鍏佽鎻掗槦銆?
-    # 閰嶅悎鏈」鐩剼鏈叏閮ㄤ娇鐢?CREATE TABLE IF NOT EXISTS锛岄噸澶嶆墽琛屼篃鏄畨鍏ㄧ殑銆?
-    #
-    # 鈿狅笍 鍥㈤槦瑙勮寖銆岀鍗犱粬浜虹増鏈彿銆嶄粛鐒舵湁鏁?鈥斺€?鏈紑鍏宠В鍐崇殑鏄?*鎵ц椤哄簭**闂锛?
-    #    涓嶆槸**鐗堟湰鍙峰垎閰?*闂銆?
+    # 多人分支各占专属版本号，合并后必然出现「历史里已有 V1.6.4、又插入 V1.6.2」的乱序；
+    # 不开这个开关，Flyway 会以「out of order」直接拒绝启动（不是脚本写错了）。
     out-of-order: true
-    # 绂佹 clean锛岄伩鍏嶈鍒犲簱
+    # 禁止 clean，避免误删库
     clean-disabled: true
-    # 鏁版嵁搴撴湭灏辩华鏃堕噸璇曡繛鎺ワ紝鍑忓皯鍚姩绔炴€佸け璐?
+    # 数据库未就绪时重试连接，减少启动竞态失败
     connect-retries: 10
     connect-retries-interval: 3
   jackson:
-    # 鍗犱綅 data 蹇呴』搴忓垪鍖栦负 null锛堜笉鐪佺暐瀛楁锛?
+    # 占位 data 必须序列化为 null（不省略字段）
     default-property-inclusion: always
 
 mybatis-plus:
-  # 浠呭崰浣嶉厤缃細鏈樁娈典笉鐢熸垚 Mapper / Entity / XML
+  # 各业务模块的 Mapper / Entity 由模块负责人在自己的包下创建
   configuration:
     map-underscore-to-camel-case: true
-  # XML 鏄犲皠浣嶇疆锛歁P 榛樿鍊兼伆濂界浉鍚岋紝浣嗘樉寮忓啓鍑烘潵鎵嶇畻濂戠害锛堟敼鐩綍鏃朵笉浼氳闈欓粯蹇界暐锛?
-  # 鎸夋ā鍧楀垎瀛愮洰褰曪細resources/mapper/<module>/XxxMapper.xml
+  # XML 映射位置：MP 默认值恰好相同，但显式写出来才算契约（改目录时不会被静默忽略）
+  # 按模块分子目录：resources/mapper/<module>/XxxMapper.xml
   mapper-locations: classpath*:/mapper/**/*.xml
   global-config:
     banner: false
 
-# ===== 鎺ュ彛鏂囨。锛圞nife4j + springdoc OpenAPI 3锛?====
+# ===== 接口文档（Knife4j + springdoc OpenAPI 3）=====
 springdoc:
   api-docs:
-    # 鐢熶骇鐜璇锋妸 DOC_ENABLED 缃负 false锛堟垨缁?Nginx 灞忚斀 /api/doc.html锛?
+    # 生产环境请把 DOC_ENABLED 置为 false（或经 Nginx 屏蔽 /api/doc.html）
     enabled: ${DOC_ENABLED:true}
     path: /v3/api-docs
   swagger-ui:
     enabled: ${DOC_ENABLED:true}
     path: /swagger-ui.html
-  # 鍒嗙粍锛欿nife4j /doc.html 鍙充笂瑙掑垎缁勪笅鎷変娇鐢?
+  # 分组：Knife4j /doc.html 右上角分组下拉使用
+  # 按业务模块分组（模块包名变更时需同步维护此处）
   group-configs:
-    - group: minicoze-server
-      display-name: minicoze-server锛堝悗绔鏋讹級
-      packages-to-scan: com.minicoze.server
-      paths-to-match: /**
-    - group: conversation
-      display-name: 瀵硅瘽锛堟牳蹇?E锛?
-      packages-to-scan: com.minicoze.server.conversation
-      paths-to-match: /**
-    - group: agent
-      display-name: 鏅鸿兘浣擄紙鏍稿績 A锛?
-      packages-to-scan: com.minicoze.server.agent
-      paths-to-match: /**
-    - group: model
-      display-name: 妯″瀷绠＄悊
-      packages-to-scan: com.minicoze.server.modelmanagement
-      paths-to-match: /**
-    - group: knowledge
-      display-name: 鐭ヨ瘑搴擄紙RAG锛?
-      packages-to-scan: com.minicoze.server.knowledge
+    - group: system
+      display-name: 系统（健康检查）
+      packages-to-scan: com.minicoze.server.system
       paths-to-match: /**
     - group: auth
-      display-name: 璁よ瘉涓庣敤鎴?
+      display-name: 认证与用户
       packages-to-scan: com.minicoze.server.auth
+      paths-to-match: /**
+    - group: knowledge
+      display-name: 知识库（RAG）
+      packages-to-scan: com.minicoze.server.knowledge
+      paths-to-match: /**
+    - group: agent
+      display-name: 智能体（核心 A）
+      packages-to-scan: com.minicoze.server.agent
+      paths-to-match: /**
+    - group: conversation
+      display-name: 对话（核心 E）
+      packages-to-scan: com.minicoze.server.conversation
+      paths-to-match: /**
+    - group: model
+      display-name: 模型管理
+      packages-to-scan: com.minicoze.server.modelmanagement
       paths-to-match: /**
 
 knife4j:
-  # 鍏抽棴鍚?/doc.html 涓嶅彲鐢紙涓?springdoc 寮€鍏冲叡鐢?DOC_ENABLED锛?
+  # 关闭后 /doc.html 不可用（与 springdoc 开关共用 DOC_ENABLED）
   enable: ${DOC_ENABLED:true}
-  # 缃?true 鏃?UI 鏄剧ず銆岀敓浜х幆澧冨凡灞忚斀銆嶏紱褰诲簳鍏抽棴璇风敤 DOC_ENABLED=false
+  # 置 true 时 UI 显示「生产环境已屏蔽」；彻底关闭请用 DOC_ENABLED=false
   production: false
   setting:
     language: zh_cn
-  # 闇€瑕佽闂彛浠ゆ椂鎵撳紑 basic 璁よ瘉锛?
+  # 需要访问口令时打开 basic 认证：
   # basic:
   #   enable: true
   #   username: minicoze
   #   password: change-me
 
 minicoze:
-  # APP_ENV 鐢ㄤ簬鍚姩鏃ュ織涓殑鐜鏍囪瘑
+  # APP_ENV 用于启动日志中的环境标识
   app-env: ${APP_ENV:dev}
   ai:
-    # AI_SERVICE_URL 涓嶅惈 /ai锛屼唬鐮佸唴鍥哄畾鎷兼帴 /ai/chat銆?ai/chat/stream
+    # AI_SERVICE_URL 不含路径前缀，代码内固定拼接 /internal/agent/run（Q1 已定稿）
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}
-  # 妯″瀷绠＄悊锛堝熀纭€D锛変笓鐢?HTTP 瀹㈡埛绔€?
-  # 馃敶 绂佹澶嶇敤 aiRestClient锛堝叾 base-url 鎸囧悜 Python AI 鏈嶅姟锛?
-  # 馃敶 閰嶇疆閿墠缂€蹇呴』鏄?model-service 鑰屼笉鏄?model锛?
-  #    妯″瀷绠＄悊渚ц嚜宸辩殑 ModelProperties 涔熺敤 minicoze.model.*锛堥偅鏄畠璋冧笂娓哥殑鍦板潃锛夛紝
-  #    鍚屼竴 Spring 宸ョ▼鍐呭悓鍚嶉敭浼氫簰鐩歌鐩栵紙review/15 搂5.1 C1锛夈€?
-  # 馃敶 妯″瀷鐩綍涓嶅啀璧拌繖閲岋細鐩綍宸叉敼涓鸿繘绋嬪唴璋冪敤鍩虹 D 鐨?ModelConfigService
-  #    锛堝悓杩涚▼涓や釜妯″潡锛屽洖鐜?HTTP 鏃犳剰涔夛紱涓斿熀纭€ D 鐨?/models 鍙鐢ㄦ埛韬唤锛夈€?
-  #    鏈鎴风鐜板湪鍙湇鍔?ENV 鍏滃簳鍚戦噺鍖栵紙EnvEmbedder 澶嶇敤瀹冪殑瓒呮椂涓庤繛鎺ユ睜锛夈€?
+  # 模型管理（基础D）专用 HTTP 客户端。
+  # 🔴 禁止复用 aiRestClient（其 base-url 指向 Python AI 服务）
+  # 🔴 配置键前缀必须是 model-service 而不是 model：
+  #    模型管理侧自己的 ModelProperties 也用 minicoze.model.*（那是它调上游的地址），
+  #    同一 Spring 工程内同名键会互相覆盖（review/15 §5.1 C1）。
+  # 🔴 模型目录不再走这里：目录已改为进程内调用基础 D 的 ModelConfigService
+  #    （同进程两个模块，回环 HTTP 无意义；且基础 D 的 /models 只认用户身份）。
+  #    本客户端现在只服务 ENV 兜底向量化（EnvEmbedder 复用它的超时与连接池）。
   model-service:
     base-url: ${MODEL_SERVICE_URL:http://localhost:8080/api}
     connect-timeout-ms: ${MODEL_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${MODEL_READ_TIMEOUT:30000}
-  # 妯″瀷鏈嶅姟鍟?mock锛堟湰鍦拌仈璋冪敤锛夛細鍙浛銆屾湇鍔″晢銆嶈繖涓€璺?
-  # 寮€鍚悗鎻愪緵 /mock-model-service/provider/v1/embeddings锛圤penAI 鍏煎锛夛紝
-  # 鍑嵁鐢?mock 鐨?EmbeddingCredentialProvider 涓嬪彂锛堟寚鍚戞湰杩涚▼ mock 鏈嶅姟鍟嗭級銆?
-  # 鈿狅笍 妯″瀷鐩綍浠嶆潵鑷湡瀹炴ā鍨嬬鐞嗭細mock 寮€鍚椂涔熻鍏堝湪妯″瀷绠＄悊閲屽缓濂?embedding 妯″瀷銆?
+  # 模型服务商 mock（本地联调用）：只替「服务商」这一跳
+  # 开启后提供 /mock-model-service/provider/v1/embeddings（OpenAI 兼容），
+  # 凭据由 mock 的 EmbeddingCredentialProvider 下发（指向本进程 mock 服务商）。
+  # ⚠️ 模型目录仍来自真实模型管理：mock 开启时也要先在模型管理里建好 embedding 模型。
   mock:
     model-service:
-      # 榛樿鍏筹細mock 鍙敤浜庢湰鍦拌仈璋冿紝缁濅笉鑳藉甫杩涗换浣曞叡浜幆澧?
-      # 锛圓PP_ENV=prod 鎴栨縺娲?prod profile 鏃跺紑鍚?鈫?鐩存帴鍚姩澶辫触锛?
+      # 默认关：mock 只用于本地联调，绝不能带进任何共享环境
+      # （APP_ENV=prod 或激活 prod profile 时开启 → 直接启动失败）
       enabled: ${MOCK_MODEL_SERVICE_ENABLED:false}
-  # RAG 鏂囨。鍏ュ簱锛欵NV 鍏滃簳浠?local/dev 鑱旇皟鍙敤锛宲rod/test 蹇呴』鍏抽棴
+  # RAG 文档入库：ENV 兜底仅 local/dev 联调可用，prod/test 必须关闭
   embedding:
     allow-env-fallback: ${EMBEDDING_ALLOW_ENV_FALLBACK:false}
     base-url: ${EMBEDDING_BASE_URL:}
@@ -167,87 +162,80 @@ minicoze:
     dim: ${EMBEDDING_DIM:1024}
     batch-size: ${EMBEDDING_BATCH_SIZE:32}
   knowledge:
-    # 鍗曟壒鍚戦噺鍖栨壒澶у皬 / 鏂囨。鏁翠綋瓒呮椂锛堝垎閽燂級/ UPLOADED 琛ュ伩闃堝€硷紙鍒嗛挓锛?
+    # 单批向量化批大小 / 文档整体超时（分钟）/ UPLOADED 补偿阈值（分钟）
     embed-batch-size: ${KNOWLEDGE_EMBED_BATCH_SIZE:32}
     index-timeout-minutes: ${KNOWLEDGE_INDEX_TIMEOUT_MINUTES:30}
     uploaded-timeout-minutes: ${KNOWLEDGE_UPLOADED_TIMEOUT_MINUTES:30}
     retrieve-trace-retention-days: ${KNOWLEDGE_TRACE_RETENTION_DAYS:90}
     retrieve:
-      # 榛樿鏈€灏忕浉浼煎害锛氫笉鍚?Embedding 妯″瀷鐨勫垎鏁板垎甯冨樊寮傚緢澶э紝闃堝€煎繀椤婚殢妯″瀷鏍囧畾銆?
-      # 馃敶 2026-10-27 鐢ㄧ湡瀹炵櫨鐐?text-embedding-v4 鏍囧畾锛? 绡囨枃妗?/ 16 鏉′腑鏂?query锛夛細
-      #    鍛戒腑 query 鐨?top1 = 0.359~0.725锛堜腑浣?0.594锛夛紱鏃犲叧 query 鐨?top1 = 0.230~0.305銆?
-      #    涓よ€呴棿闅斿湪 [0.305, 0.359]锛屽彇 0.35 鈥斺€?0.7 浼氳 16 鏉￠噷鐨?8 鏉℃甯告煡璇?0 鍛戒腑銆?
-      #    鎹?Embedding 妯″瀷鍚庡繀椤婚噸鏂版爣瀹氾紙鏀硅繖涓敭鍗冲彲锛屼笉鐢ㄦ敼浠ｇ爜锛夈€?
+      # 默认最小相似度：不同 Embedding 模型的分数分布差异很大，阈值必须随模型标定。
+      # 🔴 2026-10-27 用真实百炼 text-embedding-v4 标定（3 篇文档 / 16 条中文 query）：
+      #    命中 query 的 top1 = 0.359~0.725（中位 0.594）；无关 query 的 top1 = 0.230~0.305。
+      #    两者间隔在 [0.305, 0.359]，取 0.35 —— 0.7 会让 16 条里的 8 条正常查询 0 命中。
+      #    换 Embedding 模型后必须重新标定（改这个键即可，不用改代码）。
       default-min-score: ${KNOWLEDGE_RETRIEVE_DEFAULT_MIN_SCORE:0.35}
     file-fetch:
-      # 鍏佽 fileUrl 鎸囧悜绉佺綉/鍥炵幆鍦板潃锛氫粎鏈湴鑱旇皟锛坒ile server 鍦?127.0.0.1锛夋墦寮€锛?
-      # 鐢熶骇蹇呴』 false 鈥斺€?鎵撳紑绛変簬鍏佽 SSRF 鎵撳唴缃戜笌浜戝厓鏁版嵁鍦板潃
+      # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，
+      # 生产必须 false —— 打开等于允许 SSRF 打内网与云元数据地址
       allow-private-addresses: ${KNOWLEDGE_FILE_FETCH_ALLOW_PRIVATE_ADDRESSES:false}
   cors:
-    # 閫楀彿鍒嗛殧锛涚敓浜х粡 Nginx 鍚屾簮璁块棶鏃跺簲鏀剁獎鎴栧叧闂?
+    # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
   internal:
-    # Java鈫擯ython 鍐呴儴閫氶亾浠ょ墝锛岃蛋 HTTP 澶?X-Service-Token銆?
-    # 鏈厤缃椂搴旂敤鍚姩澶辫触锛圫tartupConfigValidator fail-fast锛夛細
-    #    鍐呴儴鎺ュ彛娌℃湁绗簩鏉¤璇佽矾寰勶紝銆屾湭閰嶇疆鍒欐斁琛屻€嶇瓑浜庡鍏ㄧ綉鏁炲紑銆?
-    #    鏈湴璋冭瘯锛歟xport AGENT_INTERNAL_TOKEN=dev-internal-token
-    #    浠ょ墝瑕佹眰锛?= 32 瀛楄妭闅忔満涓诧紝娉ㄥ叆 .env / K8s Secret锛岀姝㈠叆搴撱€佺姝㈢‖缂栫爜銆?
-    #    杞崲鏈熷彲鍚屾椂閰嶇疆 primary + previous锛屾湇鍔＄鏆備笉鎺ュ彈鍙屽€硷紙寰?B7 鏀舵暃锛夈€?
+    # Java↔Python 内部通道令牌，走 HTTP 头 X-Service-Token。
+    # 🔴 未配置时应用启动失败（StartupConfigValidator fail-fast）：
+    #    内部接口没有第二条认证路径，「未配置则放行」等于对全网敞开。
+    #    本地调试：export AGENT_INTERNAL_TOKEN=dev-internal-token
+    #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
+    #    轮换期可同时配置 primary + previous，服务端暂不接受双值（待 B7 收敛）。
     token: ${AGENT_INTERNAL_TOKEN:}
-# 馃敶 鏈湴寮€鍙戜复鏃堕€氶亾锛氭牳蹇?A锛坅gent/agent_version 琛級涓庢牳蹇?D锛坢odel_config 琛級
-  #    閮借繕娌¤惤鍦版椂锛屾ā鍨嬭繛鎺ヤ俊鎭棤澶勫彲鍙栥€傚紑浜嗚繖涓紑鍏筹紝DevLlmConfig 浼氱敤涓嬮潰鐨?
-  #    閰嶇疆椤圭洿鎺ラ《鏇夸袱涓?Provider锛岃瀵硅瘽閾捐矾鑳藉厛璺戣捣鏉ャ€?
-  #    鈿狅笍 闃熷弸鐨勫疄鐜板悎骞跺悗**鍏虫帀杩欎釜寮€鍏?*锛堟垨鍒犳帀 DevLlmConfig锛夆€斺€?
-  #    涓や釜 ModelConnectionProvider 瀹炵幇鍚屾椂瀛樺湪浼氳 ObjectProvider 鎶?
-  #    NoUniqueBeanDefinitionException锛屽簲鐢ㄧ洿鎺ヨ捣涓嶆潵銆?
-  #    馃搶 2026-10-29 鏇存柊锛氭牳蹇?A锛坓-jiayuan锛変笌鍩虹 D锛堥檲鐫匡級鍧囧凡鍚堝叆锛?
-  #    鏈紑鍏?*蹇呴』淇濇寔 false**锛屽惁鍒?ObjectProvider.getIfAvailable() 蹇呮姏澶氬疄鐜板紓甯搞€?
+  # 本地开发临时通道：核心 A（agent/agent_version 表）与基础 D（model_config 表）
+  # 都还没落地时，模型连接信息无处可取。开了这个开关，DevLlmConfig 会用下面的
+  # 配置项直接顶替两个 Provider，让对话链路能先跑起来。
+  # ⚠️ 两个 ModelConnectionProvider 实现同时存在会让 ObjectProvider 抛
+  #    NoUniqueBeanDefinitionException，所以核心 A / 基础 D 都合并完成后
+  #    **必须保持 false**（DevLlmConfig 上有 @ConditionalOnProperty 守着）。
   dev:
     llm:
       enabled: ${DEV_LLM_ENABLED:false}
-      # OpenAI 鍏煎绔偣锛屼笉鍚?/chat/completions
+      # OpenAI 兼容端点，不带 /chat/completions
       base-url: ${DEV_LLM_BASE_URL:https://api.deepseek.com/v1}
-      # 馃敶 鍙粠鐜鍙橀噺娉ㄥ叆锛岀姝㈠啓杩涙湰鏂囦欢鎴栨彁浜よ繘浠撳簱
+      # 只从环境变量注入，禁止写进本文件或提交进仓库
       api-key: ${DEV_LLM_API_KEY:}
       model-name: ${DEV_LLM_MODEL_NAME:deepseek-v4-pro}
-      # 鍋囩殑 model_config.id锛屽彧涓鸿 AgentConfigServiceImpl 涓嶇煭璺?
+      # 假的 model_config.id，只为让 AgentConfigServiceImpl 不短路
       model-config-id: ${DEV_LLM_MODEL_CONFIG_ID:1}
-      # 鏈湴璋冭瘯鐢ㄧ殑鍘嗗彶涓婁笅鏂囪疆鏁般€傛牳蹇?A 宸叉帴鍏ワ紝鏀圭敱 agent_version.history_turns 鍐冲畾锛屾椤瑰け鏁堛€?
-      # 鐣欑┖ = 鐢ㄦ湇鍔＄榛樿 10 杞紱0 = 鏄庣‘涓嶅甫鍘嗗彶
+      # 本地调试用的历史上下文轮数。核心 A 已接入，改由 agent_version.history_turns
+      # 决定，此项失效：留空 = 用服务端默认 10 轮；0 = 明确不带历史
       history-turns: ${DEV_LLM_HISTORY_TURNS:}
-  # ===== 鍩虹 D锛氭ā鍨嬬鐞嗭紙docs/13-妯″瀷绠＄悊妯″潡鎺ュ彛涓庢暟鎹簱寮€鍙戠.md锛?====
+  # ===== model：模型管理（基础 D）=====
+  # 注意：核心 A 曾用 minicoze.model.base-url 走 HTTP 调模型接口，现已改为直接注入
+  #       ModelConfigService（2026-10-28），该配置项不再使用，已随 modelRestClient 一起清理。
   model:
-    # 馃搶 2026-10-29 鍐嶅悎骞?g-jiayuan锛氳繖閲屽師鏈夌殑 base-url 宸叉寜瀵规柟鍒犻櫎銆?
-    #    馃敶 娉ㄦ剰涓嶈鍜?knowledge.model-service.base-url 鎼炴贩鈥斺€旈偅鏄彟涓€涓汉閰嶇疆椤癸細
-    #      路 minicoze.model.base-url       鈫?鏈锛屾浘浠呬緵 A 鐨勬棫 HTTP 瀹㈡埛绔紝宸插垹
-    #      路 minicoze.knowledge.model-service.base-url 鈫?鐭ヨ瘑搴撶湡姝ｈ鐨勯偅涓?
-    #        锛坘nowledge/config/ModelHttpClientConfig 鐨?@Value 鏄?
-    #         ${minicoze.model-service.base-url}锛屼笉鏄湰椤癸級
-    #    鎴戞浘璇敞鎴愩€岀煡璇嗗簱妯″潡璇诲畠銆嶏紝瀹炴祴 grep 纭鏃犱换浣?Java 璇诲彇鏈」锛?
-    #    鍒犳帀涓嶅奖鍝嶇煡璇嗗簱銆?
+    # ----- 基础 D：API Key 加密 -----
     api-key:
-      # AES-256-GCM 涓诲瘑閽ワ細Base64(32 瀛楄妭)銆傜敓鎴愶細openssl rand -base64 32
-      # 馃敶 涓嶅叆搴撱€佷笉杩涗粨搴撱€佷笉杩涙棩蹇楋紱鏈厤缃椂 ApiKeyCryptoServiceImpl 鏋勯€犲櫒鐩存帴鎶涘紓甯革紙搴旂敤璧蜂笉鏉ワ級銆?
-      #    缁濅笉鍏佽"娌￠厤瀵嗛挜灏卞瓨鏄庢枃"銆?
+      # AES-256-GCM 主密钥：Base64(32 字节)。生成：openssl rand -base64 32
+      # 🔴 不入库、不进仓库、不进日志；未配置时 ApiKeyCryptoServiceImpl 构造器直接抛异常（应用起不来）。
+      #    绝不允许"没配密钥就存明文"。
       aes-key: ${MODEL_API_KEY_AES_KEY:}
-      # 鎸囩汗鐩愶細鍙敤浜?閲嶅 Key 鎻愮ず"锛屼笉鏄姞瀵嗗瘑閽?
+      # 指纹盐：只用于"重复 Key 提示"，不是加密密钥
       fingerprint-salt: ${MODEL_API_KEY_FP_SALT:minicoze-model-fp-v1}
     security:
-      # 浠呮湰鍦扮敤 mock 妯″瀷鏈嶅姟鑱旇皟鏃剁疆 true锛氭斁琛?http 涓庡唴缃?/ 鍥炵幆鍦板潃锛堥粯璁?false锛岄槻 SSRF锛?
+      # 仅本地用 mock 模型服务联调时置 true：放行 http 与内网 / 回环地址（默认 false，防 SSRF）
       allow-private-base-url: ${MODEL_ALLOW_PRIVATE_BASE_URL:false}
-    # 杩為€氭€ф帰娲伙紙POST /api/models/{id}/test锛?
+    # 连通性探活（POST /api/models/{id}/test）
     probe:
       connect-timeout-ms: ${MODEL_PROBE_CONNECT_TIMEOUT_MS:3000}
-      # 鎺㈡椿璇昏秴鏃讹細10s锛堢嫭绔嬩簬涓氬姟璋冪敤锛涙湰妯″潡宸蹭笉鍐嶄唬璋冧笂娓革級
+      # 探活读超时：10s（独立于业务调用；本模块已不再代调上游）
       read-timeout-ms: ${MODEL_PROBE_READ_TIMEOUT_MS:10000}
-      # 鍚屼竴妯″瀷鎺㈡椿鏈€灏忛棿闅旓紝闃茬媯鐐规妸 Key 鎵撶垎
+      # 同一模型探活最小间隔，防狂点把 Key 打爆
       min-interval-ms: ${MODEL_PROBE_MIN_INTERVAL_MS:5000}
   security:
-    # 閴存潈鎬诲紑鍏筹細false 鏃舵墍鏈夋帴鍙ｆ斁琛岋紙浠呴檺鑱旇皟/鍘嬫祴锛夛紝鐢熶骇蹇呴』 true
+    # 鉴权总开关：false 时所有接口放行（仅限联调/压测），生产必须 true
     enabled: ${AUTH_ENABLED:true}
-    # 鍏嶉壌鏉冪櫧鍚嶅崟锛氳矾寰勪笉鍚?context-path(/api) 鍓嶇紑銆?
-    # 娉ㄦ剰锛?agents銆?workflows銆?chat 鏄鏋舵湡鍗犱綅鎺ュ彛锛屾殏鏃舵斁琛岋紱
-    #       鎺ュ叆鐪熷疄涓氬姟閫昏緫鏃跺繀椤讳粠鐧藉悕鍗曠Щ闄わ紝鏀逛负闇€瑕佷护鐗屻€?
+    # 免鉴权白名单：路径不含 context-path(/api) 前缀。
+    # ⚠️ 骨架期占位接口 /agents、/workflows、/chat 已随包结构改造删除，
+    #    对应白名单条目同步移除；各模块接入真实业务后默认全部需要令牌。
     permit-all:
       - /health
       - /error
@@ -260,20 +248,20 @@ minicoze:
       - /swagger-ui/**
       - /webjars/**
       - /v3/api-docs/**
-      # 鍐呴儴閫氶亾锛氫笉鏀捐 JWT锛岀敱 InternalAuthFilter 鏍￠獙 X-Service-Token
+      # 内部通道：不放行 JWT，由 InternalAuthFilter 校验 X-Service-Token
       - /internal/**
   jwt:
-    # HS256 瀵嗛挜锛岃嚦灏?32 瀛楄妭锛汚PP_ENV=prod 鏃朵娇鐢ㄩ粯璁ゅ€间細鍚姩澶辫触
+    # HS256 密钥，至少 32 字节；APP_ENV=prod 时使用默认值会启动失败
     secret: ${JWT_SECRET:minicoze-dev-only-secret-please-change-me-32bytes}
-    # 鏈夋晥鏈燂紙绉掞級
+    # 有效期（秒）
     expire-seconds: ${JWT_EXPIRE_SECONDS:7200}
-    # 绛惧彂鑰咃紝瑙ｆ瀽鏃朵細鏍￠獙
+    # 签发者，解析时会校验
     issuer: ${JWT_ISSUER:minicoze-server}
-    # 浠ょ墝鎵€鍦ㄨ姹傚ご涓庡墠缂€锛堜唬鐮佸唴琛ョ┖鏍硷紝鍗?Authorization: Bearer <token>锛?
+    # 令牌所在请求头与前缀（代码内补空格，即 Authorization: Bearer <token>）
     header: ${JWT_HEADER:Authorization}
     prefix: ${JWT_PREFIX:Bearer}
   oauth:
-    # OAuth 2.0 鎺堟潈鐮佹祦绋嬮厤缃紱鏈厤缃椂鍥炶皟鎺ュ彛杩斿洖 OAUTH_NOT_CONFIGURED
+    # OAuth 2.0 授权码流程配置；未配置时回调接口返回 OAUTH_NOT_CONFIGURED
     redirect-uri: ${OAUTH_REDIRECT_URI:http://localhost:3000/oauth/callback}
     google:
       client-id: ${GOOGLE_CLIENT_ID:}
@@ -287,17 +275,17 @@ logging:
     root: ${LOG_LEVEL:INFO}
     com.minicoze.server: ${LOG_LEVEL:INFO}
 
-# ==================== 闃块噷浜?OSS 閰嶇疆 ====================
-# 鐢ㄩ€旓細鏂囦欢涓婁紶鏈嶅姟锛堝ご鍍忋€佹枃浠躲€佸浘鐗囩粺涓€瀛樺偍锛?
-# 瀵嗛挜浠庣幆澧冨彉閲忚鍙栵紙.env 鏂囦欢锛夛紝涓嶇‖缂栫爜
-# 鏂囨。锛歞ocs/file-upload-api.md
+# ==================== 阿里云 OSS 配置 ====================
+# 用途：文件上传服务（头像、文件、图片统一存储）
+# 密钥从环境变量读取（.env 文件），不硬编码
+# 文档：docs/file-upload-api.md
 aliyun:
   oss:
-    # OSS 璁块棶鍩熷悕锛堝崕涓?鏉窞锛?
+    # OSS 访问域名（华东1杭州）
     endpoint: ${ALIYUN_OSS_ENDPOINT:oss-cn-hangzhou.aliyuncs.com}
-    # Bucket 鍚嶇О
+    # Bucket 名称
     bucket: ${ALIYUN_OSS_BUCKET:minicoze-files}
-    # AccessKey ID锛堝繀椤讳粠鐜鍙橀噺璇伙紝涓嶅啓榛樿鍊硷級
+    # AccessKey ID（必须从环境变量读，不写默认值）
     access-key-id: ${ALIYUN_OSS_ACCESS_KEY_ID}
-    # AccessKey Secret锛堝繀椤讳粠鐜鍙橀噺璇伙紝涓嶅啓榛樿鍊硷級
+    # AccessKey Secret（必须从环境变量读，不写默认值）
     access-key-secret: ${ALIYUN_OSS_ACCESS_KEY_SECRET}

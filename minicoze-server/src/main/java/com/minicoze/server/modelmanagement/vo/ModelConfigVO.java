@@ -2,6 +2,8 @@ package com.minicoze.server.modelmanagement.vo;
 
 import java.time.OffsetDateTime;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
@@ -46,8 +48,10 @@ public record ModelConfigVO(
         String remark,
 
         @Schema(description = "创建时间（+08:00）", example = "2026-10-15T10:00:00+08:00")
+        @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ssXXX")
         OffsetDateTime createdAt,
 
         @Schema(description = "更新时间（+08:00）", example = "2026-10-15T10:00:00+08:00")
+        @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ssXXX")
         OffsetDateTime updatedAt) {
 }
