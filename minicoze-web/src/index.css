@@ -141,6 +141,15 @@ body {
   padding: 10px 12px;
 }
 
+.resource-grid .ant-typography-secondary {
+  line-height: 1.45;
+}
+
+.resource-grid .ant-typography.ant-typography-ellipsis {
+  display: block;
+  max-width: 100%;
+}
+
 .resource-grid .ant-btn {
   max-width: 100%;
   overflow: hidden;

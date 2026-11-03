@@ -34,7 +34,7 @@ export const getKnowledgeBases = () => http.get<{ list: KnowledgeBaseOption[] }>
 export const savePluginBindings = (id: string, items: Array<{ pluginId: string; enabled: boolean; sortOrder: number }>) => http.put<void>(`/agents/${id}/plugins`, { items });
 export const saveWorkflowBindings = (id: string, items: Array<{ workflowId: string; enabled: boolean; configJson?: Record<string, unknown> }>) => http.put<void>(`/agents/${id}/workflows`, { items });
 export const saveKnowledgeBindings = (id: string, items: Array<{ knowledgeBaseId: string; enabled: boolean; topK: number; scoreThreshold: number }>) => http.put<void>(`/agents/${id}/knowledge-bases`, { items });
-export interface ModelConfig { id: string; providerCode: string; providerName?: string; name: string; modelName: string; status: string; }
+export interface ModelConfig { id: string; providerCode: string; providerName?: string; name: string; modelName: string; modelType?: 'chat' | 'embedding' | string; embeddingDim?: number; status: string; }
 export interface ModelConfigPage { items?: ModelConfig[]; list?: ModelConfig[]; total: number; }
 export const getModelConfigs = () => http.get<ModelConfigPage>('/models', { params: { page: 1, pageSize: 100, onlyAvailable: true } });
 export const publishAgent = (id: string, revision: string) => http.post<{ agentId: string; versionId: string; versionNo: number; status: string }>(`/agents/${id}/publish`, { revision });
