@@ -26,6 +26,9 @@ public class CreateWorkflowRequestDTO {
     @NotNull(message = "definition 不能为空")
     private JsonNode definition;
 
+    @Schema(description = "入参 JSON Schema")
+    private JsonNode inputSchema;
+
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
     public String getCode() { return code; }
@@ -34,4 +37,7 @@ public class CreateWorkflowRequestDTO {
     public void setDescription(String description) { this.description = description; }
     public JsonNode getDefinition() { return definition; }
     public void setDefinition(JsonNode definition) { this.definition = definition; }
+
+    public JsonNode getInputSchema() { return inputSchema; }
+    public void setInputSchema(JsonNode inputSchema) { this.inputSchema = inputSchema; }
 }

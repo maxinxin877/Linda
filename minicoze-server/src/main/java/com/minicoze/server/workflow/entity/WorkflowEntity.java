@@ -22,6 +22,8 @@ public class WorkflowEntity {
     private String description;
     @TableField(typeHandler = JacksonTypeHandler.class)
     private JsonNode definition;
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private JsonNode inputSchema;
     private String status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -38,6 +40,11 @@ public class WorkflowEntity {
     public void setDescription(String description) { this.description = description; }
     public JsonNode getDefinition() { return definition; }
     public void setDefinition(JsonNode definition) { this.definition = definition; }
+
+    // 🔴 核心补全：inputSchema 的 getter/setter
+    public JsonNode getInputSchema() { return inputSchema; }
+    public void setInputSchema(JsonNode inputSchema) { this.inputSchema = inputSchema; }
+
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public LocalDateTime getCreatedAt() { return createdAt; }

@@ -47,6 +47,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         entity.setName(request.getName());
         entity.setDescription(request.getDescription());
         entity.setDefinition(request.getDefinition()); // 🌟 直接传 JsonNode
+        entity.setInputSchema(request.getInputSchema());
         entity.setStatus("draft");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
@@ -71,6 +72,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         if (request.getName() != null) entity.setName(request.getName());
         if (request.getDescription() != null) entity.setDescription(request.getDescription());
         if (request.getDefinition() != null) entity.setDefinition(request.getDefinition()); // 🌟 直接传 JsonNode
+        if (request.getInputSchema() != null) entity.setInputSchema(request.getInputSchema());
         // 🌟 新增：更新状态
         if (request.getStatus() != null) {
             entity.setStatus(request.getStatus());
@@ -218,6 +220,7 @@ public class WorkflowServiceImpl implements WorkflowService {
                 entity.getCode(),
                 entity.getDescription(),
                 entity.getDefinition(),
+                entity.getInputSchema(),
                 entity.getStatus(),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()

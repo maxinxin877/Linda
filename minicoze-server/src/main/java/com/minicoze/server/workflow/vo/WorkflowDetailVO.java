@@ -24,6 +24,9 @@ public record WorkflowDetailVO(
         @Schema(description = "画布 JSON")
         JsonNode definition,
 
+        @Schema(description = "入参 JSON Schema")
+        JsonNode inputSchema,
+
         @Schema(description = "状态")
         String status,
 
