@@ -38,7 +38,11 @@ export const http = {
   get: <T>(url: string, config?: AxiosRequestConfig): Promise<T> =>
     unwrap<T>(instance.get<ApiResult<T>>(url, config)),
   post: <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> =>
-    unwrap<T>(instance.post<ApiResult<T>>(url, data, config))
+    unwrap<T>(instance.post<ApiResult<T>>(url, data, config)),
+  delete: <T>(url: string, config?: AxiosRequestConfig): Promise<T> =>
+    unwrap<T>(instance.delete<ApiResult<T>>(url, config)),
+  put: <T>(url: string, data?:unknown, config?: AxiosRequestConfig): Promise<T> =>
+    unwrap<T>(instance.put<ApiResult<T>>(url, data, config)),
 };
 
 export default instance;

@@ -16,7 +16,8 @@ import {
   AppstoreOutlined,
   ApiOutlined,
   SettingOutlined,
-  ControlOutlined
+  ControlOutlined,
+  ReadOutlined
 } from '@ant-design/icons';
 import { App as AntdApp,Button, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { useResetRoute } from '@/utils/resetRoute';
@@ -68,11 +69,16 @@ function AppLayout() {
     // 知识库：侧边栏显示知识库目录 + 文件资源
     if (path.startsWith('/app/knowledge')) {
       return [
-        { key: '/app/knowledge', 
+        { 
+          key: '/app/knowledge', 
           icon: <DatabaseOutlined />, 
           label: <Link to="/app/knowledge">知识库</Link>, 
         },
-        { key: '/app/knowledge/files', icon: <FileOutlined />, label: <Link to="/app/knowledge/files">文件资源</Link>,style: { paddingLeft: '48px' }  },
+        {
+          key: '/app/knowledge/files', 
+          icon: <FileOutlined />, 
+          label: <Link to="/app/knowledge/files">文件资源</Link>,
+        },
       ];
     }
 
@@ -85,7 +91,8 @@ function AppLayout() {
       { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
       { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件</Link> },
       { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
-      { key: '/app/modalConfig', icon: <ControlOutlined />, label: <Link to="/app/modal-config">模型配置</Link> },
+      { key: '/app/modal-config', icon: <ControlOutlined />, label: <Link to="/app/modal-config">模型配置</Link> },
+      { key: '/app/help', icon: <ReadOutlined />, label: <Link to="/app/help">帮助中心</Link> },
       { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
     ];
   })();
@@ -104,6 +111,13 @@ function AppLayout() {
         { title: '工作台' },
       ];
     }
+    if (pathname === '/app/usage') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/home">工作台</Link> },
+        { title: '用量统计' },
+      ];
+    }
     if (pathname === '/app/agent') {
       return [
         { title: <Link to="/app">首页</Link> },
@@ -116,11 +130,18 @@ function AppLayout() {
         { title: '知识库' },
       ];
     }
-    if (pathname.startsWith('/app/knowledge/')) {
+    if (pathname.startsWith('/app/knowledge/files')) {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: <Link to="/app/knowledge">知识库</Link> },
         { title: '文件资源' },
+      ];
+    }
+    if (/^\/app\/knowledge\/\d+$/.test(pathname)) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/knowledge">知识库</Link> },
+        { title: '知识库详情' },
       ];
     }
     if (pathname === '/app/workflow') {
@@ -145,6 +166,12 @@ function AppLayout() {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: '模型配置' },
+      ];
+    }
+    if (pathname === '/app/help') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: '帮助中心' },
       ];
     }
     if (pathname === '/app/settings') {
@@ -215,8 +242,8 @@ function AppLayout() {
 
         <Content
           style={{
-            margin: '24px 16px',
-            padding: 24,
+            margin: '20px 16px',
+            padding: 10,
             background: colorBgContainer,
             borderRadius: borderRadiusLG,
           }}
