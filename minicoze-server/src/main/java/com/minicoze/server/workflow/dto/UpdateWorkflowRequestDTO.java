@@ -2,6 +2,7 @@ package com.minicoze.server.workflow.dto;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 @Schema(description = "更新工作流请求体")
@@ -18,6 +19,7 @@ public class UpdateWorkflowRequestDTO {
     private JsonNode definition;
 
     @Schema(description = "状态：draft/active/disabled")
+    @Pattern(regexp = "draft|active|disabled", message = "status 只能是 draft/active/disabled")
     private String status;
 
     @Schema(description = "入参 JSON Schema")

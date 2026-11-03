@@ -42,6 +42,9 @@ public class WorkflowServiceImpl implements WorkflowService {
         Long count = workflowMapper.selectCount(new LambdaQueryWrapper<WorkflowEntity>().eq(WorkflowEntity::getCode, request.getCode()));
         if (count > 0) throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT, "工作流 code 已存在");
 
+        // 🔴 升级版校验
+        validateInputSchema(request.getInputSchema());
+
         WorkflowEntity entity = new WorkflowEntity();
         entity.setCode(request.getCode());
         entity.setName(request.getName());
@@ -68,12 +71,14 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     @Override
     public WorkflowDetailVO updateWorkflow(String workflowId, UpdateWorkflowRequestDTO request) {
+        // 🔴 升级版校验
+        validateInputSchema(request.getInputSchema());
+
         WorkflowEntity entity = getEntityOrThrow(workflowId);
         if (request.getName() != null) entity.setName(request.getName());
         if (request.getDescription() != null) entity.setDescription(request.getDescription());
         if (request.getDefinition() != null) entity.setDefinition(request.getDefinition()); // 🌟 直接传 JsonNode
         if (request.getInputSchema() != null) entity.setInputSchema(request.getInputSchema());
-        // 🌟 新增：更新状态
         if (request.getStatus() != null) {
             entity.setStatus(request.getStatus());
         }
@@ -163,16 +168,10 @@ public class WorkflowServiceImpl implements WorkflowService {
                         .isNull(WorkflowEntity::getDeletedAt)
         );
 
-        // 组装并返回（不需要再 filter 了，因为查出来的都是干净的）
+        // 组装并返回
         return workflows.stream()
-                .map(w -> {
-                    Map<String, Object> map = new HashMap<>();
-                    map.put("id", String.valueOf(w.getId()));
-                    map.put("code", w.getCode());
-                    map.put("name", w.getName());
-                    map.put("description", w.getDescription() != null ? w.getDescription() : "");
-                    return map;
-                }).collect(Collectors.toList());
+                .map(this::toAgentMetaMap)
+                .collect(Collectors.toList());
     }
 
     @Override
@@ -185,17 +184,40 @@ public class WorkflowServiceImpl implements WorkflowService {
         );
 
         return workflows.stream()
-                .map(w -> {
-                    Map<String, Object> map = new HashMap<>();
-                    map.put("id", w.getId());
-                    map.put("code", w.getCode());
-                    map.put("name", w.getName());
-                    map.put("description", w.getDescription() != null ? w.getDescription() : "");
-                    return map;
-                }).collect(Collectors.toList());
+                .map(this::toAgentMetaMap)
+                .collect(Collectors.toList());
     }
 
     // ==================== 私有工具方法 ====================
+
+    /**
+     * 🔴 统一组装给核心 E 的 Map，避免两处代码分叉漏字段
+     */
+    private Map<String, Object> toAgentMetaMap(WorkflowEntity w) {
+        Map<String, Object> map = new HashMap<>();
+        map.put("id", String.valueOf(w.getId())); // 保持字符串防精度丢失
+        map.put("code", w.getCode());
+        map.put("name", w.getName());
+        map.put("description", w.getDescription() != null ? w.getDescription() : "");
+        map.put("inputSchema", w.getInputSchema()); // 🔴 核心字段
+        return map;
+    }
+
+    /**
+     * 🔴 校验 inputSchema 必须是 object 类型的 JSON Schema
+     */
+    private void validateInputSchema(JsonNode schema) {
+        if (schema == null) return;
+
+        if (!schema.isObject()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "inputSchema 必须是 JSON 对象");
+        }
+
+        JsonNode type = schema.get("type");
+        if (type != null && !"object".equals(type.asText())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "inputSchema.type 只能是 object");
+        }
+    }
 
     private WorkflowEntity getEntityOrThrow(String workflowId) {
         Long id;
