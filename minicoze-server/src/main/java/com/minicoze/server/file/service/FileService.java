@@ -1,5 +1,6 @@
 package com.minicoze.server.file.service;
 
+import com.minicoze.server.file.entity.FileEntity;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
@@ -13,5 +14,5 @@ public interface FileService {
      * @param type 文件类型（比如 avatar, image, file），用于在 OSS 里分目录存放
      * @return 上传成功后，阿里云返回的可以公开访问的完整 URL
      */
-    String uploadFile(MultipartFile file,String type);
+    FileEntity uploadFile(MultipartFile file, String type);
 }

@@ -142,16 +142,27 @@ function KnowledgeDetailPage() {
             检索测试
           </Button>
 
-          {/* 原有的上传按钮 */}
-          <FileUploader
-            type="file"
-            buttonText="上传文档"
-            onSuccess={(url) => {
-              console.log('文件已传到阿里云，URL是：', url);
-              message.success('上传成功，准备刷新列表');
-              fetchData();
-            }}
-          />
+          {/* 上传按钮 */}
+        <FileUploader
+          type="file"
+          buttonText="上传文档"
+          onSuccess={async (fileInfo) => {
+            console.log('拿到 fileId 了：', fileInfo.fileId);
+            
+            try {
+              // 调登记接口
+              await http.post(`/knowledge-bases/${id}/documents`, {
+                fileAssetId: fileInfo.fileId, 
+                originalName: fileInfo.fileName,
+              });
+              message.success('文档已成功登记到知识库！');
+            } catch (error) {
+              message.error('文档登记失败');
+              console.error('文档登记失败',error);
+            }
+            fetchData(); 
+          }}
+        />
         </Space>
       </div>
 

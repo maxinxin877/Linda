@@ -1,7 +1,7 @@
 // src/pages/FileListPage.tsx
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Typography, Table, Tag, Space, Button, message, Tabs, Input } from 'antd';
-import { DownloadOutlined, DeleteOutlined, EyeOutlined, SearchOutlined } from '@ant-design/icons';
+import { DownloadOutlined, DeleteOutlined, EyeOutlined, SearchOutlined} from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { FileItem } from '@/types/file'; 
 import FileUploader from '@/components/FileUploader';
@@ -11,12 +11,38 @@ import { ConfirmDelete } from '@/utils/confirm';
 const { Title } = Typography;
 
 function FileListPage() {
+  const [debouncedSearchText, setDebouncedSearchText] = useState('');
   const [data, setData] = useState<FileItem[]>([]);
   const [loading, setLoading] = useState(true);
   
   // 搜索和分类筛选的状态
   const [searchText, setSearchText] = useState('');
   const [activeTab, setActiveTab] = useState('all');
+
+   useEffect(() => {
+    if (!searchText) {
+      setDebouncedSearchText('');
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true); 
+    
+    const timer = setTimeout(() => {
+      setDebouncedSearchText(searchText);
+      setLoading(false); 
+    }, 3000);
+
+    return () => clearTimeout(timer);
+  }, [searchText]);
+
+  const filteredData = useMemo(() => {
+    return data.filter((item) => {
+      const matchSearch = item.fileName.toLowerCase().includes(debouncedSearchText.toLowerCase());
+      const matchTab = activeTab === 'all' || item.fileType === activeTab;
+      return matchSearch && matchTab;
+    });
+  }, [data, debouncedSearchText, activeTab]);
 
   const fetchFiles = async () => {
     try {
@@ -43,21 +69,15 @@ function FileListPage() {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
-  const renderType = (type: string) => {
+    const renderType = (type: string) => {
     const map: Record<string, { color: string; text: string }> = {
-      document: { color: 'blue', text: '文档' },
+      avatar: { color: 'green', text: '头像' },
       image: { color: 'purple', text: '图片' },
-      other: { color: 'default', text: '其他' },
+      file: { color: 'blue', text: '文档/文件' }, 
     };
     return <Tag color={map[type]?.color}>{map[type]?.text || '未知'}</Tag>;
   };
 
-  // 根据 Tabs 和 搜索框，过滤出要展示的数据
-  const filteredData = data.filter((item) => {
-    const matchSearch = item.fileName.toLowerCase().includes(searchText.toLowerCase());
-    const matchTab = activeTab === 'all' || item.fileType === activeTab;
-    return matchSearch && matchTab;
-  });
 
   const columns: ColumnsType<FileItem> = [
     { title: '文件名称', dataIndex: 'fileName', key: 'fileName', ellipsis: true },
@@ -110,8 +130,8 @@ function FileListPage() {
             prefix={<SearchOutlined />} 
             style={{ width: 250 }} 
             allowClear
-            value={searchText} //   绑定搜索状态
-            onChange={(e) => setSearchText(e.target.value)} // 监听输入
+            value={searchText} 
+            onChange={(e) => setSearchText(e.target.value)} 
           />
           <FileUploader
             type="file"
@@ -128,12 +148,12 @@ function FileListPage() {
         defaultActiveKey="all"
         items={[
           { key: 'all', label: '全部文件' },
-          { key: 'document', label: '文档' },
+          { key: 'file', label: '文档' },  
           { key: 'image', label: '图片' },
-          { key: 'other', label: '其他' },
+          { key: 'avatar', label: '头像' },
         ]}
         style={{ marginBottom: 16 }}
-        onChange={(key) => setActiveTab(key)} //  监听 Tab 切换
+        onChange={(key) => setActiveTab(key)} 
       />
 
       <Table
