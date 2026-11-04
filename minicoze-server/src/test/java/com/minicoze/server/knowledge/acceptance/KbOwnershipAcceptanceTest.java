@@ -30,7 +30,7 @@ class KbOwnershipAcceptanceTest extends RagIntegrationTestBase {
     /** 用户 B：与默认用户 A（9001）不同的真实 JWT 身份 */
     private static final long USER_B = 9002L;
 
-    /**
+/**
      * 被用于越权尝试的 Agent，用例内真建（见 {@link #createAgent(String)}）。
      *
      * 绑定入口合并到核心 A 后，写绑定会先校验 agent 行归属，假 id 直接 40400。

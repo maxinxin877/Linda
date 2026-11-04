@@ -2,6 +2,8 @@ package com.minicoze.server.agent.service.impl;
 
 import java.util.List;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -224,7 +226,7 @@ public class AgentServiceImpl implements AgentService {
         requireAgent(userId, agentId);
         return kbBindingMapper.selectActive(agentId).stream().map(e -> new ResourceBindingVO(
                 e.getId().toString(), agentId.toString(), e.getKnowledgeBaseId().toString(), e.getEnabled(),
-                e.getTopK(), e.getScoreThreshold(), null, e.getCreatedAt())).toList();
+                e.getTopK(), e.getScoreThreshold(), null, cn(e.getCreatedAt()))).toList();
     }
 
     @Override
@@ -253,7 +255,7 @@ public class AgentServiceImpl implements AgentService {
         requireAgent(userId, agentId);
         return workflowBindingMapper.selectActive(agentId).stream().map(e -> new ResourceBindingVO(
                 e.getId().toString(), agentId.toString(), e.getWorkflowId().toString(), e.getEnabled(),
-                null, null, e.getConfigJson(), e.getCreatedAt())).toList();
+                null, null, e.getConfigJson(), cn(e.getCreatedAt()))).toList();
     }
 
     @Override
@@ -266,13 +268,13 @@ public class AgentServiceImpl implements AgentService {
         if (agentMapper.selectOwnedActive(userId, agentId) == null) throw new BusinessException(ErrorCode.NOT_FOUND);
     }
 
-    @Override
+@Override
     public List<PluginBindingVO> getPluginBindings(Long userId, Long agentId) {
         requireAgent(userId, agentId);
         return agentPluginBindingMapper.selectAllActiveByAgentId(agentId).stream()
                 .map(e -> new PluginBindingVO(
                         e.getId().toString(), agentId.toString(), e.getPluginId().toString(),
-                        e.getEnabled(), e.getConfigJson(), e.getSortOrder(), e.getCreatedAt()))
+                        e.getEnabled(), e.getConfigJson(), e.getSortOrder(), cn(e.getCreatedAt())))
                 .toList();
     }
 
@@ -290,6 +292,7 @@ public class AgentServiceImpl implements AgentService {
                 entity.setAgentId(agentId);
                 entity.setPluginId(pluginId);
             }
+            // created_by 是绑定归属的唯一凭据（V1.6.4 补的列），落库时必须写当前用户
             entity.setCreatedBy(userId);
             entity.setEnabled(item.enabled() == null || item.enabled());
             entity.setConfigJson(item.configJson());
@@ -382,7 +385,7 @@ public class AgentServiceImpl implements AgentService {
         draft.setModelProvider(model.providerCode());
         draft.setModelName(model.modelName());
         int versionNo = agentVersionMapper.maxVersionNo(agentId) + 1;
-        LocalDateTime publishedAt = java.time.LocalDateTime.now();
+        LocalDateTime publishedAt = LocalDateTime.now(CN);
         AgentVersionEntity published = new AgentVersionEntity();
         published.setAgentId(agentId); published.setVersionNo(versionNo); published.setVersionType("PUBLISHED");
         published.setSystemPrompt(draft.getSystemPrompt()); published.setWelcomeMessage(draft.getWelcomeMessage());
@@ -409,7 +412,14 @@ public class AgentServiceImpl implements AgentService {
         snapshot.setConfigHash(sha256(config.toString()));
         snapshotMapper.insert(snapshot);
         if (agentMapper.publish(userId, agentId, published.getId(), request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
-        return new PublishAgentVO(agentId.toString(), published.getId().toString(), versionNo, "PUBLISHED", publishedAt);
+        return new PublishAgentVO(agentId.toString(), published.getId().toString(), versionNo, "PUBLISHED", cn(publishedAt));
+    }
+
+/** DB 是无时区 TIMESTAMP，统一按东八区解释（中国无夏令时） */
+    private static final ZoneOffset CN = ZoneOffset.ofHours(8);
+
+    private static OffsetDateTime cn(LocalDateTime value) {
+        return value == null ? null : OffsetDateTime.of(value, CN);
     }
 
     private String sha256(String value) {
@@ -458,8 +468,8 @@ public class AgentServiceImpl implements AgentService {
                 stringValue(agent.getPublishedVersionId()),
                 stringValue(agent.getRevision()),
                 stringValue(agent.getCreatedBy()),
-                agent.getCreatedAt(),
-                agent.getUpdatedAt());
+                cn(agent.getCreatedAt()),
+                cn(agent.getUpdatedAt()));
     }
 
     private AgentListItemVO toListItem(AgentEntity agent) {
@@ -470,8 +480,8 @@ public class AgentServiceImpl implements AgentService {
                 agent.getAvatarUrl(),
                 agent.getStatus(),
                 stringValue(agent.getRevision()),
-                agent.getCreatedAt(),
-                agent.getUpdatedAt());
+                cn(agent.getCreatedAt()),
+                cn(agent.getUpdatedAt()));
     }
 
     private String stringValue(Long value) {

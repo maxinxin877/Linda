@@ -25,7 +25,9 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   datasource:
     # 完整 URL 优先；未设置时由 POSTGRES_HOST/PORT/DB 组合
-    #url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}}"
+    # stringtype=unspecified 不能省：MyBatis-Plus 写 jsonb 列时按 varchar 传参，
+    # 缺了这个参数 PG 会报 "column xxx is of type json but expression is of type
+    # character varying"，表现为建插件工具、建工作流一律 50000。
     url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}?stringtype=unspecified}"
     username: ${POSTGRES_USER:minicoze}
     password: ${POSTGRES_PASSWORD:minicoze}
@@ -34,32 +36,27 @@ spring:
       # 数据库未就绪时连接池不阻塞启动；但 Flyway 开启时仍需连库做迁移（见下方 flyway 段）
       initialization-fail-timeout: -1
       connection-timeout: 3000
-      maximum-pool-size: 20
-      minimum-idle: 10
-  # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本}__{描述}.sql
+      # 🚀 压测优化：核心 C/F 提升并发能力（实测 30 并发写接口 0 超时）
+      # 用环境变量兜底，避免共享库/DBA 实例被固定 20 连接打满：
+      #   单人本地保持默认即可；多人共用一个 PG 时各自调小（如 DB_POOL_MAX=8）。
+      maximum-pool-size: ${DB_POOL_MAX:20}
+      minimum-idle: ${DB_POOL_MIN_IDLE:10}
+  # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本号}__{描述}.sql
+  # ⚠️ 版本号由团队「一人一个专属版本号」分配（V1.0~V1.9），禁止占用他人版本号，
+  #    对照表见 docs/08-后端包结构与命名规范.md §6.1。
   flyway:
     # 纯前端联调（无库）可置 FLYWAY_ENABLED=false；生产必须 true
     enabled: ${FLYWAY_ENABLED:true}
-    #enabled: false
     locations: classpath:db/migration
-    # 已有表但无迁移历史时按版本 0 基线，保证 V1 不会被 baseline 静默跳过
+    # 已有表但无迁移历史时按版本 0 基线。
+    # ⚠️ 因基线脚本本身是 V0，V0 不大于 baseline-version，会被判定为「已由基线覆盖」而跳过。
+    # 这正是期望行为：V0 仅是打通迁移链路的占位脚本（SELECT 1），跳过无副作用。
+    # 真正的业务脚本用团队分配的专属版本号（V1.0 ~ V1.9），且须遵守团队数据库强制规范。
     baseline-on-migrate: true
     baseline-version: 0
     validate-on-migrate: true
-    # 🔴 out-of-order=true：允许「版本号小于已应用版本」的迁移被补执行。
-    #
-    # 【为什么必须开】团队是 6 人并行开发、各自一个专属版本号，谁先合谁先跑。
-    # 于是「我的 V1.4」很可能晚于「别人的 V1.6.0」才到达 —— Flyway 默认判定为
-    # 乱序（out-of-order）并直接拒绝启动，报错：
-    #     Detected resolved migration not applied to database: 1.4.
-    # 这个报错会**卡住整个应用的启动**（flywayInitializer 依赖失败 → 上下文起不来），
-    # 属于「版本号分配」这种纯协作问题不该导致的可用性事故。
-    #
-    # 【安全吗】Flyway 的乱序执行仍按版本号升序逐个执行，语义不变，只是允许插队。
-    # 配合本项目脚本全部使用 CREATE TABLE IF NOT EXISTS，重复执行也是安全的。
-    #
-    # ⚠️ 团队规范「禁占他人版本号」仍然有效 —— 本开关解决的是**执行顺序**问题，
-    #    不是**版本号分配**问题。
+    # 多人分支各占专属版本号，合并后必然出现「历史里已有 V1.6.4、又插入 V1.6.2」的乱序；
+    # 不开这个开关，Flyway 会以「out of order」直接拒绝启动（不是脚本写错了）。
     out-of-order: true
     # 禁止 clean，避免误删库
     clean-disabled: true
@@ -71,7 +68,7 @@ spring:
     default-property-inclusion: always
 
 mybatis-plus:
-  # 仅占位配置：本阶段不生成 Mapper / Entity / XML
+  # 各业务模块的 Mapper / Entity 由模块负责人在自己的包下创建
   configuration:
     map-underscore-to-camel-case: true
   # XML 映射位置：MP 默认值恰好相同，但显式写出来才算契约（改目录时不会被静默忽略）
@@ -90,30 +87,31 @@ springdoc:
     enabled: ${DOC_ENABLED:true}
     path: /swagger-ui.html
   # 分组：Knife4j /doc.html 右上角分组下拉使用
+  # 按业务模块分组（模块包名变更时需同步维护此处）
   group-configs:
-    - group: minicoze-server
-      display-name: minicoze-server（后端骨架）
-      packages-to-scan: com.minicoze.server
+    - group: system
+      display-name: 系统（健康检查）
+      packages-to-scan: com.minicoze.server.system
       paths-to-match: /**
-    - group: conversation
-      display-name: 对话（核心 E）
-      packages-to-scan: com.minicoze.server.conversation
-      paths-to-match: /**
-    - group: agent
-      display-name: 智能体（核心 A）
-      packages-to-scan: com.minicoze.server.agent
-      paths-to-match: /**
-    - group: model
-      display-name: 模型管理
-      packages-to-scan: com.minicoze.server.modelmanagement
+    - group: auth
+      display-name: 认证与用户
+      packages-to-scan: com.minicoze.server.auth
       paths-to-match: /**
     - group: knowledge
       display-name: 知识库（RAG）
       packages-to-scan: com.minicoze.server.knowledge
       paths-to-match: /**
-    - group: auth
-      display-name: 认证与用户
-      packages-to-scan: com.minicoze.server.auth
+    - group: agent
+      display-name: 智能体（核心 A）
+      packages-to-scan: com.minicoze.server.agent
+      paths-to-match: /**
+    - group: conversation
+      display-name: 对话（核心 E）
+      packages-to-scan: com.minicoze.server.conversation
+      paths-to-match: /**
+    - group: model
+      display-name: 模型管理
+      packages-to-scan: com.minicoze.server.modelmanagement
       paths-to-match: /**
 
 knife4j:
@@ -123,41 +121,31 @@ knife4j:
   production: false
   setting:
     language: zh_cn
-  # 需要访问口令时打开 basic 认证：
-  # basic:
-  #   enable: true
-  #   username: minicoze
-  #   password: change-me
 
 minicoze:
   # APP_ENV 用于启动日志中的环境标识
   app-env: ${APP_ENV:dev}
   ai:
-    # AI_SERVICE_URL 不含 /ai，代码内固定拼接 /ai/chat、/ai/chat/stream
+    # AI_SERVICE_URL 不含路径前缀，代码内固定拼接 /internal/agent/run（Q1 已定稿）
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}
-  # 模型管理（基础D）专用客户端：RAG 建库校验（只读元数据列表）
+  # 模型管理（基础D）专用 HTTP 客户端。
   # 🔴 禁止复用 aiRestClient（其 base-url 指向 Python AI 服务）
   # 🔴 配置键前缀必须是 model-service 而不是 model：
   #    模型管理侧自己的 ModelProperties 也用 minicoze.model.*（那是它调上游的地址），
   #    同一 Spring 工程内同名键会互相覆盖（review/15 §5.1 C1）。
-  # 默认值指向本服务 8080 不是笔误：基础D 是同一 Spring Boot 工程内的模块，
-  # 按 review/15 §6 方案 B，RAG 直接调用模型管理的正式接口（契约只有一套）：
-  #   GET  {base-url}/models?modelType=embedding&onlyAvailable=true&page=1&pageSize=100 （分页，RAG 翻页拉全）
-  # 🔴 向量化不再走模型管理：RAG 传 modelConfigId 给模型管理，模型管理回
-  #    (apiKey, baseUrl, modelName)，RAG 直连服务商的 {baseUrl}/embeddings。
-  #    服务商的地址不在本文件配置 —— 它由模型管理按模型配置下发。
+  # 🔴 模型目录不再走这里：目录已改为进程内调用基础 D 的 ModelConfigService
+  #    （同进程两个模块，回环 HTTP 无意义；且基础 D 的 /models 只认用户身份）。
+  #    本客户端现在只服务 ENV 兜底向量化（EnvEmbedder 复用它的超时与连接池）。
   model-service:
     base-url: ${MODEL_SERVICE_URL:http://localhost:8080/api}
     connect-timeout-ms: ${MODEL_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${MODEL_READ_TIMEOUT:30000}
-  # 模型管理 mock（本地联调用）：基础 D 落地后整个 mock 包删除
-  # 开启后提供 /mock-model-service/models（模型元数据）与
-  # /mock-model-service/provider/v1/embeddings（服务商侧，OpenAI 兼容）。
-  # ⚠️ 必须同时把 MODEL_SERVICE_URL 设成 http://localhost:8080/api/mock-model-service
-  #    （默认的 http://localhost:8080/api 不带 /mock-model-service，RAG 调列表会 404；
-  #     启动日志会把正确的 base-url 原样打出来，照抄即可）
+  # 模型服务商 mock（本地联调用）：只替「服务商」这一跳
+  # 开启后提供 /mock-model-service/provider/v1/embeddings（OpenAI 兼容），
+  # 凭据由 mock 的 EmbeddingCredentialProvider 下发（指向本进程 mock 服务商）。
+  # ⚠️ 模型目录仍来自真实模型管理：mock 开启时也要先在模型管理里建好 embedding 模型。
   mock:
     model-service:
       # 默认关：mock 只用于本地联调，绝不能带进任何共享环境
@@ -177,48 +165,52 @@ minicoze:
     index-timeout-minutes: ${KNOWLEDGE_INDEX_TIMEOUT_MINUTES:30}
     uploaded-timeout-minutes: ${KNOWLEDGE_UPLOADED_TIMEOUT_MINUTES:30}
     retrieve-trace-retention-days: ${KNOWLEDGE_TRACE_RETENTION_DAYS:90}
+    # 默认最小相似度：不同 Embedding 模型的分数分布差异很大，阈值必须随模型标定。
+    # 🔴 2026-10-27 用真实百炼 text-embedding-v4 标定（3 篇文档 / 16 条中文 query）：
+    #    命中 query 的 top1 = 0.359~0.725（中位 0.594）；无关 query 的 top1 = 0.230~0.305。
+    #    两者间隔在 [0.305, 0.359]，取 0.35 —— 0.7 会让 16 条里的 8 条正常查询 0 命中。
+    #    换 Embedding 模型后必须重新标定（改这个键即可，不用改代码）。
+    retrieve:
+      default-min-score: ${KNOWLEDGE_RETRIEVE_DEFAULT_MIN_SCORE:0.35}
+    file-fetch:
+      # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，
+      # 生产必须 false —— 打开等于允许 SSRF 打内网与云元数据地址
+      allow-private-addresses: ${KNOWLEDGE_FILE_FETCH_ALLOW_PRIVATE_ADDRESSES:false}
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
   internal:
     # Java↔Python 内部通道令牌，走 HTTP 头 X-Service-Token。
-    # 未配置时应用启动失败（StartupConfigValidator fail-fast）：
+    # 🔴 未配置时应用启动失败（StartupConfigValidator fail-fast）：
     #    内部接口没有第二条认证路径，「未配置则放行」等于对全网敞开。
     #    本地调试：export AGENT_INTERNAL_TOKEN=dev-internal-token
     #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
     #    轮换期可同时配置 primary + previous，服务端暂不接受双值（待 B7 收敛）。
     token: ${AGENT_INTERNAL_TOKEN:}
-  # 🔴 本地开发临时通道：核心 A（agent/agent_version 表）与核心 D（model_config 表）
-  #    都还没落地时，模型连接信息无处可取。开了这个开关，DevLlmConfig 会用下面的
-  #    配置项直接顶替两个 Provider，让对话链路能先跑起来。
-  #    ⚠️ 队友的实现合并后**关掉这个开关**（或删掉 DevLlmConfig）——
-  #    两个 ModelConnectionProvider 实现同时存在会让 ObjectProvider 抛
-  #    NoUniqueBeanDefinitionException，应用直接起不来。
-  #    📌 2026-10-29 更新：核心 A（g-jiayuan）与基础 D（陈睿）均已合入，
-  #    本开关**必须保持 false**，否则 ObjectProvider.getIfAvailable() 必抛多实现异常。
+  # 本地开发临时通道：核心 A（agent/agent_version 表）与基础 D（model_config 表）
+  # 都还没落地时，模型连接信息无处可取。开了这个开关，DevLlmConfig 会用下面的
+  # 配置项直接顶替两个 Provider，让对话链路能先跑起来。
+  # ⚠️ 两个 ModelConnectionProvider 实现同时存在会让 ObjectProvider 抛
+  #    NoUniqueBeanDefinitionException，所以核心 A / 基础 D 都合并完成后
+  #    **必须保持 false**（DevLlmConfig 上有 @ConditionalOnProperty 守着）。
   dev:
     llm:
       enabled: ${DEV_LLM_ENABLED:false}
-      # OpenAI 兼容端点，不含 /chat/completions
+      # OpenAI 兼容端点，不带 /chat/completions
       base-url: ${DEV_LLM_BASE_URL:https://api.deepseek.com/v1}
-      # 🔴 只从环境变量注入，禁止写进本文件或提交进仓库
+      # 只从环境变量注入，禁止写进本文件或提交进仓库
       api-key: ${DEV_LLM_API_KEY:}
       model-name: ${DEV_LLM_MODEL_NAME:deepseek-v4-pro}
       # 假的 model_config.id，只为让 AgentConfigServiceImpl 不短路
       model-config-id: ${DEV_LLM_MODEL_CONFIG_ID:1}
-      # 本地调试用的历史上下文轮数。核心 A 已接入，改由 agent_version.history_turns 决定，此项失效。
-      # 留空 = 用服务端默认 10 轮；0 = 明确不带历史
+      # 本地调试用的历史上下文轮数。核心 A 已接入，改由 agent_version.history_turns
+      # 决定，此项失效：留空 = 用服务端默认 10 轮；0 = 明确不带历史
       history-turns: ${DEV_LLM_HISTORY_TURNS:}
-  # ===== 基础 D：模型管理（docs/13-模型管理模块接口与数据库开发稿.md）=====
+  # ===== model：模型管理（基础 D）=====
+  # 注意：核心 A 曾用 minicoze.model.base-url 走 HTTP 调模型接口，现已改为直接注入
+  #       ModelConfigService（2026-10-28），该配置项不再使用，已随 modelRestClient 一起清理。
   model:
-    # 📌 2026-10-29 再合并 g-jiayuan：这里原有的 base-url 已按对方删除。
-    #    🔴 注意不要和 knowledge.model-service.base-url 搞混——那是另一个人配置项：
-    #      · minicoze.model.base-url       ← 本处，曾仅供 A 的旧 HTTP 客户端，已删
-    #      · minicoze.knowledge.model-service.base-url ← 知识库真正读的那个
-    #        （knowledge/config/ModelHttpClientConfig 的 @Value 是
-    #         ${minicoze.model-service.base-url}，不是本项）
-    #    我曾误注成「知识库模块读它」，实测 grep 确认无任何 Java 读取本项，
-    #    删掉不影响知识库。
+    # ----- 基础 D：API Key 加密 -----
     api-key:
       # AES-256-GCM 主密钥：Base64(32 字节)。生成：openssl rand -base64 32
       # 🔴 不入库、不进仓库、不进日志；未配置时 ApiKeyCryptoServiceImpl 构造器直接抛异常（应用起不来）。
@@ -240,8 +232,8 @@ minicoze:
     # 鉴权总开关：false 时所有接口放行（仅限联调/压测），生产必须 true
     enabled: ${AUTH_ENABLED:true}
     # 免鉴权白名单：路径不含 context-path(/api) 前缀。
-    # 注意：/agents、/workflows、/chat 是骨架期占位接口，暂时放行；
-    #       接入真实业务逻辑时必须从白名单移除，改为需要令牌。
+    # ⚠️ 骨架期占位接口 /agents、/workflows、/chat 已随包结构改造删除，
+    #    对应白名单条目同步移除；各模块接入真实业务后默认全部需要令牌。
     permit-all:
       - /health
       - /error

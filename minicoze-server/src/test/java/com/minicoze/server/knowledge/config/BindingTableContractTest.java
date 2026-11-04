@@ -78,7 +78,7 @@ class BindingTableContractTest {
 
         assertThat(BindingTableContract.verify(new BindingTableContract.Snapshot(columns, List.of(conflictIndex()))))
                 .anyMatch(v -> v.contains("列 created_by 缺失"))
-                .anyMatch(v -> v.contains("越权") || v.contains("解别人的绑定"));
+                .anyMatch(v -> v.contains("归属"));
     }
 
     @Test
@@ -150,12 +150,12 @@ class BindingTableContractTest {
     }
 
     @Test
-    @DisplayName("归属声明：DDL 归 Agent 模块，RAG 只消费")
+    @DisplayName("归属声明：DDL 与写入归 Agent 模块，RAG 只读")
     void ownershipIsDeclared() {
         assertThat(BindingTableContract.OWNER_MODULE).contains("Agent");
         assertThat(BindingTableContract.OWNERSHIP_NOTE)
                 .contains("DDL")
-                .contains("只消费")
+                .contains("只读")
                 .contains("IF NOT EXISTS");
     }
 

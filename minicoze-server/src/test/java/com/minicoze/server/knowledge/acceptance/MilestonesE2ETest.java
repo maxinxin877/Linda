@@ -88,10 +88,10 @@ class MilestonesE2ETest extends RagIntegrationTestBase {
         // ---------- M4: bind -> hit; unbind -> miss; rebind -> hit ----------
         assertThat(internalHitCount()).isGreaterThanOrEqualTo(1);
 
-        assertThat(delete("/agents/" + AGENT_ID + "/knowledge-bases/" + m2).code()).isZero();
+        softDeleteBinding(AGENT_ID, Long.parseLong(m2));
         assertThat(internalHitCount()).isZero();
 
-        // A 侧无单条 POST，重绑用 PUT 全量表达
+// A 侧无单条 POST，重绑用 PUT 全量表达
         assertThat(put("/agents/" + AGENT_ID + "/knowledge-bases",
                 Map.of("items", List.of(Map.of("knowledgeBaseId", Long.parseLong(m2))))).code()).isZero();
         assertThat(internalHitCount()).isGreaterThanOrEqualTo(1);

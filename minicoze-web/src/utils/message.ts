@@ -17,3 +17,21 @@ export function showError(text: string): void {
     console.error(`[minicoze-web] ${text}`);
   }
 }
+
+/** 成功提示：文案统一「xxx成功」 */
+export function showSuccess(text: string): void {
+  if (messageApi) {
+    messageApi.success(text);
+  } else {
+    console.info(`[minicoze-web] ${text}`);
+  }
+}
+
+/** 警告提示：用户操作不当时的轻提示 */
+export function showWarning(text: string): void {
+  if (messageApi) {
+    messageApi.warning(text);
+  } else {
+    console.warn(`[minicoze-web] ${text}`);
+  }
+}

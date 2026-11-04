@@ -7,7 +7,6 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
-import com.minicoze.server.knowledge.service.BindingService;
 import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
@@ -41,18 +40,15 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final KnowledgeBaseMapper knowledgeBaseMapper;
     private final ModelCatalogClient modelCatalogClient;
     private final DocumentService documentService;
-    private final BindingService bindingService;
     private final ObjectProvider<EnvEmbedder> envEmbedderProvider;
 
     public KnowledgeBaseServiceImpl(KnowledgeBaseMapper knowledgeBaseMapper,
                                     ModelCatalogClient modelCatalogClient,
                                     DocumentService documentService,
-                                    BindingService bindingService,
                                     ObjectProvider<EnvEmbedder> envEmbedderProvider) {
         this.knowledgeBaseMapper = knowledgeBaseMapper;
         this.modelCatalogClient = modelCatalogClient;
         this.documentService = documentService;
-        this.bindingService = bindingService;
         this.envEmbedderProvider = envEmbedderProvider;
     }
 
@@ -196,7 +192,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         Long userId = CurrentUserHolder.requireUserId();
         knowledgeBaseMapper.softDelete(kbId, userId);
         documentService.softDeleteByKb(kbId);
-        bindingService.softDeleteByKb(kbId);
+        // 不再级联软删 agent_kb_binding：该表归 Agent 模块（核心 A）所有，RAG 只读不写。
+        // 残留的绑定行不会被误用 —— 运行时检索要求知识库自身 status = ACTIVE，库已删即不命中。
     }
 
     /** 内部服务通道豁免归属过滤（内部身份没有 userId）；用户通道按 created_by 过滤 */

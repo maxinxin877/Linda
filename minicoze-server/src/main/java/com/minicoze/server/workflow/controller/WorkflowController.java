@@ -63,22 +63,10 @@ public class WorkflowController {
         workflowService.deleteWorkflow(workflowId);
         return Result.success(null);
     }
-/*
-    @Operation(summary = "查询工作流被哪些 Agent 绑定", description = "删除工作流前置校验，做删除保护")
-    @GetMapping("/{workflowId}/bind-agents")
-    public Result<Map<String, Object>> listAgentsByWorkflow(@PathVariable String workflowId) {
 
-        List<BindingVO> list = bindingService.listAgentsByWorkflow(workflowId);
-
-        // 包装成契约格式
-        Map<String, Object> data = new HashMap<>();
-        data.put("total", list.size());
-        data.put("list", list);
-
-        return Result.success(data);
-    }
-
- */
+    // 「查询工作流被哪些 Agent 绑定」接口已随绑定表移交核心 A 一并下线：
+    // agent_workflow_binding 的读取归 agent 模块，本模块不再直连绑定表，
+    // 否则又是跨模块引用对方 Mapper（见 AGENTS.md 二-3）。
 
     @Operation(summary = "执行工作流", description = "核心 E 或测试调用此接口运行工作流")
     @PostMapping("/run")
