@@ -24,12 +24,14 @@ public class FileController {
     public Result<FileUploadVO>upload(
             @RequestParam("file") MultipartFile file,
             @RequestParam("type") String type){
-        String fileUrl = fileService.uploadFile(file,type);
+        FileEntity entity = fileService.uploadFile(file, type);
+
 
         FileUploadVO vo = new FileUploadVO();
-        vo.setFileUrl(fileUrl);
-        vo.setFileName(file.getOriginalFilename());
-        vo.setFileSize(file.getSize());
+        vo.setFileId(String.valueOf(entity.getId()));
+        vo.setFileUrl(entity.getFileUrl());
+        vo.setFileName(entity.getFileName());
+        vo.setFileSize(entity.getFileSize());
 
         return Result.success(vo);
     }

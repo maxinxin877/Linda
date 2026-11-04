@@ -33,7 +33,7 @@ public class FileServiceImpl implements FileService {
     private String endpoint;
 
     @Override
-    public String uploadFile(MultipartFile file,String type){
+    public FileEntity uploadFile(MultipartFile file,String type){
         try{
     //       取文件后缀
             String originalFilename = file.getOriginalFilename();
@@ -60,12 +60,11 @@ public class FileServiceImpl implements FileService {
             entity.setFileSize(file.getSize());
             entity.setFileType(type);
             entity.setMimeType(file.getContentType());
-            // entity.setUploaderId("xxx"); // 获取到用户ID，可以加上
             entity.setCreatedAt(LocalDateTime.now());
             fileMapper.insert(entity);
 
             // 返回访问路径
-            return fileUrl;
+            return entity;
 
         }catch (IOException e){
             throw new RuntimeException("文件上传失败", e);
