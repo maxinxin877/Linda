@@ -7,6 +7,15 @@ import { refreshToken } from '../api/auth';
 import { setAuthenticated } from './token';
 import { generateTraceId, TRACE_ID_HEADER } from './trace';
 
+/**
+ * 请求配置：在 AxiosRequestConfig 之上多一个 `silent`。
+ *
+ * 拦截器与 unwrap 默认会把每个失败都弹成 toast，这对单页单请求是对的；
+ * 但「列表 + 并发拉 N 个详情」这类扇出场景，后端一挂就会叠出 N+1 条一模一样的提示，
+ * 看起来像页面做坏了。silent=true 让这一次请求只抛错、不弹 toast，由调用方自己降级。
+ */
+export type RequestConfig = AxiosRequestConfig & { silent?: boolean };
+
 /** 统一基址：VITE_API_BASE_URL（构建期注入，默认 /api） */
 export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? '/api';
 
@@ -68,8 +77,11 @@ instance.interceptors.response.use(
     }
 
     // 优先使用后端返回的业务 message，其次按 HTTP 状态给通用提示
+    // silent 请求只抛错不弹提示，由调用方自己降级（并发扇出场景后端一挂会叠出 N 条同款 toast）
     const backendMessage = error.response?.data?.message;
-    showError(backendMessage || httpStatusText(status) || error.message || '网络异常');
+    if (!(error.config as RequestConfig | undefined)?.silent) {
+      showError(backendMessage || httpStatusText(status) || error.message || '网络异常');
+    }
     return Promise.reject(error);
   }
 );
@@ -86,12 +98,17 @@ function httpStatusText(status?: number): string | undefined {
   }
 }
 
-/** 校验业务码：非 0 视为业务失败（HTTP 仍为 200），提示并抛错 */
-function unwrap<T>(promise: Promise<AxiosResponse<ApiResult<T>>>): Promise<T> {
+/** 校验业务码：非 0 视为业务失败（HTTP 仍为 200），提示并抛错；silent 时只抛错不提示 */
+function unwrap<T>(
+  promise: Promise<AxiosResponse<ApiResult<T>>>,
+  silent?: boolean
+): Promise<T> {
   return promise.then((response) => {
     const result = response.data;
     if (result && typeof result.code === 'number' && result.code !== 0) {
-      showError(result.message || `请求失败（code=${result.code}）`);
+      if (!silent) {
+        showError(result.message || `请求失败（code=${result.code}）`);
+      }
       return Promise.reject(new Error(result.message || `code=${result.code}`));
     }
     return (result ? result.data : null) as T;
@@ -100,16 +117,16 @@ function unwrap<T>(promise: Promise<AxiosResponse<ApiResult<T>>>): Promise<T> {
 
 /** 类型友好的请求封装：直接返回统一结构中的 data */
 export const http = {
-  get: <T>(url: string, config?: AxiosRequestConfig): Promise<T> =>
-    unwrap<T>(instance.get<ApiResult<T>>(url, config)),
-  post: <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> =>
-    unwrap<T>(instance.post<ApiResult<T>>(url, data, config)),
-  put: <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> =>
-    unwrap<T>(instance.put<ApiResult<T>>(url, data, config)),
-  patch: <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> =>
-    unwrap<T>(instance.patch<ApiResult<T>>(url, data, config)),
-  delete: <T>(url: string, config?: AxiosRequestConfig): Promise<T> =>
-    unwrap<T>(instance.delete<ApiResult<T>>(url, config))
+  get: <T>(url: string, config?: RequestConfig): Promise<T> =>
+    unwrap<T>(instance.get<ApiResult<T>>(url, config), config?.silent),
+  post: <T>(url: string, data?: unknown, config?: RequestConfig): Promise<T> =>
+    unwrap<T>(instance.post<ApiResult<T>>(url, data, config), config?.silent),
+  put: <T>(url: string, data?: unknown, config?: RequestConfig): Promise<T> =>
+    unwrap<T>(instance.put<ApiResult<T>>(url, data, config), config?.silent),
+  patch: <T>(url: string, data?: unknown, config?: RequestConfig): Promise<T> =>
+    unwrap<T>(instance.patch<ApiResult<T>>(url, data, config), config?.silent),
+  delete: <T>(url: string, config?: RequestConfig): Promise<T> =>
+    unwrap<T>(instance.delete<ApiResult<T>>(url, config), config?.silent)
 };
 
 export default instance;

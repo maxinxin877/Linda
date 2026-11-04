@@ -12,16 +12,16 @@ import {
   ApiOutlined,
 } from '@ant-design/icons';
 import type { ModuleItem } from '@/types';
-import { isAuthenticated } from '../utils/token';
+import { isAuthenticated, isLoginWithinWindow } from '../utils/token';
 
 const { Header, Content, Footer } = Layout;
 const { Title, Paragraph } = Typography;
 
 const AppFirstPage: React.FC = () => {
   const currentYear = new Date().getFullYear();
-  // 未登录：两个 CTA 都去登录/注册；已登录：直接进首页布局
-  const loggedIn = isAuthenticated();
-  const ctaLink = loggedIn ? '/app/home' : '/login';
+  // 5 分钟内登录过：CTA 直接进工作台；超窗或没登录过：一律先去登录页重新提交凭据
+  const canSkipLogin = isAuthenticated() && isLoginWithinWindow();
+  const ctaLink = canSkipLogin ? '/app/home' : '/login';
 
   // 六大模块介绍数据
   const modules = [

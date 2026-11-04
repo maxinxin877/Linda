@@ -1,6 +1,6 @@
 // minicoze-web/src/api/auth.ts
 import { http } from '../utils/request';
-import { setAuthenticated } from '../utils/token';
+import { setAuthenticated, markLoginTime } from '../utils/token';
 import type {
   LoginRequest,
   RegisterRequest,
@@ -17,6 +17,7 @@ export async function login(data: LoginRequest): Promise<CurrentUser> {
     password: data.password
   });
   setAuthenticated(true);
+  markLoginTime();
   return user;
 }
 
@@ -29,6 +30,7 @@ export async function register(data: RegisterRequest): Promise<CurrentUser> {
     nickname: data.nickname
   });
   setAuthenticated(true);
+  markLoginTime();
   return user;
 }
 
@@ -51,6 +53,7 @@ export async function logout(): Promise<void> {
 /** 刷新访问令牌：后端从 httpOnly Cookie 读取 refresh_token */
 export async function refreshToken(): Promise<CurrentUser> {
   const user = await http.post<CurrentUser>('/auth/refresh');
+  // 这里刻意不 markLoginTime()：静默续期不算用户重新登录，否则 5 分钟窗口永远不到期
   setAuthenticated(true);
   return user;
 }
@@ -65,6 +68,7 @@ export async function oauthLogin(
     params: { provider, code, redirectUri }
   });
   setAuthenticated(true);
+  markLoginTime();
   return user;
 }
 

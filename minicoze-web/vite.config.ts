@@ -24,9 +24,21 @@ export default defineConfig(({ mode }) => {
       port: Number(env.WEB_PORT) || 3000,
       strictPort: true,
       proxy: {
+        // 插件接口单独一条：8080 这份代码里没有 plugin 实现，插件请求要指到另一个后端进程上。
+        // ⚠️ 必须写在 '/api' 之前 —— Vite 按声明顺序匹配，命中第一条就返回。
+        // 键用正则同时覆盖 /api/plugins 和 /api/tools：
+        // 真执行接口是 POST /api/tools/{pluginId}/{toolCode}/invoke，只配 /api/plugins 的话
+        // 它会落到下面那条 '/api' 上，两个 target 配得不一样时列表打到 A 后端、
+        // 真执行打到 B 后端，同一个插件 id 在两边不是同一条记录，症状是「404 工具不存在」，
+        // 怎么看都像后端 bug，想不到是代理配置。
+        '^/api/(plugins|tools)': {
+          target: env.API_PLUGIN_PROXY_TARGET || env.API_PROXY_TARGET || 'http://localhost:8080',
+          changeOrigin: true
+        },
         // /api 转发到 Spring Boot，不 rewrite，保留 /api 前缀 -> 后端收到 /api/health
         '/api': {
-          target: 'http://localhost:8080',
+          // 后端地址不写进可提交的代码：要换目标就在 .env.development.local（已被 .env.*.local 忽略）写 API_PROXY_TARGET 覆盖
+          target: env.API_PROXY_TARGET || 'http://localhost:8080',
           changeOrigin: true
           // SSE 说明：http-proxy 默认不缓冲响应，无需额外配置；当前不使用 WebSocket，ws: false
         },

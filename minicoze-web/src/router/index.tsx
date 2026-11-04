@@ -2,7 +2,7 @@
 import { Suspense, lazy } from 'react';
 import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
 import PageLoading from '../components/PageLoading';
-import { isAuthenticated } from '../utils/token';
+import { isAuthenticated, isLoginWithinWindow } from '../utils/token';
 
 // 布局壳
 const AppLayout = lazy(() => import('../layouts/AppLayout'));
@@ -20,6 +20,7 @@ const KnowledgePage = lazy(() => import('../pages/KnowledgePage'));
 const FileListPage = lazy(() => import('../pages/FileListPage'));
 const WorkflowPage = lazy(() => import('../pages/WorkflowPage'));
 const PluginPage = lazy(() => import('../pages/Plugin'));
+const PluginDetailPage = lazy(() => import('../pages/PluginDetailPage'));
 const SdkPage = lazy(() => import('../pages/SdkPage'));
 const SettingPage = lazy(() => import('../pages/SettingPage'));
 
@@ -37,9 +38,13 @@ function ProtectedRoute() {
   return isAuthenticated() ? <Outlet /> : <Navigate to="/" replace />;
 }
 
-/** 反向守卫：已登录用户访问登录/注册页时自动回首页 */
+/** 反向守卫：5 分钟内已登录的用户访问登录/注册页时自动回首页；超窗则放行，允许重新登录 */
 function GuestGuard() {
-  return isAuthenticated() ? <Navigate to="/app" replace /> : <Outlet />;
+  return isAuthenticated() && isLoginWithinWindow() ? (
+    <Navigate to="/app" replace />
+  ) : (
+    <Outlet />
+  );
 }
 
 /** 懒加载页面包裹 Suspense */
@@ -82,6 +87,7 @@ const router = createBrowserRouter([
           { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
           { path: 'workflow', element: withSuspense(<WorkflowPage />) },
           { path: 'plugin', element: withSuspense(<PluginPage />) },
+          { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },
           { path: 'sdk', element: withSuspense(<SdkPage />) },
           { path: 'settings', element: withSuspense(<SettingPage />) },
           { path: 'profile', element: withSuspense(<ProfilePage />) }

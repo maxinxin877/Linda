@@ -89,7 +89,7 @@ function AppLayout() {
     { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
     { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
     { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
-    { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件</Link> },
+    { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件市场</Link> },
     { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
     { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
     ];
@@ -137,7 +137,22 @@ function AppLayout() {
     if (pathname === '/app/plugin') {
       return [
         { title: <Link to="/app">首页</Link> },
-        { title: '插件' },
+        { title: '插件市场' },
+      ];
+    }
+    // 必须写在下面那条 startsWith 之前：if 链命中即返回，否则详情页会走到兜底分支
+    if (pathname === '/app/plugin/detail') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/plugin">插件市场</Link> },
+        { title: '插件详情' },
+      ];
+    }
+    if (pathname.startsWith('/app/plugin/')) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/plugin">插件市场</Link> },
+        { title: '插件详情' },
       ];
     }
     if (pathname === '/app/sdk') {
@@ -177,7 +192,10 @@ function AppLayout() {
           theme="light"  
           mode="inline"
           style={{background:'transparent'}}
-          selectedKeys={[location.pathname]}
+          selectedKeys={[
+            // /app/plugin/detail 没有独立菜单项，回落到一级模块，否则点进详情侧边栏会整栏取消选中
+            location.pathname.startsWith('/app/plugin/') ? '/app/plugin' : location.pathname
+          ]}
           items={menuItems}
         />
       </Sider>
