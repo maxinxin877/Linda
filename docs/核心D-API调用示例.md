@@ -284,6 +284,55 @@ http://localhost:8080/api/swagger-ui.html   原生 Swagger UI
 
 > 生产环境通过 `DOC_ENABLED=false` 关闭。
 
+### 7.1 前端 API 试用页（`/try`）
+
+命令行能调通 ≠ 前端能消费。这一页用浏览器直接发请求，验证的是**前端对 7 类帧的解析**，
+对应任务「对话页面切换为通过 SDK/API 层调用（验证封装完整性）」。
+
+**启动**
+
+```text
+后端  mvn spring-boot:run           → 8080
+前端  npm run dev                   → 3000（vite 把 /api 代理到 8080，故无 CORS）
+页面  http://localhost:3000/try
+```
+
+**使用步骤**
+
+```text
+① 打开 /keys 新建一把 Key，复制 secret（明文只显示这一次）
+② 打开 /try，把 secret 粘到「API Key」输入框（只存本标签页 sessionStorage，不落代码）
+③ agentId 填 123（mock: true 时任意值都能跑；接真实核心 E 后填真实 agentId）
+④ 点「流式调用 /stream」或「同步调用 /run」
+```
+
+**页面上每一项对应哪个帧**
+
+| 页面位置 | 来源帧 | 字段 |
+|---|---|---|
+| 回答区逐字出现 | `token` | `delta`（**增量**，页面自己累加） |
+| 链路信息 `traceId` | `start` | `traceId` |
+| `totalTokens` / `ttft` / 耗时 | `done` | `totalTokens` / `ttftMs` / `durationMs` |
+| 知识库引用表 | `reference` | `index` / `docName` / `chunkId` / `score` |
+| 工具调用表 | `tool_call` + `tool_result` | 按 `toolCallId` 合并 |
+| 红色 Alert | `error` 帧，或非 SSE 的 JSON | `code` / `message` / `traceId` |
+| 原始帧折叠面板 | 全部 | 逐帧原文，排障用 |
+
+**为什么不能复用 `utils/sse.ts`**（三条，踩过才知道）
+
+1. 事件名不同：D 发 `start/token/tool_call/tool_result/reference/done/error`，不是 `message/done`
+2. 载荷是**扁平**的：`token` 帧就是 `{"delta":"你"}`，不是 `{code,message,data}` 双层信封
+3. 失败形态不同：401/429/502 是 JSON；`40000`（参数错误）甚至是 **HTTP 200 + JSON**，
+   只判 `response.ok` 会把它当成一条空流
+
+所以单独实现了 `src/utils/agentSse.ts`，同时负责「非 SSE 响应 → 解析出 code/message/traceId」。
+
+> ⚠️ 页面里的 Key 只写 `sessionStorage`，不写 localStorage、不进代码库，符合「仓库无明文 Key」验收项。
+> 该页定位是联调工具，不是产品功能；若前端另有统一调试页，可整体替换。
+>
+> **该页不进入顶栏导航**（开发与生产一致），使用时直接访问 `/try`；
+> 这样产品菜单保持干净，评审需要复现时又能随时打开。
+
 ---
 
 ## 8. 常见坑
@@ -297,6 +346,9 @@ http://localhost:8080/api/swagger-ui.html   原生 Swagger UI
 | 日志文件里搜不到请求 | IDEA 的 Run 配置工作目录变了，日志写到别处 | 检查 Run Configuration 的 Working directory 应为模块根目录；或直接 `Get-ChildItem -Recurse -Filter minicoze-server.log` 定位 |
 | `40100 未认证` 但 Key 是对的 | 用 Cookie 调了 `/v1/agents`，或反之 | 见 §0.2：两套认证不能混用 |
 | 调用返回 `50201` | 上游核心 E 没启动 | 确认 `127.0.0.1:8081` 在监听 |
+| 打开 `/keys` 报 `Request failed with status code 401` | 该页走 JWT 域，`access_token` Cookie 过期（默认 7200 秒）或压根没登录；与 API Key 无关 | 重新登录换取 Cookie；只想验证 API 层可改用 `/try` + API Key |
+| `/try` 点发送后无任何反应 | 没填 Key、或 Key 已被撤销 | 页面会弹红色 Alert 显示 `code=40101`；去 `/keys` 新建或轮换一把 |
+| `PATCH` 类接口返回 `403`，页面看不出原因 | `CorsConfig` 的 `allowedMethods` 缺 `PATCH`，被 `CorsFilter` 判 `Invalid CORS request`；`GET` 不带 `Origin` 所以列表正常，容易误判成"没权限" | 白名单补 `PATCH`（WebMvc 与 Security 两处）；自查方法：加 `-H "Origin: http://localhost:3000"` 重放，403 变 401 即证实 |
 
 ---
 
@@ -312,4 +364,5 @@ http://localhost:8080/api/swagger-ui.html   原生 Swagger UI
 □ 连发触发 429，且账本记 42900、不占配额
 □ 日配额改小后返回「日调用量已用尽」
 □ /api/doc.html 能打开
+□ 打开 /try，填 Key + agentId，回答区逐字输出、引用表与工具表有数据（见 §7.1）
 ```
