@@ -1,9 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Typography, Button, Card, Space, message, Tag, Empty, Modal, Form, Input } from 'antd';
-import { EditOutlined, DeleteOutlined, ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
+import { Typography, Button, Card, Space, message, Tag, Empty, Tooltip, Alert } from 'antd';
+import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useParams, useNavigate } from 'react-router-dom';
 import { http } from '@/utils/request';
-import { ConfirmDelete } from '@/utils/confirm';
 
 const { Title, Text } = Typography;
 
@@ -21,12 +20,6 @@ function ChunkManagePage() {
   
   const [data, setData] = useState<ChunkItem[]>([]);
   const [loading, setLoading] = useState(true);
-
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  // 如果是 null，代表当前是“新增”；如果有值，代表当前是“编辑”
-  const [editingChunk, setEditingChunk] = useState<ChunkItem | null>(null); 
-  const [form] = Form.useForm();
 
   // 1. 获取切片列表
   const fetchChunks = useCallback(async () => {
@@ -46,63 +39,19 @@ function ChunkManagePage() {
     if (docId) fetchChunks();
   }, [docId, fetchChunks]);
 
-  // 2. 点击“新增”按钮
-  const handleAdd = () => {
-    setEditingChunk(null); // 清空当前编辑的对象，代表是新增
-    form.resetFields();    // 清空表单
-    setIsModalOpen(true);
-  };
-
-  // 3. 点击“编辑”按钮
-  const handleEdit = (item: ChunkItem) => {
-    setEditingChunk(item);
-    form.setFieldsValue({ content: item.content }); 
-    setIsModalOpen(true);
-  };
-
-  // 4. 提交（新增和编辑共用一个提交函数）
-  const handleOk = async () => {
+  // 2. 重新切片：后端只允许「索引失败」的文档重新解析，READY 文档调用会返回 44002
+  const handleReparse = async () => {
     try {
-      const values = await form.validateFields();
-      setSubmitting(true);
-
-      if (editingChunk) {
-        // 编辑模式：发 PUT 请求
-        await http.put(`/documents/chunks/${editingChunk.chunkId}`, {
-          content: values.content,
-        });
-        message.success('切片修改成功');
-      } else {
-        // 新增模式：发 POST 请求
-        await http.post(`/documents/${docId}/chunks`, {
-          content: values.content,
-        });
-        message.success('切片新增成功');
-      }
-
-      setIsModalOpen(false);
-      form.resetFields();
+      const hide = message.loading('正在触发重新切片...', 0);
+      await http.post(`/documents/${docId}/reparse`);
+      hide(); // 关闭 loading
+      message.success('已触发重新切片，请稍后刷新查看');
+      // 重新拉取列表
       fetchChunks();
     } catch (error) {
-      console.error('操作失败', error);
-      message.error(editingChunk ? '修改失败' : '新增失败');
-    } finally {
-      setSubmitting(false);
+      // 业务错误码已由 request 拦截器统一提示，这里只记录，避免双重弹窗
+      console.error('触发重新切片失败', error);
     }
-  };
-
-  // 5. 删除切片
-  const handleDelete = (chunkId: string) => {
-    ConfirmDelete(async () => {
-      try {
-        await http.delete(`/documents/chunks/${chunkId}`);
-        message.success('切片已删除');
-        fetchChunks();
-      } catch (error) {
-        message.error('删除失败');
-        console.error('删除失败',error);
-      }
-    }, '确认删除该切片？', '删除后可能会影响 AI 的检索结果，确定要继续吗？');
   };
 
   return (
@@ -115,32 +64,25 @@ function ChunkManagePage() {
         </div>
         
         <Space>
-          <Button type="default" icon={<PlusOutlined />} onClick={handleAdd}>
-            新增切片
-          </Button>
-          <Button 
-            type="primary" 
-            onClick={async () => {
-                try {
-                    const hide = message.loading('正在触发重新切片...', 0);
-                    
-                    await http.post(`/documents/${docId}/reparse`);
-                    
-                    hide(); // 关闭 loading
-                    message.success('已触发重新切片，请稍后刷新查看');
-                    
-                    // 重新拉取列表
-                    fetchChunks();
-                    } catch (error) {
-                    message.error('触发失败，请检查网络');
-                    console.error('触发重新切片失败', error);
-                    }
-            }}
-        >
-            重新切片
-        </Button>
+          <Tooltip title="仅「索引失败」的文档可重新解析；已就绪的文档调用会返回 44002">
+            <Button 
+              type="primary" 
+              icon={<ReloadOutlined />}
+              onClick={handleReparse}
+            >
+              重新切片
+            </Button>
+          </Tooltip>
         </Space>
       </div>
+
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        message="当前切片为只读"
+        description="后端暂未开放切片的新增 / 编辑 / 删除接口（切片由索引流程自动生成）；需要调整内容请重新上传文档。"
+      />
 
       {loading ? (
         <div style={{ textAlign: 'center', padding: '50px 0' }}>加载中...</div>
@@ -158,12 +100,6 @@ function ChunkManagePage() {
                   {!item.enabled && <Tag color="error">已禁用</Tag>}
                 </Space>
               }
-              extra={
-                <Space>
-                  <Button type="text" size="small" icon={<EditOutlined />} onClick={() => handleEdit(item)}>编辑</Button>
-                  <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => handleDelete(item.chunkId)}>删除</Button>
-                </Space>
-              }
               bodyStyle={{ padding: '16px 24px', background: '#fafafa' }}
             >
               <Text style={{ fontSize: 15, lineHeight: 1.6 }}>{item.content}</Text>
@@ -171,34 +107,6 @@ function ChunkManagePage() {
           ))}
         </div>
       )}
-
-      {/* 根据 editingChunk 自动切换文案 */}
-      <Modal
-        title={editingChunk ? `编辑切片 #${editingChunk.chunkOrd + 1}` : '新增切片'}
-        open={isModalOpen}
-        onOk={handleOk}
-        confirmLoading={submitting}
-        onCancel={() => {
-          setIsModalOpen(false);
-          form.resetFields();
-        }}
-        okText={editingChunk ? '保存修改' : '确认新增'}
-        cancelText="取消"
-        width={720}
-      >
-        <Form layout="vertical" form={form} style={{ marginTop: 24 }}>
-          <Form.Item 
-            label="切片内容" 
-            name="content" 
-            rules={[{ required: true, message: '切片内容不能为空' }]}
-          >
-            <Input.TextArea 
-              rows={10} 
-              placeholder={editingChunk ? "请输入修改后的切片内容..." : "请输入要新增的切片内容..."} 
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
     </div>
   );
 }

@@ -3,6 +3,8 @@ import { DatabaseOutlined, PlusOutlined } from '@ant-design/icons';
 import HoverCard from '@/components/cssComponents/HoverCard';
 import { useEffect, useState, useCallback } from 'react';
 import { http } from '@/utils/request';
+import { modelApi } from '@/api/model';
+import type { ModelConfig } from '@/types/model';
 import LoadingState from '@/components/status/LoadingState';
 import EmptyState from '@/components/status/EmptyState';
 import { Link } from 'react-router-dom';
@@ -25,6 +27,11 @@ function KnowledgePage() {
   const [data, setData] = useState<KnowledgeBaseItems[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // 可用向量模型：建库必填 embeddingModelId，从基础 D 的模型配置里动态拉，
+  // 写死 ID 在共享/生产环境会 40401「模型配置不存在或已删除」
+  const [embeddingModels, setEmbeddingModels] = useState<ModelConfig[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+
   // 1. 获取列表
   const fetchList = useCallback(async () => {
     try {
@@ -44,6 +51,34 @@ function KnowledgePage() {
   useEffect(() => {
     fetchList();
   }, [fetchList]);
+
+  // 2. 加载可用的 embedding 模型
+  const loadEmbeddingModels = useCallback(async () => {
+    try {
+      setModelsLoading(true);
+      const res = await modelApi.listModels({
+        modelType: 'embedding',
+        status: 'active',
+        page: 1,
+        pageSize: 50,
+      });
+      setEmbeddingModels(res?.list || []);
+    } catch (error) {
+      console.error('加载向量模型失败', error);
+      setEmbeddingModels([]);
+    } finally {
+      setModelsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadEmbeddingModels();
+  }, [loadEmbeddingModels]);
+
+  const openCreateModal = () => {
+    setIsModalOpen(true);
+    loadEmbeddingModels(); // 打开时刷新一次，保证拿到最新配置
+  };
 
   const handleOk = async () => {
     try {
@@ -74,7 +109,7 @@ function KnowledgePage() {
       {/* 顶部标题和操作区 */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
         <Title level={2} style={{ margin: 0 }}>我的知识库</Title>
-        <Button type="primary" size="large" icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>
+        <Button type="primary" size="large" icon={<PlusOutlined />} onClick={openCreateModal}>
           新建知识库
         </Button>
       </div>
@@ -86,7 +121,7 @@ function KnowledgePage() {
         <EmptyState 
           type='list' 
           action={
-            <Button type='primary' icon={<PlusOutlined />} onClick={() => setIsModalOpen(true)}>
+            <Button type='primary' icon={<PlusOutlined />} onClick={openCreateModal}>
               新建第一个知识库
             </Button> 
           }
@@ -146,20 +181,25 @@ function KnowledgePage() {
             <Input.TextArea placeholder="请输入知识库描述（可选）" rows={3} maxLength={200} />
           </Form.Item>
 
-          {/*向量模型下拉框 */}
+          {/*向量模型下拉框：选项来自基础 D 的模型配置，不再写死 mock ID */}
           <Form.Item 
             label="向量模型 (Embedding Model)" 
             name="embeddingModelId" 
             rules={[{ required: true, message: '请选择向量模型' }]}
-            initialValue="1900000000000000001" // 默认选中第一个，方便测试
+            extra={embeddingModels.length === 0 && !modelsLoading
+              ? '当前没有可用的向量模型配置，请先到「模型管理」添加并启用一个 embedding 模型'
+              : undefined}
           >
-            <Select placeholder="请选择向量模型">
-              <Select.Option value="1900000000000000001">
-                text-embedding-v4 (1024维) - 推荐
-              </Select.Option>
-              <Select.Option value="1900000000000000002">
-                text-embedding-v3 (1536维)
-              </Select.Option>
+            <Select
+              placeholder="请选择向量模型"
+              loading={modelsLoading}
+              notFoundContent="暂无可用向量模型"
+            >
+              {embeddingModels.map((m) => (
+                <Select.Option key={m.id} value={m.id}>
+                  {m.name}（{m.modelName}{m.embeddingDim ? `，${m.embeddingDim}维` : ''}）
+                </Select.Option>
+              ))}
             </Select>
           </Form.Item>
         </Form>

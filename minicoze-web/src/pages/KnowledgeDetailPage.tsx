@@ -15,8 +15,23 @@ interface DocItem {
   fileType: string;
   fileSize: number;
   status: 'UPLOADED' | 'PARSING' | 'CHUNKING' | 'EMBEDDING' | 'READY' | 'FAILED';
+  /** 索引状态（与 status 同值，轮询用） */
+  indexStatus?: string;
+  /** 失败原因（脱敏，后端仅失败时给值） */
+  failedReason?: string | null;
+  /** 失败阶段 PARSING/CHUNKING/EMBEDDING */
+  errorStage?: string | null;
   totalChunks: number;
   createdAt: string;
+}
+
+/** 索引状态轮询返回（GET /documents/{docId}/index-status） */
+interface IndexStatus {
+  docId: string;
+  status: string;
+  failedReason?: string | null;
+  errorStage?: string | null;
+  progress?: { stage: string; totalChunks: number; embeddedChunks: number };
 }
 
 function KnowledgeDetailPage() {
@@ -35,7 +50,8 @@ function KnowledgeDetailPage() {
 
       const docRes = await http.get<{ list: DocItem[]; total: number }>(
         `/knowledge-bases/${id}/documents`,
-        { params: { page: 1, pageSize: 20 } }
+        // pageSize 取后端上限 100：表格是本地分页，一次取全量，避免第 21 条以后看不到
+        { params: { page: 1, pageSize: 100 } }
       );
       setData(docRes?.list || []);
     } catch (error) {
@@ -71,6 +87,17 @@ function KnowledgeDetailPage() {
     }
   };
 
+  // 登记后轮询索引状态：UPLOADED → PARSING → CHUNKING → EMBEDDING → READY / FAILED
+  // 后端索引是异步的，登记接口立刻返回时文档还停在 UPLOADED
+  const waitForIndex = async (docId: string): Promise<IndexStatus> => {
+    for (let i = 0; i < 40; i++) {
+      const st = await http.get<IndexStatus>(`/documents/${docId}/index-status`);
+      if (st.status === 'READY' || st.status === 'FAILED') return st;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    throw new Error('索引超时，请稍后刷新查看');
+  };
+
   // 文档删除函数
   const handleDelete = (docId: string) => {
     ConfirmDelete(async () => {
@@ -95,6 +122,15 @@ function KnowledgeDetailPage() {
     { title: '大小', dataIndex: 'fileSize', key: 'fileSize', render: (size) => formatSize(size) },
     { title: '解析状态', dataIndex: 'status', key: 'status', render: (status) => renderStatus(status) },
     { title: '切片数', dataIndex: 'totalChunks', key: 'totalChunks' },
+    {
+      title: '失败原因',
+      dataIndex: 'failedReason',
+      key: 'failedReason',
+      width: 200,
+      ellipsis: true,
+      render: (reason: string | null, record) =>
+        record.status === 'FAILED' ? (reason || record.errorStage || '未知') : '-',
+    },
     { title: '上传时间', dataIndex: 'createdAt', key: 'createdAt', render: (time) => time ? time.replace('T', ' ') : '-' },
     {
       title: '操作',
@@ -150,15 +186,30 @@ function KnowledgeDetailPage() {
             console.log('拿到 fileId 了：', fileInfo.fileId);
             
             try {
-              // 调登记接口
-              await http.post(`/knowledge-bases/${id}/documents`, {
-                fileAssetId: fileInfo.fileId, 
-                originalName: fileInfo.fileName,
-              });
+              // 调登记接口：后端契约字段是 fileId / fileName / fileUrl（三个都必填）
+              const res = await http.post<{ doc: { docId: string } }>(
+                `/knowledge-bases/${id}/documents`,
+                {
+                  fileId: fileInfo.fileId,
+                  fileName: fileInfo.fileName,
+                  fileUrl: fileInfo.fileUrl,
+                }
+              );
               message.success('文档已成功登记到知识库！');
+
+              // 索引是异步的：轮询到 READY / FAILED 再刷新列表
+              const docId = res?.doc?.docId;
+              if (docId) {
+                const st = await waitForIndex(docId);
+                if (st.status === 'READY') {
+                  message.success(`索引完成，共 ${st.progress?.totalChunks ?? 0} 个切片`);
+                } else {
+                  message.error(`索引失败：${st.failedReason || st.errorStage || '未知原因'}`);
+                }
+              }
             } catch (error) {
-              message.error('文档登记失败');
-              console.error('文档登记失败',error);
+              // 业务错误码与 HTTP 错误已由 request 拦截器统一提示，这里只记录，避免双重弹窗
+              console.error('文档登记失败', error);
             }
             fetchData(); 
           }}

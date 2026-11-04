@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Typography, Input, Button, Card, List, Tag, Progress, Space, Empty, message } from 'antd';
+import { Typography, Input, InputNumber, Button, Card, List, Tag, Progress, Space, Empty, Tooltip, message } from 'antd';
 import { SearchOutlined, ArrowLeftOutlined, FileTextOutlined } from '@ant-design/icons';
 import { useParams, useNavigate } from 'react-router-dom';
 import { http } from '@/utils/request';
@@ -24,6 +24,8 @@ function KnowledgeTestPage() {
   const [loading, setLoading] = useState(false);
   const [hits, setHits] = useState<HitItem[]>([]);
   const [hasSearched, setHasSearched] = useState(false); // 标记是否搜索过
+  // 相似度阈值：不同 embedding 模型的分值分布差异很大，阈值写死会让检索经常空结果
+  const [minScore, setMinScore] = useState(0.1);
 
   // 发起检索请求
   const handleSearch = async () => {
@@ -38,7 +40,7 @@ function KnowledgeTestPage() {
       
       const res = await http.post<{ hits: HitItem[] }>(
         `/knowledge-bases/${id}/retrieve-test`,
-        { query, topK: 5, minScore: 0.7 }
+        { query, topK: 5, minScore }
       );
       
       setHits(res?.hits || []);
@@ -70,6 +72,18 @@ function KnowledgeTestPage() {
             onChange={(e) => setQuery(e.target.value)}
             onPressEnter={handleSearch}
           />
+          <Tooltip title="相似度阈值：低于该分值的切片不返回">
+            <InputNumber
+              size="large"
+              style={{ width: 160 }}
+              min={0}
+              max={1}
+              step={0.05}
+              value={minScore}
+              onChange={(v) => setMinScore(typeof v === 'number' ? v : 0.1)}
+              addonBefore="阈值"
+            />
+          </Tooltip>
           <Button size="large" type="primary" loading={loading} onClick={handleSearch}>
             立即检索
           </Button>
@@ -98,12 +112,14 @@ function KnowledgeTestPage() {
                   </Space>
                   <div style={{ width: 200, textAlign: 'right' }}>
                     <Text type="secondary" style={{ fontSize: 12, marginRight: 8 }}>相似度</Text>
-                    <Progress 
-                      percent={Math.round(item.score * 100)} 
-                      size="small" 
-                      status="success"
-                      style={{ width: 100, margin: 0 }} 
-                    />
+                    <Tooltip title={`原始分值 ${item.score}`}>
+                      <Progress 
+                        percent={Number((item.score * 100).toFixed(2))} 
+                        size="small" 
+                        status="success"
+                        style={{ width: 100, margin: 0 }} 
+                      />
+                    </Tooltip>
                   </div>
                 </div>
                 
