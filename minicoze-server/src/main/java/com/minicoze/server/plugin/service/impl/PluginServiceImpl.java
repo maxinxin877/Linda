@@ -29,6 +29,7 @@ import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,14 @@ public class PluginServiceImpl implements PluginService {
     private final PluginInvocationMapper invocationMapper;
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
+
+    // 🔴 1. 定义内置工具白名单（根据朱涛的文档）
+    private static final List<String> BUILT_IN_TOOLS = Arrays.asList(
+            "system__get_current_time",
+            "system__echo_text",
+            "weather__get_weather",
+            "search__web_search"
+    );
 
     public PluginServiceImpl(PluginMapper pluginMapper, PluginToolMapper toolMapper,
                              PluginInvocationMapper invocationMapper, ObjectMapper objectMapper) {
@@ -96,6 +105,13 @@ public class PluginServiceImpl implements PluginService {
     @Override
     public PluginDetailVO addTool(String pluginId, CreatePluginToolRequestDTO request) {
         PluginEntity plugin = getPluginOrThrow(pluginId);
+
+        // 🔴 2. 核心拦截：一期暂不支持自定义工具，仅支持白名单内置工具
+        if (!BUILT_IN_TOOLS.contains(request.getCode())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "一期系统暂不支持自定义工具，仅支持内置工具");
+        }
+
         Long count = toolMapper.selectCount(new LambdaQueryWrapper<PluginToolEntity>()
                 .eq(PluginToolEntity::getPluginId, plugin.getId())
                 .eq(PluginToolEntity::getCode, request.getCode()));
@@ -315,48 +331,6 @@ public class PluginServiceImpl implements PluginService {
             map.put("toolName", tool.getName());
 
             // 防大模型空指针崩溃
-            map.put("description", tool.getDescription() != null ? tool.getDescription() : "");
-            map.put("parameters", toParametersMap(tool.getParameters()));
-            result.add(map);
-        }
-        return result;
-    }
-
-
-    @Override
-    public List<Map<String, Object>> getAllActiveTools() {
-        // 查全量，不需要传 ID
-        LambdaQueryWrapper<PluginToolEntity> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(PluginToolEntity::getStatus, "active")
-                .isNull(PluginToolEntity::getDeletedAt);
-
-        List<PluginToolEntity> toolList = toolMapper.selectList(wrapper);
-        if (CollectionUtils.isEmpty(toolList)) {
-            return new ArrayList<>();
-        }
-
-        List<Long> realPluginIdList = toolList.stream()
-                .map(PluginToolEntity::getPluginId)
-                .distinct()
-                .collect(Collectors.toList());
-
-        Map<Long, PluginEntity> pluginMap = pluginMapper.selectBatchIds(realPluginIdList)
-                .stream()
-                .filter(p -> "active".equals(p.getStatus()) && p.getDeletedAt() == null)
-                .collect(Collectors.toMap(PluginEntity::getId, p -> p));
-
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (PluginToolEntity tool : toolList) {
-            PluginEntity plugin = pluginMap.get(tool.getPluginId());
-            if (plugin == null) continue;
-
-            Map<String, Object> map = new HashMap<>();
-            map.put("pluginId", String.valueOf(plugin.getId()));
-            map.put("pluginCode", plugin.getCode());
-            map.put("pluginName", plugin.getName());
-            map.put("toolId", String.valueOf(tool.getId()));
-            map.put("toolCode", tool.getCode());
-            map.put("toolName", tool.getName());
             map.put("description", tool.getDescription() != null ? tool.getDescription() : "");
             map.put("parameters", toParametersMap(tool.getParameters()));
             result.add(map);

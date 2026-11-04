@@ -36,8 +36,9 @@ spring:
       # 数据库未就绪时连接池不阻塞启动；但 Flyway 开启时仍需连库做迁移（见下方 flyway 段）
       initialization-fail-timeout: -1
       connection-timeout: 3000
-      maximum-pool-size: 5
-      minimum-idle: 1
+      # 🚀 压测优化成果：核心 C/F 提升并发能力
+      maximum-pool-size: 20
+      minimum-idle: 10
   # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本号}__{描述}.sql
   # ⚠️ 版本号由团队「一人一个专属版本号」分配（V1.0~V1.9），禁止占用他人版本号，
   #    对照表见 docs/08-后端包结构与命名规范.md §6.1。
@@ -47,7 +48,7 @@ spring:
     locations: classpath:db/migration
     # 已有表但无迁移历史时按版本 0 基线。
     # ⚠️ 因基线脚本本身是 V0，V0 不大于 baseline-version，会被判定为「已由基线覆盖」而跳过。
-    #这正是期望行为：V0 仅是打通迁移链路的占位脚本（SELECT 1），跳过无副作用。
+    # 这正是期望行为：V0 仅是打通迁移链路的占位脚本（SELECT 1），跳过无副作用。
     # 真正的业务脚本用团队分配的专属版本号（V1.0 ~ V1.9），且须遵守团队数据库强制规范。
     baseline-on-migrate: true
     baseline-version: 0
@@ -118,11 +119,6 @@ knife4j:
   production: false
   setting:
     language: zh_cn
-  # 需要访问口令时打开 basic 认证：
-  # basic:
-  #   enable: true
-  #   username: minicoze
-  #   password: change-me
 
 minicoze:
   # APP_ENV 用于启动日志中的环境标识
@@ -132,7 +128,7 @@ minicoze:
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}
-  # 模型管理（基础D）专用 HTTP 客户端。
+
   # 🔴 禁止复用 aiRestClient（其 base-url 指向 Python AI 服务）
   # 🔴 配置键前缀必须是 model-service 而不是 model：
   #    模型管理侧自己的 ModelProperties 也用 minicoze.model.*（那是它调上游的地址），
@@ -144,6 +140,7 @@ minicoze:
     base-url: ${MODEL_SERVICE_URL:http://localhost:8080/api}
     connect-timeout-ms: ${MODEL_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${MODEL_READ_TIMEOUT:30000}
+
   # 模型服务商 mock（本地联调用）：只替「服务商」这一跳
   # 开启后提供 /mock-model-service/provider/v1/embeddings（OpenAI 兼容），
   # 凭据由 mock 的 EmbeddingCredentialProvider 下发（指向本进程 mock 服务商）。
@@ -153,6 +150,7 @@ minicoze:
       # 默认关：mock 只用于本地联调，绝不能带进任何共享环境
       # （APP_ENV=prod 或激活 prod profile 时开启 → 直接启动失败）
       enabled: ${MOCK_MODEL_SERVICE_ENABLED:false}
+
   # RAG 文档入库：ENV 兜底仅 local/dev 联调可用，prod/test 必须关闭
   embedding:
     allow-env-fallback: ${EMBEDDING_ALLOW_ENV_FALLBACK:false}
@@ -167,17 +165,18 @@ minicoze:
     index-timeout-minutes: ${KNOWLEDGE_INDEX_TIMEOUT_MINUTES:30}
     uploaded-timeout-minutes: ${KNOWLEDGE_UPLOADED_TIMEOUT_MINUTES:30}
     retrieve-trace-retention-days: ${KNOWLEDGE_TRACE_RETENTION_DAYS:90}
+    # 默认最小相似度：不同 Embedding 模型的分数分布差异很大，阈值必须随模型标定。
+    # 🔴 2026-10-27 用真实百炼 text-embedding-v4 标定（3 篇文档 / 16 条中文 query）：
+    #    命中 query 的 top1 = 0.359~0.725（中位 0.594）；无关 query 的 top1 = 0.230~0.305。
+    #    两者间隔在 [0.305, 0.359]，取 0.35 —— 0.7 会让 16 条里的 8 条正常查询 0 命中。
+    #    换 Embedding 模型后必须重新标定（改这个键即可，不用改代码）。
     retrieve:
-      # 默认最小相似度：不同 Embedding 模型的分数分布差异很大，阈值必须随模型标定。
-      # 🔴 2026-10-27 用真实百炼 text-embedding-v4 标定（3 篇文档 / 16 条中文 query）：
-      #    命中 query 的 top1 = 0.359~0.725（中位 0.594）；无关 query 的 top1 = 0.230~0.305。
-      #    两者间隔在 [0.305, 0.359]，取 0.35 —— 0.7 会让 16 条里的 8 条正常查询 0 命中。
-      #    换 Embedding 模型后必须重新标定（改这个键即可，不用改代码）。
       default-min-score: ${KNOWLEDGE_RETRIEVE_DEFAULT_MIN_SCORE:0.35}
     file-fetch:
       # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，
       # 生产必须 false —— 打开等于允许 SSRF 打内网与云元数据地址
       allow-private-addresses: ${KNOWLEDGE_FILE_FETCH_ALLOW_PRIVATE_ADDRESSES:false}
+
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
@@ -189,6 +188,7 @@ minicoze:
     #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
     #    轮换期可同时配置 primary + previous，服务端暂不接受双值（待 B7 收敛）。
     token: ${AGENT_INTERNAL_TOKEN:}
+
   # 本地开发临时通道：核心 A（agent/agent_version 表）与基础 D（model_config 表）
   # 都还没落地时，模型连接信息无处可取。开了这个开关，DevLlmConfig 会用下面的
   # 配置项直接顶替两个 Provider，让对话链路能先跑起来。
@@ -208,6 +208,7 @@ minicoze:
       # 本地调试用的历史上下文轮数。核心 A 已接入，改由 agent_version.history_turns
       # 决定，此项失效：留空 = 用服务端默认 10 轮；0 = 明确不带历史
       history-turns: ${DEV_LLM_HISTORY_TURNS:}
+
   # ===== model：模型管理（基础 D）=====
   # 注意：核心 A 曾用 minicoze.model.base-url 走 HTTP 调模型接口，现已改为直接注入
   #       ModelConfigService（2026-10-28），该配置项不再使用，已随 modelRestClient 一起清理。
@@ -230,6 +231,7 @@ minicoze:
       read-timeout-ms: ${MODEL_PROBE_READ_TIMEOUT_MS:10000}
       # 同一模型探活最小间隔，防狂点把 Key 打爆
       min-interval-ms: ${MODEL_PROBE_MIN_INTERVAL_MS:5000}
+
   security:
     # 鉴权总开关：false 时所有接口放行（仅限联调/压测），生产必须 true
     enabled: ${AUTH_ENABLED:true}
@@ -250,6 +252,7 @@ minicoze:
       - /v3/api-docs/**
       # 内部通道：不放行 JWT，由 InternalAuthFilter 校验 X-Service-Token
       - /internal/**
+
   jwt:
     # HS256 密钥，至少 32 字节；APP_ENV=prod 时使用默认值会启动失败
     secret: ${JWT_SECRET:minicoze-dev-only-secret-please-change-me-32bytes}
@@ -260,6 +263,7 @@ minicoze:
     # 令牌所在请求头与前缀（代码内补空格，即 Authorization: Bearer <token>）
     header: ${JWT_HEADER:Authorization}
     prefix: ${JWT_PREFIX:Bearer}
+
   oauth:
     # OAuth 2.0 授权码流程配置；未配置时回调接口返回 OAUTH_NOT_CONFIGURED
     redirect-uri: ${OAUTH_REDIRECT_URI:http://localhost:3000/oauth/callback}

@@ -1,0 +1,1 @@
+CREATE INDEX IF NOT EXISTS idx_workflow_list ON workflow(updated_at DESC) WHERE deleted_at IS NULL;
