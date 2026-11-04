@@ -36,8 +36,11 @@ spring:
       # 数据库未就绪时连接池不阻塞启动；但 Flyway 开启时仍需连库做迁移（见下方 flyway 段）
       initialization-fail-timeout: -1
       connection-timeout: 3000
-      maximum-pool-size: 5
-      minimum-idle: 1
+      # 🚀 压测优化：核心 C/F 提升并发能力（实测 30 并发写接口 0 超时）
+      # 用环境变量兜底，避免共享库/DBA 实例被固定 20 连接打满：
+      #   单人本地保持默认即可；多人共用一个 PG 时各自调小（如 DB_POOL_MAX=8）。
+      maximum-pool-size: ${DB_POOL_MAX:20}
+      minimum-idle: ${DB_POOL_MIN_IDLE:10}
   # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本号}__{描述}.sql
   # ⚠️ 版本号由团队「一人一个专属版本号」分配（V1.0~V1.9），禁止占用他人版本号，
   #    对照表见 docs/08-后端包结构与命名规范.md §6.1。
@@ -47,7 +50,7 @@ spring:
     locations: classpath:db/migration
     # 已有表但无迁移历史时按版本 0 基线。
     # ⚠️ 因基线脚本本身是 V0，V0 不大于 baseline-version，会被判定为「已由基线覆盖」而跳过。
-    #这正是期望行为：V0 仅是打通迁移链路的占位脚本（SELECT 1），跳过无副作用。
+    # 这正是期望行为：V0 仅是打通迁移链路的占位脚本（SELECT 1），跳过无副作用。
     # 真正的业务脚本用团队分配的专属版本号（V1.0 ~ V1.9），且须遵守团队数据库强制规范。
     baseline-on-migrate: true
     baseline-version: 0
@@ -118,11 +121,6 @@ knife4j:
   production: false
   setting:
     language: zh_cn
-  # 需要访问口令时打开 basic 认证：
-  # basic:
-  #   enable: true
-  #   username: minicoze
-  #   password: change-me
 
 minicoze:
   # APP_ENV 用于启动日志中的环境标识
@@ -167,12 +165,12 @@ minicoze:
     index-timeout-minutes: ${KNOWLEDGE_INDEX_TIMEOUT_MINUTES:30}
     uploaded-timeout-minutes: ${KNOWLEDGE_UPLOADED_TIMEOUT_MINUTES:30}
     retrieve-trace-retention-days: ${KNOWLEDGE_TRACE_RETENTION_DAYS:90}
+    # 默认最小相似度：不同 Embedding 模型的分数分布差异很大，阈值必须随模型标定。
+    # 🔴 2026-10-27 用真实百炼 text-embedding-v4 标定（3 篇文档 / 16 条中文 query）：
+    #    命中 query 的 top1 = 0.359~0.725（中位 0.594）；无关 query 的 top1 = 0.230~0.305。
+    #    两者间隔在 [0.305, 0.359]，取 0.35 —— 0.7 会让 16 条里的 8 条正常查询 0 命中。
+    #    换 Embedding 模型后必须重新标定（改这个键即可，不用改代码）。
     retrieve:
-      # 默认最小相似度：不同 Embedding 模型的分数分布差异很大，阈值必须随模型标定。
-      # 🔴 2026-10-27 用真实百炼 text-embedding-v4 标定（3 篇文档 / 16 条中文 query）：
-      #    命中 query 的 top1 = 0.359~0.725（中位 0.594）；无关 query 的 top1 = 0.230~0.305。
-      #    两者间隔在 [0.305, 0.359]，取 0.35 —— 0.7 会让 16 条里的 8 条正常查询 0 命中。
-      #    换 Embedding 模型后必须重新标定（改这个键即可，不用改代码）。
       default-min-score: ${KNOWLEDGE_RETRIEVE_DEFAULT_MIN_SCORE:0.35}
     file-fetch:
       # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，

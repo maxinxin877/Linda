@@ -102,14 +102,18 @@ class WorkflowMetaProjectionTest {
     }
 
     @Test
-    @DisplayName("getAllActiveWorkflows 与批量接口保持同一投影（防两处再次分叉）")
-    void allActiveCarriesInputSchema() throws Exception {
+    @DisplayName("批量接口：多条工作流的投影都带 inputSchema（防两处投影再次分叉）")
+    void batchProjectionCarriesInputSchema() throws Exception {
         JsonNode schema = MAPPER.readTree("{\"type\":\"object\",\"properties\":{}}");
         WorkflowServiceImpl service = serviceReturning(entity(2L, "c2", schema));
 
-        List<Map<String, Object>> rows = service.getAllActiveWorkflows();
+        // 越权查询接口（getAllActiveTools / getAllActiveWorkflows）已随 b8e3134 移除，
+        // 这里改为断言批量接口同一投影，避免测试再指向一个不存在的方法。
+        List<Map<String, Object>> rows = service.getWorkflowsByIds(List.of(2L));
 
+        assertEquals(1, rows.size());
         assertTrue(rows.get(0).containsKey("inputSchema"),
-                "getAllActiveWorkflows 漏了 inputSchema，两份投影又开始分叉了");
+                "getWorkflowsByIds 漏了 inputSchema，两份投影又开始分叉了");
+        assertEquals(schema, rows.get(0).get("inputSchema"));
     }
 }

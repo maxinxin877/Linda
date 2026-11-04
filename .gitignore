@@ -58,6 +58,10 @@ e2e_*.sh
 e2e-key.pem
 e2e-cert.pem
 
+# 压测产物（核心 C/F 本地压测脚本与 raw JSON，体积大且仅本机有意义），不入库
+# 脚本如确需共享，请单独放到 docs/ 或用 Gist，不要整目录提交
+perf/
+
 # 审计/联调过程文档（docs/28-35）按团队约定保留本地，不入库
 docs/28-*.md
 docs/29-*.md

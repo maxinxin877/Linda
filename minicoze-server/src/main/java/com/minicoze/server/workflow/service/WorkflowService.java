@@ -48,6 +48,4 @@ public interface WorkflowService {
      */
     Map<String, Object> runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId);
     List<Map<String, Object>> getWorkflowsByIds(List<Long> workflowIds);
-
-    List<Map<String, Object>> getAllActiveWorkflows();
 }
