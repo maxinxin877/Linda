@@ -149,7 +149,7 @@ minicoze:
       min-interval-ms: ${MODEL_PROBE_MIN_INTERVAL_MS:5000}
   security:
     # 鉴权总开关：false 时所有接口放行（仅限联调/压测），生产必须 true
-    enabled: ${AUTH_ENABLED:true}
+    enabled: ${AUTH_ENABLED:false}
     # 免鉴权白名单：路径不含 context-path(/api) 前缀。
     # ⚠️ 骨架期占位接口 /agents、/workflows、/chat 已随包结构改造删除，
     #    对应白名单条目同步移除；各模块接入真实业务后默认全部需要令牌。

@@ -15,11 +15,13 @@ import {
   ApartmentOutlined,
   AppstoreOutlined,
   ApiOutlined,
-  CloudServerOutlined,
-  SettingOutlined 
+  SettingOutlined,
+  ControlOutlined,
+  ReadOutlined
 } from '@ant-design/icons';
 import { App as AntdApp,Button, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { useResetRoute } from '@/utils/resetRoute';
+import { setModalApi } from '@/utils/confirm';
 
 
 const { Header, Content, Sider } = Layout;
@@ -37,12 +39,13 @@ const { Header, Content, Sider } = Layout;
  */
 
 function AppLayout() {
-  const { message } = AntdApp.useApp();
+  const { message,modal } = AntdApp.useApp();
   const location = useLocation();
 
   useEffect(() => {
     setMessageApi(message);
-  }, [message]);
+    setModalApi(modal)
+  }, [message,modal]);
 
   // 控制侧边栏折叠的状态
   const [collapsed, setCollapsed] = useState(false);
@@ -53,36 +56,44 @@ function AppLayout() {
   // 侧边栏菜单（对话页面和后台系统）
   const menuItems = (() => {
 
-  const path = location.pathname;
+    const path = location.pathname;
+    // 对话页：侧边栏显示对话记录
+    if (path === '/app' || path.startsWith('/app/chat')) {
+      return [
+        { key: '/app/chat/1', label: '对话记录 1' },
+        { key: '/app/chat/2', label: '对话记录 2' },
+        { key: '/app/chat/3', label: '对话记录 3' },
+      ];
+    }
 
-  // 对话页：侧边栏显示对话记录
-  if (path === '/app' || path.startsWith('/app/chat')) {
-    return [
-      { key: '/app/chat/1', label: '对话记录 1' },
-      { key: '/app/chat/2', label: '对话记录 2' },
-      { key: '/app/chat/3', label: '对话记录 3' },
-    ];
-  }
+    // 知识库：侧边栏显示知识库目录 + 文件资源
+    if (path.startsWith('/app/knowledge')) {
+      return [
+        { 
+          key: '/app/knowledge', 
+          icon: <DatabaseOutlined />, 
+          label: <Link to="/app/knowledge">知识库</Link>, 
+        },
+        {
+          key: '/app/knowledge/files', 
+          icon: <FileOutlined />, 
+          label: <Link to="/app/knowledge/files">文件资源</Link>,
+        },
+      ];
+    }
 
-  // 知识库：侧边栏显示知识库目录 + 文件资源
-  if (path.startsWith('/app/knowledge')) {
+    // 其他模块：侧边栏显示功能导航
     return [
+      { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
+      { key: '/app', icon: <MessageOutlined />, label: <Link to="/app">对话</Link> },
+      { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
       { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
-      { key: '/app/knowledge/files', icon: <FileOutlined />, label: <Link to="/app/knowledge/files">文件资源</Link> },
-    ];
-  }
-
-  // 其他模块：侧边栏显示功能导航
-  return [
-    { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
-    { key: '/app', icon: <MessageOutlined />, label: <Link to="/app">对话</Link> },
-    { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
-    { key: '/app/models', icon: <CloudServerOutlined />, label: <Link to="/app/models">模型管理</Link> },
-    { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
-    { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
-    { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件</Link> },
-    { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
-    { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
+      { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
+      { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件</Link> },
+      { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
+      { key: '/app/modal-config', icon: <ControlOutlined />, label: <Link to="/app/modal-config">模型配置</Link> },
+      { key: '/app/help', icon: <ReadOutlined />, label: <Link to="/app/help">帮助中心</Link> },
+      { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
     ];
   })();
 
@@ -100,6 +111,13 @@ function AppLayout() {
         { title: '工作台' },
       ];
     }
+    if (pathname === '/app/usage') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/home">工作台</Link> },
+        { title: '用量统计' },
+      ];
+    }
     if (pathname === '/app/agent') {
       return [
         { title: <Link to="/app">首页</Link> },
@@ -112,11 +130,18 @@ function AppLayout() {
         { title: '知识库' },
       ];
     }
-    if (pathname.startsWith('/app/knowledge/')) {
+    if (pathname.startsWith('/app/knowledge/files')) {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: <Link to="/app/knowledge">知识库</Link> },
         { title: '文件资源' },
+      ];
+    }
+    if (/^\/app\/knowledge\/\d+$/.test(pathname)) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/knowledge">知识库</Link> },
+        { title: '知识库详情' },
       ];
     }
     if (pathname === '/app/workflow') {
@@ -137,6 +162,18 @@ function AppLayout() {
         { title: 'API/SDK' },
       ];
     }
+    if (pathname === '/app/modal-config') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: '模型配置' },
+      ];
+    }
+    if (pathname === '/app/help') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: '帮助中心' },
+      ];
+    }
     if (pathname === '/app/settings') {
       return [
         { title: <Link to="/app">首页</Link> },
@@ -150,16 +187,26 @@ function AppLayout() {
   const resetRoute = useResetRoute()
   
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Sider trigger={null} collapsible collapsed={collapsed} style={{ background: '#F7F8FA' }}>
-        <div style={{ height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <MiniCozeLogo style={{ width: 40, height: 40 }} />
+    <Layout style={{minHeight:'100vh'}}>
+      {/* 侧边栏 */}
+      <Sider trigger={null} collapsible collapsed={collapsed} style={{background:'#F7F8FA'}}>
+        <div style={{ 
+          height: 32, 
+          margin: 16, 
+          borderRadius: 6,
+          display:'flex',
+          alignItems:'center',
+          justifyContent:'center' }}
+        >
+          {/* 点击logo可以返回欢迎页 */}
+          <MiniCozeLogo height={'60px'} onClick={resetRoute}/>
         </div>
         <Menu
+          theme="light"  
           mode="inline"
+          style={{background:'transparent'}}
           selectedKeys={[location.pathname]}
           items={menuItems}
-          style={{ background: 'transparent', borderInlineEnd: 'none' }}
         />
       </Sider>
 
@@ -195,8 +242,8 @@ function AppLayout() {
 
         <Content
           style={{
-            margin: '24px 16px',
-            padding: 24,
+            margin: '20px 16px',
+            padding: 10,
             background: colorBgContainer,
             borderRadius: borderRadiusLG,
           }}
