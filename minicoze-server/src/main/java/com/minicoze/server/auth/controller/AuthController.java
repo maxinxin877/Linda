@@ -26,7 +26,6 @@ import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.JwtTokenProvider;
 import com.minicoze.server.auth.service.UserService;
 import com.minicoze.server.auth.vo.CurrentUserVO;
-import com.minicoze.server.auth.vo.TokenVO;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -38,7 +37,7 @@ import jakarta.validation.Valid;
 
 /**
  * 认证接口：注册、登录、刷新、登出、当前用户。
- * <p>令牌通过 httpOnly Cookie 下发，前端 axios 开启 withCredentials 后自动携带。
+ * 令牌通过 httpOnly Cookie 下发，前端 axios 开启 withCredentials 后自动携带。
  */
 @Tag(name = "认证", description = "用户注册、登录、令牌刷新、登出、当前用户信息")
 @RestController

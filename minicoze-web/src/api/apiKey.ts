@@ -27,7 +27,7 @@ export const updateApiKey = (id: string, payload: CreateApiKeyPayload): Promise<
 
 /** 撤销（终态不可逆，不删数据） */
 export const revokeApiKey = (id: string): Promise<void> =>
-  http.remove<void>(`/v1/api-keys/${id}`);
+  http.delete<void>(`/v1/api-keys/${id}`);
 
 /** 轮换：生成新明文，旧值立即失效，无宽限期 */
 export const rotateApiKey = (id: string, reason?: string): Promise<RotateResult> =>

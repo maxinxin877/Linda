@@ -20,7 +20,8 @@ export default function HomePage() {
   return (
     <Card title="miniCoze 基础框架">
       <Typography.Paragraph>
-        前端 minicoze-web → 后端 minicoze-server(/api) → AI 服务 minicoze-ai(/ai)，本阶段不含任何业务逻辑。
+        前端 minicoze-web → 后端 minicoze-server(/api) → AI 服务
+        minicoze-ai(/ai)，本阶段不含任何业务逻辑。
       </Typography.Paragraph>
       {loading && <Spin />}
       {!loading && failed && <Empty description="后端未就绪（/api/health 调用失败）" />}

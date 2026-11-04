@@ -27,14 +27,13 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * 认证过滤器，两条独立通道：
- * <ul>
- *   <li><b>用户</b>：access_token Cookie 或 {@code Authorization: Bearer} → principal 为 userId</li>
- *   <li><b>内部服务</b>：{@code X-Service-Token} 头 → principal 为 {@link #SERVICE_PRINCIPAL}</li>
- * </ul>
  *
- * <p>内部调用刻意不传用户 JWT：若透传，Python 被注入攻击后就能以用户身份越权。
+ * 用户：access_token Cookie 或 Authorization: Bearer → principal 为 userId
+ * 内部服务：X-Service-Token 头 → principal 为 {@link #SERVICE_PRINCIPAL}
  *
- * <p>🔴 不声明为 Bean：Filter Bean 会被容器重复注册执行两遍，由 SecurityConfig 手动 new。
+ * 内部调用刻意不传用户 JWT：若透传，Python 被注入攻击后就能以用户身份越权。
+ *
+ * 不声明为 Bean：Filter Bean 会被容器重复注册执行两遍，由 SecurityConfig 手动 new。
  */
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
@@ -43,13 +42,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     public static final String ACCESS_TOKEN_COOKIE = "access_token";
 
     /**
-     * 内部服务的 principal。<b>刻意不用数字</b>：内部调用本就没有用户身份
+     * 内部服务的 principal。刻意不用数字：内部调用本就没有用户身份
      * （靠 traceId 反查），用不可解析的值，误当 userId 用时立即抛异常暴露问题。
      */
     public static final String SERVICE_PRINCIPAL = "service:internal";
 
     private static final String ROLE_SERVICE = "ROLE_INTERNAL_SERVICE";
-
     private final JwtTokenProvider tokenProvider;
     private final JwtProperties properties;
     private final InternalTokenProperties internalTokenProperties;
@@ -60,6 +58,26 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         this.tokenProvider = tokenProvider;
         this.properties = properties;
         this.internalTokenProperties = internalTokenProperties;
+    }
+
+    /**
+     * 必须在【异步派发】时也重新认证（返回 false）。
+     *
+     * OncePerRequestFilter 默认在异步派发时不再执行过滤器，而 SSE 恰恰依赖异步
+     * 派发；本项目 STATELESS + Spring Security 6 默认 NullSecurityContextRepository
+     * ——SecurityContext 从不保存，第二次派发时上下文为空，
+     * AuthorizationFilter 判「未认证」直接 403/401。
+     *
+     * 现象：SSE 帧都推完了（前端看着正常），但服务端日志一片 ERROR、连接被异常
+     * 中断——典型的「功能对、日志炸」。解法就是让过滤器在异步派发时再跑一遍
+     * （令牌来自 Cookie 或请求头，异步派发时依然带着）。
+     *
+     * {@link #shouldNotFilterErrorDispatch()} 保持默认（true）——
+     * 错误派发不需要重新认证。
+     */
+    @Override
+    protected boolean shouldNotFilterAsyncDispatch() {
+        return false;
     }
 
     @Override
@@ -121,8 +139,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 常量时间比较。{@code equals} 逐字节短路，攻击者可据耗时逐位爆破令牌 ——
-     * 内部令牌是 {@code /internal/**} 的唯一防线。
+     * 常量时间比较。equals 逐字节短路，攻击者可据耗时逐位爆破令牌 ——
+     * 内部令牌是 /internal/** 的唯一防线。
      */
     private boolean internalMatches(String provided) {
         if (!internalTokenProperties.isConfigured()) {

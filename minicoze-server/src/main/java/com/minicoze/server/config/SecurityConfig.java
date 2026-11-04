@@ -21,8 +21,8 @@ import com.minicoze.server.security.RestAuthenticationEntryPoint;
 
 /**
  * 鉴权配置：无状态 JWT（不使用 Session / 表单登录 / HTTP Basic）。
- * <p>白名单来自 minicoze.security.permit-all，路径**不含** context-path(/api) 前缀。
- * <p>认证失败返回 HTTP 401、授权失败返回 HTTP 403，响应体仍是统一结构（code 40100 / 40300）。
+ * 白名单来自 minicoze.security.permit-all，路径**不含** context-path(/api) 前缀。
+ * 认证失败返回 HTTP 401、授权失败返回 HTTP 403，响应体仍是统一结构（code 40100 / 40300）。
  */
 @Configuration
 @EnableWebSecurity

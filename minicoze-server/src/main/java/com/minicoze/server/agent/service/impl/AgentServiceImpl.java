@@ -1,0 +1,497 @@
+package com.minicoze.server.agent.service.impl;
+
+import java.util.List;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Lazy;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.minicoze.server.agent.dto.AgentQueryDTO;
+import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
+import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
+import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
+import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
+import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
+import com.minicoze.server.agent.dto.PublishAgentRequestDTO;
+import com.minicoze.server.modelmanagement.service.ModelConfigService;
+import com.minicoze.server.modelmanagement.vo.ModelConfigVO;
+import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
+import com.minicoze.server.agent.entity.AgentEntity;
+import com.minicoze.server.agent.entity.AgentVersionEntity;
+import com.minicoze.server.agent.mapper.AgentMapper;
+import com.minicoze.server.agent.mapper.AgentPluginBindingMapper;
+import com.minicoze.server.agent.mapper.AgentVersionMapper;
+import com.minicoze.server.agent.service.AgentService;
+import com.minicoze.server.agent.vo.AgentDetailVO;
+import com.minicoze.server.agent.vo.AgentDraftVO;
+import com.minicoze.server.agent.vo.AgentListItemVO;
+import com.minicoze.server.agent.vo.AgentPageVO;
+import com.minicoze.server.agent.vo.SaveDraftVO;
+import com.minicoze.server.agent.vo.ResourceBindingVO;
+import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
+import com.minicoze.server.agent.vo.PluginBindingVO;
+import com.minicoze.server.agent.vo.PublishAgentVO;
+import com.minicoze.server.agent.mapper.AgentConfigSnapshotMapper;
+import com.minicoze.server.agent.entity.AgentConfigSnapshotEntity;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import com.minicoze.server.agent.mapper.AgentKbBindingMapper;
+import com.minicoze.server.agent.mapper.AgentWorkflowBindingMapper;
+import com.minicoze.server.agent.entity.AgentKbBindingEntity;
+import com.minicoze.server.agent.entity.AgentWorkflowBindingEntity;
+import com.minicoze.server.agent.entity.AgentPluginBindingEntity;
+import java.util.List;
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.exception.BusinessException;
+
+
+@Service
+public class AgentServiceImpl implements AgentService {
+
+    private static final String STATUS_DRAFT = "DRAFT";
+    private static final String VERSION_TYPE_DRAFT = "DRAFT";
+
+    private final AgentMapper agentMapper;
+    private final AgentVersionMapper agentVersionMapper;
+    private final AgentPluginBindingMapper agentPluginBindingMapper;
+    private final AgentKbBindingMapper kbBindingMapper;
+    private final AgentWorkflowBindingMapper workflowBindingMapper;
+    private final Executor traceExecutor;
+    private final ModelConfigService modelConfigService;
+    private final AgentConfigSnapshotMapper snapshotMapper;
+
+    public AgentServiceImpl(AgentMapper agentMapper, AgentVersionMapper agentVersionMapper,
+                            AgentPluginBindingMapper agentPluginBindingMapper,
+                            AgentKbBindingMapper kbBindingMapper,
+                            AgentWorkflowBindingMapper workflowBindingMapper,
+                            @Qualifier("traceExecutor") Executor traceExecutor, @Lazy ModelConfigService modelConfigService,
+                            AgentConfigSnapshotMapper snapshotMapper) {
+        this.agentMapper = agentMapper;
+        this.agentVersionMapper = agentVersionMapper;
+        this.agentPluginBindingMapper = agentPluginBindingMapper;
+        this.kbBindingMapper = kbBindingMapper;
+        this.workflowBindingMapper = workflowBindingMapper;
+        this.traceExecutor = traceExecutor;
+        this.modelConfigService = modelConfigService;
+        this.snapshotMapper = snapshotMapper;
+    }
+
+    @Override
+    @Transactional
+    public AgentDetailVO create(Long userId, CreateAgentRequestDTO request) {
+        AgentEntity agent = new AgentEntity();
+        agent.setCreatedBy(userId);
+        agent.setName(request.name().trim());
+        agent.setDescription(trimToNull(request.description()));
+        agent.setAvatarUrl(trimToNull(request.avatarUrl()));
+        agent.setStatus(STATUS_DRAFT);
+        agent.setRevision(0L);
+        agentMapper.insert(agent);
+
+        AgentVersionEntity draft = new AgentVersionEntity();
+        draft.setAgentId(agent.getId());
+        draft.setVersionNo(1);
+        draft.setVersionType(VERSION_TYPE_DRAFT);
+        draft.setCreatedBy(userId);
+        agentVersionMapper.insert(draft);
+
+        agent.setCurrentDraftId(draft.getId());
+        agentMapper.updateById(agent);
+
+        AgentEntity created = agentMapper.selectById(agent.getId());
+        return toDetail(created);
+    }
+
+    @Override
+    public AgentPageVO list(Long userId, AgentQueryDTO query) {
+        long offset = (long) (query.page() - 1) * query.pageSize();
+        List<AgentEntity> rows = agentMapper.selectPageByOwner(
+                userId, query.status(), query.name(), query.pageSize(), offset);
+        long total = agentMapper.countByOwner(userId, query.status(), query.name());
+        List<AgentListItemVO> items = rows.stream().map(this::toListItem).toList();
+        return new AgentPageVO(items, total, query.page(), query.pageSize());
+    }
+
+    @Override
+    public AgentDetailVO get(Long userId, Long agentId) {
+        AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+        if (agent == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        return toDetail(agent);
+    }
+
+    @Override
+    public AgentDetailVO update(Long userId, Long agentId, UpdateAgentRequestDTO request) {
+        int updated = agentMapper.updateBasics(
+                userId, agentId, request.revision(), request.name().trim(),
+                trimToNull(request.description()), trimToNull(request.avatarUrl()));
+        if (updated != 1) {
+            AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+            if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+            throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        }
+        return toDetail(agentMapper.selectOwnedActive(userId, agentId));
+    }
+
+    @Override
+    public AgentDraftVO getDraft(Long userId, Long agentId) {
+        AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+        if (agent == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        AgentVersionEntity draft = agentVersionMapper.selectDraft(agent.getCurrentDraftId(), agentId);
+        if (draft == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        return new AgentDraftVO(
+                stringValue(agent.getId()),
+                stringValue(draft.getId()),
+                stringValue(agent.getRevision()),
+                draft.getSystemPrompt(),
+                draft.getWelcomeMessage(),
+                stringValue(draft.getModelConfigId()),
+                draft.getModelProvider(),
+                draft.getModelName(),
+                draft.getTemperature(),
+                draft.getTopP(),
+                draft.getMaxTokens(),
+                draft.getHistoryTurns());
+    }
+
+    @Override
+    @Transactional
+    public SaveDraftVO saveDraft(Long userId, Long agentId, SaveDraftRequestDTO request) {
+        AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+        if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        if (!agent.getRevision().equals(request.revision())) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        AgentVersionEntity draft = agentVersionMapper.selectDraft(agent.getCurrentDraftId(), agentId);
+        if (draft == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        draft.setSystemPrompt(trimToNull(request.systemPrompt()));
+        draft.setWelcomeMessage(trimToNull(request.welcomeMessage()));
+        draft.setModelConfigId(request.modelConfigId());
+        if (request.modelConfigId() != null) {
+            ModelConfigVO model = requireActiveModel(request.modelConfigId(), userId);
+            draft.setModelProvider(model.providerCode());
+            draft.setModelName(model.modelName());
+        } else { draft.setModelProvider(null); draft.setModelName(null); }
+        draft.setTemperature(request.temperature());
+        draft.setTopP(request.topP());
+        draft.setMaxTokens(request.maxTokens());
+        draft.setHistoryTurns(request.historyTurns());
+        agentVersionMapper.updateById(draft);
+        if (agentMapper.bumpRevision(userId, agentId, request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        return new SaveDraftVO(agentId.toString(), draft.getId().toString(), Long.toString(request.revision() + 1));
+    }
+
+    @Override
+    public boolean existsModelConfigReference(Long modelConfigId) {
+        return modelConfigId != null && agentVersionMapper.existsModelConfigReference(modelConfigId);
+    }
+
+    @Override
+    @Transactional
+    public void saveKnowledgeBindings(Long userId, Long agentId, SaveKnowledgeBindingsRequestDTO request) {
+        // 知识库绑定归核心 B，核心 A 只校验归属后原样转发；items 即完整列表，空列表表示清空
+        if (agentMapper.selectOwnedActive(userId, agentId) == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        kbBindingMapper.softDeleteByAgent(agentId);
+        for (var item : request.items()) {
+            Long kbId = Long.valueOf(item.knowledgeBaseId());
+            AgentKbBindingEntity binding = kbBindingMapper.selectAny(agentId, kbId);
+            if (binding == null) {
+                binding = new AgentKbBindingEntity();
+                binding.setAgentId(agentId);
+                binding.setKnowledgeBaseId(kbId);
+            }
+            binding.setCreatedBy(userId);
+            binding.setEnabled(item.enabled() == null || item.enabled());
+            binding.setTopK(item.topK());
+            binding.setScoreThreshold(item.scoreThreshold());
+            if (binding.getId() == null) kbBindingMapper.insert(binding); else kbBindingMapper.revive(binding);
+        }
+    }
+
+    @Override
+    public List<ResourceBindingVO> getKnowledgeBindings(Long userId, Long agentId) {
+        requireAgent(userId, agentId);
+        return kbBindingMapper.selectActive(agentId).stream().map(e -> new ResourceBindingVO(
+                e.getId().toString(), agentId.toString(), e.getKnowledgeBaseId().toString(), e.getEnabled(),
+                e.getTopK(), e.getScoreThreshold(), null, cn(e.getCreatedAt()))).toList();
+    }
+
+    @Override
+    public void deleteKnowledgeBinding(Long userId, Long agentId, Long knowledgeBaseId) {
+        requireAgent(userId, agentId);
+        kbBindingMapper.softDeleteOne(agentId, knowledgeBaseId);
+    }
+
+    @Override
+    @Transactional
+    public void saveWorkflowBindings(Long userId, Long agentId, SaveWorkflowBindingsRequestDTO request) {
+        requireAgent(userId, agentId);
+        workflowBindingMapper.softDeleteByAgent(agentId);
+        for (var item : request.items()) {
+            Long workflowId = Long.valueOf(item.workflowId());
+            AgentWorkflowBindingEntity binding = workflowBindingMapper.selectAny(agentId, workflowId);
+            if (binding == null) { binding = new AgentWorkflowBindingEntity(); binding.setAgentId(agentId); binding.setWorkflowId(workflowId); }
+            binding.setCreatedBy(userId);
+            binding.setEnabled(item.enabled() == null || item.enabled()); binding.setConfigJson(item.configJson());
+            if (binding.getId() == null) workflowBindingMapper.insert(binding); else workflowBindingMapper.revive(binding);
+        }
+    }
+
+    @Override
+    public List<ResourceBindingVO> getWorkflowBindings(Long userId, Long agentId) {
+        requireAgent(userId, agentId);
+        return workflowBindingMapper.selectActive(agentId).stream().map(e -> new ResourceBindingVO(
+                e.getId().toString(), agentId.toString(), e.getWorkflowId().toString(), e.getEnabled(),
+                null, null, e.getConfigJson(), cn(e.getCreatedAt()))).toList();
+    }
+
+    @Override
+    public void deleteWorkflowBinding(Long userId, Long agentId, Long bindId) {
+        requireAgent(userId, agentId);
+        workflowBindingMapper.softDeleteOne(agentId, bindId);
+    }
+
+    private void requireAgent(Long userId, Long agentId) {
+        if (agentMapper.selectOwnedActive(userId, agentId) == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+    }
+
+@Override
+    public List<PluginBindingVO> getPluginBindings(Long userId, Long agentId) {
+        requireAgent(userId, agentId);
+        return agentPluginBindingMapper.selectAllActiveByAgentId(agentId).stream()
+                .map(e -> new PluginBindingVO(
+                        e.getId().toString(), agentId.toString(), e.getPluginId().toString(),
+                        e.getEnabled(), e.getConfigJson(), e.getSortOrder(), cn(e.getCreatedAt())))
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public void savePluginBindings(
+            Long userId, Long agentId, SavePluginBindingsRequestDTO request) {
+        requireAgent(userId, agentId);
+        agentPluginBindingMapper.softDeleteActiveByAgentId(agentId);
+        for (var item : request.items()) {
+            Long pluginId = Long.valueOf(item.pluginId());
+            var entity = agentPluginBindingMapper.selectAny(agentId, pluginId);
+            if (entity == null) {
+                entity = new com.minicoze.server.agent.entity.AgentPluginBindingEntity();
+                entity.setAgentId(agentId);
+                entity.setPluginId(pluginId);
+            }
+            // created_by 是绑定归属的唯一凭据（V1.6.4 补的列），落库时必须写当前用户
+            entity.setCreatedBy(userId);
+            entity.setEnabled(item.enabled() == null || item.enabled());
+            entity.setConfigJson(item.configJson());
+            entity.setSortOrder(item.sortOrder() == null ? 0 : item.sortOrder());
+            if (entity.getId() == null) {
+                agentPluginBindingMapper.insert(entity);
+            } else {
+                agentPluginBindingMapper.revive(entity);
+            }
+        }
+    }
+
+    @Override
+    public void deletePluginBinding(Long userId, Long agentId, Long pluginId) {
+        requireAgent(userId, agentId);
+        agentPluginBindingMapper.softDeleteOne(agentId, pluginId);
+    }
+
+    @Override
+    public AgentRuntimeConfigVO getRuntimeConfig(Long agentId, boolean isPreview) {
+        AgentEntity agent = agentMapper.selectActiveById(agentId);
+        if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        Long versionId = isPreview ? agent.getCurrentDraftId() : agent.getPublishedVersionId();
+        if (versionId == null) throw new BusinessException(ErrorCode.AGENT_NOT_PUBLISHED);
+        AgentVersionEntity version = agentVersionMapper.selectByVersionId(agentId, versionId);
+        if (version == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        CompletableFuture<List<Long>> plugins = CompletableFuture.supplyAsync(
+                () -> agentPluginBindingMapper.selectActiveByAgentId(agentId).stream()
+                        .map(e -> e.getPluginId()).toList(),
+                traceExecutor);
+        CompletableFuture<List<Long>> kbs = CompletableFuture.supplyAsync(
+                () -> kbBindingMapper.selectActive(agentId).stream()
+                        .map(e -> e.getKnowledgeBaseId()).toList(),
+                traceExecutor);
+        CompletableFuture<List<Long>> workflows = CompletableFuture.supplyAsync(
+                () -> workflowBindingMapper.selectActive(agentId).stream()
+                        .map(e -> e.getWorkflowId()).toList(),
+                traceExecutor);
+        try {
+            return new AgentRuntimeConfigVO(
+                    agentId.toString(), stringValue(agent.getCreatedBy()), versionId.toString(),
+                    version.getSystemPrompt(),
+                    version.getModelConfigId() == null ? null : version.getModelConfigId().toString(),
+                    version.getModelProvider(), version.getModelName(),
+                    version.getTemperature(), version.getTopP(), version.getMaxTokens(), version.getHistoryTurns(),
+                    workflows.join(), kbs.join(), plugins.join());
+        } catch (RuntimeException ex) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "查询 Agent 运行配置失败");
+        }
+    }
+
+    @Override
+    public List<Long> getEnabledPluginIds(Long agentId) {
+        requireActiveAgent(agentId);
+        return agentPluginBindingMapper.selectActiveByAgentId(agentId).stream()
+                .map(AgentPluginBindingEntity::getPluginId).toList();
+    }
+
+    @Override
+    public List<Long> getEnabledKnowledgeBaseIds(Long agentId) {
+        requireActiveAgent(agentId);
+        return kbBindingMapper.selectActive(agentId).stream()
+                .map(AgentKbBindingEntity::getKnowledgeBaseId).toList();
+    }
+
+    @Override
+    public List<Long> getEnabledWorkflowIds(Long agentId) {
+        requireActiveAgent(agentId);
+        return workflowBindingMapper.selectActive(agentId).stream()
+                .map(AgentWorkflowBindingEntity::getWorkflowId).toList();
+    }
+
+    private void requireActiveAgent(Long agentId) {
+        if (agentMapper.selectActiveById(agentId) == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+    }
+
+    @Override
+    @Transactional
+    public PublishAgentVO publish(Long userId, Long agentId, PublishAgentRequestDTO request) {
+        AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+        if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        if (!agent.getRevision().equals(request.revision())) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        AgentVersionEntity draft = agentVersionMapper.selectDraft(agent.getCurrentDraftId(), agentId);
+        if (draft == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        if (draft.getSystemPrompt() == null || draft.getSystemPrompt().isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "systemPrompt 不能为空");
+        if (draft.getModelConfigId() == null) throw new BusinessException(ErrorCode.PARAM_INVALID, "modelConfigId 不能为空");
+        ModelConfigVO model = requireActiveModel(draft.getModelConfigId(), userId);
+        draft.setModelProvider(model.providerCode());
+        draft.setModelName(model.modelName());
+        int versionNo = agentVersionMapper.maxVersionNo(agentId) + 1;
+        LocalDateTime publishedAt = LocalDateTime.now(CN);
+        AgentVersionEntity published = new AgentVersionEntity();
+        published.setAgentId(agentId); published.setVersionNo(versionNo); published.setVersionType("PUBLISHED");
+        published.setSystemPrompt(draft.getSystemPrompt()); published.setWelcomeMessage(draft.getWelcomeMessage());
+        published.setModelConfigId(draft.getModelConfigId()); published.setModelProvider(draft.getModelProvider()); published.setModelName(draft.getModelName());
+        published.setTemperature(draft.getTemperature());
+        published.setTopP(draft.getTopP());
+        published.setMaxTokens(draft.getMaxTokens());
+        published.setHistoryTurns(draft.getHistoryTurns());
+        published.setCreatedBy(userId); published.setPublishedAt(publishedAt); agentVersionMapper.insert(published);
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("systemPrompt", published.getSystemPrompt());
+        config.put("welcomeMessage", published.getWelcomeMessage());
+        config.put("modelConfigId", published.getModelConfigId());
+        config.put("modelProvider", published.getModelProvider());
+        config.put("modelName", published.getModelName());
+        config.put("temperature", published.getTemperature());
+        config.put("topP", published.getTopP());
+        config.put("maxTokens", published.getMaxTokens());
+        config.put("historyTurns", published.getHistoryTurns());
+        AgentConfigSnapshotEntity snapshot = new AgentConfigSnapshotEntity();
+        snapshot.setAgentId(agentId);
+        snapshot.setAgentVersionId(published.getId());
+        snapshot.setConfigJson(config);
+        snapshot.setConfigHash(sha256(config.toString()));
+        snapshotMapper.insert(snapshot);
+        if (agentMapper.publish(userId, agentId, published.getId(), request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        return new PublishAgentVO(agentId.toString(), published.getId().toString(), versionNo, "PUBLISHED", cn(publishedAt));
+    }
+
+/** DB 是无时区 TIMESTAMP，统一按东八区解释（中国无夏令时） */
+    private static final ZoneOffset CN = ZoneOffset.ofHours(8);
+
+    private static OffsetDateTime cn(LocalDateTime value) {
+        return value == null ? null : OffsetDateTime.of(value, CN);
+    }
+
+    private String sha256(String value) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder();
+            for (byte b : hash) {
+                out.append(String.format("%02x", b));
+            }
+            return out.toString();
+        } catch (Exception ex) {
+            throw new IllegalStateException("无法生成配置哈希", ex);
+        }
+    }
+
+    private ModelConfigVO requireActiveModel(Long modelConfigId, Long viewerId) {
+        ModelConfigVO model = modelConfigService.detail(modelConfigId, viewerId);
+        if (model == null || !"active".equalsIgnoreCase(model.status())) {
+            throw new BusinessException(ErrorCode.MODEL_STATUS_ILLEGAL);
+        }
+        return model;
+    }
+
+    @Override
+    @Transactional
+    public void delete(Long userId, Long agentId) {
+        // 条件更新同时完成归属校验与软删除，影响行数为 0 表示不存在、不属于当前用户或已删除
+        if (agentMapper.softDeleteOwned(userId, agentId) != 1) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        // 插件绑定随 Agent 一起软删除，删除后运行链路按 agent_id 取不到有效绑定
+        agentPluginBindingMapper.softDeleteActiveByAgentId(agentId);
+        kbBindingMapper.softDeleteByAgent(agentId);
+        workflowBindingMapper.softDeleteByAgent(agentId);
+    }
+
+    private AgentDetailVO toDetail(AgentEntity agent) {
+        return new AgentDetailVO(
+                stringValue(agent.getId()),
+                agent.getName(),
+                agent.getDescription(),
+                agent.getAvatarUrl(),
+                agent.getStatus(),
+                stringValue(agent.getCurrentDraftId()),
+                stringValue(agent.getPublishedVersionId()),
+                stringValue(agent.getRevision()),
+                stringValue(agent.getCreatedBy()),
+                cn(agent.getCreatedAt()),
+                cn(agent.getUpdatedAt()));
+    }
+
+    private AgentListItemVO toListItem(AgentEntity agent) {
+        return new AgentListItemVO(
+                stringValue(agent.getId()),
+                agent.getName(),
+                agent.getDescription(),
+                agent.getAvatarUrl(),
+                agent.getStatus(),
+                stringValue(agent.getRevision()),
+                cn(agent.getCreatedAt()),
+                cn(agent.getUpdatedAt()));
+    }
+
+    private String stringValue(Long value) {
+        return value == null ? null : value.toString();
+    }
+
+    private String trimToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
+    }
+}

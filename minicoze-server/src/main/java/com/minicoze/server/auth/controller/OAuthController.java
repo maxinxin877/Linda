@@ -21,7 +21,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * OAuth 2.0 回调接口。
- * <p>授权链接由前端构造（见 minicoze-web/src/utils/oauth.ts），后端仅处理回调换码。
+ * 授权链接由前端构造（见 minicoze-web/src/utils/oauth.ts），后端仅处理回调换码。
  */
 @Tag(name = "OAuth", description = "Google / GitHub OAuth 授权回调")
 @RestController
