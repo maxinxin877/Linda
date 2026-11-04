@@ -174,20 +174,6 @@ public class WorkflowServiceImpl implements WorkflowService {
                 .collect(Collectors.toList());
     }
 
-    @Override
-    public List<Map<String, Object>> getAllActiveWorkflows() {
-        // 查全量，不需要传 ID
-        List<WorkflowEntity> workflows = workflowMapper.selectList(
-                new LambdaQueryWrapper<WorkflowEntity>()
-                        .eq(WorkflowEntity::getStatus, "active")
-                        .isNull(WorkflowEntity::getDeletedAt)
-        );
-
-        return workflows.stream()
-                .map(this::toAgentMetaMap)
-                .collect(Collectors.toList());
-    }
-
     // ==================== 私有工具方法 ====================
 
     /**
