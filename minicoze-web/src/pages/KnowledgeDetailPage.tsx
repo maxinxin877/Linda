@@ -3,7 +3,7 @@ import { Typography, Button, Table, Tag, Space, message } from 'antd';
 import { ArrowLeftOutlined, ExperimentOutlined } from '@ant-design/icons';
 import { useParams, useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
-import { http } from '@/utils/request'; 
+import { http, ApiError } from '@/utils/request'; 
 import FileUploader from '@/components/FileUploader';
 import { ConfirmDelete } from '@/utils/confirm'; 
 
@@ -187,7 +187,9 @@ function KnowledgeDetailPage() {
             
             try {
               // 调登记接口：后端契约字段是 fileId / fileName / fileUrl（三个都必填）
-              const res = await http.post<{ doc: { docId: string } }>(
+              // ⚠️ 后端实际返回的是扁平的 DocVO（data.docId），不是 {doc:{...}}；
+              //    两种形状都兼容取，避免取不到 docId 就不轮询索引（切片数永远 0）。
+              const res = await http.post<{ docId?: string; doc?: { docId: string } }>(
                 `/knowledge-bases/${id}/documents`,
                 {
                   fileId: fileInfo.fileId,
@@ -198,7 +200,7 @@ function KnowledgeDetailPage() {
               message.success('文档已成功登记到知识库！');
 
               // 索引是异步的：轮询到 READY / FAILED 再刷新列表
-              const docId = res?.doc?.docId;
+              const docId = res?.docId ?? res?.doc?.docId;
               if (docId) {
                 const st = await waitForIndex(docId);
                 if (st.status === 'READY') {
@@ -210,6 +212,10 @@ function KnowledgeDetailPage() {
             } catch (error) {
               // 业务错误码与 HTTP 错误已由 request 拦截器统一提示，这里只记录，避免双重弹窗
               console.error('文档登记失败', error);
+              // 44005 = 同库同 file_hash 重复登记（后端幂等，data 里带原 docId）
+              if (error instanceof ApiError && error.code === 44005) {
+                message.info('该文档已在此知识库中，无需重复上传');
+              }
             }
             fetchData(); 
           }}

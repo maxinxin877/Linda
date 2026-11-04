@@ -43,6 +43,11 @@ def main():
         page.wait_for_timeout(800)
         page.locator("#name").fill("联调冒烟-知识库")
         page.locator("#description").fill("frontend smoke test")
+        # 向量模型现在是动态加载的（不再写死 mock ID），必须选一个才能建库
+        page.locator("#embeddingModelId").click()
+        page.wait_for_timeout(1200)
+        page.locator(".ant-select-item-option").first.click()
+        page.wait_for_timeout(400)
         page.get_by_role("button", name="确认创建").click()
         page.wait_for_timeout(2500)
         page.screenshot(path=os.path.join(OUT, "create-kb.png"), full_page=True)
@@ -58,21 +63,35 @@ def main():
         api_log.clear()
         page.goto(WEB + "/app/knowledge", wait_until="networkidle")
         page.wait_for_timeout(1200)
-        # 点进第一个知识库详情
+        # 点进刚建的知识库详情
         page.locator(".ant-card, .ant-list-item, a").filter(has_text="联调冒烟-知识库").first.click()
         page.wait_for_timeout(2000)
         url = page.url
         file_input = page.locator("input[type=file]")
         if file_input.count():
-            file_input.first.set_input_files(os.path.join(ROOT, "tmp-fileserver", "demo-refund.txt"))
-            page.wait_for_timeout(4000)
+            # 每次用唯一文件名：同名重复登记后端会返回 44005（幂等），测不到新文档的索引流程
+            import time
+            tmp = os.path.join(ROOT, "tmp-fileserver", f"upload-{int(time.time())}.txt")
+            with open(os.path.join(ROOT, "tmp-fileserver", "demo-refund.txt"), "rb") as src, open(tmp, "wb") as dst:
+                dst.write(src.read())
+                # 内容也要唯一：后端按 file_hash 判重，同内容换个文件名照样 44005
+                dst.write(f"\n// smoke {int(time.time())}\n".encode())
+            file_input.first.set_input_files(tmp)
+            # 等上传→登记→索引轮询完成
+            for _ in range(40):
+                page.wait_for_timeout(1000)
+                if any("索引完成" in m or "索引失败" in m
+                       for m in page.locator(".ant-message-notice-content").all_inner_texts()):
+                    break
         page.screenshot(path=os.path.join(OUT, "upload-doc.png"), full_page=True)
         body2 = page.inner_text("body")
         result["upload_doc"] = {
             "detail_url": url,
             "api": list(api_log),
+            "toasts": page.locator(".ant-message-notice-content").all_inner_texts(),
             "body_head": body2[:400].replace("\n", " | "),
             "has_error_toast": ("上传失败" in body2) or ("错误" in body2),
+            "doc_rows": [t.replace("\t", " ")[:80] for t in page.locator(".ant-table-tbody tr").all_inner_texts()],
         }
         print("\n[上传文档]", json.dumps(result["upload_doc"], ensure_ascii=False)[:900])
 
