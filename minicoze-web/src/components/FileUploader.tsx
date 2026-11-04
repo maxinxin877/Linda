@@ -52,9 +52,13 @@ function FileUploader({
       setUploading(true);
 
       // 让后端返回 fileId 和 fileUrl
-      // 不手动设 Content-Type：axios 会自动带 multipart/form-data + boundary，
-      // 手写（且之前拼错成 mutipart）会丢 boundary，后端解析不到文件。
-      const res = await http.post<{ fileId: string; fileUrl: string }>('/upload', formData);
+      // ⚠️ Content-Type 必须显式置空：axios 实例默认带 application/json
+      //（见 utils/request.ts），FormData 会被带着 json 头发出 →
+      // 后端报 "Current request is not a multipart request"。
+      // 置空后由浏览器自动生成 multipart/form-data + boundary。
+      const res = await http.post<{ fileId: string; fileUrl: string }>('/upload', formData, {
+        headers: { 'Content-Type': undefined },
+      });
 
       if (res?.fileUrl) {
         message.success('上传成功');
