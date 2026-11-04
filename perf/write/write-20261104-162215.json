@@ -1,0 +1,1014 @@
+{
+ "meta": {
+  "url": "http://localhost:8080/api/workflows/run",
+  "wf": "2111283517483900929",
+  "prefix": "perfw_",
+  "concurrency": 30,
+  "total": 100,
+  "host": "Windows-11-10.0.26200-SP0",
+  "at": "20261104-162215"
+ },
+ "wall_s": 0.650643000000855,
+ "samples": [
+  {
+   "seq": 3,
+   "rt_ms": 80.39979999739444,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748098",
+   "tool_call_id": "perfw_0003"
+  },
+  {
+   "seq": 4,
+   "rt_ms": 80.85290000235545,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748103",
+   "tool_call_id": "perfw_0004"
+  },
+  {
+   "seq": 2,
+   "rt_ms": 83.23639999798615,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748099",
+   "tool_call_id": "perfw_0002"
+  },
+  {
+   "seq": 1,
+   "rt_ms": 85.38279999993392,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748101",
+   "tool_call_id": "perfw_0001"
+  },
+  {
+   "seq": 7,
+   "rt_ms": 84.7697999997763,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748106",
+   "tool_call_id": "perfw_0007"
+  },
+  {
+   "seq": 9,
+   "rt_ms": 85.07189999727416,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748105",
+   "tool_call_id": "perfw_0009"
+  },
+  {
+   "seq": 0,
+   "rt_ms": 115.0229999984731,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748100",
+   "tool_call_id": "perfw_0000"
+  },
+  {
+   "seq": 6,
+   "rt_ms": 91.19160000045667,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748102",
+   "tool_call_id": "perfw_0006"
+  },
+  {
+   "seq": 14,
+   "rt_ms": 90.85480000067037,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856970",
+   "tool_call_id": "perfw_0014"
+  },
+  {
+   "seq": 10,
+   "rt_ms": 94.13729999869247,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748108",
+   "tool_call_id": "perfw_0010"
+  },
+  {
+   "seq": 5,
+   "rt_ms": 95.61519999988377,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748104",
+   "tool_call_id": "perfw_0005"
+  },
+  {
+   "seq": 12,
+   "rt_ms": 98.93209999790997,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748109",
+   "tool_call_id": "perfw_0012"
+  },
+  {
+   "seq": 15,
+   "rt_ms": 99.29290000218316,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748112",
+   "tool_call_id": "perfw_0015"
+  },
+  {
+   "seq": 18,
+   "rt_ms": 99.63439999773982,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748113",
+   "tool_call_id": "perfw_0018"
+  },
+  {
+   "seq": 17,
+   "rt_ms": 100.28769999917131,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748114",
+   "tool_call_id": "perfw_0017"
+  },
+  {
+   "seq": 11,
+   "rt_ms": 101.44240000227,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748110",
+   "tool_call_id": "perfw_0011"
+  },
+  {
+   "seq": 16,
+   "rt_ms": 101.52170000219485,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748115",
+   "tool_call_id": "perfw_0016"
+  },
+  {
+   "seq": 20,
+   "rt_ms": 108.03189999933238,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856962",
+   "tool_call_id": "perfw_0020"
+  },
+  {
+   "seq": 21,
+   "rt_ms": 108.64850000143633,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856967",
+   "tool_call_id": "perfw_0021"
+  },
+  {
+   "seq": 24,
+   "rt_ms": 109.28540000168141,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856969",
+   "tool_call_id": "perfw_0024"
+  },
+  {
+   "seq": 23,
+   "rt_ms": 110.21149999942281,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856963",
+   "tool_call_id": "perfw_0023"
+  },
+  {
+   "seq": 13,
+   "rt_ms": 111.93830000047456,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748111",
+   "tool_call_id": "perfw_0013"
+  },
+  {
+   "seq": 19,
+   "rt_ms": 111.89160000139964,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856966",
+   "tool_call_id": "perfw_0019"
+  },
+  {
+   "seq": 8,
+   "rt_ms": 116.21609999929206,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183647748107",
+   "tool_call_id": "perfw_0008"
+  },
+  {
+   "seq": 25,
+   "rt_ms": 115.06939999890164,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856975",
+   "tool_call_id": "perfw_0025"
+  },
+  {
+   "seq": 26,
+   "rt_ms": 116.562300001533,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856978",
+   "tool_call_id": "perfw_0026"
+  },
+  {
+   "seq": 27,
+   "rt_ms": 117.0817000020179,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856984",
+   "tool_call_id": "perfw_0027"
+  },
+  {
+   "seq": 28,
+   "rt_ms": 117.5784000006388,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856977",
+   "tool_call_id": "perfw_0028"
+  },
+  {
+   "seq": 22,
+   "rt_ms": 119.00600000080885,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856983",
+   "tool_call_id": "perfw_0022"
+  },
+  {
+   "seq": 29,
+   "rt_ms": 119.046799998614,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183714856982",
+   "tool_call_id": "perfw_0029"
+  },
+  {
+   "seq": 31,
+   "rt_ms": 47.23000000012689,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183970709506",
+   "tool_call_id": "perfw_0031"
+  },
+  {
+   "seq": 37,
+   "rt_ms": 37.42209999836632,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183970709510",
+   "tool_call_id": "perfw_0037"
+  },
+  {
+   "seq": 32,
+   "rt_ms": 46.58410000047297,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183970709507",
+   "tool_call_id": "perfw_0032"
+  },
+  {
+   "seq": 30,
+   "rt_ms": 49.93330000070273,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183970709505",
+   "tool_call_id": "perfw_0030"
+  },
+  {
+   "seq": 33,
+   "rt_ms": 47.81179999918095,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183970709509",
+   "tool_call_id": "perfw_0033"
+  },
+  {
+   "seq": 36,
+   "rt_ms": 46.03480000150739,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895183970709508",
+   "tool_call_id": "perfw_0036"
+  },
+  {
+   "seq": 39,
+   "rt_ms": 41.22490000008838,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184033624066",
+   "tool_call_id": "perfw_0039"
+  },
+  {
+   "seq": 40,
+   "rt_ms": 44.59319999659783,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184033624067",
+   "tool_call_id": "perfw_0040"
+  },
+  {
+   "seq": 41,
+   "rt_ms": 46.56109999996261,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184033624070",
+   "tool_call_id": "perfw_0041"
+  },
+  {
+   "seq": 47,
+   "rt_ms": 41.41919999892707,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184100732930",
+   "tool_call_id": "perfw_0047"
+  },
+  {
+   "seq": 53,
+   "rt_ms": 39.515899999969406,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184100732932",
+   "tool_call_id": "perfw_0053"
+  },
+  {
+   "seq": 62,
+   "rt_ms": 37.85229999994044,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184163647490",
+   "tool_call_id": "perfw_0062"
+  },
+  {
+   "seq": 60,
+   "rt_ms": 42.27069999978994,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184163647491",
+   "tool_call_id": "perfw_0060"
+  },
+  {
+   "seq": 45,
+   "rt_ms": 68.85369999872637,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184163647489",
+   "tool_call_id": "perfw_0045"
+  },
+  {
+   "seq": 65,
+   "rt_ms": 38.39999999763677,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184163647493",
+   "tool_call_id": "perfw_0065"
+  },
+  {
+   "seq": 64,
+   "rt_ms": 42.245499997079605,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184163647494",
+   "tool_call_id": "perfw_0064"
+  },
+  {
+   "seq": 67,
+   "rt_ms": 39.66269999727956,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184163647499",
+   "tool_call_id": "perfw_0067"
+  },
+  {
+   "seq": 68,
+   "rt_ms": 34.31999999884283,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184230756355",
+   "tool_call_id": "perfw_0068"
+  },
+  {
+   "seq": 69,
+   "rt_ms": 31.899600002361694,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184230756357",
+   "tool_call_id": "perfw_0069"
+  },
+  {
+   "seq": 70,
+   "rt_ms": 33.59629999977187,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184230756359",
+   "tool_call_id": "perfw_0070"
+  },
+  {
+   "seq": 61,
+   "rt_ms": 69.43179999871063,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184293670914",
+   "tool_call_id": "perfw_0061"
+  },
+  {
+   "seq": 71,
+   "rt_ms": 31.735600001411512,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184293670915",
+   "tool_call_id": "perfw_0071"
+  },
+  {
+   "seq": 74,
+   "rt_ms": 31.647700001485646,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184293670918",
+   "tool_call_id": "perfw_0074"
+  },
+  {
+   "seq": 42,
+   "rt_ms": 111.77880000104778,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184360779778",
+   "tool_call_id": "perfw_0042"
+  },
+  {
+   "seq": 38,
+   "rt_ms": 124.47709999833023,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184360779780",
+   "tool_call_id": "perfw_0038"
+  },
+  {
+   "seq": 73,
+   "rt_ms": 47.90590000266093,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184360779782",
+   "tool_call_id": "perfw_0073"
+  },
+  {
+   "seq": 56,
+   "rt_ms": 104.64630000205943,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184423694337",
+   "tool_call_id": "perfw_0056"
+  },
+  {
+   "seq": 81,
+   "rt_ms": 29.67229999921983,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184423694339",
+   "tool_call_id": "perfw_0081"
+  },
+  {
+   "seq": 80,
+   "rt_ms": 33.19729999930132,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184423694340",
+   "tool_call_id": "perfw_0080"
+  },
+  {
+   "seq": 82,
+   "rt_ms": 31.480800000281306,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184423694343",
+   "tool_call_id": "perfw_0082"
+  },
+  {
+   "seq": 63,
+   "rt_ms": 114.23690000083297,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184486608897",
+   "tool_call_id": "perfw_0063"
+  },
+  {
+   "seq": 83,
+   "rt_ms": 32.857700000022305,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184486608898",
+   "tool_call_id": "perfw_0083"
+  },
+  {
+   "seq": 46,
+   "rt_ms": 149.4232999975793,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184486608901",
+   "tool_call_id": "perfw_0046"
+  },
+  {
+   "seq": 50,
+   "rt_ms": 146.23289999872213,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184553717761",
+   "tool_call_id": "perfw_0050"
+  },
+  {
+   "seq": 43,
+   "rt_ms": 158.1755000006524,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184553717763",
+   "tool_call_id": "perfw_0043"
+  },
+  {
+   "seq": 87,
+   "rt_ms": 33.43490000042948,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184553717764",
+   "tool_call_id": "perfw_0087"
+  },
+  {
+   "seq": 49,
+   "rt_ms": 158.87900000234367,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184553717767",
+   "tool_call_id": "perfw_0049"
+  },
+  {
+   "seq": 89,
+   "rt_ms": 35.9269000000495,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184553717768",
+   "tool_call_id": "perfw_0089"
+  },
+  {
+   "seq": 78,
+   "rt_ms": 91.24149999843212,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184616632323",
+   "tool_call_id": "perfw_0078"
+  },
+  {
+   "seq": 91,
+   "rt_ms": 34.9657999977353,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184616632325",
+   "tool_call_id": "perfw_0091"
+  },
+  {
+   "seq": 90,
+   "rt_ms": 36.78520000175922,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184616632326",
+   "tool_call_id": "perfw_0090"
+  },
+  {
+   "seq": 57,
+   "rt_ms": 165.46609999932116,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184683741186",
+   "tool_call_id": "perfw_0057"
+  },
+  {
+   "seq": 92,
+   "rt_ms": 35.66950000094948,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184683741187",
+   "tool_call_id": "perfw_0092"
+  },
+  {
+   "seq": 93,
+   "rt_ms": 35.15650000190362,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184683741190",
+   "tool_call_id": "perfw_0093"
+  },
+  {
+   "seq": 95,
+   "rt_ms": 36.27849999975297,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184683741192",
+   "tool_call_id": "perfw_0095"
+  },
+  {
+   "seq": 58,
+   "rt_ms": 184.8632999972324,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184746655745",
+   "tool_call_id": "perfw_0058"
+  },
+  {
+   "seq": 97,
+   "rt_ms": 37.25970000232337,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184746655746",
+   "tool_call_id": "perfw_0097"
+  },
+  {
+   "seq": 59,
+   "rt_ms": 193.20400000287918,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184746655749",
+   "tool_call_id": "perfw_0059"
+  },
+  {
+   "seq": 99,
+   "rt_ms": 36.79940000074566,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184746655750",
+   "tool_call_id": "perfw_0099"
+  },
+  {
+   "seq": 96,
+   "rt_ms": 53.502900002058595,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184813764610",
+   "tool_call_id": "perfw_0096"
+  },
+  {
+   "seq": 55,
+   "rt_ms": 205.69149999937508,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184813764612",
+   "tool_call_id": "perfw_0055"
+  },
+  {
+   "seq": 72,
+   "rt_ms": 160.16659999877447,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184813764614",
+   "tool_call_id": "perfw_0072"
+  },
+  {
+   "seq": 35,
+   "rt_ms": 250.29240000003483,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184876679171",
+   "tool_call_id": "perfw_0035"
+  },
+  {
+   "seq": 86,
+   "rt_ms": 116.05069999859552,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184876679173",
+   "tool_call_id": "perfw_0086"
+  },
+  {
+   "seq": 98,
+   "rt_ms": 66.41570000283537,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184876679174",
+   "tool_call_id": "perfw_0098"
+  },
+  {
+   "seq": 48,
+   "rt_ms": 237.60239999683108,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184939593729",
+   "tool_call_id": "perfw_0048"
+  },
+  {
+   "seq": 34,
+   "rt_ms": 264.91619999796967,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184939593730",
+   "tool_call_id": "perfw_0034"
+  },
+  {
+   "seq": 88,
+   "rt_ms": 123.50549999973737,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184939593733",
+   "tool_call_id": "perfw_0088"
+  },
+  {
+   "seq": 44,
+   "rt_ms": 256.3391999974556,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895184939593734",
+   "tool_call_id": "perfw_0044"
+  },
+  {
+   "seq": 76,
+   "rt_ms": 181.16530000042985,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185002508290",
+   "tool_call_id": "perfw_0076"
+  },
+  {
+   "seq": 84,
+   "rt_ms": 147.0339999978023,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185002508292",
+   "tool_call_id": "perfw_0084"
+  },
+  {
+   "seq": 51,
+   "rt_ms": 252.42200000138837,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185002508294",
+   "tool_call_id": "perfw_0051"
+  },
+  {
+   "seq": 75,
+   "rt_ms": 191.97559999884106,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185002508296",
+   "tool_call_id": "perfw_0075"
+  },
+  {
+   "seq": 77,
+   "rt_ms": 189.4609999981185,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185065422850",
+   "tool_call_id": "perfw_0077"
+  },
+  {
+   "seq": 66,
+   "rt_ms": 238.2595000017318,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185065422852",
+   "tool_call_id": "perfw_0066"
+  },
+  {
+   "seq": 54,
+   "rt_ms": 260.35269999920274,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185065422855",
+   "tool_call_id": "perfw_0054"
+  },
+  {
+   "seq": 52,
+   "rt_ms": 264.68519999980344,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185065422856",
+   "tool_call_id": "perfw_0052"
+  },
+  {
+   "seq": 85,
+   "rt_ms": 160.20140000182437,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185065422854",
+   "tool_call_id": "perfw_0085"
+  },
+  {
+   "seq": 94,
+   "rt_ms": 120.22430000070017,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185065422857",
+   "tool_call_id": "perfw_0094"
+  },
+  {
+   "seq": 79,
+   "rt_ms": 190.52650000230642,
+   "status": 200,
+   "error_type": null,
+   "error_msg": null,
+   "body": null,
+   "run_id": "2117895185065422860",
+   "tool_call_id": "perfw_0079"
+  }
+ ]
+}

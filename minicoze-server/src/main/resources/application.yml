@@ -34,8 +34,8 @@ spring:
       # 数据库未就绪时连接池不阻塞启动；但 Flyway 开启时仍需连库做迁移（见下方 flyway 段）
       initialization-fail-timeout: -1
       connection-timeout: 3000
-      maximum-pool-size: 5
-      minimum-idle: 1
+      maximum-pool-size: 20
+      minimum-idle: 10
   # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本}__{描述}.sql
   flyway:
     # 纯前端联调（无库）可置 FLYWAY_ENABLED=false；生产必须 true

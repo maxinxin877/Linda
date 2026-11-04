@@ -1,0 +1,6 @@
+[perf] target=http://localhost:8080/api/workflows concurrency=50 total=500 rounds=1
+[perf] smoke status=200 bytes=5914
+[perf] running Round1（冷启动后首轮） ...
+[perf] Round1（冷启动后首轮）: done=500 ok=500 fail=0 wall=3.496s rps=143.01 avg=296.15ms p95=813.76ms max=1907.69ms errs={}
+[perf] report -> D:\Coze\MiniCoze\perf\multiA\report-20261104-161333.md
+[perf] raw    -> D:\Coze\MiniCoze\perf\multiA\raw-20261104-161333.json
