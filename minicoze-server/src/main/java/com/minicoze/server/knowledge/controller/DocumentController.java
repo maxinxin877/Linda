@@ -1,0 +1,91 @@
+package com.minicoze.server.knowledge.controller;
+
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.Result;
+import com.minicoze.server.knowledge.dto.RegisterDocDTO;
+import com.minicoze.server.knowledge.service.ChunkService;
+import com.minicoze.server.knowledge.service.DocumentService;
+import com.minicoze.server.knowledge.support.Ids;
+import com.minicoze.server.knowledge.vo.ChunkVO;
+import com.minicoze.server.knowledge.vo.DocVO;
+import com.minicoze.server.knowledge.vo.IndexStatusVO;
+import com.minicoze.server.knowledge.vo.PageVO;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 文档登记与管理（review/11 §2.6–2.10、2.16）。
+ *
+ * <p>类上不写 @RequestMapping：本组接口跨两个前缀（/knowledge-bases/{kbId}/documents 与 /documents/{docId}），
+ * 逐方法写全路径更清晰。
+ */
+@Tag(name = "知识库-文档管理")
+@RestController
+public class DocumentController {
+
+    private final DocumentService documentService;
+    private final ChunkService chunkService;
+
+    public DocumentController(DocumentService documentService, ChunkService chunkService) {
+        this.documentService = documentService;
+        this.chunkService = chunkService;
+    }
+
+    @Operation(summary = "2.6 登记文档并投递异步索引 Job（同库同 file_hash 幂等返回原 docId）")
+    @PostMapping("/knowledge-bases/{kbId}/documents")
+    public Result<DocVO> register(@PathVariable String kbId, @Valid @RequestBody RegisterDocDTO dto) {
+        var result = documentService.register(Ids.parse(kbId, "kbId"), dto);
+        if (result.duplicated()) {
+            // 同库同 file_hash 重复：HTTP 200 + code=44005，data 携带原 docId
+            return new Result<>(ErrorCode.DOCUMENT_DUPLICATED.getCode(),
+                    ErrorCode.DOCUMENT_DUPLICATED.getMessage(), result.doc());
+        }
+        return Result.success(result.doc());
+    }
+
+    @Operation(summary = "2.7 文档分页列表")
+    @GetMapping("/knowledge-bases/{kbId}/documents")
+    public Result<PageVO<DocVO>> list(@PathVariable String kbId,
+                                      @RequestParam(required = false) Integer page,
+                                      @RequestParam(required = false) Integer pageSize,
+                                      @RequestParam(required = false) String status) {
+        return Result.success(documentService.list(Ids.parse(kbId, "kbId"),
+                page == null ? 1 : page, pageSize == null ? 20 : pageSize, status));
+    }
+
+    @Operation(summary = "2.8 索引状态（前端轮询 READY/FAILED）")
+    @GetMapping("/documents/{docId}/index-status")
+    public Result<IndexStatusVO> indexStatus(@PathVariable String docId) {
+        return Result.success(documentService.indexStatus(Ids.parse(docId, "docId")));
+    }
+
+    @Operation(summary = "2.9 删除文档（软删 + 清向量）")
+    @DeleteMapping("/documents/{docId}")
+    public Result<Void> delete(@PathVariable String docId) {
+        documentService.delete(Ids.parse(docId, "docId"));
+        return Result.success(null);
+    }
+
+    @Operation(summary = "2.10 切片只读分页")
+    @GetMapping("/documents/{docId}/chunks")
+    public Result<PageVO<ChunkVO>> chunks(@PathVariable String docId,
+                                          @RequestParam(required = false) Integer page,
+                                          @RequestParam(required = false) Integer pageSize) {
+        return Result.success(chunkService.listByDocument(Ids.parse(docId, "docId"),
+                page == null ? 1 : page, pageSize == null ? 20 : pageSize));
+    }
+
+    @Operation(summary = "2.16 失败重解析（仅 FAILED 可调）")
+    @PostMapping("/documents/{docId}/reparse")
+    public Result<IndexStatusVO> reparse(@PathVariable String docId) {
+        return Result.success(documentService.reparse(Ids.parse(docId, "docId")));
+    }
+}

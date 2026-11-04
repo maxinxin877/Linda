@@ -21,7 +21,8 @@ import io.jsonwebtoken.security.Keys;
 
 /**
  * JWT 签发与校验（HS256），密钥来自 JWT_SECRET。
- * <p>启动即校验密钥：长度不足 32 字节、或在 APP_ENV=prod 下仍使用开发默认密钥，都直接启动失败（fail-fast）。
+ *
+ * 启动即校验密钥：长度不足 32 字节、或在 APP_ENV=prod 下仍使用开发默认密钥，都直接启动失败（fail-fast）。
  */
 @Component
 public class JwtTokenProvider {
@@ -55,7 +56,7 @@ public class JwtTokenProvider {
     /**
      * 签发访问令牌，sub 存用户 ID。
      *
-     * <p>🔴 刻意不签发 username 等可变属性：令牌无过期机制，改了邮箱后旧令牌里的
+     * 刻意不签发 username 等可变属性：令牌无过期机制，改了邮箱后旧令牌里的
      * username 仍是旧值，必然与库不一致。需要用户信息走 {@code GET /api/auth/me}。
      *
      * <p>{@code tv} 是令牌版本号，认证过滤器逐请求与库中值比对：改密后 +1，

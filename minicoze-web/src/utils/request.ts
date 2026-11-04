@@ -98,7 +98,7 @@ function httpStatusText(status?: number): string | undefined {
   }
 }
 
-/** 校验业务码：非 0 视为业务失败（HTTP 仍为 200），提示并抛错；silent 时只抛错不提示 */
+/** 校验业务码：非 0 视为业务失败（HTTP 可能是 200，也可能是 4xx/5xx，方案 A），提示并抛错；silent 时只抛错不提示 */
 function unwrap<T>(
   promise: Promise<AxiosResponse<ApiResult<T>>>,
   silent?: boolean

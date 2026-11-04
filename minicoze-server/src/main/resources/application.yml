@@ -25,7 +25,10 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   datasource:
     # 完整 URL 优先；未设置时由 POSTGRES_HOST/PORT/DB 组合
-    url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}}"
+    # stringtype=unspecified 不能省：MyBatis-Plus 写 jsonb 列时按 varchar 传参，
+    # 缺了这个参数 PG 会报 "column xxx is of type json but expression is of type
+    # character varying"，表现为建插件工具、建工作流一律 50000。
+    url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:minicoze}?stringtype=unspecified}"
     username: ${POSTGRES_USER:minicoze}
     password: ${POSTGRES_PASSWORD:minicoze}
     driver-class-name: org.postgresql.Driver
@@ -49,6 +52,9 @@ spring:
     baseline-on-migrate: true
     baseline-version: 0
     validate-on-migrate: true
+    # 多人分支各占专属版本号，合并后必然出现「历史里已有 V1.6.4、又插入 V1.6.2」的乱序；
+    # 不开这个开关，Flyway 会以「out of order」直接拒绝启动（不是脚本写错了）。
+    out-of-order: true
     # 禁止 clean，避免误删库
     clean-disabled: true
     # 数据库未就绪时重试连接，减少启动竞态失败
@@ -62,6 +68,9 @@ mybatis-plus:
   # 各业务模块的 Mapper / Entity 由模块负责人在自己的包下创建
   configuration:
     map-underscore-to-camel-case: true
+  # XML 映射位置：MP 默认值恰好相同，但显式写出来才算契约（改目录时不会被静默忽略）
+  # 按模块分子目录：resources/mapper/<module>/XxxMapper.xml
+  mapper-locations: classpath*:/mapper/**/*.xml
   global-config:
     banner: false
 
@@ -85,6 +94,22 @@ springdoc:
       display-name: 认证与用户
       packages-to-scan: com.minicoze.server.auth
       paths-to-match: /**
+    - group: knowledge
+      display-name: 知识库（RAG）
+      packages-to-scan: com.minicoze.server.knowledge
+      paths-to-match: /**
+    - group: agent
+      display-name: 智能体（核心 A）
+      packages-to-scan: com.minicoze.server.agent
+      paths-to-match: /**
+    - group: conversation
+      display-name: 对话（核心 E）
+      packages-to-scan: com.minicoze.server.conversation
+      paths-to-match: /**
+    - group: model
+      display-name: 模型管理
+      packages-to-scan: com.minicoze.server.modelmanagement
+      paths-to-match: /**
 
 knife4j:
   # 关闭后 /doc.html 不可用（与 springdoc 开关共用 DOC_ENABLED）
@@ -107,6 +132,52 @@ minicoze:
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}
+  # 模型管理（基础D）专用 HTTP 客户端。
+  # 🔴 禁止复用 aiRestClient（其 base-url 指向 Python AI 服务）
+  # 🔴 配置键前缀必须是 model-service 而不是 model：
+  #    模型管理侧自己的 ModelProperties 也用 minicoze.model.*（那是它调上游的地址），
+  #    同一 Spring 工程内同名键会互相覆盖（review/15 §5.1 C1）。
+  # 🔴 模型目录不再走这里：目录已改为进程内调用基础 D 的 ModelConfigService
+  #    （同进程两个模块，回环 HTTP 无意义；且基础 D 的 /models 只认用户身份）。
+  #    本客户端现在只服务 ENV 兜底向量化（EnvEmbedder 复用它的超时与连接池）。
+  model-service:
+    base-url: ${MODEL_SERVICE_URL:http://localhost:8080/api}
+    connect-timeout-ms: ${MODEL_CONNECT_TIMEOUT:3000}
+    read-timeout-ms: ${MODEL_READ_TIMEOUT:30000}
+  # 模型服务商 mock（本地联调用）：只替「服务商」这一跳
+  # 开启后提供 /mock-model-service/provider/v1/embeddings（OpenAI 兼容），
+  # 凭据由 mock 的 EmbeddingCredentialProvider 下发（指向本进程 mock 服务商）。
+  # ⚠️ 模型目录仍来自真实模型管理：mock 开启时也要先在模型管理里建好 embedding 模型。
+  mock:
+    model-service:
+      # 默认关：mock 只用于本地联调，绝不能带进任何共享环境
+      # （APP_ENV=prod 或激活 prod profile 时开启 → 直接启动失败）
+      enabled: ${MOCK_MODEL_SERVICE_ENABLED:false}
+  # RAG 文档入库：ENV 兜底仅 local/dev 联调可用，prod/test 必须关闭
+  embedding:
+    allow-env-fallback: ${EMBEDDING_ALLOW_ENV_FALLBACK:false}
+    base-url: ${EMBEDDING_BASE_URL:}
+    api-key: ${EMBEDDING_API_KEY:}
+    model: ${EMBEDDING_MODEL:text-embedding-v4}
+    dim: ${EMBEDDING_DIM:1024}
+    batch-size: ${EMBEDDING_BATCH_SIZE:32}
+  knowledge:
+    # 单批向量化批大小 / 文档整体超时（分钟）/ UPLOADED 补偿阈值（分钟）
+    embed-batch-size: ${KNOWLEDGE_EMBED_BATCH_SIZE:32}
+    index-timeout-minutes: ${KNOWLEDGE_INDEX_TIMEOUT_MINUTES:30}
+    uploaded-timeout-minutes: ${KNOWLEDGE_UPLOADED_TIMEOUT_MINUTES:30}
+    retrieve-trace-retention-days: ${KNOWLEDGE_TRACE_RETENTION_DAYS:90}
+    retrieve:
+      # 默认最小相似度：不同 Embedding 模型的分数分布差异很大，阈值必须随模型标定。
+      # 🔴 2026-10-27 用真实百炼 text-embedding-v4 标定（3 篇文档 / 16 条中文 query）：
+      #    命中 query 的 top1 = 0.359~0.725（中位 0.594）；无关 query 的 top1 = 0.230~0.305。
+      #    两者间隔在 [0.305, 0.359]，取 0.35 —— 0.7 会让 16 条里的 8 条正常查询 0 命中。
+      #    换 Embedding 模型后必须重新标定（改这个键即可，不用改代码）。
+      default-min-score: ${KNOWLEDGE_RETRIEVE_DEFAULT_MIN_SCORE:0.35}
+    file-fetch:
+      # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，
+      # 生产必须 false —— 打开等于允许 SSRF 打内网与云元数据地址
+      allow-private-addresses: ${KNOWLEDGE_FILE_FETCH_ALLOW_PRIVATE_ADDRESSES:false}
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
@@ -118,6 +189,47 @@ minicoze:
     #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
     #    轮换期可同时配置 primary + previous，服务端暂不接受双值（待 B7 收敛）。
     token: ${AGENT_INTERNAL_TOKEN:}
+  # 本地开发临时通道：核心 A（agent/agent_version 表）与基础 D（model_config 表）
+  # 都还没落地时，模型连接信息无处可取。开了这个开关，DevLlmConfig 会用下面的
+  # 配置项直接顶替两个 Provider，让对话链路能先跑起来。
+  # ⚠️ 两个 ModelConnectionProvider 实现同时存在会让 ObjectProvider 抛
+  #    NoUniqueBeanDefinitionException，所以核心 A / 基础 D 都合并完成后
+  #    **必须保持 false**（DevLlmConfig 上有 @ConditionalOnProperty 守着）。
+  dev:
+    llm:
+      enabled: ${DEV_LLM_ENABLED:false}
+      # OpenAI 兼容端点，不带 /chat/completions
+      base-url: ${DEV_LLM_BASE_URL:https://api.deepseek.com/v1}
+      # 只从环境变量注入，禁止写进本文件或提交进仓库
+      api-key: ${DEV_LLM_API_KEY:}
+      model-name: ${DEV_LLM_MODEL_NAME:deepseek-v4-pro}
+      # 假的 model_config.id，只为让 AgentConfigServiceImpl 不短路
+      model-config-id: ${DEV_LLM_MODEL_CONFIG_ID:1}
+      # 本地调试用的历史上下文轮数。核心 A 已接入，改由 agent_version.history_turns
+      # 决定，此项失效：留空 = 用服务端默认 10 轮；0 = 明确不带历史
+      history-turns: ${DEV_LLM_HISTORY_TURNS:}
+  # ===== model：模型管理（基础 D）=====
+  # 注意：核心 A 曾用 minicoze.model.base-url 走 HTTP 调模型接口，现已改为直接注入
+  #       ModelConfigService（2026-10-28），该配置项不再使用，已随 modelRestClient 一起清理。
+  model:
+    # ----- 基础 D：API Key 加密 -----
+    api-key:
+      # AES-256-GCM 主密钥：Base64(32 字节)。生成：openssl rand -base64 32
+      # 🔴 不入库、不进仓库、不进日志；未配置时 ApiKeyCryptoServiceImpl 构造器直接抛异常（应用起不来）。
+      #    绝不允许"没配密钥就存明文"。
+      aes-key: ${MODEL_API_KEY_AES_KEY:}
+      # 指纹盐：只用于"重复 Key 提示"，不是加密密钥
+      fingerprint-salt: ${MODEL_API_KEY_FP_SALT:minicoze-model-fp-v1}
+    security:
+      # 仅本地用 mock 模型服务联调时置 true：放行 http 与内网 / 回环地址（默认 false，防 SSRF）
+      allow-private-base-url: ${MODEL_ALLOW_PRIVATE_BASE_URL:false}
+    # 连通性探活（POST /api/models/{id}/test）
+    probe:
+      connect-timeout-ms: ${MODEL_PROBE_CONNECT_TIMEOUT_MS:3000}
+      # 探活读超时：10s（独立于业务调用；本模块已不再代调上游）
+      read-timeout-ms: ${MODEL_PROBE_READ_TIMEOUT_MS:10000}
+      # 同一模型探活最小间隔，防狂点把 Key 打爆
+      min-interval-ms: ${MODEL_PROBE_MIN_INTERVAL_MS:5000}
   security:
     # 鉴权总开关：false 时所有接口放行（仅限联调/压测），生产必须 true
     enabled: ${AUTH_ENABLED:true}
@@ -139,6 +251,8 @@ minicoze:
       - /swagger-ui/**
       - /webjars/**
       - /v3/api-docs/**
+      # 内部通道：不放行 JWT，由 InternalAuthFilter 校验 X-Service-Token
+      - /internal/**
     # 登录尝试限流（审查报告 P3 4.5）。代码内有同等默认值，写在这里只为可见、可调；
     # 压测或集成测试撞到自己造的失败次数时，用 LOGIN_RATE_LIMIT_ENABLED=false 关掉。
     login-rate-limit:

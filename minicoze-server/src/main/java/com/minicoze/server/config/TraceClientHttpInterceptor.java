@@ -13,19 +13,17 @@ import com.minicoze.server.security.TraceIdContext;
 /**
  * {@code RestClient} / {@code RestTemplate} 的出站 traceId 注入。
  *
- * <p>挂在 {@code HttpClientConfig#aiRestClient} 上（见该类的 {@code aiRestClient()}）。
+ * 挂在 {@code HttpClientConfig#aiRestClient} 上（见该类的 {@code aiRestClient()}）。
  *
- * <p><b>为什么出站还要再注入一次</b>：入站 {@code TraceIdFilter} 绑的是<b>当前线程</b>的
+ * 为什么出站还要再注入一次：入站 {@code TraceIdFilter} 绑的是当前线程的
  * ThreadLocal，出站可能是异步线程，中间还隔着业务代码。出站从 ThreadLocal 现取最不容易错。
  *
- * <p><b>⚠️ 两条硬规则</b>：
- * <ul>
- *   <li>只在<b>出站</b>注入。响应侧只做「读回比对」，绝不覆盖下游返回的 header
- *       —— 否则会掩盖下游 traceId 断链的问题；</li>
- *   <li>调用方已显式设置过该头时<b>不覆盖</b>，尊重显式意图。</li>
- * </ul>
+ * 两条硬规则：
+ * - 只在出站注入。响应侧只做「读回比对」，绝不覆盖下游返回的 header
+ *       —— 否则会掩盖下游 traceId 断链的问题；
+ * - 调用方已显式设置过该头时不覆盖，尊重显式意图。
  *
- * <p>流式场景（NDJSON）请用 {@link TraceWebClientFilter}，不是这个。
+ * 流式场景（NDJSON）请用 {@link TraceWebClientFilter}，不是这个。
  */
 public class TraceClientHttpInterceptor implements ClientHttpRequestInterceptor {
 
@@ -61,7 +59,7 @@ public class TraceClientHttpInterceptor implements ClientHttpRequestInterceptor 
 
     /**
      * 响应侧读回比对：下游返回的 traceId 应与本地一致。
-     * <p>不一致只记 WARN 不抛异常 —— 本地直连调试时下游可能是裸服务，没有 traceId 属正常。
+     * 不一致只记 WARN 不抛异常 —— 本地直连调试时下游可能是裸服务，没有 traceId 属正常。
      */
     private void verifyReturned(HttpRequest request, ClientHttpResponse response) {
         String local = TraceIdContext.get();

@@ -2,6 +2,7 @@
 import { Suspense, lazy } from 'react';
 import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
 import PageLoading from '../components/PageLoading';
+import ErrorBoundary from '@/components/status/ErrorBoundary';
 import { isAuthenticated, isLoginWithinWindow } from '../utils/token';
 
 // 布局壳
@@ -16,6 +17,9 @@ const OAuthCallbackPage = lazy(() => import('../pages/OAuthCallbackPage'));
 const ChatPage = lazy(() => import('../pages/ChatPage'));
 const HomePage = lazy(() => import('../pages/HomePage'));
 const AgentPage = lazy(() => import('../pages/AgentPage'));
+const AgentsPage = lazy(() => import('../pages/AgentsPage'));
+const AgentEditPage = lazy(() => import('../pages/AgentEditPage'));
+const ModelsPage = lazy(() => import('../pages/models/ModelsPage'));
 const KnowledgePage = lazy(() => import('../pages/KnowledgePage'));
 const FileListPage = lazy(() => import('../pages/FileListPage'));
 const WorkflowPage = lazy(() => import('../pages/WorkflowPage'));
@@ -52,12 +56,20 @@ function withSuspense(element: React.ReactNode) {
   return <Suspense fallback={<PageLoading />}>{element}</Suspense>;
 }
 
+// 路由级错误兜底：任何页面渲染异常都落到统一错误页
+const boundaryWrapper = (
+  <ErrorBoundary>
+    <div />
+  </ErrorBoundary>
+);
+
 const router = createBrowserRouter([
   // 根路径 + 欢迎页：打开网站先落地到这里。
   // 用 index 路由而不是「再来一条 path: '/'」——两条同 path 的路由同时命中 /，
   // 只靠 score 排序 + 声明顺序解析，调整顺序或加子路由就会悄悄改掉落地页
   {
     path: '/',
+    errorElement: boundaryWrapper,
     children: [
       { index: true, element: withSuspense(<WelcomePage />) },
       {
@@ -75,6 +87,7 @@ const router = createBrowserRouter([
   {
     path: '/app',
     element: withSuspense(<ProtectedRoute />),
+    errorElement: boundaryWrapper,
     children: [
       {
         element: withSuspense(<AppLayout />),
@@ -82,7 +95,11 @@ const router = createBrowserRouter([
           { index: true, element: <Navigate to="/app/home" replace /> },
           { path: 'home', element: withSuspense(<HomePage />) },
           { path: 'chat', element: withSuspense(<ChatPage />) },
+          { path: 'chat/:id', element: withSuspense(<ChatPage />) },
           { path: 'agent', element: withSuspense(<AgentPage />) },
+          { path: 'agents', element: withSuspense(<AgentsPage />) },
+          { path: 'agents/:agentId/edit', element: withSuspense(<AgentEditPage />) },
+          { path: 'models', element: withSuspense(<ModelsPage />) },
           { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
           { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
           { path: 'workflow', element: withSuspense(<WorkflowPage />) },
@@ -99,6 +116,7 @@ const router = createBrowserRouter([
   {
     path: '/oauth',
     element: withSuspense(<GuestGuard />),
+    errorElement: boundaryWrapper,
     children: [
       { path: 'callback', element: withSuspense(<OAuthCallbackPage />) }
     ]

@@ -15,6 +15,7 @@ import {
   ApartmentOutlined,
   AppstoreOutlined,
   ApiOutlined,
+  CloudServerOutlined,
   SettingOutlined,
   LogoutOutlined
 } from '@ant-design/icons';
@@ -87,6 +88,7 @@ function AppLayout() {
     { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
     { key: '/app/chat', icon: <MessageOutlined />, label: <Link to="/app/chat">对话</Link> },
     { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
+    { key: '/app/models', icon: <CloudServerOutlined />, label: <Link to="/app/models">模型管理</Link> },
     { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
     { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
     { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件市场</Link> },
@@ -174,29 +176,19 @@ function AppLayout() {
   const resetRoute = useResetRoute()
   
   return (
-    <Layout style={{minHeight:'100vh'}}>
-      {/* 侧边栏 */}
-      <Sider trigger={null} collapsible collapsed={collapsed} style={{background:'#F7F8FA'}}>
-        <div style={{ 
-          height: 32, 
-          margin: 16, 
-          borderRadius: 6,
-          display:'flex',
-          alignItems:'center',
-          justifyContent:'center' }}
-        >
-          {/* 点击logo可以返回欢迎页 */}
-          <MiniCozeLogo height={'60px'} onClick={resetRoute}/>
+    <Layout style={{ minHeight: '100vh' }}>
+      <Sider trigger={null} collapsible collapsed={collapsed} style={{ background: '#F7F8FA' }}>
+        <div style={{ height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <MiniCozeLogo style={{ width: 40, height: 40 }} />
         </div>
         <Menu
-          theme="light"  
           mode="inline"
-          style={{background:'transparent'}}
           selectedKeys={[
             // /app/plugin/detail 没有独立菜单项，回落到一级模块，否则点进详情侧边栏会整栏取消选中
             location.pathname.startsWith('/app/plugin/') ? '/app/plugin' : location.pathname
           ]}
           items={menuItems}
+          style={{ background: 'transparent', borderInlineEnd: 'none' }}
         />
       </Sider>
 

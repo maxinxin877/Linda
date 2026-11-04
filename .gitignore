@@ -43,3 +43,27 @@ Thumbs.db
 
 # curl 测试导出的 cookie jar（内含有效 JWT token，禁止入库）
 mcz-ck.txt
+
+# 文档处理过程中产生的临时抓取目录
+.tmp_fedoc/
+
+# 本地研发资料与工具目录（规格草案 / 评审记录 / 编辑器助手配置），不入库
+specs/
+review/
+.cursor/
+
+# 本地 E2E 验证脚本与自签证书（含私钥，严禁入库）
+e2e_*.py
+e2e_*.sh
+e2e-key.pem
+e2e-cert.pem
+
+# 审计/联调过程文档（docs/28-35）按团队约定保留本地，不入库
+docs/28-*.md
+docs/29-*.md
+docs/30-*.md
+docs/31-*.md
+docs/32-*.md
+docs/33-*.md
+docs/34-*.md
+docs/35-*.md

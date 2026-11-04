@@ -18,16 +18,16 @@ export function showError(text: string): void {
   }
 }
 
-/** 统一成功提示 */
+/** 成功提示：文案统一「xxx成功」 */
 export function showSuccess(text: string): void {
   if (messageApi) {
     messageApi.success(text);
   } else {
-    console.log(`[minicoze-web] ${text}`);
+    console.info(`[minicoze-web] ${text}`);
   }
 }
 
-/** 统一警告提示 */
+/** 警告提示：用户操作不当时的轻提示 */
 export function showWarning(text: string): void {
   if (messageApi) {
     messageApi.warning(text);

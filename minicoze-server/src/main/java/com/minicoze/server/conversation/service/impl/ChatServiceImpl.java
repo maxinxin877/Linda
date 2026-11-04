@@ -1,0 +1,302 @@
+package com.minicoze.server.conversation.service.impl;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.constant.MessageStatus;
+import com.minicoze.server.common.constant.TraceConstants;
+import com.minicoze.server.common.constant.TraceSource;
+import com.minicoze.server.common.constant.TraceStatus;
+import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.common.model.agent.AgentInfo;
+import com.minicoze.server.common.model.agent.AgentMetaBundle;
+import com.minicoze.server.conversation.dto.ChatRequestDTO;
+import com.minicoze.server.conversation.entity.AgentTraceEntity;
+import com.minicoze.server.conversation.entity.ConversationEntity;
+import com.minicoze.server.conversation.entity.MessageEntity;
+import com.minicoze.server.conversation.service.AgentConfigService;
+import com.minicoze.server.conversation.service.AgentInfoProvider;
+import com.minicoze.server.conversation.service.AgentRunSummary;
+import com.minicoze.server.conversation.service.ChatPrepare;
+import com.minicoze.server.conversation.service.ChatService;
+import com.minicoze.server.conversation.service.ConversationService;
+import com.minicoze.server.conversation.service.MessageService;
+import com.minicoze.server.conversation.service.SeqAllocatorService;
+import com.minicoze.server.conversation.service.TraceService;
+import com.minicoze.server.conversation.util.Ids;
+
+/** {@link ChatService} 实现。三段事务铁律的落地处。 */
+@Service
+public class ChatServiceImpl implements ChatService {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatServiceImpl.class);
+
+    /** 会话标题兜底：首句前 30 字 */
+    private static final int TITLE_MAX = 30;
+
+    /** 输入落库上限（message.content 与 agent_trace.input_text 同为 TEXT，统一截断） */
+    private static final int CONTENT_MAX = 4000;
+
+    /**
+     * 流式总时长上限（秒）。
+     *
+     * 必须与 {@code ChatController.SSE_TIMEOUT_MS}（300s）保持一致。两处分开放是
+     * 因为 Service 不依赖 Controller；不同步会让错误文案里的秒数与实际超时时间不符。
+     */
+    private static final int STREAM_TIMEOUT_SECONDS = 300;
+
+    private final ConversationService conversationService;
+    private final MessageService messageService;
+    private final SeqAllocatorService seqAllocator;
+    private final TraceService traceService;
+    private final AgentConfigService agentConfigService;
+
+    /** Agent 配置提供者（核心 A 实现）。用 ObjectProvider：核心 A 未接入时应用仍要能启动 */
+    private final ObjectProvider<AgentInfoProvider> agentInfoProvider;
+
+    public ChatServiceImpl(ConversationService conversationService,
+                           MessageService messageService,
+                           SeqAllocatorService seqAllocator,
+                           TraceService traceService,
+                           AgentConfigService agentConfigService,
+                           ObjectProvider<AgentInfoProvider> agentInfoProvider) {
+        this.conversationService = conversationService;
+        this.messageService = messageService;
+        this.seqAllocator = seqAllocator;
+        this.traceService = traceService;
+        this.agentConfigService = agentConfigService;
+        this.agentInfoProvider = agentInfoProvider;
+    }
+
+    /**
+     * 铁律①：准备阶段单事务。
+     *
+     * REQUIRES_NEW：本方法由 Controller 直接调用（无外层事务），显式声明是为让意图明确，
+     * 并防止将来有人在事务里调它时意外加入外层。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public ChatPrepare prepare(ChatRequestDTO req, String traceId, Long userId) {
+        if (req == null || req.content() == null || req.content().isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "content 不能为空");
+        }
+        if (req.agentId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "agentId 不能为空");
+        }
+
+        String content = truncate(req.content(), CONTENT_MAX);
+        Long agentId = req.agentId();
+
+        // 有 conversationId → 校验归属与 Agent 一致性；无 → 新建会话（延迟创建，没有「创建会话」接口）
+        boolean isNew = req.conversationId() == null;
+        Long conversationId;
+        if (isNew) {
+            conversationId = Ids.nextId();
+            LocalDateTime now = LocalDateTime.now();
+            ConversationEntity conv = new ConversationEntity();
+            conv.setId(conversationId);
+            conv.setAgentId(agentId);
+            conv.setUserId(userId);
+            conv.setTitle(truncate(content, TITLE_MAX));
+            conv.setIsPreview(req.isPreviewFlag());
+            conv.setCreatedAt(now);
+            conv.setUpdatedAt(now);
+            // 🔴 必须先插会话：agent_trace.conversation_id 是 NOT NULL，顺序不可调换
+            conversationService.insert(conv);
+        } else {
+            Long cid = req.conversationId();
+            // 🔴 用带 FOR UPDATE 的版本：锁住会话行，串行化同一会话的 seq 分配。
+            //    不锁的话两个并发请求 SELECT MAX(seq) 会拿到同一个值 → 撞号。
+            ConversationEntity conv = conversationService.requireActiveForUpdate(cid, userId);
+            // Agent 不一致对外统一 40400，不泄露「该会话属于别的 Agent」这一事实
+            if (!conv.getAgentId().equals(agentId)) {
+                throw new BusinessException(ErrorCode.NOT_FOUND);
+            }
+            conversationId = cid;
+        }
+
+        // 🔴 Agent 配置只查一次：后续 historyTurns / buildContext 全部复用
+        AgentInfoProvider infoProvider = agentInfoProvider.getIfAvailable();
+        AgentInfo agentInfo = infoProvider == null
+                ? null
+                : infoProvider.find(agentId, req.isPreviewFlag());
+
+        // 🔴 用 buildForTrace 而不是 build：本方法在事务 + 会话行锁（FOR UPDATE）内，
+        //    而 build 会调 ModelConnectionProvider 做「查库 + AES 解密 apiKey」两跳 IO。
+        //    prepare 只需要 versionId / modelId / modelName（都是落库字段），
+        //    这三者从 AgentInfo 直接可取，解密留到 streamTo 阶段（那里不在事务内）。
+        AgentRuntimeContext.AgentConfig config =
+                agentConfigService.buildForTrace(agentInfo, agentId);
+
+        // seq 一次分配两个：分两次调用各自 SELECT MAX(seq)，同事务内可能拿到同一个值 → 自撞号
+        List<Integer> seqs = seqAllocator.nextSeqs(conversationId, 2);
+        int userSeq = seqs.get(0);
+        int assistantSeq = seqs.get(1);
+
+        MessageEntity userMsg = new MessageEntity();
+        userMsg.setId(Ids.nextId());
+        userMsg.setConversationId(conversationId);
+        userMsg.setAgentVersionId(config.versionId());
+        userMsg.setRole("USER");
+        userMsg.setContent(content);
+        userMsg.setStatus(MessageStatus.COMPLETED);
+        userMsg.setCreatedAt(LocalDateTime.now());
+        userMsg.setTraceId(traceId);
+        userMsg.setSeq(userSeq);
+        messageService.insert(userMsg);
+
+        // 🔴 assistant 占位必须【立即落库】：前端中途刷新也能看到气泡（status=STREAMING）
+        MessageEntity assistMsg = new MessageEntity();
+        assistMsg.setId(Ids.nextId());
+        assistMsg.setConversationId(conversationId);
+        assistMsg.setAgentVersionId(config.versionId());
+        assistMsg.setRole("ASSISTANT");
+        assistMsg.setContent("");
+        assistMsg.setStatus(MessageStatus.STREAMING);
+        assistMsg.setCreatedAt(LocalDateTime.now());
+        assistMsg.setTraceId(traceId);
+        assistMsg.setSeq(assistantSeq);
+        messageService.insert(assistMsg);
+
+        // 🔴 链路必须放在会话之后（conversation_id NOT NULL）
+        AgentTraceEntity trace = new AgentTraceEntity();
+        trace.setTraceId(traceId);
+        trace.setConversationId(conversationId);
+        trace.setAgentId(agentId);
+        trace.setUserId(userId);
+        trace.setTraceSource(TraceSource.WEB_UI);
+        trace.setStatus(TraceStatus.RUNNING);
+        trace.setInputText(content);
+        trace.setModelId(config.modelId());
+        trace.setModelName(config.modelName());
+        trace.setPromptTokens(0);
+        trace.setCompletionTokens(0);
+        trace.setTotalTokens(0);
+        trace.setLlmCallCount(0);
+        trace.setToolCallCount(0);
+        trace.setReferenceCount(0);
+        trace.setStartedAt(LocalDateTime.now());
+        trace.setCreatedAt(LocalDateTime.now());
+        trace.setUpdatedAt(LocalDateTime.now());
+        try {
+            traceService.initRunning(trace);
+        } catch (DuplicateKeyException ex) {
+            // 🔴 trace_id 是主键 → 天然幂等键。断网重试复用同一 traceId 会撞这里。
+            log.warn("[chat] traceId 已存在，判定为重复提交 traceId={}", traceId);
+            throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT);
+        }
+
+        return new ChatPrepare(conversationId, agentId, userId, userMsg.getId(), assistMsg.getId(),
+                assistantSeq, traceId, isNew,
+                // 🔴 两个字段不能合成一个：userContent 是发给模型的完整输入，
+                //    firstUserText 只是 30 字标题素材。曾把后者当输入传给模型，
+                //    导致超 30 字的提问被静默截断（落库是全量，所以从历史里看不出来）。
+                content,
+                truncate(content, TITLE_MAX),
+                agentInfo);
+    }
+
+    /** 铁律③：终态成功（单事务） */
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary) {
+        AgentRunSummary s = (summary == null) ? AgentRunSummary.empty() : summary;
+
+        // 🔴 completeAssistant 带 WHERE status='STREAMING'，返回 false 说明被中断接口抢先写过——
+        //    此时必须放弃本次写入，否则用户点停止的结果会被 SUCCEEDED 覆盖
+        boolean won = messageService.completeAssistant(prep.assistantMessageId(),
+                aggregatedText == null ? "" : aggregatedText,
+                s.modelName(), s.tokenUsage(),
+                MessageStatus.COMPLETED, s.durationMs(), s.ttftMs(), null);
+        if (!won) {
+            log.info("[chat] assistant 消息已被中断抢先收尾，放弃写终态 traceId={}", prep.traceId());
+            return;
+        }
+
+        traceService.finish(prep.traceId(), TraceStatus.SUCCEEDED,
+                s.promptTokens(), s.completionTokens(), s.totalTokens(),
+                s.llmCallCount(), s.toolCallCount(), s.referenceCount(),
+                s.ttftMs(), s.durationMs(),
+                s.modelId(), s.modelName(), null, null);
+
+        conversationService.touch(prep.conversationId(), prep.traceId());
+    }
+
+    /** 铁律③：终态失败（单事务）。中断、异常走这里；超时走 {@link #timeout} */
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public void fail(ChatPrepare prep, String partialText, Integer code, String errorMessage) {
+        // 部分内容也落库：用户看到「已生成到一半」比什么都没有强
+        boolean won = messageService.completeAssistant(prep.assistantMessageId(),
+                partialText == null ? "" : partialText,
+                null, null, MessageStatus.FAILED, null, null, errorMessage);
+        if (!won) {
+            return;   // 已被中断抢先写过，不覆盖
+        }
+        traceService.finish(prep.traceId(), TraceStatus.FAILED,
+                null, null, null, null, null, null, null, null,
+                null, null, code == null ? null : String.valueOf(code), errorMessage);
+        conversationService.touch(prep.conversationId(), prep.traceId());
+    }
+
+    /** 铁律③：终态超时（单事务）。与 fail 的唯一差别是 trace 写 TIMEOUT */
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public void timeout(ChatPrepare prep, String partialText) {
+        // message 用 FAILED：message 的 CHECK 约束只有 STREAMING/COMPLETED/FAILED/ABORTED 四态，
+        // 没有 TIMEOUT。超时对「这条消息」而言就是失败，对「这条链路」才是 TIMEOUT。
+        boolean won = messageService.completeAssistant(prep.assistantMessageId(),
+                partialText == null ? "" : partialText,
+                null, null, MessageStatus.FAILED, null, null,
+                "生成超时（超过 " + (STREAM_TIMEOUT_SECONDS) + "s）");
+        if (!won) {
+            return;   // 已被别的路径抢先写过，不覆盖
+        }
+        traceService.finish(prep.traceId(), TraceStatus.TIMEOUT,
+                null, null, null, null, null, null, null, null,
+                null, null, String.valueOf(ErrorCode.AGENT_TIMEOUT.getCode()),
+                ErrorCode.AGENT_TIMEOUT.getMessage());
+        conversationService.touch(prep.conversationId(), prep.traceId());
+    }
+
+    /**
+     * 中断：链路 RUNNING → ABORTED，同时把 assistant 占位消息收尾为 ABORTED。
+     *
+     * 两处都必须写。只改 trace 不改 message，message 会停在 STREAMING 直到流线程
+     * 自然结束再被写成 COMPLETED —— 变成「trace=ABORTED 但 message=COMPLETED」，
+     * 前端按 message 状态渲染就看不到"已中止"。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public boolean abort(String traceId, Long conversationId, Long userId) {
+        // 先抢链路终态：返回 true 说明是本次中断生效
+        boolean won = traceService.abort(traceId, userId);
+        if (won) {
+            log.info("[chat] 链路已中断 traceId={} conversationId={}", traceId, conversationId);
+            // 该 trace 下的 assistant 消息收尾。用影响行数判断是否存在，
+            // 不再额外查一次库（走 idx_msg_trace，开销可忽略）
+            int n = messageService.abortAssistantByTraceId(traceId);
+            log.info("[chat] 中断收尾 assistant 消息 {} 条 traceId={}", n, traceId);
+        } else {
+            log.info("[chat] 链路已终态，中断无效（可能已完成）traceId={}", traceId);
+        }
+        return won;
+    }
+
+    private String truncate(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() <= max ? s : s.substring(0, max);
+    }
+}
