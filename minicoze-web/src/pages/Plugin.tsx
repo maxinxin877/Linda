@@ -54,7 +54,7 @@ function PluginPage() {
   const [typeFilter, setTypeFilter] = useState<PluginType | typeof ALL>(ALL);
   const [statusFilter, setStatusFilter] = useState<PluginStatus | typeof ALL>(ALL);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(8);
+  const pageSize = 8;
 
   useEffect(() => {
     // ignore 标记：连点两次刷新时慢响应会后到，丢弃它才不会显示上一批数据
@@ -253,14 +253,8 @@ function PluginPage() {
             current={page}
             pageSize={pageSize}
             total={filtered.length}
-            showSizeChanger
-            pageSizeOptions={[8, 12, 24]}
             showTotal={(total) => `共 ${total} 条`}
-            onChange={(nextPage, nextSize) => {
-              // 每页条数变了会让总页数变小，留在原页码可能落到空页上，所以改 size 一律回第 1 页
-              setPage(nextSize !== pageSize ? 1 : nextPage);
-              setPageSize(nextSize);
-            }}
+            onChange={setPage}
           />
         </div>
       </>
