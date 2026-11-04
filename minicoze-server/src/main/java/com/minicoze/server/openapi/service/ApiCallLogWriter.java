@@ -77,13 +77,18 @@ public class ApiCallLogWriter {
     }
 
     //========================落定=====================
+    /**
+     * @param upstreamTraceId 调核心 E 时用的 traceId（取自上游 start 帧），
+     *                        排障时只有它能对上 E 侧日志，与对外 traceId 不是同一个值
+     */
     public record Finish(Integer responseStatus,
                          String responseBody,
                          Integer promptTokens,
                          Integer completionTokens,
                          Integer totalTokens,
                          Integer durationMs,
-                         String errorCode) {
+                         String errorCode,
+                         String upstreamTraceId) {
 
     }
 
@@ -104,6 +109,7 @@ public class ApiCallLogWriter {
             patch.setTotalTokens(cmd.totalTokens());
             patch.setDurationMs(cmd.durationMs());
             patch.setErrorCode(cmd.errorCode());
+            patch.setUpstreamTraceId(cmd.upstreamTraceId());
             apiCallLogMapper.updateById(patch);
 
         } catch (Exception e) {

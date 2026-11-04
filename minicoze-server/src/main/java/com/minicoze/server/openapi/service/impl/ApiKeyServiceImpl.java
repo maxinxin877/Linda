@@ -174,6 +174,10 @@ public class ApiKeyServiceImpl implements ApiKeyService {
         key.setRevokedAt(now);//撤销时间
         key.setUpdatedAt(now);//更新时间
         apiKeyMapper.updateById(key);
+        // 审计留痕：架构文档 §8 要求 rotate / revoke 都记录（操作人、时间、对象）。
+        // 一期只写应用日志、不落库，与 rotate 保持同一口径。
+        log.info("[api-key] revoke userId={} keyId={} prefix={} revokedAt={}",
+                userId, id, key.getKeyPrefix(), now);
     }
 
     /*

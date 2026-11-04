@@ -19,6 +19,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDateTime;
 
 
 /**
@@ -68,13 +70,15 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
         // ① QPS：纯内存，先查便宜的
         if (!apiKeyRateLimiter.tryAcquireQps(identity.apiKeyId(), identity.qpsLimit())) {
-            reject(request, response, identity, "请求过于频繁（QPS 超限）");
+            // 滑动窗口只有 1 秒，1 秒后必然有名额
+            reject(request, response, identity, "请求过于频繁（QPS 超限）", 1L);
             return;
         }
 
         // ② 日配额：查库计数
         if (apiKeyRateLimiter.isDailyQuotaExhausted(identity.apiKeyId(), identity.dailyLimit())) {
-            reject(request, response, identity, "日调用量已用尽");
+            // 日配额按自然日重置，告诉客户端「别现在重试」，直接等到次日零点
+            reject(request, response, identity, "日调用量已用尽", secondsUntilTomorrow());
             return;
         }
 
@@ -84,9 +88,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
     /**
      * 拒绝：先记账，再写 429。
      * ⚠️ 顺序很重要 —— 写响应后再做任何事都可能因响应已提交而失败。
+     *
+     * @param retryAfterSeconds 建议客户端多少秒后重试，写进 {@code Retry-After} 头（RFC 6585）
      */
     private void reject(HttpServletRequest request, HttpServletResponse response,
-                        ApiKeyContext.Identity identity, String message) throws IOException {
+                        ApiKeyContext.Identity identity, String message,
+                        long retryAfterSeconds) throws IOException {
 
         long start = System.currentTimeMillis();
         String path = request.getRequestURI().substring(request.getContextPath().length());
@@ -106,7 +113,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         row.setApiKeyId(identity.apiKeyId());
         row.setUserId(identity.userId());
         row.setAgentId(parseAgentId(path));
-        row.setEndpoint(path);
+        // ⚠️ 存完整 URI（含 context-path /api），与 ApiCallLogAspect 保持同一口径，
+        //    否则同一个接口会出现 /v1/... 和 /api/v1/... 两种记录，按 endpoint 统计会裂开
+        row.setEndpoint(request.getRequestURI());
         row.setMethod(request.getMethod());
         row.setResponseStatus(ErrorCode.RATE_LIMITED.getHttpStatus());
         row.setErrorCode(String.valueOf(ErrorCode.RATE_LIMITED.getCode()));
@@ -123,9 +132,20 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return;
         }
         response.setStatus(ErrorCode.RATE_LIMITED.getHttpStatus());
+        // 告诉客户端多久之后可以重试（RFC 6585），SDK 与前端都靠它决定退避时长
+        response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.getWriter().write(body);
+    }
+
+    /**
+     * 距次日零点还有多少秒。日配额按自然日重置，客户端拿到它就知道「现在重试没意义」。
+     */
+    private static long secondsUntilTomorrow() {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime tomorrow = now.toLocalDate().plusDays(1).atStartOfDay();
+        return Math.max(1L, Duration.between(now, tomorrow).getSeconds());
     }
 
     /**

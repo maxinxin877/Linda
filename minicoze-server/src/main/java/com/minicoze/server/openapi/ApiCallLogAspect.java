@@ -44,6 +44,14 @@ public class ApiCallLogAspect {
 
     //占位行主键在request上的属性名，/stream靠它把id传给controller
     public static final String ATTR_LOG_ID = ApiCallLogAspect.class.getName() + ".logId";
+
+    /**
+     * 上游 traceId 在 request 上的属性名。
+     *
+     * <p>controller 收到上游 {@code start} 帧后写进来，切面收尾时读出落库 ——
+     * 不能在这里自己解析帧，切面拿不到帧。
+     */
+    public static final String ATTR_UPSTREAM_TRACE_ID = ApiCallLogAspect.class.getName() + ".upstreamTraceId";
     private final ApiCallLogWriter apiCallLogWriter;
     private final ObjectMapper objectMapper;
 
@@ -111,14 +119,24 @@ public class ApiCallLogAspect {
             if (!(result instanceof SseEmitter)) {
                 // /run 的 token 用量在 done 帧里，已被聚合器收进 RunResponseVO.usage
                 RunResponseVO.UsageVO usage = usageOf(result);
+
+                // 🔴 有异常时不能用 response.getStatus()：此刻 @ExceptionHandler 还没跑，
+                //    状态码仍是默认 200，会和 error_code 自相矛盾（如 200 + 50201）。
+                Integer status = response == null ? null : response.getStatus();
+                Integer fromError = httpStatusOf(failure);
+                if (fromError != null) {
+                    status = fromError;
+                }
+
                 apiCallLogWriter.finish(logId, new ApiCallLogWriter.Finish(
-                        response == null ? null : response.getStatus(),
+                        status,
                         toJson(result),
                         usage == null ? null : usage.promptTokens(),
                         usage == null ? null : usage.completionTokens(),
                         usage == null ? null : usage.totalTokens(),
                         (int) (System.currentTimeMillis() - startMs),
-                        errorCodeOf(failure)
+                        errorCodeOf(failure),
+                        upstreamTraceIdOf(request)
                 ));
             }
         }
@@ -142,6 +160,33 @@ public class ApiCallLogAspect {
             return String.valueOf(be.getCode());
         }
         return failure == null ? null : "50000";
+    }
+
+    /**
+     * 异常对应的 HTTP 状态码。业务异常以错误码声明为准（如 UPSTREAM_ERROR=502），
+     * 其它异常一律 500 —— 同样不能读 {@code response.getStatus()}，此时它还是 200。
+     *
+     * @return 无异常时返回 null，表示沿用响应上的真实状态码
+     */
+    private Integer httpStatusOf(Throwable failure) {
+        if (failure == null) {
+            return null;
+        }
+        if (failure instanceof BusinessException be && be.getErrorCode() != null) {
+            return be.getErrorCode().getHttpStatus();
+        }
+        return 500;
+    }
+
+    /**
+     * 上游 traceId 由 controller 在收到 {@code start} 帧时写入 request 属性，这里只负责读。
+     */
+    private String upstreamTraceIdOf(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        Object value = request.getAttribute(ATTR_UPSTREAM_TRACE_ID);
+        return value == null ? null : String.valueOf(value);
     }
 
     private Long parseOrNull(String value) {

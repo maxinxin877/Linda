@@ -29,7 +29,9 @@ public class CorsConfig implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
                 .allowedOrigins(allowedOrigins)
-                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+                // ⚠️ PATCH 必须写：改 API Key 改名/改配额走 PATCH，
+                //    漏了会被 CorsFilter 直接判 403 Invalid CORS request（看起来像权限问题，实际是配置）
+                .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
                 // 🔑 必须显式暴露：浏览器 JS 读不到未 expose 的自定义响应头，
                 // 前端就无法从响应头取 traceId（body 里也有，但排障时抓包更直接）
@@ -43,7 +45,7 @@ public class CorsConfig implements WebMvcConfigurer {
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(List.of(allowedOrigins));
-        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         // 与 addCorsMappings 保持一致，否则两个入口规则不同
         configuration.setExposedHeaders(List.of(TraceConstants.HEADER));

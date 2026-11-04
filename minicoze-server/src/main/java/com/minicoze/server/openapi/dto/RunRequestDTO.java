@@ -17,7 +17,7 @@ import java.util.List;
  */
 public record RunRequestDTO(
         @NotEmpty(message = "messages 不能为空")
-        @Size(max = 100, message = "messages 最多 100 条")
+        @Size(max = 50, message = "messages 最多 50 条（含 system）")
         @Valid
         List<MessageDTO> messages,
 

@@ -9,6 +9,7 @@ import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.openapi.AgentSseFrame;
 import com.minicoze.server.openapi.ApiCallLogAspect;
 import com.minicoze.server.openapi.ApiKeyContext;
+import com.minicoze.server.openapi.dto.MessageDTO;
 import com.minicoze.server.openapi.dto.RunRequestDTO;
 import com.minicoze.server.openapi.service.AgentRunService;
 import com.minicoze.server.openapi.service.ApiCallLogWriter;
@@ -23,6 +24,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
@@ -60,6 +63,8 @@ public class AgentRunController {
     private static final long HEART_INTERVAL_SECONDS = 15L;
     //业务帧上限。只计tool_call/tool_result/reference
     private static final int MAX_BUSINESS_FRAMES = 200;
+    //messages 内容总字符上限（含 system），见架构文档 §6.2 v2.6 入参约定
+    private static final int MAX_CONTENT_CHARS = 32_000;
     private static final Set<String> BUSINESS_FRAME_TYPES = Set.of("tool_call", "tool_result", "reference");
     private final AgentRunService agentRunService;
     private final ObjectMapper objectMapper;
@@ -99,15 +104,23 @@ public class AgentRunController {
         Long userId = requireUserId();
         //在请求线程上取
         String traceId = TraceIdContext.get();
+        // 入参规范化：总长度校验 + 多条 system 合并（架构文档 §6.2 v2.6 约定）
+        RunRequestDTO normalized = normalize(request);
         //调用上流拿到帧
-        Flux<AgentSseFrame> upstream = agentRunService.stream(userId, agentId, request)
+        Flux<AgentSseFrame> upstream = agentRunService.stream(userId, agentId, normalized)
                 .timeout(Duration.ofSeconds(RUN_TIMEOUT_SECONDS))
                 .onErrorMap(TimeoutException.class, ex -> new BusinessException(ErrorCode.AGENT_TIMEOUT, "上游60s未返回完整结果"));
-        RunResponseVO vo = upstream.reduce(new RunAggregator(objectMapper, agentId, traceId), RunAggregator::accept)
-                .map(RunAggregator::toVO)
-                .block();
-
-        return Result.success(vo);
+        RunAggregator aggregator = new RunAggregator(objectMapper, agentId, traceId);
+        try {
+            RunResponseVO vo = upstream.reduce(aggregator, RunAggregator::accept)
+                    .map(RunAggregator::toVO)
+                    .block();
+            return Result.success(vo);
+        } finally {
+            // 上游 traceId 只在帧里出现，写进 request 由切面落 upstream_trace_id。
+            // 🔴 必须放 finally：失败时更需要它 —— 排障要拿它去对核心 E 的日志
+            exposeUpstreamTraceId(aggregator.upstreamTraceId());
+        }
     }
 
     // ==================== 2.2流式 ====================
@@ -130,6 +143,9 @@ public class AgentRunController {
 
 
         Long userId = requireUserId();
+        // ⚠️ 必须在 writeSseHeaders 之前校验：一旦写成 text/event-stream，
+        // 再抛异常就只能返回 JSON 体 + SSE 的 Content-Type，客户端解析会错乱
+        RunRequestDTO normalized = normalize(request);
         String traceId = TraceIdContext.get();
         writeSseHeaders(response);
 
@@ -150,6 +166,8 @@ public class AgentRunController {
         AtomicReference<ScheduledFuture<?>> heartbeatRef = new AtomicReference<>();
         //收尾只做一次：onCompletion / onError / onTimeout / 同步流兜底 都会触发 cleanup
         AtomicBoolean closed = new AtomicBoolean(false);
+        //上游 traceId：只在 start 帧里出现，收尾时落 upstream_trace_id
+        AtomicReference<String> upstreamTraceIdRef = new AtomicReference<>();
         //停止心跳+关上游+补齐日志
         Runnable cleanup = () -> {
             if (!closed.compareAndSet(false, true)) {
@@ -166,11 +184,13 @@ public class AgentRunController {
             }
 
             // 客户端断连也必须收尾，否则漏记、日配额偏小
+            // ⚠️ 流式路径刻意不解析 done 帧取 token：纯透传，token 用量留给二期计费补
             if (logId != null) {
                 apiCallLogWriter.finish(logId, new ApiCallLogWriter.Finish(
                         finalStatus.get(), null, null, null, null,
                         (int) (System.currentTimeMillis() - startMs),
-                        finalErrorCode.get()));
+                        finalErrorCode.get(),
+                        upstreamTraceIdRef.get()));
             }
         };
 
@@ -203,7 +223,7 @@ public class AgentRunController {
         ));
 
         //subscribe订阅flux流
-        Disposable disponable = agentRunService.stream(userId, agentId, request)
+        Disposable disponable = agentRunService.stream(userId, agentId, normalized)
                 .timeout(Duration.ofMillis(STREAM_TIMEOUT_MS))
                 .subscribe(
 
@@ -211,6 +231,12 @@ public class AgentRunController {
                         //是业务帧计数+1，超过200上限发送erro帧关闭sse链接，return不再处理
                         //不是业务帧构造sse事件：event=帧类型，data=json字符串发送出去
                         frame -> {
+                            // 只解析 start / error 两帧取 traceId，其余帧仍然零解析透传
+                            String e = frame.event();
+                            if (upstreamTraceIdRef.get() == null
+                                    && ("start".equals(e) || "error".equals(e))) {
+                                upstreamTraceIdRef.set(parseTraceId(frame.json()));
+                            }
                             if (BUSINESS_FRAME_TYPES.contains(frame.event()) && businessFrames.incrementAndGet() > MAX_BUSINESS_FRAMES) {
                                 // 账本要记成失败，否则这单会被当成功计入配额、也查不到问题
                                 finalStatus.set(504);
@@ -252,6 +278,76 @@ public class AgentRunController {
 
 
     // ==================== 私有方法 ====================
+
+    /**
+     * 入参规范化，对应架构文档 §6.2 的 v2.6 约定：
+     * <ol>
+     *   <li>messages 最多 <b>50 条</b>（含 system）—— 条数由 DTO 上的 {@code @Size} 兜住，这里只补总长</li>
+     *   <li>content 总字符 <b>≤ 32K</b>，超限返 {@code 40000}</li>
+     *   <li>多条 system 按出现顺序以 {@code \n\n} 拼接成一条（<b>不覆盖、不取最后一条</b>）</li>
+     * </ol>
+     *
+     * <p>⚠️ 为什么必须合并：核心 E 会把 system 抽出来拼到 Agent 配置的 systemPrompt 之后，
+     * 散落多条会变成多条 system 消息，部分模型端点直接 400。
+     * <p>⚠️ 为什么合并后要挪到末尾：E 约定「最后一条 user 之后只允许 system」。
+     */
+    private RunRequestDTO normalize(RunRequestDTO request) {
+        List<MessageDTO> source = request.messages();
+        if (source == null || source.isEmpty()) {
+            return request;
+        }
+
+        int totalChars = 0;
+        StringBuilder system = new StringBuilder();
+        List<MessageDTO> merged = new ArrayList<>(source.size());
+        for (MessageDTO m : source) {
+            String content = m.content() == null ? "" : m.content();
+            totalChars += content.length();
+            if ("system".equalsIgnoreCase(m.role())) {
+                if (system.length() > 0) {
+                    system.append("\n\n");
+                }
+                system.append(content);
+            } else {
+                merged.add(m);
+            }
+        }
+
+        if (totalChars > MAX_CONTENT_CHARS) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "messages 内容总长度不能超过 " + MAX_CONTENT_CHARS + " 字符");
+        }
+
+        if (system.length() > 0) {
+            merged.add(new MessageDTO("system", system.toString()));
+        }
+        return new RunRequestDTO(merged, request.stream(), request.temperature(), request.maxTokens());
+    }
+
+    /**
+     * 从 start 帧里取上游 traceId；解析失败返回 null，不拖垮主链路。
+     */
+    private String parseTraceId(String json) {
+        try {
+            return objectMapper.readTree(json).path("traceId").asText(null);
+        } catch (Exception ex) {
+            log.debug("[agent-run] start 帧解析 traceId 失败, msg={}", ex.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 把上游 traceId 挂到 request 上，切面收尾时读出来落 {@code upstream_trace_id}。
+     */
+    private void exposeUpstreamTraceId(String upstreamTraceId) {
+        if (upstreamTraceId == null || upstreamTraceId.isBlank()) {
+            return;
+        }
+        ServletRequestAttributes attrs = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        if (attrs != null && attrs.getRequest() != null) {
+            attrs.getRequest().setAttribute(ApiCallLogAspect.ATTR_UPSTREAM_TRACE_ID, upstreamTraceId);
+        }
+    }
 
     /**
      * 取 Key 归属的 userId。
@@ -314,6 +410,8 @@ public class AgentRunController {
         private final String traceId;
 
         private String messageId;
+        /** 上游链路 id，来自 start 帧；对外 traceId 是另一个值，两者不可互换 */
+        private String upstreamTraceId;
         private final StringBuilder content = new StringBuilder();
         private final List<RunResponseVO.ReferenceVO> references = new ArrayList<>();
         private final Map<String, RunResponseVO.ToolCallVO> toolCalls = new LinkedHashMap<>();
@@ -335,7 +433,11 @@ public class AgentRunController {
                 return this;
             }
             switch (frame.event()) {
-                case "start" -> messageId = node.path("messageId").asText(null);
+                case "start" -> {
+                    messageId = node.path("messageId").asText(null);
+                    // 上游 traceId 只在这一帧出现，不取就永远丢了（见架构文档 §7.2）
+                    upstreamTraceId = node.path("traceId").asText(null);
+                }
                 case "token" -> content.append(node.path("delta").asText(""));
                 case "tool_call" -> {
                     String id = node.path("toolCallId").asText();
@@ -370,6 +472,8 @@ public class AgentRunController {
                             node.path("durationMs").asInt());
                 }
                 case "error" -> {
+                    // 错误帧也带 traceId（D 侧降级生成的），失败场景排障全靠它
+                    upstreamTraceId = node.path("traceId").asText(upstreamTraceId);
                     //上游降级成error帧时，/run不能静默返回空内容
                     int code = node.path("code").asInt(ErrorCode.UPSTREAM_ERROR.getCode());
                     String message = node.path("message").asText("上游执行失败");
@@ -380,6 +484,10 @@ public class AgentRunController {
                 }
             }
             return this;
+        }
+
+        String upstreamTraceId() {
+            return upstreamTraceId;
         }
 
         RunResponseVO toVO() {

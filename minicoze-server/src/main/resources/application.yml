@@ -122,7 +122,6 @@ minicoze:
 
   core-e:
     # true = 用本地假数据；核心 E 接口路径到位后改 false 并填 base-url
-    #mock: true
     mock: false
     # Mock 帧间延迟（毫秒）。0 = 立即推完；想看流式效果设 30~80。
     # ⚠️ 非 0 会切到 reactor 线程，日志里会没有 traceId，属预期
