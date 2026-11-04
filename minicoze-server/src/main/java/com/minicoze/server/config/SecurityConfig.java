@@ -27,8 +27,7 @@ import com.minicoze.server.security.RestAuthenticationEntryPoint;
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties({JwtProperties.class, SecurityProperties.class, OAuthProperties.class,
-        LoginRateLimitProperties.class})
+@EnableConfigurationProperties({JwtProperties.class, SecurityProperties.class, OAuthProperties.class})
 public class SecurityConfig {
 
     private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
