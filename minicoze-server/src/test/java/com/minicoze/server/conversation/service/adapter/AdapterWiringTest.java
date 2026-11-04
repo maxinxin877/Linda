@@ -154,12 +154,6 @@ class AdapterWiringTest {
             public Long getPluginIdByToolCode(String toolCode) {
                 throw new UnsupportedOperationException();
             }
-
-            /** 核心 F 于 5e17b90 新增；装配路径不该用它，调到即失败 */
-            @Override
-            public List<Map<String, Object>> getAllActiveTools() {
-                throw new UnsupportedOperationException();
-            }
         };
     }
 
@@ -211,12 +205,6 @@ class AdapterWiringTest {
                 // 🔴 返回类型随核心 C 的 B3 修复一起改成 Map（原 String）：
                 //    核心 C 现在返回 {runId, success, result}，本桩只用于装配验证，
                 //    不关心内容，抛异常表示「本用例不该走到执行路径」。
-                throw new UnsupportedOperationException();
-            }
-
-            /** 核心 C 于 5e17b90 新增；装配路径不该用它，调到即失败 */
-            @Override
-            public List<Map<String, Object>> getAllActiveWorkflows() {
                 throw new UnsupportedOperationException();
             }
         };
