@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.knowledge.support.Fixtures;
 import com.minicoze.server.knowledge.support.RagIntegrationTestBase;
 import com.minicoze.server.knowledge.support.TestFileServer;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
