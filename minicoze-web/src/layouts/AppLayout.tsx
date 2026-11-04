@@ -179,7 +179,13 @@ function AppLayout() {
     <Layout style={{ minHeight: '100vh' }}>
       <Sider trigger={null} collapsible collapsed={collapsed} style={{ background: '#F7F8FA' }}>
         <div style={{ height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <MiniCozeLogo style={{ width: 40, height: 40 }} />
+          {/* 展开态放完整横版（脸 + miniCoze 文字），按原图 240×80 的 3:1 比例给 168×56；
+              折叠态 Sider 只有 80px 宽，横版放不下，才用 viewBox 裁出左侧 80×80 的纽扣脸 */}
+          {collapsed ? (
+            <MiniCozeLogo viewBox="0 0 80 80" width={44} height={44} />
+          ) : (
+            <MiniCozeLogo width={168} height={56} />
+          )}
         </div>
         <Menu
           mode="inline"
