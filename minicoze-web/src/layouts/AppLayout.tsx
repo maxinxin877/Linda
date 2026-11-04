@@ -45,7 +45,10 @@ function AppLayout() {
 
   useEffect(() => {
     setMessageApi(message);
-    setModalApi(modal)
+    setModalApi(modal);
+    // 离开 AppLayout 时释放实例：否则在 AppLayout 外的页面（如登录页）调用
+    // ConfirmDelete 会用到已卸载的 hook，报 “not connected to any Modal element”。
+    return () => setModalApi(null);
   }, [message,modal]);
 
   // 控制侧边栏折叠的状态
