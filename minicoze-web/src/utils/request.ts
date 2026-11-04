@@ -38,7 +38,12 @@ export const http = {
   get: <T>(url: string, config?: AxiosRequestConfig): Promise<T> =>
     unwrap<T>(instance.get<ApiResult<T>>(url, config)),
   post: <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> =>
-    unwrap<T>(instance.post<ApiResult<T>>(url, data, config))
+    unwrap<T>(instance.post<ApiResult<T>>(url, data, config)),
+  // API Key 改名改配额（PATCH）、撤销（DELETE）需要，与上面两个同样走统一解包
+  patch: <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> =>
+    unwrap<T>(instance.patch<ApiResult<T>>(url, data, config)),
+  remove: <T>(url: string, config?: AxiosRequestConfig): Promise<T> =>
+    unwrap<T>(instance.delete<ApiResult<T>>(url, config))
 };
 
 export default instance;
