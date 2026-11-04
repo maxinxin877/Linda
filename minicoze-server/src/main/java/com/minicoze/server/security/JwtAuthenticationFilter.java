@@ -13,6 +13,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import com.minicoze.server.auth.service.UserService;
 import com.minicoze.server.common.constant.TraceConstants;
 import com.minicoze.server.config.InternalTokenProperties;
 import com.minicoze.server.config.JwtProperties;
@@ -51,13 +52,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtTokenProvider tokenProvider;
     private final JwtProperties properties;
     private final InternalTokenProperties internalTokenProperties;
+    private final UserService userService;
 
     public JwtAuthenticationFilter(JwtTokenProvider tokenProvider,
                                    JwtProperties properties,
-                                   InternalTokenProperties internalTokenProperties) {
+                                   InternalTokenProperties internalTokenProperties,
+                                   UserService userService) {
         this.tokenProvider = tokenProvider;
         this.properties = properties;
         this.internalTokenProperties = internalTokenProperties;
+        this.userService = userService;
     }
 
     /**
@@ -102,6 +106,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             // 必须校验 type，防止 refresh token 被当 access 用
             if (!"access".equals(claims.get("type"))) {
                 throw new JwtException("令牌类型不匹配");
+            }
+            // 令牌版本比对：改密后库里 token_version 已自增，手上那张还没过期的 access 立即失效
+            //（报告 P2 3.3）。无状态 JWT 换不来「改密即吊销」，本项目没有 Redis，
+            // 代价是每个带令牌的请求多一次主键单列查询。
+            // 注意：本次改造之前签发、不带 tv 声明的令牌会在这里一律判失效，属预期的全员重新登录一次。
+            Long tokenVersion = claims.get("tv", Long.class);
+            if (tokenVersion == null
+                    || !tokenVersion.equals(userService.tokenVersionOf(Long.valueOf(claims.getSubject())))) {
+                throw new JwtException("令牌版本已失效");
             }
             // principal = sub = userId。取用请走 CurrentUserHolder.requireUserId()
             var authentication = new UsernamePasswordAuthenticationToken(

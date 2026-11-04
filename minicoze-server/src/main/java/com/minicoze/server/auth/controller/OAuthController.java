@@ -50,7 +50,7 @@ public class OAuthController {
                                           @RequestParam String redirectUri,
                                           HttpServletResponse response) {
         User user = oauthService.login(provider, code, redirectUri);
-        issueCookies(response, user.getId());
+        issueCookies(response, user);
         return Result.success(userService.toCurrentUserVO(user));
     }
 
@@ -60,10 +60,17 @@ public class OAuthController {
         return Result.success(oauthService.isConfigured(provider));
     }
 
-    private void issueCookies(HttpServletResponse response, Long userId) {
+    /**
+     * 下发双令牌。与 {@code AuthController#issueCookies} 是同构的两份实现，
+     * <b>改动必须同步两处</b>——这里的 jti 若漏写库，OAuth 登录的用户第一次刷新就会被判失效。
+     */
+    private void issueCookies(HttpServletResponse response, User user) {
         var roles = java.util.List.of("ROLE_USER");
-        String accessToken = tokenProvider.createToken(userId, roles);
-        String refreshToken = tokenProvider.createRefreshToken(userId, roles);
+        String jti = java.util.UUID.randomUUID().toString().replace("-", "");
+        long tokenVersion = user.getTokenVersion() == null ? 0L : user.getTokenVersion();
+        String accessToken = tokenProvider.createToken(user.getId(), roles, tokenVersion);
+        String refreshToken = tokenProvider.createRefreshToken(user.getId(), roles, tokenVersion, jti);
+        userService.saveRefreshJti(user.getId(), jti);
         boolean secure = "prod".equalsIgnoreCase(appEnv);
         CookieUtil.addCookie(response, CookieUtil.ACCESS_TOKEN_COOKIE, accessToken,
                 (int) tokenProvider.getExpireSeconds(), secure);

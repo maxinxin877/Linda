@@ -4,7 +4,7 @@ import type { MessageInstance } from 'antd/es/message/interface';
 
 let messageApi: MessageInstance | null = null;
 
-/** 由 AppLayout 在挂载后注入（AntD <App> 提供的实例） */
+/** 由 main.tsx / AppLayout 在挂载后注入（AntD <App> 提供的实例） */
 export function setMessageApi(instance: MessageInstance): void {
   messageApi = instance;
 }
@@ -35,3 +35,23 @@ export function showWarning(text: string): void {
     console.warn(`[minicoze-web] ${text}`);
   }
 }
+
+/**
+ * 与 AntD message 静态方法同名的代理对象，方便直接使用 message.success/error 等。
+ * 实例未就绪时统一降级到控制台，避免 React 18 静态方法告警。
+ */
+export const message: MessageInstance = new Proxy({} as MessageInstance, {
+  get(_target, prop: keyof MessageInstance) {
+    return (...args: unknown[]) => {
+      if (messageApi && typeof messageApi[prop] === 'function') {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (messageApi[prop] as any)(...args);
+      }
+      const fallback = prop === 'success' || prop === 'info' ? console.log
+        : prop === 'warning' ? console.warn
+        : prop === 'error' ? console.error
+        : console.log;
+      fallback(`[minicoze-web] message.${String(prop)}:`, ...args);
+    };
+  }
+});

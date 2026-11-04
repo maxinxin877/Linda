@@ -1,6 +1,6 @@
 // minicoze-web/src/layouts/AppLayout.tsx
 import { useEffect, useState } from 'react';
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { setMessageApi } from '../utils/message';
 import MiniCozeLogo from '../assets/miniCoze-logo.svg?react'
 import {
@@ -16,10 +16,12 @@ import {
   AppstoreOutlined,
   ApiOutlined,
   CloudServerOutlined,
-  SettingOutlined 
+  SettingOutlined,
+  LogoutOutlined
 } from '@ant-design/icons';
-import { App as AntdApp,Button, Layout, Menu, theme, Breadcrumb } from 'antd';
+import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { useResetRoute } from '@/utils/resetRoute';
+import { useAuthStore } from '../store';
 
 
 const { Header, Content, Sider } = Layout;
@@ -39,10 +41,19 @@ const { Header, Content, Sider } = Layout;
 function AppLayout() {
   const { message } = AntdApp.useApp();
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, logout, fetchCurrentUser } = useAuthStore();
 
   useEffect(() => {
     setMessageApi(message);
   }, [message]);
+
+  // 挂载时用服务端数据校准一次身份：localStorage 里的副本可能已被后端改过
+  // （昵称/头像/个人空间），或令牌其实早已失效。失败时 fetchCurrentUser 内部
+  // 会 clearUser，请求层在刷新也失败时统一跳登录页。
+  useEffect(() => {
+    void fetchCurrentUser();
+  }, [fetchCurrentUser]);
 
   // 控制侧边栏折叠的状态
   const [collapsed, setCollapsed] = useState(false);
@@ -75,12 +86,12 @@ function AppLayout() {
   // 其他模块：侧边栏显示功能导航
   return [
     { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
-    { key: '/app', icon: <MessageOutlined />, label: <Link to="/app">对话</Link> },
+    { key: '/app/chat', icon: <MessageOutlined />, label: <Link to="/app/chat">对话</Link> },
     { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
     { key: '/app/models', icon: <CloudServerOutlined />, label: <Link to="/app/models">模型管理</Link> },
     { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
     { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
-    { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件</Link> },
+    { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件市场</Link> },
     { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
     { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
     ];
@@ -88,16 +99,16 @@ function AppLayout() {
 
   // 面包屑动态路由（点击面包屑可返回指定页面）
   function getBreadcrumbItems(pathname: string) {
-    if (pathname === '/app') {
-      return [
-        { title: <Link to="/app">首页</Link> },
-        { title: '对话' },
-      ];
-    }
-    if (pathname === '/app/home') {
+    if (pathname === '/app' || pathname === '/app/home') {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: '工作台' },
+      ];
+    }
+    if (pathname === '/app/chat') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: '对话' },
       ];
     }
     if (pathname === '/app/agent') {
@@ -128,7 +139,22 @@ function AppLayout() {
     if (pathname === '/app/plugin') {
       return [
         { title: <Link to="/app">首页</Link> },
-        { title: '插件' },
+        { title: '插件市场' },
+      ];
+    }
+    // 必须写在下面那条 startsWith 之前：if 链命中即返回，否则详情页会走到兜底分支
+    if (pathname === '/app/plugin/detail') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/plugin">插件市场</Link> },
+        { title: '插件详情' },
+      ];
+    }
+    if (pathname.startsWith('/app/plugin/')) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/plugin">插件市场</Link> },
+        { title: '插件详情' },
       ];
     }
     if (pathname === '/app/sdk') {
@@ -157,7 +183,10 @@ function AppLayout() {
         </div>
         <Menu
           mode="inline"
-          selectedKeys={[location.pathname]}
+          selectedKeys={[
+            // /app/plugin/detail 没有独立菜单项，回落到一级模块，否则点进详情侧边栏会整栏取消选中
+            location.pathname.startsWith('/app/plugin/') ? '/app/plugin' : location.pathname
+          ]}
           items={menuItems}
           style={{ background: 'transparent', borderInlineEnd: 'none' }}
         />
@@ -187,9 +216,64 @@ function AppLayout() {
             }/>
           </div>
 
-          {/* 右侧：用户头像 */}
-          <div style={{display:'flex',alignItems:'center'}}>
-            <Button type='text' icon={<UserOutlined/>}>用户区</Button>
+          {/* 右侧：用户信息下拉菜单 */}
+          <div style={{display:'flex',alignItems:'center', paddingRight: 16}}>
+            <ConfigProvider
+              theme={{
+                components: {
+                  Dropdown: {
+                    // 菜单项 hover 时背景色 = 樱花粉
+                    controlItemBgHover: '#ed9ac6'
+                  }
+                }
+              }}
+            >
+            <Dropdown
+              menu={{
+                items: [
+                  {
+                    key: 'profile',
+                    icon: <UserOutlined />,
+                    label: '个人中心'
+                  },
+                  {
+                    type: 'divider'
+                  },
+                  {
+                    key: 'logout',
+                    icon: <LogoutOutlined />,
+                    label: '退出登录'
+                  }
+                ],
+                onClick: async ({ key }) => {
+                  if (key === 'profile') {
+                    navigate('/app/profile');
+                  } else if (key === 'logout') {
+                    await logout();
+                    navigate('/login');
+                  }
+                }
+              }}
+              placement="bottomRight"
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  cursor: 'pointer',
+                  padding: '0 8px'
+                }}
+              >
+                <Avatar
+                  size="small"
+                  src={user?.avatar}
+                  icon={<UserOutlined />}
+                />
+                <span>{user?.nickname || user?.username || user?.email || '未登录'}</span>
+              </div>
+            </Dropdown>
+            </ConfigProvider>
           </div>
         </Header>
 

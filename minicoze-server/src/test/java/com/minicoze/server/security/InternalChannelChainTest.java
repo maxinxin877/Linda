@@ -11,6 +11,7 @@ import java.time.Duration;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
@@ -18,11 +19,13 @@ import org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration;
 import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
+import com.minicoze.server.auth.service.UserService;
 import com.minicoze.server.config.InternalAuthFilterConfig;
 import com.minicoze.server.config.InternalTokenProperties;
 import com.minicoze.server.config.SecurityConfig;
@@ -170,6 +173,12 @@ class InternalChannelChainTest {
             StubPublicController.class
     })
     static class MinimalWebApp {
+
+        /** 过滤链需要 UserService 比对 token_version；本用例不发 JWT，只需该 bean 存在 */
+        @Bean
+        UserService userService() {
+            return Mockito.mock(UserService.class);
+        }
     }
 
     /** 与真实 RetrieveController 同路径的桩：命中即说明过滤链放行了 */

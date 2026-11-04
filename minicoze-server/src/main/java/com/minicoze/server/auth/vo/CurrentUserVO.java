@@ -12,8 +12,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 @Schema(description = "当前登录用户信息")
 public class CurrentUserVO {
 
-    @Schema(description = "用户 ID", example = "1")
-    private Long id;
+    @Schema(description = "用户 ID（字符串形式，避免 JS number 精度丢失）", example = "1")
+    private String id;
 
     @Schema(description = "用户名（通常为邮箱）", example = "user@example.com")
     private String username;
@@ -36,16 +36,11 @@ public class CurrentUserVO {
     public CurrentUserVO() {
     }
 
-    public CurrentUserVO(String username, List<String> authorities) {
-        this.username = username;
-        this.authorities = authorities;
-    }
-
-    public Long getId() {
+    public String getId() {
         return id;
     }
 
-    public void setId(Long id) {
+    public void setId(String id) {
         this.id = id;
     }
 

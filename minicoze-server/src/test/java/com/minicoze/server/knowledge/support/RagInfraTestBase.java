@@ -62,6 +62,12 @@ public abstract class RagInfraTestBase {
     /** 验收测试统一使用的用户 id，created_by 等落库字段都取自它 */
     protected static final Long TEST_USER_ID = 9001L;
 
+    /**
+     * 签发令牌时携带的版本号（{@code tv} 声明）。JwtAuthenticationFilter 会逐请求
+     * 与库里 {@code user.token_version} 比对，不一致即判失效，所以这里必须取自真实用户行。
+     */
+    protected static final long TEST_TOKEN_VERSION = 0L;
+
     protected static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>("pgvector/pgvector:pg16")
                     .withDatabaseName("minicoze_test")
@@ -176,7 +182,7 @@ public abstract class RagInfraTestBase {
      */
     protected Map<String, String> asUser(long userId) {
         return Map.of("Authorization",
-                "Bearer " + jwtTokenProvider.createToken(userId, List.of("user")));
+                "Bearer " + jwtTokenProvider.createToken(userId, List.of("user"), TEST_TOKEN_VERSION));
     }
 
     protected Resp exchange(HttpMethod method, String path, Object body, Map<String, String> headers) {
@@ -187,7 +193,7 @@ public abstract class RagInfraTestBase {
         effective.putIfAbsent("X-Trace-Id", newTraceId());
         if (autoAuth()) {
             effective.putIfAbsent("Authorization", "Bearer " + jwtTokenProvider
-                    .createToken(TEST_USER_ID, List.of("user")));
+                    .createToken(TEST_USER_ID, List.of("user"), TEST_TOKEN_VERSION));
         }
 
         String payload = body == null ? null

@@ -46,8 +46,9 @@ class JwtAuthenticationFilterInternalTest {
     }
 
     private JwtAuthenticationFilter newFilter() {
-        // tokenProvider 传 null：内部通道分支不碰它，若代码有误会 NPE 从而被测试暴露
-        return new JwtAuthenticationFilter(null, new JwtProperties(), internalProperties);
+        // tokenProvider / userService 传 null：内部通道分支不碰它们，
+        // 若代码有误会 NPE 从而被测试暴露
+        return new JwtAuthenticationFilter(null, new JwtProperties(), internalProperties, null);
     }
 
     @Test

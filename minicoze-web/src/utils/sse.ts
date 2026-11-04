@@ -3,6 +3,8 @@
 // 不使用 EventSource：它只支持 GET，无法携带请求体与自定义请求头，而流式对话必须是 POST。
 // 不引入任何第三方 SSE 库。
 
+import { TRACE_ID_HEADER, generateTraceId } from './trace';
+
 /** SSE data 载荷统一结构，与后端 Result 对齐 */
 export interface SsePayload<T = unknown> {
   code: number;
@@ -77,6 +79,7 @@ export async function postSSE(
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
+        [TRACE_ID_HEADER]: generateTraceId(),
         ...(headers as Record<string, string> | undefined)
       },
       body: JSON.stringify(body ?? {})

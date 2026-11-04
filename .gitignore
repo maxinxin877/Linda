@@ -41,6 +41,9 @@ Thumbs.db
 # 本地工具缓存（agent memory / 临时文件），不入库
 .workbuddy/
 
+# curl 测试导出的 cookie jar（内含有效 JWT token，禁止入库）
+mcz-ck.txt
+
 # 文档处理过程中产生的临时抓取目录
 .tmp_fedoc/
 

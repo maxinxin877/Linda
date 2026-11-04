@@ -2,6 +2,7 @@ package com.minicoze.server.auth.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,7 +11,6 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.config.OAuthProperties;
@@ -27,16 +27,13 @@ public class OAuthService {
     private final OAuthProperties oauthProperties;
     private final UserService userService;
     private final RestClient restClient;
-    private final ObjectMapper objectMapper;
 
     public OAuthService(OAuthProperties oauthProperties,
                         UserService userService,
-                        RestClient.Builder restClientBuilder,
-                        ObjectMapper objectMapper) {
+                        RestClient.Builder restClientBuilder) {
         this.oauthProperties = oauthProperties;
         this.userService = userService;
         this.restClient = restClientBuilder.build();
-        this.objectMapper = objectMapper;
     }
 
     /**
@@ -171,11 +168,20 @@ public class OAuthService {
         if (info == null) {
             throw new BusinessException(ErrorCode.OAUTH_AUTHORIZE_FAILED, "获取 Google 用户信息失败");
         }
+        String subject = blankToNull(Objects.toString(info.get("sub"), null));
+        if (subject == null) {
+            throw new BusinessException(ErrorCode.OAUTH_AUTHORIZE_FAILED,
+                    "Google 未返回用户标识，请检查 scope 是否包含 openid");
+        }
+        String email = blankToNull(Objects.toString(info.get("email"), null));
+        if (!Boolean.TRUE.equals(info.get("email_verified"))) {
+            email = null;
+        }
         return new OAuthUserInfo(
-                String.valueOf(info.get("sub")),
-                String.valueOf(info.get("email")),
-                String.valueOf(info.get("name")),
-                String.valueOf(info.get("picture")));
+                subject,
+                email,
+                blankToNull(Objects.toString(info.get("name"), null)),
+                blankToNull(Objects.toString(info.get("picture"), null)));
     }
 
     @SuppressWarnings("unchecked")
@@ -191,8 +197,8 @@ public class OAuthService {
             throw new BusinessException(ErrorCode.OAUTH_AUTHORIZE_FAILED, "获取 GitHub 用户信息失败");
         }
 
-        String email = (String) user.get("email");
-        if (email == null || email.isBlank()) {
+        String email = blankToNull((String) user.get("email"));
+        if (email == null) {
             try {
                 List<Map<String, Object>> emails = restClient.get()
                         .uri("https://api.github.com/user/emails")
@@ -203,14 +209,15 @@ public class OAuthService {
                         .body(List.class);
                 if (emails != null) {
                     for (Map<String, Object> entry : emails) {
-                        Object primary = entry.get("primary");
-                        if (Boolean.TRUE.equals(primary) && entry.get("email") != null) {
-                            email = String.valueOf(entry.get("email"));
-                            break;
+                        // 🔴 只认 verified=true 的邮箱：GitHub 允许在资料里填任意未验证邮箱，
+                        //    采信它就等于任何人可以声称自己是别人（审查报告 P1 2.2 账号接管）
+                        if (!Boolean.TRUE.equals(entry.get("verified"))) {
+                            continue;
                         }
-                    }
-                    if (email == null && !emails.isEmpty() && emails.get(0).get("email") != null) {
-                        email = String.valueOf(emails.get(0).get("email"));
+                        String candidate = blankToNull(Objects.toString(entry.get("email"), null));
+                        if (candidate != null && (email == null || Boolean.TRUE.equals(entry.get("primary")))) {
+                            email = candidate;
+                        }
                     }
                 }
             } catch (Exception e) {
@@ -218,11 +225,23 @@ public class OAuthService {
             }
         }
 
+        String githubId = blankToNull(Objects.toString(user.get("id"), null));
+        if (githubId == null) {
+            throw new BusinessException(ErrorCode.OAUTH_AUTHORIZE_FAILED, "GitHub 未返回用户标识");
+        }
         return new OAuthUserInfo(
-                String.valueOf(user.get("id")),
+                githubId,
                 email,
-                (String) user.get("name"),
-                (String) user.get("avatar_url"));
+                blankToNull((String) user.get("name")),
+                blankToNull((String) user.get("avatar_url")));
+    }
+
+    /** 第三方可选字段缺失时统一按 null 处理，空串与空白串同样归为缺失，避免落库成 "null" / "" */
+    private static String blankToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
     }
 
     private String formBody(Map<String, String> params) {
