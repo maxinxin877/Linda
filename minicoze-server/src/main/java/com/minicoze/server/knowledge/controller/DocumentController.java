@@ -2,8 +2,12 @@ package com.minicoze.server.knowledge.controller;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
+import com.minicoze.server.knowledge.dto.ChunkEnabledDTO;
+import com.minicoze.server.knowledge.dto.CreateChunkDTO;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
+import com.minicoze.server.knowledge.dto.UpdateChunkDTO;
 import com.minicoze.server.knowledge.service.ChunkService;
+import com.minicoze.server.knowledge.service.ChunkWriteService;
 import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.vo.ChunkVO;
@@ -15,8 +19,10 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -33,10 +39,14 @@ public class DocumentController {
 
     private final DocumentService documentService;
     private final ChunkService chunkService;
+    private final ChunkWriteService chunkWriteService;
 
-    public DocumentController(DocumentService documentService, ChunkService chunkService) {
+    public DocumentController(DocumentService documentService,
+                               ChunkService chunkService,
+                               ChunkWriteService chunkWriteService) {
         this.documentService = documentService;
         this.chunkService = chunkService;
+        this.chunkWriteService = chunkWriteService;
     }
 
     @Operation(summary = "2.6 登记文档并投递异步索引 Job（同库同 file_hash 幂等返回原 docId）")
@@ -87,5 +97,36 @@ public class DocumentController {
     @PostMapping("/documents/{docId}/reparse")
     public Result<IndexStatusVO> reparse(@PathVariable String docId) {
         return Result.success(documentService.reparse(Ids.parse(docId, "docId")));
+    }
+
+    // ===== 切片写接口 =====
+
+    @Operation(summary = "2.17 新增切片（追加到文档末尾，同步写入向量）")
+    @PostMapping("/documents/{docId}/chunks")
+    public Result<ChunkVO> createChunk(@PathVariable String docId,
+                                        @Valid @RequestBody CreateChunkDTO dto) {
+        return Result.success(chunkWriteService.create(Ids.parse(docId, "docId"), dto));
+    }
+
+    @Operation(summary = "2.18 编辑切片内容（自动重算向量）")
+    @PutMapping("/documents/chunks/{chunkId}")
+    public Result<ChunkVO> updateChunk(@PathVariable String chunkId,
+                                        @Valid @RequestBody UpdateChunkDTO dto) {
+        return Result.success(chunkWriteService.update(Ids.parse(chunkId, "chunkId"), dto));
+    }
+
+    @Operation(summary = "2.19 删除切片（软删切片 + 物理删向量）")
+    @DeleteMapping("/documents/chunks/{chunkId}")
+    public Result<Void> deleteChunk(@PathVariable String chunkId) {
+        chunkWriteService.delete(Ids.parse(chunkId, "chunkId"));
+        return Result.success(null);
+    }
+
+    @Operation(summary = "2.20 启用/禁用切片（禁用后不参与检索召回）")
+    @PatchMapping("/documents/chunks/{chunkId}/enabled")
+    public Result<ChunkVO> setChunkEnabled(@PathVariable String chunkId,
+                                            @Valid @RequestBody ChunkEnabledDTO dto) {
+        return Result.success(chunkWriteService.setEnabled(
+                Ids.parse(chunkId, "chunkId"), Boolean.TRUE.equals(dto.enabled())));
     }
 }

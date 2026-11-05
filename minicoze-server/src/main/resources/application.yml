@@ -11,6 +11,15 @@ server:
 spring:
   application:
     name: minicoze-server
+  # 文件上传大小限制：与前端 FileUploader 的 10MB / 5MB、nginx client_max_body_size 16m 对齐。
+  # ⚠️ 不配的话用 Spring Boot 默认 1MB：前端允许 10MB、后端只收 1MB，
+  #    超限抛 MaxUploadSizeExceededException → 被兜底 handler 转成 500「服务内部错误」，
+  #    用户完全看不出是文件太大（2026-11-04 实测：2MB 文件返回 500，Tomcat 报
+  #    "exceeds its maximum permitted size of 1048576 bytes"）。
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 12MB
   # 本地直启时自动读取「本机密钥文件」.env.local（已 gitignore），无需手动 set 环境变量。
   # 两个候选路径：从 minicoze-server 目录启动用前者，从仓库根目录启动用后者；都不存在则跳过。
   # ⚠️ 只允许在 .env.local 里放本机密钥；禁止把根 .env 的 docker 值（SPRING_DATASOURCE_URL、AI_SERVICE_URL 等）抄进去，
@@ -55,8 +64,10 @@ spring:
     baseline-on-migrate: true
     baseline-version: 0
     validate-on-migrate: true
-    # 多人分支各占专属版本号，合并后必然出现「历史里已有 V1.6.4、又插入 V1.6.2」的乱序；
-    # 不开这个开关，Flyway 会以「out of order」直接拒绝启动（不是脚本写错了）。
+    # 🔴 允许补跑版本号小于「当前最新已执行版本」的脚本。
+    # 多人分支各占专属版本号（核心 D = V1.3.x、基础 A = V1.6.x），
+    # 合并后必然出现「历史里已有 V1.6.4、又插入 V1.6.2」的乱序；
+    # 不开这个开关，Flyway 会以 out of order 直接拒绝启动（不是脚本写错了）。
     out-of-order: true
     # 禁止 clean，避免误删库
     clean-disabled: true
@@ -96,6 +107,10 @@ springdoc:
     - group: auth
       display-name: 认证与用户
       packages-to-scan: com.minicoze.server.auth
+      paths-to-match: /**
+    - group: openapi
+      display-name: 开放平台（Agent 运行 / API Key）
+      packages-to-scan: com.minicoze.server.openapi
       paths-to-match: /**
     - group: knowledge
       display-name: 知识库（RAG）
@@ -179,6 +194,18 @@ minicoze:
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+
+  core-e:
+    # true = 用本地假数据；核心 E 接口路径到位后改 false 并填 base-url
+    mock: false
+    # Mock 帧间延迟（毫秒）。0 = 立即推完；想看流式效果设 30~80。
+    # ⚠️ 非 0 会切到 reactor 线程，日志里会没有 traceId，属预期
+    mock-delay-ms: 0
+
+    base-url: ${CORE_E_BASE_URL:http://127.0.0.1:8081}
+    stream-timeout-ms: 310000
+
+
   internal:
     # Java↔Python 内部通道令牌，走 HTTP 头 X-Service-Token。
     # 🔴 未配置时应用启动失败（StartupConfigValidator fail-fast）：
@@ -282,6 +309,8 @@ minicoze:
     github:
       client-id: ${GITHUB_CLIENT_ID:}
       client-secret: ${GITHUB_CLIENT_SECRET:}
+  api-key:
+    salt: ${API_KEY_SALT:minicoze-dev-only-api-key-salt-change-me}
 
 logging:
   level:

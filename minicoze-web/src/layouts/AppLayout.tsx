@@ -17,10 +17,12 @@ import {
   ApiOutlined,
   CloudServerOutlined,
   SettingOutlined,
-  LogoutOutlined
+  LogoutOutlined,
+  KeyOutlined
 } from '@ant-design/icons';
 import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { useResetRoute } from '@/utils/resetRoute';
+import { setModalApi } from '@/utils/confirm';
 import { useAuthStore } from '../store';
 
 
@@ -39,14 +41,18 @@ const { Header, Content, Sider } = Layout;
  */
 
 function AppLayout() {
-  const { message } = AntdApp.useApp();
+  const { message, modal } = AntdApp.useApp();
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout, fetchCurrentUser } = useAuthStore();
 
   useEffect(() => {
     setMessageApi(message);
-  }, [message]);
+    setModalApi(modal);
+    // 离开 AppLayout 时释放实例：否则在 AppLayout 外的页面（如登录页）调用
+    // ConfirmDelete 会用到已卸载的 hook，报 "not connected to any Modal element"。
+    return () => setModalApi(null);
+  }, [message, modal]);
 
   // 挂载时用服务端数据校准一次身份：localStorage 里的副本可能已被后端改过
   // （昵称/头像/个人空间），或令牌其实早已失效。失败时 fetchCurrentUser 内部
@@ -93,6 +99,8 @@ function AppLayout() {
     { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
     { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件市场</Link> },
     { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
+    // 核心 D：API Key 管理（6 接口）。/app/docs、/app/try 只挂路由不进菜单
+    { key: '/app/keys', icon: <KeyOutlined />, label: <Link to="/app/keys">API Key</Link> },
     { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
     ];
   })();

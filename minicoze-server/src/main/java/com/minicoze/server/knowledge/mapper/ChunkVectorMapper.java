@@ -42,6 +42,26 @@ public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
     int physicalDeleteByKb(@Param("kbId") Long kbId);
 
     /**
+     * 删单个切片的向量（编辑切片时用：旧向量必须先清，否则新旧向量共存，
+     * 检索会拿旧向量命中过期内容）。
+     */
+    @Delete("DELETE FROM chunk_vector WHERE chunk_id = #{chunkId}")
+    int physicalDeleteByChunkId(@Param("chunkId") Long chunkId);
+
+    /**
+     * 写入 / 覆盖向量（upsert）。
+     *
+     * <p>与 {@link #insertIgnore} 的区别：编辑切片时向量必须<b>被替换</b>，
+     * insertIgnore 的 ON CONFLICT DO NOTHING 会保留旧向量 → 内容改了但检索仍按旧向量算分。
+     */
+    @Insert("INSERT INTO chunk_vector (chunk_id, dim, embedding) "
+            + "VALUES (#{chunkId}, #{dim}, CAST(#{embedding} AS vector)) "
+            + "ON CONFLICT (chunk_id) DO UPDATE SET dim = EXCLUDED.dim, embedding = EXCLUDED.embedding")
+    int upsert(@Param("chunkId") Long chunkId,
+               @Param("dim") int dim,
+               @Param("embedding") String embedding);
+
+    /**
      * 只删本次运行写入的向量（按 chunkId 精确删除）。
      * <p>不能按 document_id 删：并发/重跑场景下别的 Job 已写好的向量会被误删，
      * 导致文档状态 READY 但检索恒 0 命中（静默数据损坏）。

@@ -20,7 +20,11 @@ const AgentPage = lazy(() => import('../pages/AgentPage'));
 const AgentsPage = lazy(() => import('../pages/AgentsPage'));
 const AgentEditPage = lazy(() => import('../pages/AgentEditPage'));
 const ModelsPage = lazy(() => import('../pages/models/ModelsPage'));
+const ModalConfigPage = lazy(() => import('../pages/ModalConfigPage'));
 const KnowledgePage = lazy(() => import('../pages/KnowledgePage'));
+const KnowledgeDetailPage = lazy(() => import('../pages/KnowledgeDetailPage'));
+const ChunkManagePage = lazy(() => import('../pages/ChunkManagePage'));
+const KnowledgeTestPage = lazy(() => import('../pages/KnowledgeTestPage'));
 const FileListPage = lazy(() => import('../pages/FileListPage'));
 const WorkflowPage = lazy(() => import('../pages/WorkflowPage'));
 const PluginPage = lazy(() => import('../pages/Plugin'));
@@ -55,6 +59,11 @@ function GuestGuard() {
 function withSuspense(element: React.ReactNode) {
   return <Suspense fallback={<PageLoading />}>{element}</Suspense>;
 }
+
+// 核心 D：API Key 管理与开放平台联调工具
+import ApiKeysPage from '@/pages/ApiKeysPage';
+import ApiDocPage from '@/pages/ApiDocPage';
+import ApiTryPage from '@/pages/ApiTryPage';
 
 // 路由级错误兜底：任何页面渲染异常都落到统一错误页
 const boundaryWrapper = (
@@ -100,13 +109,26 @@ const router = createBrowserRouter([
           { path: 'agents', element: withSuspense(<AgentsPage />) },
           { path: 'agents/:agentId/edit', element: withSuspense(<AgentEditPage />) },
           { path: 'models', element: withSuspense(<ModelsPage />) },
+          // 「模型配置」的兼容入口：与 /app/models 指向同一页面。
+          // 侧栏菜单只保留「模型管理」，避免两个入口指同一页。
+          { path: 'modal-config', element: withSuspense(<ModalConfigPage />) },
           { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
           { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
+          // 静态段（files）需排在动态段（:id）之前由 React Router 自行按分值匹配，
+          // 这里仍显式保持 files 在前，避免后续有人调整顺序时静默命中 :id
+          { path: 'knowledge/test/:id', element: withSuspense(<KnowledgeTestPage />) },
+          { path: 'knowledge/documents/:docId/chunks', element: withSuspense(<ChunkManagePage />) },
+          { path: 'knowledge/:id', element: withSuspense(<KnowledgeDetailPage />) },
           { path: 'workflow', element: withSuspense(<WorkflowPage />) },
           { path: 'plugin', element: withSuspense(<PluginPage />) },
           { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },
           { path: 'sdk', element: withSuspense(<SdkPage />) },
           { path: 'settings', element: withSuspense(<SettingPage />) },
+          // 核心 D：API Key 管理、开放平台文档、联调试用页
+          // ⚠️ 段名不能以 api 开头：vite 代理对 '/api' 是前缀匹配，会被转发到后端
+          { path: 'keys', element: withSuspense(<ApiKeysPage />) },
+          { path: 'docs', element: withSuspense(<ApiDocPage />) },
+          { path: 'try', element: withSuspense(<ApiTryPage />) },
           { path: 'profile', element: withSuspense(<ProfilePage />) }
         ]
       }

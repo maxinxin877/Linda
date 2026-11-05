@@ -40,8 +40,7 @@ public class DocumentIndexJob {
     private final KnowledgeBaseMapper knowledgeBaseMapper;
     private final KnowledgeChunkMapper chunkMapper;
     private final ChunkVectorMapper chunkVectorMapper;
-    private final DirectEmbedder directEmbedder;
-    private final ObjectProvider<EnvEmbedder> envEmbedderProvider;
+    private final EmbedderResolver embedderResolver;
     private final FileFetcher fileFetcher;
     private final DocumentTextParser parser;
     private final TextChunker chunker;
@@ -50,8 +49,7 @@ public class DocumentIndexJob {
                             KnowledgeBaseMapper knowledgeBaseMapper,
                             KnowledgeChunkMapper chunkMapper,
                             ChunkVectorMapper chunkVectorMapper,
-                            DirectEmbedder directEmbedder,
-                            ObjectProvider<EnvEmbedder> envEmbedderProvider,
+                            EmbedderResolver embedderResolver,
                             FileFetcher fileFetcher,
                             DocumentTextParser parser,
                             TextChunker chunker) {
@@ -59,8 +57,7 @@ public class DocumentIndexJob {
         this.knowledgeBaseMapper = knowledgeBaseMapper;
         this.chunkMapper = chunkMapper;
         this.chunkVectorMapper = chunkVectorMapper;
-        this.directEmbedder = directEmbedder;
-        this.envEmbedderProvider = envEmbedderProvider;
+        this.embedderResolver = embedderResolver;
         this.fileFetcher = fileFetcher;
         this.parser = parser;
         this.chunker = chunker;
@@ -120,7 +117,7 @@ public class DocumentIndexJob {
                 cleanupPartialWrites(inserted);
                 return;
             }
-            Embedder embedder = chooseEmbedder(kb);
+            Embedder embedder = embedderResolver.resolve(kb);
             List<String> contents = new ArrayList<>(chunks.size());
             inserted.forEach(row -> contents.add(row.getContent()));
             List<float[]> vectors = embedder.embed(kb.getEmbeddingModelId(), kb.getEmbeddingDim(), contents);
@@ -196,18 +193,6 @@ public class DocumentIndexJob {
         } catch (Exception e) {
             log.warn("[knowledge] 失败清理：软删切片异常 chunkIds={} error={}", chunkIds, reason(e), e);
         }
-    }
-
-    private Embedder chooseEmbedder(KnowledgeBaseEntity kb) {
-        if (kb.getEmbeddingModelId() != null) {
-            return directEmbedder;
-        }
-        EnvEmbedder envEmbedder = envEmbedderProvider.getIfAvailable();
-        if (envEmbedder == null || !envEmbedder.isEnabled()) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID,
-                    "知识库未绑定 Embedding 模型，无法向量化，请重建知识库");
-        }
-        return envEmbedder;
     }
 
     /** 插入切片并把已落库的行回填到 inserted（中途失败时调用方据此精确清理） */

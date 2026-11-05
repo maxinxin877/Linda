@@ -22,6 +22,19 @@ import com.minicoze.server.common.constant.TraceConstants;
 @Configuration
 public class CorsConfig implements WebMvcConfigurer {
 
+    /**
+     * 🔑 允许的 HTTP 方法白名单。
+     *
+     * <p>两份配置（MVC 的 {@code addCorsMappings} 与 Spring Security 的
+     * {@code CorsConfigurationSource}）必须用<b>同一份</b>列表 ——
+     * Spring 的 CORS 处理器遇到不在白名单里的方法会直接返回 403 且不进入业务逻辑，
+     * 表现为「接口在 curl 下正常、在浏览器里 403」，排查成本极高。
+     *
+     * <p>新增任何 HTTP 方法（PATCH 等）都必须同步加到这一个列表里。
+     */
+    private static final String[] ALLOWED_METHODS =
+            {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"};
+
     @Value("${minicoze.cors.allowed-origins}")
     private String[] allowedOrigins;
 
@@ -29,7 +42,7 @@ public class CorsConfig implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
                 .allowedOrigins(allowedOrigins)
-                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+                .allowedMethods(ALLOWED_METHODS)
                 .allowedHeaders("*")
                 // 🔑 必须显式暴露：浏览器 JS 读不到未 expose 的自定义响应头，
                 // 前端就无法从响应头取 traceId（body 里也有，但排障时抓包更直接）
@@ -46,7 +59,7 @@ public class CorsConfig implements WebMvcConfigurer {
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(List.of(allowedOrigins));
-        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        configuration.setAllowedMethods(List.of(ALLOWED_METHODS));
         configuration.setAllowedHeaders(List.of("*"));
         // 与 addCorsMappings 保持一致，否则两个入口规则不同
         configuration.setExposedHeaders(List.of(TraceConstants.HEADER));

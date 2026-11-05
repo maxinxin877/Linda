@@ -86,6 +86,18 @@ instance.interceptors.response.use(
   }
 );
 
+/** 业务失败异常：带业务错误码与原始 data（供调用方按 code 分支处理） */
+export class ApiError extends Error {
+  readonly code?: number;
+  readonly data?: unknown;
+  constructor(message: string, code?: number, data?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+    this.data = data;
+  }
+}
+
 function httpStatusText(status?: number): string | undefined {
   switch (status) {
     case 403: return '无权限访问该资源';
@@ -109,7 +121,10 @@ function unwrap<T>(
       if (!silent) {
         showError(result.message || `请求失败（code=${result.code}）`);
       }
-      return Promise.reject(new Error(result.message || `code=${result.code}`));
+      // 抛 ApiError（携带 code/data），调用方可用 instanceof ApiError 按业务码分支处理
+      return Promise.reject(
+        new ApiError(result.message || `code=${result.code}`, result.code, result.data)
+      );
     }
     return (result ? result.data : null) as T;
   });
