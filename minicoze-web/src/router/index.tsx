@@ -20,6 +20,7 @@ const AgentPage = lazy(() => import('../pages/AgentPage'));
 const AgentsPage = lazy(() => import('../pages/AgentsPage'));
 const AgentEditPage = lazy(() => import('../pages/AgentEditPage'));
 const ModelsPage = lazy(() => import('../pages/models/ModelsPage'));
+const ModalConfigPage = lazy(() => import('../pages/ModalConfigPage'));
 const KnowledgePage = lazy(() => import('../pages/KnowledgePage'));
 const KnowledgeDetailPage = lazy(() => import('../pages/KnowledgeDetailPage'));
 const ChunkManagePage = lazy(() => import('../pages/ChunkManagePage'));
@@ -103,6 +104,9 @@ const router = createBrowserRouter([
           { path: 'agents', element: withSuspense(<AgentsPage />) },
           { path: 'agents/:agentId/edit', element: withSuspense(<AgentEditPage />) },
           { path: 'models', element: withSuspense(<ModelsPage />) },
+          // 「模型配置」的兼容入口：与 /app/models 指向同一页面。
+          // 侧栏菜单只保留「模型管理」，避免两个入口指同一页。
+          { path: 'modal-config', element: withSuspense(<ModalConfigPage />) },
           { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
           { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
           // 静态段（files）需排在动态段（:id）之前由 React Router 自行按分值匹配，
