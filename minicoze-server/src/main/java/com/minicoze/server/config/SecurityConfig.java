@@ -52,7 +52,12 @@ public class SecurityConfig {
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // 前端「API 文档页」用 iframe 嵌 Knife4j 的 /doc.html，
+                // 而 Spring Security 默认发 X-Frame-Options: DENY，会让浏览器直接拦成
+                // 「localhost 拒绝了我们的连接请求」。
+                // SAMEORIGIN 只允许同源页面嵌套，clickjacking 防护仍然生效，比放开成 ALLOW-FROM 安全。
+                .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()));
 
         if (!securityProperties.isEnabled()) {
             // 总开关关闭：所有接口放行，仅限联调/压测使用。

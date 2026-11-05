@@ -60,6 +60,11 @@ function withSuspense(element: React.ReactNode) {
   return <Suspense fallback={<PageLoading />}>{element}</Suspense>;
 }
 
+// 核心 D：API Key 管理与开放平台联调工具
+import ApiKeysPage from '@/pages/ApiKeysPage';
+import ApiDocPage from '@/pages/ApiDocPage';
+import ApiTryPage from '@/pages/ApiTryPage';
+
 // 路由级错误兜底：任何页面渲染异常都落到统一错误页
 const boundaryWrapper = (
   <ErrorBoundary>
@@ -119,6 +124,11 @@ const router = createBrowserRouter([
           { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },
           { path: 'sdk', element: withSuspense(<SdkPage />) },
           { path: 'settings', element: withSuspense(<SettingPage />) },
+          // 核心 D：API Key 管理、开放平台文档、联调试用页
+          // ⚠️ 段名不能以 api 开头：vite 代理对 '/api' 是前缀匹配，会被转发到后端
+          { path: 'keys', element: withSuspense(<ApiKeysPage />) },
+          { path: 'docs', element: withSuspense(<ApiDocPage />) },
+          { path: 'try', element: withSuspense(<ApiTryPage />) },
           { path: 'profile', element: withSuspense(<ProfilePage />) }
         ]
       }

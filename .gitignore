@@ -1,4 +1,4 @@
-# miniCoze/.gitignore —— 仓库级忽略规则
+﻿# miniCoze/.gitignore —— 仓库级忽略规则
 
 # 前端依赖与产物
 node_modules/
@@ -44,6 +44,18 @@ Thumbs.db
 # curl 测试导出的 cookie jar（内含有效 JWT token，禁止入库）
 mcz-ck.txt
 
+#本地联调产物
+*.txt
+!requirements.txt
+cookies*.txt
+body.json
+login*.json
+reg2.json
+key.json
+bad*.json
+resp*.json
+run_*.txt
+out_*.txt
 # 文档处理过程中产生的临时抓取目录
 .tmp_fedoc/
 
