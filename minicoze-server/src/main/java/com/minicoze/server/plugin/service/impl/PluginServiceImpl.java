@@ -197,10 +197,15 @@ public class PluginServiceImpl implements PluginService {
         invocation.setStartedAt(LocalDateTime.now());
         invocationMapper.insert(invocation);
 
+        // catch 分支要把实际请求的 URL 打出来，所以提到 try 外声明
         String pythonUrl = null;
         try {
             validateArgs(tool, args);
 
+            // 🔴 base-url 归一化：去掉结尾所有 "/"。
+            //   配成 "http://localhost:8000/" → 拼出 "//ai/tools/..."，
+            //   配成 "http://localhost:8000/ai" → 拼出 "/ai/ai/tools/..."，
+            //   两种都是 FastAPI 的 404 {"detail":"Not Found"}，且完全看不出是 URL 拼错。
             String base = aiBaseUrl == null ? "" : aiBaseUrl.trim();
             while (base.endsWith("/")) {
                 base = base.substring(0, base.length() - 1);
@@ -243,6 +248,8 @@ public class PluginServiceImpl implements PluginService {
             long duration = System.currentTimeMillis() - startTime;
             invocation.setStatus("failed");
             invocation.setDurationMs((int) duration);
+            // 🔴 带上实际请求的 URL 与异常类型：否则只看到"调用失败"，无法判断是
+            //    base-url 拼错、Python 服务没起、还是工具名不在 AVAILABLE_TOOLS 里。
             String reason = "url=" + pythonUrl + " cause=" + e.getClass().getSimpleName()
                     + ": " + e.getMessage();
             invocation.setErrorSummary(reason);
