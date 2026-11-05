@@ -8,13 +8,13 @@ import java.time.LocalDateTime;
 /**
  * API Key 实体，对应表 {@code api_key}。
  *
- * <p>⚠️ {@code id} 是<b>雪花 ID、应用层生成</b>（DDL 中该列无 default），
+ *  {@code id} 是雪花 ID、应用层生成（DDL 中该列无 default），
  * 必须用 {@link IdType#ASSIGN_ID}；写成 {@code AUTO} 会因拿不到自增值而插入失败。
  *
- * <p>⚠️ <b>刻意不映射 {@code scope} 列</b>：它是 JSONB，本期不实现逻辑（db 文档「二期预埋」）。
+ *  刻意不映射 {@code scope} 列：它是 JSONB，本期不实现逻辑（db 文档「二期预埋」）。
  * 不映射时插入走数据库默认值，查询也不会 select 到它，绕开 JSONB 与 String 的类型转换问题。
  *
- * <p>⚠️ <b>明文永不进入本实体</b>：库内只有 {@code key_hash}，明文只在创建 / 轮换响应里返回一次。
+ *  明文永不进入本实体：库内只有 {@code key_hash}，明文只在创建 / 轮换响应里返回一次。
  */
 @TableName("api_key")
 public class ApiKey implements Serializable {
@@ -74,7 +74,7 @@ public class ApiKey implements Serializable {
     private LocalDateTime updatedAt;
 
     /**
-     * 撤销时间。⚠️ 只由 revoke 写入，rotate 不写此列
+     * 撤销时间。 只由 revoke 写入，rotate 不写此列
      */
     private LocalDateTime revokedAt;
 

@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.SynchronousSink;
 
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -29,14 +30,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 真实上游实现：调核心 E 的内部流式接口（HTTP + SSE）。
  *
- * <p>与 Mock 的区别只在于"帧从哪来"，对外契约完全一致 —— Controller 一行不用改。
+ * 与 Mock 的区别只在于"帧从哪来"，对外契约完全一致 —— Controller 一行不用改。
  *
- * <p>三个必须记住的坑：
- * <ol>
- *   <li>E 的载荷在<b>两层</b> data 里：{@code frame.data.data}</li>
- *   <li>token 字段叫 <b>text</b>，不叫 delta；思维链带 {@code reasoning=true}，必须丢弃</li>
- *   <li>E 超时是<b>静默断连</b>，没有 error 帧 —— 收到 done 才算成功</li>
- * </ol>
+ * 三个必须记住的坑：
+ * 
+ *   E 的载荷在两层 data 里：{@code frame.data.data}
+ *   token 字段叫 text，不叫 delta；思维链带 {@code reasoning=true}，必须丢弃
+ *   E 超时是静默断连，没有 error 帧 —— 收到 done 才算成功
+ * 
  */
 @Service
 @ConditionalOnProperty(name = "minicoze.core-e.mock", havingValue = "false")
@@ -71,7 +72,7 @@ public class HttpAgentRunServiceImpl implements AgentRunService {
         AtomicBoolean sawDone = new AtomicBoolean(false);
         AtomicInteger refIndex = new AtomicInteger();
 
-        return webClient.post()
+        Flux<ServerSentEvent<String>> events = webClient.post()
                 .uri("/api/internal/agent/sdk-stream")
                 .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .header("Accept", MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -83,9 +84,9 @@ public class HttpAgentRunServiceImpl implements AgentRunService {
                 // Spring 自带 SSE 解码，能把 "event:start" 和 "data:{...}" 拆好
                 //必须指定泛型<String>:裸ServerSentEvent.class 会把data反序列为linkedhashmap
                 .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
-                })
-                .map(evt -> toFrame(evt.event(), (String) evt.data(), refIndex))
-                .filter(f -> f != null)
+                });
+
+        return toFrames(events, refIndex)
                 .doOnNext(f -> {
                     if ("done".equals(f.event())) {
                         sawDone.set(true);
@@ -98,6 +99,26 @@ public class HttpAgentRunServiceImpl implements AgentRunService {
                         : Flux.just(errorFrame(ErrorCode.AGENT_TIMEOUT.getCode(),
                         "上游连接已关闭但未收到 done 帧", upstreamTraceId))))
                 .onErrorResume(e -> mapError(e, upstreamTraceId));
+    }
+
+    /**
+     * 上游帧到对外帧的转换管道。
+     *
+     * 单独抽成方法是为了能在单测里用 Flux.just 直接喂帧，不必起一个 WebClient。
+     *
+     * 必须用 handle 而不是 map：toFrame 用 null 表示「丢弃这一帧」（空帧、脏帧、
+     * 思维链、未知类型），而 Reactor 的 map 不允许返回 null，会抛
+     * "The mapper returned a null value" 并终止整条流。filter 写在 map 之后是死代码，
+     * 因为 map 先抛异常，后面的算子根本执行不到。
+     */
+    Flux<AgentSseFrame> toFrames(Flux<ServerSentEvent<String>> events, AtomicInteger refIndex) {
+        return events.<AgentSseFrame>handle(
+                (ServerSentEvent<String> evt, SynchronousSink<AgentSseFrame> sink) -> {
+                    AgentSseFrame frame = toFrame(evt.event(), evt.data(), refIndex);
+                    if (frame != null) {
+                        sink.next(frame);
+                    }
+                });
     }
 
     /**

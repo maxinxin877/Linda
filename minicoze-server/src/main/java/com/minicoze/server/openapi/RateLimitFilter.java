@@ -26,13 +26,13 @@ import java.time.LocalDateTime;
 /**
  * API Key 域限流过滤器（核心 D）。
  *
- * <p>⚠️ <b>必须挂在 ApiKeyAuthFilter 之后</b>：身份与配额（qpsLimit/dailyLimit）由它绑定，
+ *  必须挂在 ApiKeyAuthFilter 之后：身份与配额（qpsLimit/dailyLimit）由它绑定，
  * 顺序反了 ApiKeyContext 是 null，限流等于没开。
  *
- * <p>⚠️ <b>不声明为 Bean</b>：Filter Bean 会被 Servlet 容器再注册一次执行两遍，
+ *  不声明为 Bean：Filter Bean 会被 Servlet 容器再注册一次执行两遍，
  * 由 OpenApiSecurityConfig 手动 new（与 ApiKeyAuthFilter 同款）。
  *
- * <p>⚠️ 继承 OncePerRequestFilter，默认跳过 ASYNC 派发 —— SSE 收尾那次重入不会再被限一次。
+ *  继承 OncePerRequestFilter，默认跳过 ASYNC 派发 —— SSE 收尾那次重入不会再被限一次。
  */
 public class RateLimitFilter extends OncePerRequestFilter {
 
@@ -87,7 +87,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     /**
      * 拒绝：先记账，再写 429。
-     * ⚠️ 顺序很重要 —— 写响应后再做任何事都可能因响应已提交而失败。
+     *  顺序很重要 —— 写响应后再做任何事都可能因响应已提交而失败。
      *
      * @param retryAfterSeconds 建议客户端多少秒后重试，写进 {@code Retry-After} 头（RFC 6585）
      */
@@ -106,14 +106,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
             log.warn("[rate-limit] serialize response failed, msg={}", ex.getMessage());
         }
 
-        // 🔴 被拒的这单也要记账，但 error_code=42900 会被日配额计数排除，不占配额
+        //  被拒的这单也要记账，但 error_code=42900 会被日配额计数排除，不占配额
         ApiCallLog row = new ApiCallLog();
         row.setRequestId(traceId);
         row.setTraceId(traceId);
         row.setApiKeyId(identity.apiKeyId());
         row.setUserId(identity.userId());
         row.setAgentId(parseAgentId(path));
-        // ⚠️ 存完整 URI（含 context-path /api），与 ApiCallLogAspect 保持同一口径，
+        //  存完整 URI（含 context-path /api），与 ApiCallLogAspect 保持同一口径，
         //    否则同一个接口会出现 /v1/... 和 /api/v1/... 两种记录，按 endpoint 统计会裂开
         row.setEndpoint(request.getRequestURI());
         row.setMethod(request.getMethod());

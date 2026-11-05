@@ -16,6 +16,7 @@
         <maven.compiler.release>17</maven.compiler.release>
         <!-- 与后端 Spring Boot 3.3.4 自带的 Jackson 对齐，避免使用方版本冲突 -->
         <jackson.version>2.17.2</jackson.version>
+        <junit.version>5.10.2</junit.version>
     </properties>
 
     <dependencies>
@@ -23,6 +24,14 @@
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
             <version>${jackson.version}</version>
+        </dependency>
+
+        <!-- 纯单测：SseReader 的字节级解析、RetryPolicy 的退避计算、HTTP 状态到可重试性的映射 -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 
@@ -35,6 +44,12 @@
                 <configuration>
                     <release>17</release>
                 </configuration>
+            </plugin>
+            <!-- Maven 默认的 surefire 2.12 认不出 JUnit 5，不显式升级会静默跑 0 个用例 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
             </plugin>
         </plugins>
     </build>

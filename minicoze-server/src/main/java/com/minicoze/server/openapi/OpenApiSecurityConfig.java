@@ -21,24 +21,24 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 /**
  * API Key 域的安全过滤链（核心 D 自有），见架构文档 §4.2 第 ② 步。
  *
- * <p>🔴 <b>为什么单独一条链、而不是塞进 {@code SecurityConfig}</b>：
+ *  为什么单独一条链、而不是塞进 {@code SecurityConfig}：
  * 两个域的凭据来源完全不同（JWT 走 httpOnly Cookie，API Key 走 Authorization 头），
  * 塞在一起会让「谁先拦、谁排除」变成隐式规则，后面加限流拦截器必然打架。
  * 分开后两条链物理隔离，各自只匹配自己的路径前缀。
  *
- * <p>⚠️ <b>securityMatcher 里不要写 /api 前缀</b>：
- * Spring Security 匹配的是<b>去掉 context-path 之后</b>的路径，
+ *  securityMatcher 里不要写 /api 前缀：
+ * Spring Security 匹配的是去掉 context-path 之后的路径，
  * 写 /api/v1/agents/** 会永远匹配不上，请求直接落到下一条链被 JWT 拦成 401。
  *
- * <p>⚠️ <b>@Order(1) 必须写</b>：SecurityConfig 那条链没写 @Order，
+ *  @Order(1) 必须写：SecurityConfig 那条链没写 @Order，
  * 默认优先级最低，所以本链会先匹配；不写的话两条链顺序不定。
  */
 @Configuration
 public class OpenApiSecurityConfig {
 
     /**
-     * API Key 域路径前缀。<b>不含 context-path</b>，与 application.yml 的白名单口径一致。
-     * ⚠️ 一期只启用 agents，usage 路由本期不做，先占位。
+     * API Key 域路径前缀。不含 context-path，与 application.yml 的白名单口径一致。
+     *  一期只启用 agents，usage 路由本期不做，先占位。
      */
     private static final String[] API_KEY_PATHS = {"/v1/agents/**", "/v1/usage"};
 
@@ -79,7 +79,7 @@ public class OpenApiSecurityConfig {
             return http.build();
         }
 
-        // 🔴 ASYNC / ERROR 派发必须 permitAll，否则 SSE 收尾必炸：
+        //  ASYNC / ERROR 派发必须 permitAll，否则 SSE 收尾必炸：
         // SseEmitter 结束后 Tomcat 会再派发一次 ASYNC（同一个请求的内部重入，不是新请求），
         // 这条链会再跑一遍授权；而 ApiKeyAuthFilter 继承 OncePerRequestFilter，
         // 默认 shouldNotFilterAsyncDispatch()=true → 异步派发时跳过、SecurityContext 为空，

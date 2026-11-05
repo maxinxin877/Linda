@@ -18,14 +18,14 @@ import java.util.List;
 /**
  * 假后厨：本地按核心 E 的帧格式吐 7 帧，不依赖任何上游。
  *
- * <p>帧顺序严格照抄接口文档 §2.2 —— start → token×N → tool_call → tool_result
+ * 帧顺序严格照抄接口文档 §2.2 —— start → token×N → tool_call → tool_result
  * → reference → done。将来切真实实现时，Controller 一行都不用改。
  *
- * <p>⚠️ <b>默认不延迟</b>（mock-delay-ms=0）：延迟要走 delayElements，那会切到
+ *  默认不延迟（mock-delay-ms=0）：延迟要走 delayElements，那会切到
  * reactor 的 parallel 线程，ThreadLocal（traceId / API Key 身份）不跨线程传递，
  * 排查时会看到「日志没有 traceId」。要演示流式效果时把配置调成 30~80 即可。
  *
- * <p>⚠️ start / done 帧的 traceId 用的是<b>新生成的上游 traceId</b>，
+ *  start / done 帧的 traceId 用的是新生成的上游 traceId，
  * 不是对外的那个 —— 与真实实现的语义保持一致（真实链路复用会撞核心 E 的 40901）。
  */
 

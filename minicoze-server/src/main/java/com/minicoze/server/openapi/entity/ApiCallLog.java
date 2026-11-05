@@ -10,18 +10,18 @@ import java.time.LocalDateTime;
 /**
  * 调用流水实体，对应表 {@code api_call_log}（db 文档 §3.2）。
  *
- * <p>⚠️ <b>id 用 {@link IdType#ASSIGN_ID}（应用层雪花），刻意偏离 DDL 的 BIGSERIAL</b>：
+ *  id 用 {@link IdType#ASSIGN_ID}（应用层雪花），刻意偏离 DDL 的 BIGSERIAL：
  * 本表的核心用法是「流式调用先 INSERT 占位行、拿到 id、流结束时再 UPDATE 补齐」，
- * 必须<b>立刻拿到主键</b>。交给库自增要靠 PG 的 {@code getGeneratedKeys} 回填，
+ * 必须立刻拿到主键。交给库自增要靠 PG 的 {@code getGeneratedKeys} 回填，
  * 一旦配置不生效就拿不到 id，后续 UPDATE 全部落空、日志永不落定、日配额恒为 0。
  * 显式插入雪花值完全合法（BIGSERIAL 只是给了 default），序列与实际 id 不同步但无业务依赖。
- * <br>👉 若你坚持按文档走库自增，把这里改成 {@link IdType#AUTO} 并确认 PG 能回填即可。
+ * 👉 若你坚持按文档走库自增，把这里改成 {@link IdType#AUTO} 并确认 PG 能回填即可。
  *
- * <p>⚠️ <b>没有 {@code createdAt} 的自动填充</b>（工程里无 MetaObjectHandler）：
+ *  没有 {@code createdAt} 的自动填充（工程里无 MetaObjectHandler）：
  * 保持 null 即可，MyBatis-Plus 默认 NOT_NULL 策略不会把它写进 INSERT，
  * 由数据库 {@code DEFAULT CURRENT_TIMESTAMP} 兜底。UPDATE 同理不会覆盖它。
  *
- * <p>⚠️ <b>只追加、不改</b>：唯一例外是流式占位行的落定 UPDATE，且只做一次。
+ *  只追加、不改：唯一例外是流式占位行的落定 UPDATE，且只做一次。
  */
 @TableName("api_call_log")
 public class ApiCallLog implements Serializable {

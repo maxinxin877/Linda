@@ -10,10 +10,10 @@ import java.util.List;
 /**
  * /run 与 /stream 的公共请求体，见接口文档 §2.1。
  *
- * <p>❌ 已删除的字段不要再加回来：tools / knowledgeBaseIds（一期以 AgentConfig 为准），
+ * ❌ 已删除的字段不要再加回来：tools / knowledgeBaseIds（一期以 AgentConfig 为准），
  * user（userId 从 API Key 反查，不信任请求体）。
  *
- * <p>temperature / maxTokens 本期 Mock 不消费，仅接收并留给真实实现。
+ * temperature / maxTokens 本期 Mock 不消费，仅接收并留给真实实现。
  */
 public record RunRequestDTO(
         @NotEmpty(message = "messages 不能为空")

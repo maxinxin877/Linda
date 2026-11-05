@@ -22,14 +22,14 @@ import org.springframework.web.bind.annotation.*;
 /**
  * API Key 管理接口（JWT 域，Cookie 鉴权），见接口文档 §3.1 ~ §3.6。
  *
- * <p>🔴 userId 一律从 {@code CurrentUserHolder.requireUserId()} 取，
- * <b>不信任请求体里的任何用户标识</b>（接口文档 §3 开头明文规定）。
+ *  userId 一律从 {@code CurrentUserHolder.requireUserId()} 取，
+ * 不信任请求体里的任何用户标识（接口文档 §3 开头明文规定）。
  *
- * <p>{@code {id}} 用 String 接再转 Long：
+ * {@code {id}} 用 String 接再转 Long：
  * 直接写 {@code @PathVariable Long id} 时，前端传非法值（如 abc）会抛
  * {@code TypeMismatchException} 被兜底成 50000，而正确错误码应是 40000。
  *
- * <p>🔴 <b>类上的路径不要再写 {@code /api}</b>：{@code context-path} 已经是 {@code /api}
+ *  类上的路径不要再写 {@code /api}：{@code context-path} 已经是 {@code /api}
  * （见 application.yml），真实路径 = {@code /api} + 本类的 {@code /v1/api-keys/**}。
  * 写成 {@code /api/v1/api-keys} 会变成 {@code /api/api/v1/api-keys}，多一层。
  */

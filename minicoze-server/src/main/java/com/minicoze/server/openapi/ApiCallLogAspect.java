@@ -22,18 +22,18 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 /**
  * Agent 运行的调用日志切面：每笔生意记一行。
  *
- * <p>🔑 <b>同步与异步分工不同，这是本切面唯一需要动脑的地方</b>：
- * <ul>
- *   <li>{@code /run}（返回 Result）：切面<b>自己收尾</b> —— 方法返回时结果已确定，
- *       在 finally 里 finish，成功失败都能记到。</li>
- *   <li>{@code /stream}（返回 SseEmitter）：方法返回时<b>流还没跑完</b>，
+ * 🔑 同步与异步分工不同，这是本切面唯一需要动脑的地方：
+ * 
+ *   {@code /run}（返回 Result）：切面自己收尾 —— 方法返回时结果已确定，
+ *       在 finally 里 finish，成功失败都能记到。
+ *   {@code /stream}（返回 SseEmitter）：方法返回时流还没跑完，
  *       切面在这里 finish 会记到「零 token、零耗时」的空壳。
- *       所以切面<b>只落占位行、不收尾</b>，把主键塞进 request attribute，
+ *       所以切面只落占位行、不收尾，把主键塞进 request attribute，
  *       由 Controller 在 {@code emitter.onCompletion} 里补。
- *       判断依据就是 {@code result instanceof SseEmitter}。</li>
- * </ul>
+ *       判断依据就是 {@code result instanceof SseEmitter}。
+ * 
  *
- * <p>⚠️ 异常必须 <b>原样 rethrow</b>：本切面在 {@code @ControllerAdvice} 内层，
+ *  异常必须 原样 rethrow：本切面在 {@code @ControllerAdvice} 内层，
  * 吞掉异常会让 {@code GlobalExceptionHandler} 收不到、客户端拿到 500 而不是约定的业务码。
  */
 
@@ -48,7 +48,7 @@ public class ApiCallLogAspect {
     /**
      * 上游 traceId 在 request 上的属性名。
      *
-     * <p>controller 收到上游 {@code start} 帧后写进来，切面收尾时读出落库 ——
+     * controller 收到上游 {@code start} 帧后写进来，切面收尾时读出落库 ——
      * 不能在这里自己解析帧，切面拿不到帧。
      */
     public static final String ATTR_UPSTREAM_TRACE_ID = ApiCallLogAspect.class.getName() + ".upstreamTraceId";
@@ -120,7 +120,7 @@ public class ApiCallLogAspect {
                 // /run 的 token 用量在 done 帧里，已被聚合器收进 RunResponseVO.usage
                 RunResponseVO.UsageVO usage = usageOf(result);
 
-                // 🔴 有异常时不能用 response.getStatus()：此刻 @ExceptionHandler 还没跑，
+                //  有异常时不能用 response.getStatus()：此刻 @ExceptionHandler 还没跑，
                 //    状态码仍是默认 200，会和 error_code 自相矛盾（如 200 + 50201）。
                 Integer status = response == null ? null : response.getStatus();
                 Integer fromError = httpStatusOf(failure);
@@ -145,7 +145,7 @@ public class ApiCallLogAspect {
     /**
      * 从 /run 的返回值里取 token 用量。
      *
-     * <p>取不到就返回 null —— 流式路径是纯透传、不解析 done 帧，本来就没有这份数据，
+     * 取不到就返回 null —— 流式路径是纯透传、不解析 done 帧，本来就没有这份数据，
      * 留给二期计费时再补。
      */
     private RunResponseVO.UsageVO usageOf(Object result) {

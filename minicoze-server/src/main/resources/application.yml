@@ -202,7 +202,10 @@ minicoze:
     # ⚠️ 非 0 会切到 reactor 线程，日志里会没有 traceId，属预期
     mock-delay-ms: 0
 
-    base-url: ${CORE_E_BASE_URL:http://127.0.0.1:8081}
+    # 上游 E 的入口在同一个 Spring 应用里（POST /api/internal/agent/sdk-stream），
+    # 所以默认值就是本进程的端口；独立部署核心 E 时用 CORE_E_BASE_URL 覆盖。
+    # 早先默认成 8081，不设环境变量直接启动时第一次调用必然 502。
+    base-url: ${CORE_E_BASE_URL:http://127.0.0.1:8080}
     stream-timeout-ms: 310000
 
 

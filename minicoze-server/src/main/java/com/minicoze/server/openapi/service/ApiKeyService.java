@@ -10,7 +10,7 @@ import com.minicoze.server.openapi.vo.RotateResponseVO;
 /**
  * API Key 管理服务，对应接口文档 §3.1 ~ §3.6。
  *
- * <p>约定：所有方法第一个参数都是 userId，由 Controller 用
+ * 约定：所有方法第一个参数都是 userId，由 Controller 用
  * {@code CurrentUserHolder.requireUserId()} 取出后传入，
  * Service 不碰 SecurityContext，也不接收 HttpServletRequest。
  */

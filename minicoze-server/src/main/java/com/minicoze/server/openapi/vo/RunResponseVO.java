@@ -5,11 +5,11 @@ import java.util.List;
 /**
  * /run 的响应 data，见接口文档 §2.1。
  *
- * <p>字段来源全部是 SSE 帧聚合：content ← 所有 token.delta 拼接、
+ * 字段来源全部是 SSE 帧聚合：content ← 所有 token.delta 拼接、
  * references ← 全部 reference 帧、toolCalls ← tool_call 与同 toolCallId 的 tool_result 合并、
  * usage ← done 帧。
  *
- * <p>⚠️ 不返回 agentVersion（v1.2 已定）。
+ *  不返回 agentVersion（v1.2 已定）。
  */
 public record RunResponseVO(
         String messageId,
@@ -32,7 +32,7 @@ public record RunResponseVO(
     }
 
     /**
-     * 工具调用。⚠️ 只有 resultPreview，没有完整 input / output —— 核心 E 不落库完整入参出参。
+     * 工具调用。 只有 resultPreview，没有完整 input / output —— 核心 E 不落库完整入参出参。
      * toolName 为「域__工具名」双下划线格式，原样透传不解析。
      */
     public record ToolCallVO(String toolCallId,
