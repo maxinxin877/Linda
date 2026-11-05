@@ -5,7 +5,16 @@ import requests
 import os
 from dotenv import load_dotenv
 
+# 引入 FastAPI 的路由和异常处理
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
 load_dotenv()
+
+# 创建路由对象，供 system/router.py 注册使用
+router = APIRouter()
+
+# ==================== 基础工具类定义 ====================
 
 class BaseTool(ABC):
     name: str
@@ -42,6 +51,7 @@ class EchoTool(BaseTool):
         "properties": {"text": {"type": "string", "description": "需要回显的文本"}},
         "required": ["text"]
     }
+    
     def invoke(self, args: Dict[str, Any]) -> Any:
         return {"echo": args.get("text", "")}
 
@@ -122,10 +132,45 @@ class SearchTool(BaseTool):
         except Exception as e:
             return {"error": f"搜索失败: {str(e)}"}
 
-# 统一注册所有工具
+
+# ==================== 统一注册所有工具 ====================
+
 AVAILABLE_TOOLS = {
     "system__get_current_time": TimeTool(),
     "system__echo_text": EchoTool(),
     "weather__get_weather": WeatherTool(),
     "search__web_search": SearchTool()
 }
+
+
+# ==================== FastAPI 路由接口 ====================
+
+class InvokeRequest(BaseModel):
+    args: Dict[str, Any]
+
+@router.post("/{tool_name}/invoke")
+def invoke_tool(tool_name: str, request: InvokeRequest):
+    """
+    接收 Java 侧传来的工具调用请求，执行对应工具并返回结果。
+    """
+    # 1. 去字典里找工具
+    tool = AVAILABLE_TOOLS.get(tool_name)
+    if not tool:
+        raise HTTPException(status_code=404, detail="Tool not found")
+    
+    # 2. 执行工具并返回结果
+    try:
+        result = tool.invoke(request.args)
+        return {
+            "toolCallId": "py_call_" + str(int(datetime.datetime.now().timestamp())),
+            "success": True,
+            "data": result,
+            "error": None
+        }
+    except Exception as e:
+        return {
+            "toolCallId": "py_call_" + str(int(datetime.datetime.now().timestamp())),
+            "success": False,
+            "data": None,
+            "error": str(e)
+        }
