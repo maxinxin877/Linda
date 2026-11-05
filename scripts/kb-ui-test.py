@@ -90,15 +90,69 @@ def main():
         step("上传→登记→索引", any("索引完成" in t for t in toasts), f"toast={[t for t in toasts]}")
         step("文档表格出现新文档", bool(doc_row), f"row={doc_row[:70]}")
 
-        # ---------- 4. 切片管理页（只读） ----------
+        # ---------- 4. 切片管理页 ----------
         page.get_by_role("button", name="切片管理").first.click()
         page.wait_for_timeout(2500)
-        page.screenshot(path=os.path.join(OUT, "4-chunks-readonly.png"), full_page=True)
+        page.screenshot(path=os.path.join(OUT, "4-chunks.png"), full_page=True)
         body = page.inner_text("body")
         chunk_cards = page.locator(".ant-card").count()
         has_chunk_tag = "切片 #" in body
-        step("切片管理页（只读）", has_chunk_tag and chunk_cards > 0,
+        step("切片管理页", has_chunk_tag and chunk_cards > 0,
              f"卡片数={chunk_cards} 含切片标识={has_chunk_tag}")
+        base_cards = chunk_cards
+
+        # ---------- 4.1 新增切片 ----------
+        new_text = "优惠券叠加规则：优惠券不可与其他促销活动叠加使用。"
+        page.get_by_role("button", name="新增切片").click()
+        page.wait_for_timeout(800)
+        page.locator(".ant-modal textarea").first.fill(new_text)
+        page.screenshot(path=os.path.join(OUT, "4-1-add-chunk.png"), full_page=True)
+        page.get_by_role("button", name="确认新增").click()
+        page.wait_for_timeout(2500)
+        page.screenshot(path=os.path.join(OUT, "4-2-added.png"), full_page=True)
+        body = page.inner_text("body")
+        cards_after_add = page.locator(".ant-card").count()
+        step("新增切片（UI）", cards_after_add == base_cards + 1 and "优惠券叠加规则" in body,
+             f"卡片数 {base_cards} → {cards_after_add} 含新内容={'优惠券叠加规则' in body}")
+
+        # ---------- 4.2 编辑切片 ----------
+        edit_text = "发票寄送规则：发票会在付款后七个工作日内寄出。"
+        # 最后一张卡片就是刚新增的切片
+        page.locator(".ant-card").last.get_by_role("button", name="编辑").click()
+        page.wait_for_timeout(800)
+        page.locator(".ant-modal textarea").first.fill(edit_text)
+        page.screenshot(path=os.path.join(OUT, "4-3-edit-chunk.png"), full_page=True)
+        page.get_by_role("button", name="保存修改").click()
+        page.wait_for_timeout(2500)
+        page.screenshot(path=os.path.join(OUT, "4-4-edited.png"), full_page=True)
+        body = page.inner_text("body")
+        step("编辑切片（UI）", "发票寄送规则" in body and "优惠券叠加规则" not in body,
+             f"含新内容={'发票寄送规则' in body} 旧内容残留={'优惠券叠加规则' in body}")
+
+        # ---------- 4.3 禁用切片 ----------
+        page.locator(".ant-switch").last.click()
+        page.wait_for_timeout(2000)
+        page.screenshot(path=os.path.join(OUT, "4-5-disabled.png"), full_page=True)
+        body = page.inner_text("body")
+        step("禁用切片（UI）", "已禁用" in body, f"含已禁用标识={'已禁用' in body}")
+        # 恢复启用，避免影响后续步骤
+        page.locator(".ant-switch").last.click()
+        page.wait_for_timeout(1500)
+
+        # ---------- 4.4 删除切片 ----------
+        cards_before_del = page.locator(".ant-card").count()
+        page.locator(".ant-card").last.get_by_role("button", name="删除").click()
+        page.wait_for_timeout(1000)
+        page.screenshot(path=os.path.join(OUT, "4-6-delete-confirm.png"), full_page=True)
+        modal = page.locator(".ant-modal-confirm")
+        if modal.count():
+            modal.get_by_role("button", name="确认删除").click()
+        page.wait_for_timeout(2500)
+        page.screenshot(path=os.path.join(OUT, "4-7-deleted.png"), full_page=True)
+        cards_after_del = page.locator(".ant-card").count()
+        body = page.inner_text("body")
+        step("删除切片（UI）", cards_after_del == cards_before_del - 1 and "发票寄送规则" not in body,
+             f"卡片数 {cards_before_del} → {cards_after_del} 内容残留={'发票寄送规则' in body}")
 
         # ---------- 5. 检索测试 ----------
         page.goto(WEB + f"/app/knowledge/test/{kb_id}", wait_until="networkidle")

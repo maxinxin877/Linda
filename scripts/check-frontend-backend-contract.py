@@ -29,7 +29,9 @@ for root, _, files in os.walk(os.path.join(ROOT, "minicoze-server/src/main/java/
 
 # ---------------- 前端 ----------------
 frontend = []
-pat = re.compile(r'http\.(get|post|put|delete)\s*(?:<[^>]*>)?\s*\(\s*([`\'"])(.*?)\2', re.S)
+# 🔑 必须包含 patch：漏掉 PATCH 会让「前端调用了、后端没实现」这类缺口静默漏检
+# （切片启停用的就是 PATCH，漏了就等于没做契约检查）
+pat = re.compile(r'http\.(get|post|put|delete|patch)\s*(?:<[^>]*>)?\s*\(\s*([`\'"])(.*?)\2', re.S)
 for root, _, files in os.walk(os.path.join(ROOT, "minicoze-web/src")):
     for f in files:
         if not f.endswith((".ts", ".tsx")):
@@ -39,6 +41,9 @@ for root, _, files in os.walk(os.path.join(ROOT, "minicoze-web/src")):
         for m in pat.finditer(s):
             meth = m.group(1).upper()
             path = m.group(3)
+            # 🔑 剥离查询串：分页参数（?page=1&pageSize=100）属于后端的 @RequestParam，
+            # 不是路径的一部分。不剥离会把「后端明明实现了」的接口误报成缺口。
+            path = path.split("?")[0]
             norm = re.sub(r"\$\{[^}]+\}", "{X}", path)
             frontend.append((meth, norm, p.replace(os.sep, "/").replace(ROOT + "/", ""), path))
 

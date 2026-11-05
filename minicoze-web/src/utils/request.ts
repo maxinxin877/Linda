@@ -54,6 +54,8 @@ export const http = {
     unwrap<T>(instance.post<ApiResult<T>>(url, data, config)),
   put: <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> =>
     unwrap<T>(instance.put<ApiResult<T>>(url, data, config)),
+  patch: <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> =>
+    unwrap<T>(instance.patch<ApiResult<T>>(url, data, config)),
   delete: <T>(url: string, config?: AxiosRequestConfig): Promise<T> =>
     unwrap<T>(instance.delete<ApiResult<T>>(url, config))
 };

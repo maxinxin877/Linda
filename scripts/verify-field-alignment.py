@@ -1,11 +1,13 @@
 """字段级对齐验证：把后端 API 返回的字段与前端页面实际渲染出来的文本逐项比对。
 
 用法：python scripts/verify-field-alignment.py
-前置：后端 :8080 已起、前端 Vite :3000 已起、库里已有可检索的知识库
+前置：后端 :8080 已起、前端 Vite :3000 已起
+（知识库与文档由脚本自建，不依赖库里已有数据）
 """
 import json
 import os
 import re
+import time
 import urllib.request
 
 BASE = "http://localhost:8080/api"
@@ -34,6 +36,24 @@ def login_cookie():
     return "; ".join(c.split(";")[0] for c in cookies)
 
 
+def upload_file(cookie, filename, content):
+    """走真实上传接口拿一个 OSS 公网 URL（登记文档依赖它）。"""
+    boundary = "----minicoze" + str(int(time.time() * 1000))
+    body = b""
+    body += f"--{boundary}\r\n".encode()
+    body += b'Content-Disposition: form-data; name="type"\r\n\r\nfile\r\n'
+    body += f"--{boundary}\r\n".encode()
+    body += (f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+             'Content-Type: text/plain\r\n\r\n').encode()
+    body += content.encode("utf-8") + b"\r\n"
+    body += f"--{boundary}--\r\r\n".encode()
+    req = urllib.request.Request(BASE + "/upload", data=body, method="POST")
+    req.add_header("Cookie", cookie)
+    req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+    with urllib.request.urlopen(req) as r:
+        return json.loads(r.read().decode())["data"]
+
+
 def fmt_size(n):
     if n == 0:
         return "0 B"
@@ -51,24 +71,41 @@ def main():
     from playwright.sync_api import sync_playwright
 
     cookie = login_cookie()
-    kb_resp = api("GET", "/knowledge-bases?page=1&pageSize=20", cookie=cookie)
-    kbs = (kb_resp.get("data") or {}).get("list") or []
-    if not kbs:
-        raise SystemExit("当前用户没有知识库，先造数据")
-    kb = kbs[0]
+    # 🔑 自建带文档的知识库，而不是用列表里碰巧存在的那个：
+    # 依赖存量数据会让断言数量随环境浮动（库被别的脚本删了就会静默少测几项），
+    # 回归报告看起来「全绿」其实根本没测到东西。
+    kb_resp = api("POST", "/knowledge-bases", {
+        "name": f"字段对齐-{int(time.time())}", "description": "字段级对齐回归",
+        "embeddingModelId": "1900000000000000001"}, cookie=cookie)
+    kb = (kb_resp.get("data") or {})
     kb_id = kb["kbId"]
-    doc_resp = api("GET", f"/knowledge-bases/{kb_id}/documents?page=1&pageSize=20", cookie=cookie)
-    docs = (doc_resp.get("data") or {}).get("list") or []
-    doc = docs[0] if docs else None
+    doc = None
     chunks = []
-    if doc:
+    hits = []
+    try:
+        up = upload_file(cookie, f"align-{int(time.time())}.txt",
+                         "退货政策：商品支持 7 天无理由退货，退货运费由卖家承担。\n")
+        d_resp = api("POST", f"/knowledge-bases/{kb_id}/documents", {
+            "fileId": up["fileId"], "fileName": f"align-{int(time.time())}.txt",
+            "fileUrl": up["fileUrl"]}, cookie=cookie)
+        doc = (d_resp.get("data") or {})
+        for _ in range(40):
+            s_resp = api("GET", f"/documents/{doc['docId']}/index-status", cookie=cookie)
+            if (s_resp.get("data") or {}).get("status") == "READY":
+                break
+            time.sleep(1)
+        # 🔑 索引完成后重新拉一次文档快照：登记响应里的 status 还是 UPLOADED，
+        # 拿旧快照去比页面（页面此时已是「就绪」）会误判成不一致。
+        d_list = api("GET", f"/knowledge-bases/{kb_id}/documents?page=1&pageSize=20", cookie=cookie)
+        dl = (d_list.get("data") or {}).get("list") or []
+        doc = next((d for d in dl if d["docId"] == doc["docId"]), doc)
         c_resp = api("GET", f"/documents/{doc['docId']}/chunks?page=1&pageSize=50", cookie=cookie)
         chunks = (c_resp.get("data") or {}).get("list") or []
-    hits = []
-    if kb_id:
         r_resp = api("POST", f"/knowledge-bases/{kb_id}/retrieve-test",
                      {"query": "退货政策", "topK": 5, "minScore": 0.1}, cookie=cookie)
         hits = (r_resp.get("data") or {}).get("hits") or []
+    finally:
+        pass
 
     checks = []
 
@@ -148,6 +185,12 @@ def main():
             page.screenshot(path=os.path.join(OUT, "align-retrieve.png"), full_page=True)
 
         browser.close()
+
+    # ---------- 清理：自建的数据用完就删，不给库里留垃圾 ----------
+    try:
+        api("DELETE", f"/knowledge-bases/{kb_id}", cookie=cookie)
+    except Exception:
+        pass
 
     # ---------- 打印对齐表 ----------
     print(f"{'页面':6s} {'字段':16s} {'API 返回':38s} {'页面显示':30s} 结果")
