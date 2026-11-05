@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -55,9 +56,9 @@ class DocumentIndexJobTest {
     @Mock
     private ChunkVectorMapper chunkVectorMapper;
     @Mock
-    private DirectEmbedder directEmbedder;
+    private EmbedderResolver embedderResolver;
     @Mock
-    private ObjectProvider<EnvEmbedder> envEmbedderProvider;
+    private DirectEmbedder directEmbedder;
     @Mock
     private FileFetcher fileFetcher;
     @Mock
@@ -66,8 +67,11 @@ class DocumentIndexJobTest {
     private TextChunker chunker;
 
     private DocumentIndexJob job() {
+        // Embedder 的选择已抽到 EmbedderResolver，这里把 resolver 指回 mock 的 embedder。
+        // lenient：部分用例（如抢锁失败）根本不会走到向量化，严格模式会报 UnnecessaryStubbing。
+        lenient().when(embedderResolver.resolve(any())).thenReturn(directEmbedder);
         return new DocumentIndexJob(documentMapper, knowledgeBaseMapper, chunkMapper, chunkVectorMapper,
-                directEmbedder, envEmbedderProvider, fileFetcher, parser, chunker);
+                embedderResolver, fileFetcher, parser, chunker);
     }
 
     private KnowledgeDocumentEntity doc(String status) {

@@ -51,6 +51,13 @@ import com.minicoze.server.security.JwtTokenProvider;
         // Base64("0123456789abcdef0123456789abcdef") —— 测试专用，非任何环境真实密钥
         "minicoze.model.api-key.aes-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         "minicoze.embedding.allow-env-fallback=false",
+        // 🔑 测试环境必须关掉 mock 模型服务商。
+        // 原因：主 application.yml 通过 spring.config.import 导入本机 .env.local，
+        // 那里通常开着 MOCK_MODEL_SERVICE_ENABLED=true，会连带把
+        // ModelManagementCredentialProvider（条件 havingValue="false"）从容器里拿掉，
+        // 导致 EmbeddingCredentialAcceptanceTest 报「找不到 bean」。
+        // @TestPropertySource 优先级高于 config import，能稳定覆盖本机环境文件的值。
+        "minicoze.mock.model-service.enabled=false",
         "minicoze.knowledge.embed-batch-size=2",
         // 测试用 file server 跑在 127.0.0.1：SSRF 加固默认拦私网，测试里显式放行
         "minicoze.knowledge.file-fetch.allow-private-addresses=true",
