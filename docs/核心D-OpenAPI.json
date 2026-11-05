@@ -2,7 +2,7 @@
   "openapi": "3.0.1",
   "info": {
     "title": "miniCoze 后端接口文档",
-    "description": "核心 D 开放平台接口：API Key 管理（列表/创建/详情/改名改配额/撤销/轮换）与 Agent 调用（/run 同步聚合、/stream 流式 SSE）。\n\n鉴权：所有 /v1/** 接口使用 Authorization: Bearer sk-xxxxxxxx，明文只在创建或轮换时返回一次。\n\n错误码约定：所有响应先判 body.code，0 为成功。HTTP 状态码只在 401/404/429/502/504 与 code 一致；参数校验失败仍是 HTTP 200 + code=40000，429 附带 Retry-After 头。",
+    "description": "核心 D 开放平台接口：API Key 管理（列表/创建/详情/改名改配额/撤销/轮换）与 Agent 调用（/run 同步聚合、/stream 流式 SSE）。\n\n鉴权分两个域：/v1/agents/** 与 /v1/usage 使用 Authorization: Bearer sk-xxxxxxxx（明文只在创建或轮换时返回一次）；/v1/api-keys/** 与 /auth/** 使用网页登录态（httpOnly Cookie），供控制台管理密钥，不接受 API Key。\n\n错误码约定：所有响应都先判 body.code，0 为成功。HTTP 状态码分两个口径。对外开放面（/v1/agents/**、/v1/usage）用真实语义：参数错误 400 + 40000、鉴权失败 401 + 40100/40101、资源不存在 404 + 40400、限流 429 + 42900（附 Retry-After）、上游故障 502 + 50201、上游超时 504 + 50401。管理面（/v1/api-keys/**、/auth/**）沿用项目内部约定：4xxxx 业务码返回 HTTP 200，靠 body.code 区分，客户端必须以 body.code 判断成败。",
     "contact": {
       "name": "minicoze"
     },
@@ -247,7 +247,7 @@
           "agent run "
         ],
         "summary": "流式运行agent",
-        "description": "sse,帧格式event/data，done为结束标志。参数校验失败（messages 超 50 条、内容超 32000 字符、agentId 非数字）按项目约定返回 HTTP 200 + body.code=40000，调用方必须先判 body.code",
+        "description": "sse,帧格式event/data，done为结束标志。参数校验失败（messages 超 50 条、内容超 32000 字符、agentId 非数字）返回 HTTP 400 + body.code=40000",
         "operationId": "stream",
         "parameters": [
           {
@@ -270,6 +270,9 @@
           "required": true
         },
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "200": {
             "description": "SSE 事件流。每帧为 event:<type> 加 data:<json>，type 依次为 start / token / tool_call / tool_result / reference / done，异常时以 error 帧结束。思维链（reasoning=true）不会出现在 token 帧里",
             "content": {
@@ -309,7 +312,7 @@
           "agent run "
         ],
         "summary": "同步运行 Agent",
-        "description": "内部以流方式执行，在服务端聚合成 JSON 返回。参数校验失败（messages 超 50 条、内容超 32000 字符、agentId 非数字）按项目约定返回 HTTP 200 + body.code=40000，调用方必须先判 body.code",
+        "description": "内部以流方式执行，在服务端聚合成 JSON 返回。参数校验失败（messages 超 50 条、内容超 32000 字符、agentId 非数字）返回 HTTP 400 + body.code=40000",
         "operationId": "run",
         "parameters": [
           {
@@ -332,6 +335,9 @@
           "required": true
         },
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "200": {
             "description": "OK",
             "content": {
@@ -1336,6 +1342,16 @@
       }
     },
     "responses": {
+      "BadRequest": {
+        "description": "参数校验失败（40000）：agentId 不是数字、messages 为空或超过 50 条、单条内容超过 32000 字符、role 非法、请求体 JSON 格式错误",
+        "content": {
+          "*/*": {
+            "schema": {
+              "$ref": "#/components/schemas/ResultVoid"
+            }
+          }
+        }
+      },
       "Unauthorized": {
         "description": "缺少或格式错误（40100）、无效或已撤销（40101）的 API Key",
         "content": {

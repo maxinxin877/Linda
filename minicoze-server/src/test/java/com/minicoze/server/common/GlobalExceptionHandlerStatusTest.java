@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,19 +19,32 @@ import com.minicoze.server.common.exception.BusinessException;
  * 以前全项目一条断言状态码的用例都没有，于是「40300 在 Service 层返 200、Security 层返 403」
  * 这个不一致活了很久，直到写接口文档逐条对代码才发现。
  * 钉死的口径：401xx→401、403xx→403、404xx→404、409xx→409、5xxxx→500/502/504，
- * 400xx 与 440xx 段仍是 200；customCode 构造器要按码值反查，同码必须同态。
+ * 400xx 与 440xx 段**在内部接口**仍是 200，customCode 构造器要按码值反查，同码必须同态。
  * 50000（未捕获异常）由另一个 handler 处理，不在本类范围。
+ *
+ * 唯一的域差异：同样的 4xxxx 落在 API Key 域（/v1/agents/**）必须抬成 400，
+ * 对外契约不能让网关与监控把参数错误统计成成功，见 paramErrorStatus。
  */
 @DisplayName("业务异常的 HTTP 状态码")
 class GlobalExceptionHandlerStatusTest {
 
+    /** 内部接口路径：JWT 域，4xxxx 维持 200 */
+    private static final String INTERNAL_PATH = "/conversations";
+
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler(objectMapper);
 
-    /** 走一遍 handler，返回含 body 的响应 */
+    /** 走一遍 handler（内部接口路径），返回含 body 的响应 */
     private MockHttpServletResponse invoke(BusinessException ex) throws IOException {
+        return invokeOn(ex, INTERNAL_PATH);
+    }
+
+    /** 指定请求路径走一遍 handler：用于验证 API Key 域的状态码抬升 */
+    private MockHttpServletResponse invokeOn(BusinessException ex, String path) throws IOException {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api" + path);
+        request.setContextPath("/api");
         MockHttpServletResponse response = new MockHttpServletResponse();
-        handler.handleBusinessException(ex, response);
+        handler.handleBusinessException(ex, request, response);
         return response;
     }
 
@@ -139,5 +153,35 @@ class GlobalExceptionHandlerStatusTest {
             assertEquals(fromEnum.getStatus(), fromInt.getStatus(),
                     "ErrorCode." + code.name() + " 用 int 构造时状态不一致，fromCode 反查失效");
         }
+    }
+
+    @Test
+    @DisplayName("40000 落在 API Key 域（/v1/agents/**）→ 400，body 业务码不变")
+    void paramInvalidOnApiKeyDomainUsesReal400() throws IOException {
+        MockHttpServletResponse response =
+                invokeOn(new BusinessException(ErrorCode.PARAM_INVALID, "agentId 必须是数字"),
+                        "/v1/agents/abc/run");
+
+        assertEquals(400, response.getStatus(),
+                "对外 API 参数错误必须是 4xx：网关与监控只看状态码，200 会把失败统计成成功");
+        assertTrue(response.getContentAsString(StandardCharsets.UTF_8).contains("\"code\":40000"),
+                "body 结构不变，调用方仍可判 body.code");
+    }
+
+    @Test
+    @DisplayName("40000 落在 /v1/api-keys（JWT 域）→ 仍是 200，不能误伤管理页")
+    void paramInvalidOnJwtDomainStaysHttp200() throws IOException {
+        MockHttpServletResponse response =
+                invokeOn(new BusinessException(ErrorCode.PARAM_INVALID, "name 过长"), "/v1/api-keys");
+
+        assertEquals(200, response.getStatus(),
+                "/v1/api-keys 走前端 unwrap，改成 400 会让 instanceof ApiError 的分支全部失效");
+    }
+
+    @Test
+    @DisplayName("5xxxx 落在 API Key 域不被抬成 400，枚举声明的 502 优先")
+    void serverErrorOnApiKeyDomainKeepsRealStatus() throws IOException {
+        assertEquals(502, invokeOn(new BusinessException(ErrorCode.UPSTREAM_ERROR), "/v1/agents/1/run").getStatus());
+        assertEquals(504, invokeOn(new BusinessException(ErrorCode.AGENT_TIMEOUT), "/v1/agents/1/run").getStatus());
     }
 }

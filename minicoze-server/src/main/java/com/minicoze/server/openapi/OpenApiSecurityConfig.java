@@ -1,6 +1,7 @@
 package com.minicoze.server.openapi;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.ApiPathDomains;
 import com.minicoze.server.config.SecurityProperties;
 import com.minicoze.server.openapi.mapper.ApiKeyMapper;
 import com.minicoze.server.openapi.service.ApiCallLogWriter;
@@ -37,10 +38,12 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class OpenApiSecurityConfig {
 
     /**
-     * API Key 域路径前缀。不含 context-path，与 application.yml 的白名单口径一致。
+     * API Key 域路径。不含 context-path，与 application.yml 的白名单口径一致。
      *  一期只启用 agents，usage 路由本期不做，先占位。
+     * 具体路径由 ApiPathDomains 统一定义：鉴权过滤器、限流过滤器、本链的 securityMatcher
+     * 都用同一份判定，改路径只改一处。
      */
-    private static final String[] API_KEY_PATHS = {"/v1/agents/**", "/v1/usage"};
+    private static final String[] API_KEY_PATHS = ApiPathDomains.API_KEY_ANT_PATTERNS;
 
     @Bean
     @Order(1)

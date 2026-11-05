@@ -3,6 +3,7 @@ package com.minicoze.server.openapi;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.ApiPathDomains;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.openapi.entity.ApiKey;
@@ -84,11 +85,11 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         this.objectMapper = objectMapper;
     }
 
-    //本过滤器归属的路径（不含context-path）,与与 OpenApiSecurityConfig#securityMatcher 保持一致，双保险。
+    // 本过滤器归属的路径（不含 context-path），与 OpenApiSecurityConfig#securityMatcher 同一口径，双保险。
+    // 判定收在 ApiPathDomains：异常处理器的状态码分档也依赖它，三处各写一份迟早错位。
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = request.getRequestURI().substring(request.getContextPath().length());
-        return !(path.startsWith("/v1/agents") || "/v1/usage".equals(path));
+        return !ApiPathDomains.isApiKeyDomain(request);
     }
 
 

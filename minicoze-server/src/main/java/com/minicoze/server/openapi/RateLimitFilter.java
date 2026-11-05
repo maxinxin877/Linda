@@ -2,6 +2,7 @@ package com.minicoze.server.openapi;
 
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.ApiPathDomains;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.openapi.entity.ApiCallLog;
@@ -50,11 +51,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
         this.objectMapper = objectMapper;
     }
 
-    // 与 ApiKeyAuthFilter / OpenApiSecurityConfig#securityMatcher 保持同一口径（不含 context-path）
+    // 与 ApiKeyAuthFilter / OpenApiSecurityConfig#securityMatcher 同一口径，判定收在 ApiPathDomains
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = request.getRequestURI().substring(request.getContextPath().length());
-        return !(path.startsWith("/v1/agents") || "/v1/usage".equals(path));
+        return !ApiPathDomains.isApiKeyDomain(request);
     }
 
     @Override
