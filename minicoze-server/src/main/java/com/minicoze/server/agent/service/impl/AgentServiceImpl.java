@@ -51,6 +51,12 @@ import com.minicoze.server.agent.entity.AgentPluginBindingEntity;
 import java.util.List;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
+import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
+import com.minicoze.server.plugin.entity.PluginEntity;
+import com.minicoze.server.plugin.mapper.PluginMapper;
+import com.minicoze.server.workflow.entity.WorkflowEntity;
+import com.minicoze.server.workflow.mapper.WorkflowMapper;
 
 
 @Service
@@ -67,13 +73,18 @@ public class AgentServiceImpl implements AgentService {
     private final Executor traceExecutor;
     private final ModelConfigService modelConfigService;
     private final AgentConfigSnapshotMapper snapshotMapper;
+    private final KnowledgeBaseMapper knowledgeBaseMapper;
+    private final PluginMapper pluginMapper;
+    private final WorkflowMapper workflowMapper;
 
     public AgentServiceImpl(AgentMapper agentMapper, AgentVersionMapper agentVersionMapper,
                             AgentPluginBindingMapper agentPluginBindingMapper,
                             AgentKbBindingMapper kbBindingMapper,
                             AgentWorkflowBindingMapper workflowBindingMapper,
                             @Qualifier("traceExecutor") Executor traceExecutor, @Lazy ModelConfigService modelConfigService,
-                            AgentConfigSnapshotMapper snapshotMapper) {
+                            AgentConfigSnapshotMapper snapshotMapper,
+                            KnowledgeBaseMapper knowledgeBaseMapper, PluginMapper pluginMapper,
+                            WorkflowMapper workflowMapper) {
         this.agentMapper = agentMapper;
         this.agentVersionMapper = agentVersionMapper;
         this.agentPluginBindingMapper = agentPluginBindingMapper;
@@ -82,6 +93,9 @@ public class AgentServiceImpl implements AgentService {
         this.traceExecutor = traceExecutor;
         this.modelConfigService = modelConfigService;
         this.snapshotMapper = snapshotMapper;
+        this.knowledgeBaseMapper = knowledgeBaseMapper;
+        this.pluginMapper = pluginMapper;
+        this.workflowMapper = workflowMapper;
     }
 
     @Override
@@ -204,9 +218,16 @@ public class AgentServiceImpl implements AgentService {
         if (agentMapper.selectOwnedActive(userId, agentId) == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
+        for (var item : request.items()) {
+            Long kbId = parseId(item.knowledgeBaseId(), "knowledgeBaseId");
+            KnowledgeBaseEntity kb = knowledgeBaseMapper.selectById(kbId);
+            if (kb == null || !userId.equals(kb.getCreatedBy()) || !"ACTIVE".equalsIgnoreCase(kb.getStatus()) || kb.getDeletedAt() != null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "知识库不存在或无权访问");
+            }
+        }
         kbBindingMapper.softDeleteByAgent(agentId);
         for (var item : request.items()) {
-            Long kbId = Long.valueOf(item.knowledgeBaseId());
+            Long kbId = parseId(item.knowledgeBaseId(), "knowledgeBaseId");
             AgentKbBindingEntity binding = kbBindingMapper.selectAny(agentId, kbId);
             if (binding == null) {
                 binding = new AgentKbBindingEntity();
@@ -224,7 +245,7 @@ public class AgentServiceImpl implements AgentService {
     @Override
     public List<ResourceBindingVO> getKnowledgeBindings(Long userId, Long agentId) {
         requireAgent(userId, agentId);
-        return kbBindingMapper.selectActive(agentId).stream().map(e -> new ResourceBindingVO(
+        return kbBindingMapper.selectAllActive(agentId).stream().map(e -> new ResourceBindingVO(
                 e.getId().toString(), agentId.toString(), e.getKnowledgeBaseId().toString(), e.getEnabled(),
                 e.getTopK(), e.getScoreThreshold(), null, cn(e.getCreatedAt()))).toList();
     }
@@ -241,7 +262,11 @@ public class AgentServiceImpl implements AgentService {
         requireAgent(userId, agentId);
         workflowBindingMapper.softDeleteByAgent(agentId);
         for (var item : request.items()) {
-            Long workflowId = Long.valueOf(item.workflowId());
+            Long workflowId = parseId(item.workflowId(), "workflowId");
+            WorkflowEntity workflow = workflowMapper.selectById(workflowId);
+            if (workflow == null || !"active".equalsIgnoreCase(workflow.getStatus()) || workflow.getDeletedAt() != null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "工作流不存在或不可用");
+            }
             AgentWorkflowBindingEntity binding = workflowBindingMapper.selectAny(agentId, workflowId);
             if (binding == null) { binding = new AgentWorkflowBindingEntity(); binding.setAgentId(agentId); binding.setWorkflowId(workflowId); }
             binding.setCreatedBy(userId);
@@ -253,7 +278,7 @@ public class AgentServiceImpl implements AgentService {
     @Override
     public List<ResourceBindingVO> getWorkflowBindings(Long userId, Long agentId) {
         requireAgent(userId, agentId);
-        return workflowBindingMapper.selectActive(agentId).stream().map(e -> new ResourceBindingVO(
+        return workflowBindingMapper.selectAllActive(agentId).stream().map(e -> new ResourceBindingVO(
                 e.getId().toString(), agentId.toString(), e.getWorkflowId().toString(), e.getEnabled(),
                 null, null, e.getConfigJson(), cn(e.getCreatedAt()))).toList();
     }
@@ -283,9 +308,16 @@ public class AgentServiceImpl implements AgentService {
     public void savePluginBindings(
             Long userId, Long agentId, SavePluginBindingsRequestDTO request) {
         requireAgent(userId, agentId);
+        for (var item : request.items()) {
+            Long pluginId = parseId(item.pluginId(), "pluginId");
+            PluginEntity plugin = pluginMapper.selectById(pluginId);
+            if (plugin == null || !"active".equalsIgnoreCase(plugin.getStatus()) || plugin.getDeletedAt() != null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "插件不存在或不可用");
+            }
+        }
         agentPluginBindingMapper.softDeleteActiveByAgentId(agentId);
         for (var item : request.items()) {
-            Long pluginId = Long.valueOf(item.pluginId());
+            Long pluginId = parseId(item.pluginId(), "pluginId");
             var entity = agentPluginBindingMapper.selectAny(agentId, pluginId);
             if (entity == null) {
                 entity = new com.minicoze.server.agent.entity.AgentPluginBindingEntity();
@@ -493,5 +525,14 @@ public class AgentServiceImpl implements AgentService {
             return null;
         }
         return value.trim();
+    }
+
+    private Long parseId(String value, String fieldName) {
+        try {
+            if (value == null || value.isBlank()) throw new NumberFormatException();
+            return Long.valueOf(value);
+        } catch (NumberFormatException ex) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, fieldName + " 格式非法");
+        }
     }
 }
