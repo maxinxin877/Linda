@@ -1,0 +1,231 @@
+package com.minicoze.server.modelmanagement.service.impl;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+import java.time.LocalDateTime;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
+
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.config.ModelProperties;
+import com.minicoze.server.modelmanagement.entity.ModelConfigEntity;
+import com.minicoze.server.modelmanagement.entity.ModelProviderEntity;
+import com.minicoze.server.modelmanagement.mapper.ModelConfigMapper;
+import com.minicoze.server.modelmanagement.mapper.ModelProviderMapper;
+import com.minicoze.server.modelmanagement.service.ApiKeyCryptoService;
+import com.minicoze.server.modelmanagement.vo.ModelProbeResultVO;
+
+/**
+ * 探活单元测试（docs/17 §8）。
+ *
+ * <p>用 {@link MockRestServiceServer} 绑到 {@code RestClient.Builder}，不需要真上游、不需要数据库；
+ * Mapper / 加密服务用 Mockito 替身。
+ */
+class ModelProbeServiceImplTest {
+
+    private static final String BASE_URL = "https://api.deepseek.com/v1";
+
+    private MockRestServiceServer server;
+    private ModelConfigMapper configMapper;
+    private ModelProviderMapper providerMapper;
+    private ModelProperties properties;
+    private ModelProbeServiceImpl service;
+
+    @BeforeEach
+    void setUp() {
+        configMapper = mock(ModelConfigMapper.class);
+        providerMapper = mock(ModelProviderMapper.class);
+        ApiKeyCryptoService crypto = mock(ApiKeyCryptoService.class);
+        when(crypto.decrypt("cipher", "iv")).thenReturn("sk-test-key");
+
+        properties = new ModelProperties();
+        properties.getProbe().setMinIntervalMs(0L);   // 单测里默认关掉频控
+
+        RestClient.Builder builder = RestClient.builder();
+        server = MockRestServiceServer.bindTo(builder).build();
+        service = new ModelProbeServiceImpl(
+                configMapper, providerMapper, crypto, properties, builder.build());
+    }
+
+    @Test
+    @DisplayName("chat 探活成功：max_tokens=1、stream=false、Bearer 头正确")
+    void shouldProbeChatSuccess() {
+        when(configMapper.selectAliveById(1L)).thenReturn(chatConfig());
+        when(providerMapper.selectAliveByCode("deepseek")).thenReturn(provider("active"));
+        server.expect(requestTo(BASE_URL + "/chat/completions"))
+                .andExpect(header("Authorization", "Bearer sk-test-key"))
+                .andExpect(jsonPath("$.max_tokens").value(1))
+                .andExpect(jsonPath("$.stream").value(false))
+                .andRespond(withSuccess(
+                        "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"pong\"}}]}",
+                        MediaType.APPLICATION_JSON));
+
+        ModelProbeResultVO result = service.probe(1L, 100L);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.reason()).isEqualTo("OK");
+        assertThat(result.message()).isEqualTo("连接正常");
+        assertThat(result.httpStatus()).isEqualTo(200);
+        assertThat(result.testedAt().getOffset().getTotalSeconds()).isEqualTo(8 * 3600);
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("上游 401 → ok=false / UNAUTHORIZED，且 message 不回显 Key")
+    void shouldMapUnauthorized() {
+        when(configMapper.selectAliveById(1L)).thenReturn(chatConfig());
+        when(providerMapper.selectAliveByCode("deepseek")).thenReturn(provider("active"));
+        server.expect(requestTo(BASE_URL + "/chat/completions"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"error\":{\"message\":\"Incorrect API key sk-test-key\"}}"));
+
+        ModelProbeResultVO result = service.probe(1L, 100L);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.reason()).isEqualTo("UNAUTHORIZED");
+        assertThat(result.httpStatus()).isEqualTo(401);
+        assertThat(result.message()).doesNotContain("sk-test-key");
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("embedding 维度不一致 → BAD_RESPONSE，message 带两个维度")
+    void shouldDetectDimensionMismatch() {
+        when(configMapper.selectAliveById(2L)).thenReturn(embeddingConfig(1024));
+        when(providerMapper.selectAliveByCode("qwen")).thenReturn(provider("active"));
+        server.expect(requestTo("https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"))
+                .andExpect(jsonPath("$.dimensions").value(1024))
+                .andRespond(withSuccess("{\"data\":[{\"embedding\":[0.1,0.2,0.3]}]}",
+                        MediaType.APPLICATION_JSON));
+
+        ModelProbeResultVO result = service.probe(2L, 100L);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.reason()).isEqualTo("BAD_RESPONSE");
+        assertThat(result.message()).contains("3").contains("1024");
+    }
+
+    @Test
+    @DisplayName("停用模型仍可探活：ok=true + reason=MODEL_DISABLED")
+    void shouldAllowProbeOnDisabledModel() {
+        ModelConfigEntity config = chatConfig();
+        config.setStatus("disabled");
+        when(configMapper.selectAliveById(1L)).thenReturn(config);
+        when(providerMapper.selectAliveByCode("deepseek")).thenReturn(provider("active"));
+        server.expect(requestTo(BASE_URL + "/chat/completions"))
+                .andRespond(withSuccess("{\"choices\":[{}]}", MediaType.APPLICATION_JSON));
+
+        ModelProbeResultVO result = service.probe(1L, 100L);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.reason()).isEqualTo("MODEL_DISABLED");
+        assertThat(result.message()).contains("已停用");
+    }
+
+    @Test
+    @DisplayName("服务商停用优先于模型停用")
+    void shouldPreferProviderDisabled() {
+        ModelConfigEntity config = chatConfig();
+        config.setStatus("disabled");
+        when(configMapper.selectAliveById(1L)).thenReturn(config);
+        when(providerMapper.selectAliveByCode("deepseek")).thenReturn(provider("disabled"));
+        server.expect(requestTo(BASE_URL + "/chat/completions"))
+                .andRespond(withSuccess("{\"choices\":[{}]}", MediaType.APPLICATION_JSON));
+
+        assertThat(service.probe(1L, 100L).reason()).isEqualTo("PROVIDER_DISABLED");
+    }
+
+    @Test
+    @DisplayName("他人创建 → 40300，不发请求")
+    void shouldRejectNonOwner() {
+        when(configMapper.selectAliveById(1L)).thenReturn(chatConfig());   // createdBy=100
+
+        assertThatThrownBy(() -> service.probe(1L, 999L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getCode())
+                .isEqualTo(ErrorCode.FORBIDDEN.getCode());
+    }
+
+    @Test
+    @DisplayName("内部调用跳过 owner 校验（核心 A 场景）")
+    void shouldAllowInternalCall() {
+        when(configMapper.selectAliveById(1L)).thenReturn(chatConfig());   // createdBy=100
+        when(providerMapper.selectAliveByCode("deepseek")).thenReturn(provider("active"));
+        server.expect(requestTo(BASE_URL + "/chat/completions"))
+                .andRespond(withSuccess("{\"choices\":[{}]}", MediaType.APPLICATION_JSON));
+
+        // 不走 probe(id, userId)，因此没有 40300
+        assertThat(service.probeForInternal(1L).ok()).isTrue();
+    }
+
+    @Test
+    @DisplayName("5 秒内重复探活 → 42900，且第二次不发请求")
+    void shouldRejectTooFrequent() {
+        properties.getProbe().setMinIntervalMs(5000L);
+        when(configMapper.selectAliveById(1L)).thenReturn(chatConfig());
+        when(providerMapper.selectAliveByCode("deepseek")).thenReturn(provider("active"));
+        server.expect(requestTo(BASE_URL + "/chat/completions"))
+                .andRespond(withSuccess("{\"choices\":[{}]}", MediaType.APPLICATION_JSON));
+
+        service.probe(1L, 100L);
+
+        assertThatThrownBy(() -> service.probe(1L, 100L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getCode())
+                .isEqualTo(ErrorCode.RATE_LIMITED.getCode());
+        server.verify();   // 只有一次请求
+    }
+
+    // ------------------------------------------------------------------
+
+    private static ModelConfigEntity chatConfig() {
+        ModelConfigEntity config = new ModelConfigEntity();
+        config.setId(1L);
+        config.setProviderCode("deepseek");
+        config.setModelName("deepseek-chat");
+        config.setModelType("chat");
+        config.setStatus("active");
+        config.setBaseUrl(null);            // 走服务商默认地址
+        config.setApiKeyCipher("cipher");
+        config.setApiKeyIv("iv");
+        config.setCreatedBy(100L);
+        config.setCreatedAt(LocalDateTime.now());
+        return config;
+    }
+
+    private static ModelConfigEntity embeddingConfig(int dim) {
+        ModelConfigEntity config = chatConfig();
+        config.setId(2L);
+        config.setProviderCode("qwen");
+        config.setModelName("text-embedding-v4");
+        config.setModelType("embedding");
+        config.setEmbeddingDim(dim);
+        config.setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1");
+        return config;
+    }
+
+    private static ModelProviderEntity provider(String status) {
+        ModelProviderEntity provider = new ModelProviderEntity();
+        provider.setCode("deepseek");
+        provider.setName("DeepSeek（深度求索）");
+        provider.setBaseUrl(BASE_URL);
+        provider.setStatus(status);
+        return provider;
+    }
+}
