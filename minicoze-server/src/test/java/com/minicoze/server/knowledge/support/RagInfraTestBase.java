@@ -136,6 +136,28 @@ public abstract class RagInfraTestBase {
         // 模型目录现在来自真实基础 D（进程内调用），用例自己往 model_config 塞行；
         // 不清就会串到别的用例（容器是静态的，全类共享一个库）
         jdbc.execute("TRUNCATE TABLE model_config");
+        // 🔑 鉴权整改（基础 A 二期）后，JwtAuthenticationFilter 会逐请求拿 JWT 的 tv 声明
+        // 与库里 user.token_version 比对：库里没有对应用户行 → tokenVersionOf 返回 null →
+        // 判定「令牌版本已失效」→ 40100，所有需要登录的用例在第一步就挂。
+        // 所以这里必须先把测试用户行建出来（token_version 与 TEST_TOKEN_VERSION 对齐）。
+        ensureTestUser(TEST_USER_ID, "rag-test-user");
+    }
+
+    /**
+     * 补一条测试用 {@code user} 行。
+     *
+     * <p>为什么需要：鉴权整改后 JWT 不再是「签了就算」，而是逐请求比对库里的
+     * {@code token_version}。查不到用户行时 {@code tokenVersionOf} 返回 null，
+     * 比对必然失败 → 40100。用例里所有以用户身份发的请求都会在这一步被拦掉。
+     *
+     * @param userId 用户 id（{@link #TEST_USER_ID} 或归属类用例里的「另一个用户」）
+     * @param username 登录名，需满足唯一约束
+     */
+    protected void ensureTestUser(long userId, String username) {
+        jdbc.update("INSERT INTO \"user\" (id, username, email, token_version) "
+                        + "VALUES (?, ?, ?, 0) "
+                        + "ON CONFLICT (id) DO UPDATE SET token_version = 0",
+                userId, username, username + "@test.local");
     }
 
     /** HTTP response wrapper: status + parsed body + headers. */
@@ -189,6 +211,9 @@ public abstract class RagInfraTestBase {
      * 换一个真实 JWT（同样的签发逻辑，不是伪造身份）。
      */
     protected Map<String, String> asUser(long userId) {
+        // 归属类用例要发「另一个用户」的请求：这个用户同样得在 user 表里有行，
+        // 否则该请求会在 token_version 比对处被判失效（40100），测不到归属逻辑本身。
+        ensureTestUser(userId, "rag-test-user-" + userId);
         return Map.of("Authorization",
                 "Bearer " + jwtTokenProvider.createToken(userId, List.of("user"), TEST_TOKEN_VERSION));
     }

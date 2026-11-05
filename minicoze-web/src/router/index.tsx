@@ -21,6 +21,9 @@ const AgentsPage = lazy(() => import('../pages/AgentsPage'));
 const AgentEditPage = lazy(() => import('../pages/AgentEditPage'));
 const ModelsPage = lazy(() => import('../pages/models/ModelsPage'));
 const KnowledgePage = lazy(() => import('../pages/KnowledgePage'));
+const KnowledgeDetailPage = lazy(() => import('../pages/KnowledgeDetailPage'));
+const ChunkManagePage = lazy(() => import('../pages/ChunkManagePage'));
+const KnowledgeTestPage = lazy(() => import('../pages/KnowledgeTestPage'));
 const FileListPage = lazy(() => import('../pages/FileListPage'));
 const WorkflowPage = lazy(() => import('../pages/WorkflowPage'));
 const PluginPage = lazy(() => import('../pages/Plugin'));
@@ -102,6 +105,11 @@ const router = createBrowserRouter([
           { path: 'models', element: withSuspense(<ModelsPage />) },
           { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
           { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
+          // 静态段（files）需排在动态段（:id）之前由 React Router 自行按分值匹配，
+          // 这里仍显式保持 files 在前，避免后续有人调整顺序时静默命中 :id
+          { path: 'knowledge/test/:id', element: withSuspense(<KnowledgeTestPage />) },
+          { path: 'knowledge/documents/:docId/chunks', element: withSuspense(<ChunkManagePage />) },
+          { path: 'knowledge/:id', element: withSuspense(<KnowledgeDetailPage />) },
           { path: 'workflow', element: withSuspense(<WorkflowPage />) },
           { path: 'plugin', element: withSuspense(<PluginPage />) },
           { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },
