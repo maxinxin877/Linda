@@ -141,7 +141,7 @@ function ToolTable({ tools, onTest }: ToolTableProps) {
             <Paragraph style={{ marginBottom: 0 }}>
               <Text type="secondary">
                 工具 ID：{tool.id} · 插件 ID：{tool.pluginId} · 执行路径：
-                POST /api/plugins/{tool.pluginId}/tools/{tool.id}/test（模拟）
+                POST /api/plugins/{tool.pluginId}/tools/{tool.id}/test（转发 Python 执行）
               </Text>
             </Paragraph>
           </div>
