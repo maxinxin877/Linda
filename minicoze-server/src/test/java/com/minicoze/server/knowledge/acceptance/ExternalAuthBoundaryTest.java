@@ -73,7 +73,7 @@ class ExternalAuthBoundaryTest extends RagIntegrationTestBase {
     }
 
     private String userToken() {
-        return jwtTokenProvider.createToken(9001L, List.of("user"));
+        return jwtTokenProvider.createToken(9001L, List.of("user"), TEST_TOKEN_VERSION);
     }
 
     private String createKbWithJwt(String name) {

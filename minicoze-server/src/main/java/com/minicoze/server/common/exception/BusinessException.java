@@ -21,16 +21,25 @@ public class BusinessException extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
     private final ErrorCode errorCode;
+    private final Integer customCode;
 
     public BusinessException(ErrorCode errorCode) {
         super(errorCode.getMessage());
         this.errorCode = errorCode;
+        this.customCode = null;
     }
 
     /** message 会覆盖错误码的默认文案。 */
     public BusinessException(ErrorCode errorCode, String message) {
         super(message);
         this.errorCode = errorCode;
+        this.customCode = null;
+    }
+
+    public BusinessException(int customCode, String message) {
+        super(message);
+        this.errorCode = null;
+        this.customCode = customCode;
     }
 
     public ErrorCode getErrorCode() {
@@ -39,6 +48,9 @@ public class BusinessException extends RuntimeException {
 
     /** 供 {@code Result.fail} 用的业务码数值。 */
     public int getCode() {
-        return errorCode.getCode();
+        if (customCode != null) {
+            return customCode;
+        }
+        return errorCode != null ? errorCode.getCode() : 50000;
     }
 }

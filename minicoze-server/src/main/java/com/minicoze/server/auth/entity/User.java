@@ -35,6 +35,12 @@ public class User implements Serializable {
 
     private String oauthId;
 
+    /** 令牌版本号：改密时 +1，与 JWT 的 tv 声明比对，用于吊销已泄露的旧令牌 */
+    private Long tokenVersion;
+
+    /** 当前唯一有效的刷新令牌 jti：刷新时轮换，旧值立即作废 */
+    private String refreshJti;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 
@@ -103,6 +109,22 @@ public class User implements Serializable {
 
     public void setOauthId(String oauthId) {
         this.oauthId = oauthId;
+    }
+
+    public Long getTokenVersion() {
+        return tokenVersion;
+    }
+
+    public void setTokenVersion(Long tokenVersion) {
+        this.tokenVersion = tokenVersion;
+    }
+
+    public String getRefreshJti() {
+        return refreshJti;
+    }
+
+    public void setRefreshJti(String refreshJti) {
+        this.refreshJti = refreshJti;
     }
 
     public LocalDateTime getCreatedAt() {

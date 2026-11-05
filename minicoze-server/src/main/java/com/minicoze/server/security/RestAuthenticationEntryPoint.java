@@ -18,7 +18,9 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * 未认证响应（HTTP 401）：仍返回统一结构 {@code {code:40100,message,data:null}}。
- * <p>说明：这是对"业务失败 HTTP 200"约定的**有意例外**——认证/授权属于协议层错误，用 401/403 表达。
+ *
+ * 状态码取 {@link ErrorCode#getHttpStatus()}（2026-10-28 方案 A），
+ * 与 {@code GlobalExceptionHandler} 同一口径，两层不会出现同码不同态。
  */
 @Component
 public class RestAuthenticationEntryPoint implements AuthenticationEntryPoint {

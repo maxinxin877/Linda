@@ -1,6 +1,6 @@
 // minicoze-web/src/layouts/AppLayout.tsx
 import { useEffect, useState } from 'react';
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { setMessageApi } from '../utils/message';
 import MiniCozeLogo from '../assets/miniCoze-logo.svg?react'
 import {
@@ -17,12 +17,12 @@ import {
   ApiOutlined,
   CloudServerOutlined,
   SettingOutlined,
-  ControlOutlined,
-  ReadOutlined
+  LogoutOutlined
 } from '@ant-design/icons';
-import { App as AntdApp,Button, Layout, Menu, theme, Breadcrumb } from 'antd';
+import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { useResetRoute } from '@/utils/resetRoute';
 import { setModalApi } from '@/utils/confirm';
+import { useAuthStore } from '../store';
 
 
 const { Header, Content, Sider } = Layout;
@@ -40,16 +40,25 @@ const { Header, Content, Sider } = Layout;
  */
 
 function AppLayout() {
-  const { message,modal } = AntdApp.useApp();
+  const { message, modal } = AntdApp.useApp();
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, logout, fetchCurrentUser } = useAuthStore();
 
   useEffect(() => {
     setMessageApi(message);
     setModalApi(modal);
     // 离开 AppLayout 时释放实例：否则在 AppLayout 外的页面（如登录页）调用
-    // ConfirmDelete 会用到已卸载的 hook，报 “not connected to any Modal element”。
+    // ConfirmDelete 会用到已卸载的 hook，报 "not connected to any Modal element"。
     return () => setModalApi(null);
-  }, [message,modal]);
+  }, [message, modal]);
+
+  // 挂载时用服务端数据校准一次身份：localStorage 里的副本可能已被后端改过
+  // （昵称/头像/个人空间），或令牌其实早已失效。失败时 fetchCurrentUser 内部
+  // 会 clearUser，请求层在刷新也失败时统一跳登录页。
+  useEffect(() => {
+    void fetchCurrentUser();
+  }, [fetchCurrentUser]);
 
   // 控制侧边栏折叠的状态
   const [collapsed, setCollapsed] = useState(false);
@@ -60,68 +69,51 @@ function AppLayout() {
   // 侧边栏菜单（对话页面和后台系统）
   const menuItems = (() => {
 
-    const path = location.pathname;
-    // 对话页：侧边栏显示对话记录
-    if (path === '/app' || path.startsWith('/app/chat')) {
-      return [
-        { key: '/app/chat/1', label: '对话记录 1' },
-        { key: '/app/chat/2', label: '对话记录 2' },
-        { key: '/app/chat/3', label: '对话记录 3' },
-      ];
-    }
+  const path = location.pathname;
 
-    // 知识库：侧边栏显示知识库目录 + 文件资源
-    if (path.startsWith('/app/knowledge')) {
-      return [
-        { 
-          key: '/app/knowledge', 
-          icon: <DatabaseOutlined />, 
-          label: <Link to="/app/knowledge">知识库</Link>, 
-        },
-        {
-          key: '/app/knowledge/files', 
-          icon: <FileOutlined />, 
-          label: <Link to="/app/knowledge/files">文件资源</Link>,
-        },
-      ];
-    }
-
-    // 其他模块：侧边栏显示功能导航
+  // 对话页：侧边栏显示对话记录
+  if (path === '/app' || path.startsWith('/app/chat')) {
     return [
-      { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
-      { key: '/app', icon: <MessageOutlined />, label: <Link to="/app">对话</Link> },
-      { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
+      { key: '/app/chat/1', label: '对话记录 1' },
+      { key: '/app/chat/2', label: '对话记录 2' },
+      { key: '/app/chat/3', label: '对话记录 3' },
+    ];
+  }
+
+  // 知识库：侧边栏显示知识库目录 + 文件资源
+  if (path.startsWith('/app/knowledge')) {
+    return [
       { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
       { key: '/app/knowledge/files', icon: <FileOutlined />, label: <Link to="/app/knowledge/files">文件资源</Link> },
-      { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
-      { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件</Link> },
-      { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
-      { key: '/app/models', icon: <CloudServerOutlined />, label: <Link to="/app/models">模型管理</Link> },
-      { key: '/app/modal-config', icon: <ControlOutlined />, label: <Link to="/app/modal-config">模型配置</Link> },
-      { key: '/app/help', icon: <ReadOutlined />, label: <Link to="/app/help">帮助中心</Link> },
-      { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
+    ];
+  }
+
+  // 其他模块：侧边栏显示功能导航
+  return [
+    { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
+    { key: '/app/chat', icon: <MessageOutlined />, label: <Link to="/app/chat">对话</Link> },
+    { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
+    { key: '/app/models', icon: <CloudServerOutlined />, label: <Link to="/app/models">模型管理</Link> },
+    { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
+    { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
+    { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件市场</Link> },
+    { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
+    { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
     ];
   })();
 
   // 面包屑动态路由（点击面包屑可返回指定页面）
   function getBreadcrumbItems(pathname: string) {
-    if (pathname === '/app') {
-      return [
-        { title: <Link to="/app">首页</Link> },
-        { title: '对话' },
-      ];
-    }
-    if (pathname === '/app/home') {
+    if (pathname === '/app' || pathname === '/app/home') {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: '工作台' },
       ];
     }
-    if (pathname === '/app/usage') {
+    if (pathname === '/app/chat') {
       return [
         { title: <Link to="/app">首页</Link> },
-        { title: <Link to="/app/home">工作台</Link> },
-        { title: '用量统计' },
+        { title: '对话' },
       ];
     }
     if (pathname === '/app/agent') {
@@ -136,18 +128,11 @@ function AppLayout() {
         { title: '知识库' },
       ];
     }
-    if (pathname.startsWith('/app/knowledge/files')) {
+    if (pathname.startsWith('/app/knowledge/')) {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: <Link to="/app/knowledge">知识库</Link> },
         { title: '文件资源' },
-      ];
-    }
-    if (/^\/app\/knowledge\/\d+$/.test(pathname)) {
-      return [
-        { title: <Link to="/app">首页</Link> },
-        { title: <Link to="/app/knowledge">知识库</Link> },
-        { title: '知识库详情' },
       ];
     }
     if (pathname === '/app/workflow') {
@@ -159,25 +144,28 @@ function AppLayout() {
     if (pathname === '/app/plugin') {
       return [
         { title: <Link to="/app">首页</Link> },
-        { title: '插件' },
+        { title: '插件市场' },
+      ];
+    }
+    // 必须写在下面那条 startsWith 之前：if 链命中即返回，否则详情页会走到兜底分支
+    if (pathname === '/app/plugin/detail') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/plugin">插件市场</Link> },
+        { title: '插件详情' },
+      ];
+    }
+    if (pathname.startsWith('/app/plugin/')) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/plugin">插件市场</Link> },
+        { title: '插件详情' },
       ];
     }
     if (pathname === '/app/sdk') {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: 'API/SDK' },
-      ];
-    }
-    if (pathname === '/app/modal-config') {
-      return [
-        { title: <Link to="/app">首页</Link> },
-        { title: '模型配置' },
-      ];
-    }
-    if (pathname === '/app/help') {
-      return [
-        { title: <Link to="/app">首页</Link> },
-        { title: '帮助中心' },
       ];
     }
     if (pathname === '/app/settings') {
@@ -196,11 +184,20 @@ function AppLayout() {
     <Layout style={{ minHeight: '100vh' }}>
       <Sider trigger={null} collapsible collapsed={collapsed} style={{ background: '#F7F8FA' }}>
         <div style={{ height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <MiniCozeLogo style={{ width: 40, height: 40 }} />
+          {/* 展开态放完整横版（脸 + miniCoze 文字），按原图 240×80 的 3:1 比例给 168×56；
+              折叠态 Sider 只有 80px 宽，横版放不下，才用 viewBox 裁出左侧 80×80 的纽扣脸 */}
+          {collapsed ? (
+            <MiniCozeLogo viewBox="0 0 80 80" width={44} height={44} />
+          ) : (
+            <MiniCozeLogo width={168} height={56} />
+          )}
         </div>
         <Menu
           mode="inline"
-          selectedKeys={[location.pathname]}
+          selectedKeys={[
+            // /app/plugin/detail 没有独立菜单项，回落到一级模块，否则点进详情侧边栏会整栏取消选中
+            location.pathname.startsWith('/app/plugin/') ? '/app/plugin' : location.pathname
+          ]}
           items={menuItems}
           style={{ background: 'transparent', borderInlineEnd: 'none' }}
         />
@@ -230,16 +227,71 @@ function AppLayout() {
             }/>
           </div>
 
-          {/* 右侧：用户头像 */}
-          <div style={{display:'flex',alignItems:'center'}}>
-            <Button type='text' icon={<UserOutlined/>}>用户区</Button>
+          {/* 右侧：用户信息下拉菜单 */}
+          <div style={{display:'flex',alignItems:'center', paddingRight: 16}}>
+            <ConfigProvider
+              theme={{
+                components: {
+                  Dropdown: {
+                    // 菜单项 hover 时背景色 = 樱花粉
+                    controlItemBgHover: '#ed9ac6'
+                  }
+                }
+              }}
+            >
+            <Dropdown
+              menu={{
+                items: [
+                  {
+                    key: 'profile',
+                    icon: <UserOutlined />,
+                    label: '个人中心'
+                  },
+                  {
+                    type: 'divider'
+                  },
+                  {
+                    key: 'logout',
+                    icon: <LogoutOutlined />,
+                    label: '退出登录'
+                  }
+                ],
+                onClick: async ({ key }) => {
+                  if (key === 'profile') {
+                    navigate('/app/profile');
+                  } else if (key === 'logout') {
+                    await logout();
+                    navigate('/login');
+                  }
+                }
+              }}
+              placement="bottomRight"
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  cursor: 'pointer',
+                  padding: '0 8px'
+                }}
+              >
+                <Avatar
+                  size="small"
+                  src={user?.avatar}
+                  icon={<UserOutlined />}
+                />
+                <span>{user?.nickname || user?.username || user?.email || '未登录'}</span>
+              </div>
+            </Dropdown>
+            </ConfigProvider>
           </div>
         </Header>
 
         <Content
           style={{
-            margin: '20px 16px',
-            padding: 10,
+            margin: '24px 16px',
+            padding: 24,
             background: colorBgContainer,
             borderRadius: borderRadiusLG,
           }}

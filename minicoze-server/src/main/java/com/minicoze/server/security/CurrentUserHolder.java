@@ -10,8 +10,8 @@ import com.minicoze.server.common.exception.BusinessException;
 /**
  * 当前登录用户的统一取值入口。
  *
- * <p>userId 从 SecurityContext 的 principal 位置取（String），
- * <b>不要</b>直接写 {@code Long.valueOf(auth.getName())}：转换失败会抛
+ * userId 从 SecurityContext 的 principal 位置取（String），
+ * 不要直接写 {@code Long.valueOf(auth.getName())}：转换失败会抛
  * {@code NumberFormatException} 被兜底成 50000，正确错误码应是 40100。
  * {@code getName()} 是 Spring Security 接口方法改不了，可读性只能在这层收敛。
  */
@@ -42,13 +42,24 @@ public final class CurrentUserHolder {
         }
     }
 
-    /** 当前用户名；未登录返回 null。<b>仅用于日志，不要用于业务判断</b> */
+/**
+     * 当前用户名；未登录返回 null。仅用于日志，不要用于业务判断。
+     *
+     * 注意与 {@link #isInternalService()} 的分工：本方法只管「有没有登录身份」，
+     * 不区分用户通道与内部服务通道。
+     */
     public static String currentUsername() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         return (auth == null || !auth.isAuthenticated()) ? null : auth.getName();
     }
 
-    /** 当前请求是否由内部服务令牌认证。 */
+    /**
+     * 当前请求是否由内部服务令牌认证。
+     *
+     * 🔴 必须连 ROLE_INTERNAL_SERVICE 一起校验，不能只比对 principal 名字：
+     * 内部通道允许携带 X-User-Id 冒充用户在进程内调用，仅凭名字判断会把
+     * 「恰好同名的外部账号」也认成内部服务。
+     */
     public static boolean isInternalService() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null

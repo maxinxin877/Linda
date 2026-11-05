@@ -319,30 +319,47 @@ Python 侧因无持久层，无「引 Mapper」的隐患。
 | 6 | ✅ 改 `main.py` 的 import 与挂载 | import 指向校验通过 |
 | 7 | ✅ 同步 `README.md` 目录说明 | — |
 
-### 7.2 待开发（业务实现，本期不做）
+### 7.2 业务实现（2026-10-20 已完成核心编排部分）
 
-| 步骤 | 操作 | 验证方式 |
-| --- | --- | --- |
-| 1 | 写 `core/trace.py`（透传不生成）、`errors.py` | 单测 |
-| 2 | 补 `logging.py` 的 trace 字段（与 Java `%X{traceId}` 对齐） | 跨进程日志比对 |
-| 3 | 写 `agent/schema.py`（`AgentRunRequest` + 6 类事件） | pydantic 校验通过 |
-| 4 | 写 `agent/runtime.py`（ReAct 循环 + `max_iterations` 降级） | 单测 |
-| 5 | 写 `agent/service.py`（编排） | — |
-| 6 | 写 `agent/router.py`（NDJSON 输出） | 手工 curl 验证帧序列 |
-| 7 | 在 `main.py` 挂载 `agent.router` | `docker compose up` |
-| 8 | 按 §5.1 同步 Java `HttpClientConfig` 与 Nginx | 端到端联调 |
-| 9 | 更新飞书技术文档 | — |
+| 步骤 | 操作 | 验证方式 | 状态 |
+| --- | --- | --- | --- |
+| 1 | 写 `core/trace.py`（透传不生成）、`errors.py` | 单测 | ✅ |
+| 2 | 补 `logging.py` 的 trace 字段（与 Java `%X{traceId}` 对齐） | 跨进程日志比对 | ✅ |
+| 3 | 写 `agent/schema.py`（`AgentRunRequest` + 6 类事件） | pydantic 校验通过 | ✅ |
+| 4 | 写 `agent/runtime.py`（ReAct 循环 + `toolCallLimit` 降级） | 单测 | ✅ |
+| 5 | 写 `agent/service.py`（编排） | — | ✅ |
+| 6 | 写 `agent/router.py`（NDJSON 输出） | curl 验证帧序列 | ✅ |
+| 7 | 在 `main.py` 挂载 `agent.router` | 实测启动 | ✅ |
+| 8 | 同步 Java `HttpClientConfig` 与 Nginx | 端到端联调 | ✅ Java 侧；⏸️ Nginx 待运维 |
+| 9 | 更新飞书技术文档 | — | ⏸️ |
+
+**已实现的关键模块**（本轮新增，均在 `minicoze-ai/app/`）：
+
+| 文件 | 职责 |
+| --- | --- |
+| `client/llm.py` | **Python 直连百炼**（OpenAI 兼容端点 + SSE + function calling）。刻意不继承 `TraceAsyncClient` —— 外部厂商不认识 traceId，更不能带 `X-Service-Token` |
+| `client/tool.py` | 回调 Java 执行插件/工作流，工具名带前缀原样回传（Python 不解析前缀） |
+| `client/knowledge.py` | 回调核心 B `POST /knowledge/retrieve` |
+| `knowledge/service.py` | 检索门面；失败降级为空结果不抛异常 |
+| `agent/runtime.py` | **ReAct 循环主体**：调模型 → 要工具则执行 → 结果回灌 → 继续 |
+| `agent/service.py` | 整体超时（`asyncio.timeout`）、参数校验转 error 帧 |
+| `agent/router.py` | `POST /internal/agent/run`，`application/x-ndjson` + `X-Accel-Buffering: no` |
+| `errors.py` | 统一异常层：`AgentError` + `ErrorCode`（40001/50000/50201/50401） |
+
+**测试**：`tests/test_agent_runtime.py` 10 个用例（纯对话/变量替换/角色归一/占位符保留/工具调用与回灌/工具失败不中断/未注册工具/触顶降级/流式分片归并/空 messages 报 40001）；
+`tests/fake_llm_server.py` 假 OpenAI 兼容服务（仅开发用，不进生产镜像）；
+`tests/e2e_check.py` 协议层联调；`tests/fullchain_check.py` 全链路联调（注册→登录→SSE→落库核对）。
 
 ### 7.3 验证清单（业务实现完成后）
 
-- [ ] `python -c "from app.main import app"` 无报错
-- [ ] `GET /ai/health` 返回 `{"code":0,"message":"ok","data":{"service":"minicoze-ai","status":"up"}}`
-- [ ] `POST /internal/agent/run` 缺失 `X-Trace-Id` 时记 WARN 而非报错
-- [ ] 流式响应逐行可解析，且不含 SSE 的 `event:` 字段
-- [ ] `runtime.py` 在工具调用超过 `max_iterations` 时**降级为直接回答**（不崩溃、不死循环）
-- [ ] 日志中的 `trace_id` 与 Java 侧同一请求的日志一致
-- [ ] `/ai/chat`、`/ai/chat/stream` 返回 404（已删占位）
-- [ ] docker compose 中三个服务仍healthy
+- [x] `python -c "from app.main import app"` 无报错
+- [x] `GET /ai/health` 返回 `{"code":0,"message":"ok","data":{"service":"minicoze-ai","status":"up"}}`
+- [x] `POST /internal/agent/run` 缺失 `X-Trace-Id` 时记 WARN 而非报错
+- [x] 流式响应逐行可解析，且不含 SSE 的 `event:` 字段
+- [x] `runtime.py` 在工具调用超过 `toolCallLimit` 时**降级为直接回答**（不崩溃、不死循环）
+- [x] 日志中的 `trace_id` 与 Java 侧同一请求的日志一致
+- [x] `/ai/chat`、`/ai/chat/stream` 返回 404（已删占位）
+- [ ] docker compose 中三个服务仍healthy（本轮用本机进程联调，未走 compose）
 
 ---
 

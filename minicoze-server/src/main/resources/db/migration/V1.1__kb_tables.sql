@@ -99,12 +99,27 @@ CREATE INDEX IF NOT EXISTS idx_chunk_doc ON knowledge_chunk (document_id) WHERE 
 CREATE INDEX IF NOT EXISTS idx_chunk_kb ON knowledge_chunk (kb_id) WHERE deleted_at IS NULL;
 
 -- ---------------------------------------------------------------------
--- 2.5 agent_kb_binding → 已移交 Agent 模块（核心 A）
---
--- 该表原由本脚本建出，合并 Agent 分支后与核心 A 的 V1.6.3 重复定义，
--- 现已删除本段，建表与写入权统一归核心 A（V1.6.3__create_agent_resource_bindings.sql）。
--- RAG 侧只读：检索时按 agent_id 查绑定，走 knowledge.mapper.AgentKbBindingReadMapper。
+-- 2.5 agent_kb_binding Agent 挂库（直接绑 agent_id，无版本体系）
 -- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agent_kb_binding (
+    id                BIGINT       PRIMARY KEY,
+    agent_id          BIGINT       NOT NULL,
+    knowledge_base_id BIGINT       NOT NULL,
+    enabled           BOOLEAN      NOT NULL DEFAULT TRUE,
+    top_k             INT          NULL,
+    score_threshold   NUMERIC(4,3) NULL,
+    created_by        BIGINT       NULL,
+    created_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted_at        TIMESTAMP    NULL,
+    CONSTRAINT ck_bind_topk CHECK (top_k IS NULL OR top_k BETWEEN 1 AND 20),
+    CONSTRAINT ck_bind_score CHECK (score_threshold IS NULL OR score_threshold BETWEEN 0 AND 1)
+);
+
+-- 解绑 = 软删；部分唯一索引保证同一 (agent, kb) 只有一条有效行
+CREATE UNIQUE INDEX IF NOT EXISTS uk_agent_kb_active ON agent_kb_binding (agent_id, knowledge_base_id) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_bind_agent ON agent_kb_binding (agent_id) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_bind_kb ON agent_kb_binding (knowledge_base_id) WHERE deleted_at IS NULL;
 
 -- ---------------------------------------------------------------------
 -- 2.6 retrieve_trace 检索链路追踪（流水表，无软删列）

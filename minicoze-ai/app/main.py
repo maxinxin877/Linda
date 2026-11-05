@@ -12,18 +12,21 @@ traceId 装配（不涉及业务）：
   ② install(app)            → 纯 ASGI 中间件：入站读 X-Trace-Id → contextvars → 响应头回写
 两者都必须在 app 创建之后、第一个请求之前，入口文件是唯一可装配的位置。
 """
-
 import logging
 from contextlib import asynccontextmanager
-
 from fastapi import FastAPI
 
+# 1. 组长的底层基建导入
 from app.core.config import settings
 from app.core.logging import setup_logging
 from app.core.trace import install, install_logging_trace
-from app.system import router as system_router
+from app.agent import router as agent_router
 
-setup_logging()
+# 工作流 LLM 节点用的同步对话端点（POST /ai/chat），与 agent.router 的流式入口并存
+from app.routes.chat_routes import router as chat_router
+
+# 2. 导入组长写的总系统路由（里面包含了健康检查，以及可能已经挂载好的 /ai 前缀）
+from app.system.router import router as system_router
 
 logger = logging.getLogger("minicoze-ai")
 
@@ -33,9 +36,6 @@ async def lifespan(_: FastAPI):
     """启动日志形如：[minicoze-ai] env=dev port=8000。"""
     logger.info("[minicoze-ai] env=%s port=%s", settings.app_env, settings.ai_service_port)
     if not settings.agent_internal_token:
-        # 不 fail-fast：Python 侧缺令牌只会导致「回调 Java 拿不到内部通道身份」，
-        # 而 Java 侧才是那个必须拒绝无令牌请求的一方（见 InternalAuthFilter）。
-        # 这里只提示，避免本地起服务时看不懂「为什么回调一直 401」。
         logger.warning(
             "[minicoze-ai] AGENT_INTERNAL_TOKEN 未设置，回调 Java 时不带 %s —— "
             "Java 侧会返回 401，请确认两端配置一致",
@@ -52,11 +52,24 @@ app = FastAPI(
     openapi_url="/ai/openapi.json",
 )
 
+# 装配组长的日志和 trace 链路追踪中间件
 install_logging_trace()
 install(app)
 
 # 路由挂载：模块层一级包 = 一个业务模块
 #   system.router → GET /ai/health（对外唯一接口，compose healthcheck 依赖）
-#   agent.router  → POST /internal/agent/run（Java 专用，契约已定稿为 NDJSON，
-#                   实现待 agent/router.py 落地后在此挂载）
-app.include_router(system_router.router)
+#                  + /ai/tools/*（核心 F 插件工具执行）
+#   agent.router  → POST /internal/agent/run（Java 专用，契约定稿为 NDJSON）
+#   chat_routes   → POST /ai/chat（工作流 LLM 节点专用，同步一问一答）
+#
+# 🔴 两条对话入口并存是刻意的，不是重复实现：
+#    - agent.router 是**核心 E 的对话入口**（流式 NDJSON），
+#      支撑流式渲染、/chat/stop 中断、断流续写、终态回填、TTFT 统计，不可替换。
+#    - chat_routes 是**工作流 LlmNodeExecutor 的同步调用端**：
+#      Java 侧 LlmNodeExecutor 走 RestTemplate.postForObject 拿单个 JSON（读 reply 字段），
+#      那条链路不需要也不想解析 NDJSON。砍掉任何一个都会有功能整段 404：
+#      砍 agent.router → 主对话链路全挂；砍 chat_routes → 所有 LLM 节点执行全挂。
+#    两者请求体、响应体、并发模型都不同，故不做合并。
+app.include_router(system_router)
+app.include_router(agent_router.router)
+app.include_router(chat_router, prefix="/ai")

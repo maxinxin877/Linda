@@ -10,8 +10,8 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * Knife4j / OpenAPI 3 文档配置（分组、扫描包、UI 路径与开关见 application.yml）。
- * <p>访问入口（context-path=/api）：Knife4j UI {@code /api/doc.html}、OpenAPI JSON {@code /api/v3/api-docs}。
- * <p>仅描述文档元信息，不涉及任何业务逻辑。
+ * 访问入口（context-path=/api）：Knife4j UI {@code /api/doc.html}、OpenAPI JSON {@code /api/v3/api-docs}。
+ * 仅描述文档元信息，不涉及任何业务逻辑。
  */
 @Configuration
 public class Knife4jConfig {

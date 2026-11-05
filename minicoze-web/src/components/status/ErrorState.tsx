@@ -1,7 +1,7 @@
 import { Button, Result } from "antd";
 import { ReloadOutlined } from '@ant-design/icons';
 
-type ErrorType = 'network' | 'server' | 'permission' | 'notfound' | 'timeout' | 'custom';
+export type ErrorType = 'network' | 'server' | 'permission' | 'notfound' | 'timeout' | 'custom';
 
 interface ErrorStateProps {
     type?:ErrorType;

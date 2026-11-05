@@ -1,5 +1,5 @@
 // src/pages/ChatPage.tsx
-import { Typography, Row, Col } from 'antd';
+import { Typography, Row, Col, Card } from 'antd';
 import { Link } from 'react-router-dom';
 import {
   HomeOutlined,
@@ -10,13 +10,11 @@ import {
   ApiOutlined,
   SettingOutlined,
   FileOutlined,
-  ControlOutlined,
 } from '@ant-design/icons';
+import { useState } from 'react';
 import type { ModuleItem } from '@/types';
-import HoverCard from '@/components/cssComponents/HoverCard';
 
 const { Title, Paragraph } = Typography;
-
 
 function ChatPage() {
  
@@ -28,7 +26,6 @@ function ChatPage() {
     { icon: <AppstoreOutlined style={{ fontSize: 32, color: '#ed9ac6' }} />, title: '插件', desc: '管理 AI 可调用的工具', link: '/app/plugin' },
     { icon: <ApiOutlined style={{ fontSize: 32, color: '#ed9ac6' }} />, title: 'API / SDK', desc: '获取 API Key，集成到你的应用', link: '/app/sdk' },
     { icon: <FileOutlined style={{ fontSize: 32, color: '#ed9ac6' }} />, title: '文件资源', desc: '管理知识库中的文件', link: '/app/knowledge/files' },
-    { icon: <ControlOutlined style={{ fontSize: 32, color: '#ed9ac6' }} />, title: '模型配置', desc: '管理大模型参数与配置', link: '/app/modal-config' },
     { icon: <SettingOutlined style={{ fontSize: 32, color: '#ed9ac6' }} />, title: '设置', desc: '个性化你的 miniCoze', link: '/app/settings' },
   ];
 
@@ -96,7 +93,7 @@ function ChatPage() {
 
        <Row gutter={[24, 24]} align="stretch">
         {modules.map((module, index) => (
-          <Col xs={24} sm={12} md={8} lg={8} key={index} style={{ display: 'flex' }}>
+          <Col xs={24} sm={12} md={8} lg={6} key={index} style={{ display: 'flex' }}>
             <ModuleCard module={module}/>
           </Col>
           ))}
@@ -108,10 +105,25 @@ function ChatPage() {
 
 
 function ModuleCard({module}: {module:ModuleItem}){
+   const [hovered,setHovered] = useState(false)
    return (
 
     <Link to={module.link} style={{ display: 'block', width: '100%' }}>
-      <HoverCard
+      <Card
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        bordered={false}
+        style={{
+          height: '100%',       
+          width: '100%',        
+          borderRadius: 12,
+          boxShadow: '0 4px 20px rgba(237, 154, 198, 0.08)',
+          textAlign: 'center',
+          padding: '16px 8px',
+          display: 'flex',      
+          flexDirection: 'column',
+          border: hovered ? '1px solid #ed9ac6' : '1px solid transparent', 
+        }}
         bodyStyle={{
           display: 'flex',
           flexDirection: 'column',
@@ -124,7 +136,7 @@ function ModuleCard({module}: {module:ModuleItem}){
         <Paragraph style={{ color: '#999', fontSize: 13, marginBottom: 0 }}>
           {module.desc}
         </Paragraph>
-      </HoverCard>
+      </Card>
     </Link>
    )
 }

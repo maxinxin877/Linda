@@ -250,6 +250,9 @@ minicoze:
       - /auth/register
       - /auth/oauth/**
       - /auth/refresh
+      # 登出只清 Cookie，不需要身份：不在白名单时 access_token 过期后点退出会被拦成 401，
+      # 服务端那两个 httpOnly Cookie 一个都删不掉（JwtAuthenticationFilter 的注释即按此前提写的）
+      - /auth/logout
       - /doc.html
       - /swagger-ui.html
       - /swagger-ui/**
@@ -257,6 +260,18 @@ minicoze:
       - /v3/api-docs/**
       # 内部通道：不放行 JWT，由 InternalAuthFilter 校验 X-Service-Token
       - /internal/**
+    # 登录尝试限流（审查报告 P3 4.5）。代码内有同等默认值，写在这里只为可见、可调；
+    # 压测或集成测试撞到自己造的失败次数时，用 LOGIN_RATE_LIMIT_ENABLED=false 关掉。
+    login-rate-limit:
+      enabled: ${LOGIN_RATE_LIMIT_ENABLED:true}
+      # 计数维度是「客户端 IP + 目标账号」两者取与：
+      # 只按账号会被人拿去锁死受害者，只按 IP 则换代理即可无限试探。
+      max-attempts: ${LOGIN_RATE_LIMIT_MAX_ATTEMPTS:10}
+      # 固定窗口长度（秒），届满自动归零；登录成功即清零该键的历史计数
+      window-seconds: ${LOGIN_RATE_LIMIT_WINDOW_SECONDS:300}
+      # 最多跟踪多少个计数键。纯进程内存实现（本项目无 Redis），
+      # 多实例部署时各算各的，这是已知边界，不作为访问边界使用
+      max-tracked-keys: ${LOGIN_RATE_LIMIT_MAX_KEYS:10000}
   jwt:
     # HS256 密钥，至少 32 字节；APP_ENV=prod 时使用默认值会启动失败
     secret: ${JWT_SECRET:minicoze-dev-only-secret-please-change-me-32bytes}
@@ -269,7 +284,7 @@ minicoze:
     prefix: ${JWT_PREFIX:Bearer}
   oauth:
     # OAuth 2.0 授权码流程配置；未配置时回调接口返回 OAUTH_NOT_CONFIGURED
-    redirect-uri: ${OAUTH_REDIRECT_URI:http://localhost:3000/oauth/callback}
+    # 回调地址由前端构造并作为 /auth/oauth/callback 的 redirectUri 参数传入，后端不持有该配置
     google:
       client-id: ${GOOGLE_CLIENT_ID:}
       client-secret: ${GOOGLE_CLIENT_SECRET:}

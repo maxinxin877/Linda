@@ -21,14 +21,14 @@ import org.mockito.Mockito;
 /**
  * {@link InternalAuthFilter} 的路径判定回归测试。
  *
- * <p>🔴 <b>这个测试是被一个真实漏洞逼出来的</b>：原实现用
+ * 这个测试是被一个真实漏洞逼出来的：原实现用
  * {@code getRequestURI().startsWith("/internal/")} 判定内部路径，
  * 而本项目 {@code context-path=/api}，{@code getRequestURI()} 返回的是
- * {@code /api/internal/...} —— 判定<b>永远为 false</b>，
+ * {@code /api/internal/...} —— 判定永远为 false，
  * 于是内部令牌校验被整段跳过，{@code /internal/**} 对全网敞开。
  * 实测：无 token 与错误 token 均成功拿到反查出的 userId。
  *
- * <p>这类缺陷单靠 code review 极难发现（代码看起来完全合理，
+ * 这类缺陷单靠 code review 极难发现（代码看起来完全合理，
  * 注释还言之凿凿地说「context-path 已从 getRequestURI 中剥离」——那是错的），
  * 所以必须用测试把「context-path 存在时仍能识别内部路径」钉死。
  */

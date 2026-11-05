@@ -70,6 +70,12 @@ public abstract class RagInfraTestBase {
     /** 验收测试统一使用的用户 id，created_by 等落库字段都取自它 */
     protected static final Long TEST_USER_ID = 9001L;
 
+    /**
+     * 签发令牌时携带的版本号（{@code tv} 声明）。JwtAuthenticationFilter 会逐请求
+     * 与库里 {@code user.token_version} 比对，不一致即判失效，所以这里必须取自真实用户行。
+     */
+    protected static final long TEST_TOKEN_VERSION = 0L;
+
     protected static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>("pgvector/pgvector:pg16")
                     .withDatabaseName("minicoze_test")
@@ -120,8 +126,13 @@ public abstract class RagInfraTestBase {
 
     @BeforeEach
     void cleanDatabase() {
+        // agent / agent_version 也一起清：绑定类用例现在要真建 Agent（见 createAgent），
+        // 不清理的话上一个用例的 Agent 会残留，用例之间互相干扰。
+        // 必须带 CASCADE：agent_version / agent_config_snapshot 对 agent 有外键，
+        // 裸 TRUNCATE 会报 "cannot truncate a table referenced in a foreign key constraint"。
         jdbc.execute("TRUNCATE TABLE knowledge_base, knowledge_document, knowledge_chunk, "
-                + "chunk_vector, agent_kb_binding, retrieve_trace");
+                + "chunk_vector, agent_kb_binding, retrieve_trace, "
+                + "agent, agent_version, agent_config_snapshot CASCADE");
         // 模型目录现在来自真实基础 D（进程内调用），用例自己往 model_config 塞行；
         // 不清就会串到别的用例（容器是静态的，全类共享一个库）
         jdbc.execute("TRUNCATE TABLE model_config");
@@ -179,7 +190,7 @@ public abstract class RagInfraTestBase {
      */
     protected Map<String, String> asUser(long userId) {
         return Map.of("Authorization",
-                "Bearer " + jwtTokenProvider.createToken(userId, List.of("user")));
+                "Bearer " + jwtTokenProvider.createToken(userId, List.of("user"), TEST_TOKEN_VERSION));
     }
 
     protected Resp exchange(HttpMethod method, String path, Object body, Map<String, String> headers) {
@@ -190,7 +201,7 @@ public abstract class RagInfraTestBase {
         effective.putIfAbsent("X-Trace-Id", newTraceId());
         if (autoAuth()) {
             effective.putIfAbsent("Authorization", "Bearer " + jwtTokenProvider
-                    .createToken(TEST_USER_ID, List.of("user")));
+                    .createToken(TEST_USER_ID, List.of("user"), TEST_TOKEN_VERSION));
         }
 
         String payload = body == null ? null
@@ -302,6 +313,35 @@ public abstract class RagInfraTestBase {
                         + "WHERE c.document_id = ?",
                 Long.class, Long.parseLong(docId));
         return count == null ? 0L : count;
+    }
+
+    /**
+     * 建一个真实的 Agent 并返回它的 id。
+     *
+     * 为什么不能再用硬编码的假 agentId：
+     * 绑定表的 HTTP 入口合并后统一到核心 A 的 AgentController，而它的
+     * saveKnowledgeBindings 第一步就是 agentMapper.selectOwnedActive(userId, agentId)
+     * ——假 id 查不到行，直接 40400，测试会在「绑定」这一步就挂，
+     * 根本走不到后面要验的检索语义。
+     *
+     * 所以绑定类用例必须先真建 Agent。建完不要删（RAG 侧按 agent_id 读绑定，
+     * 与 Agent 行本身无关），各用例用不同名字避免撞唯一约束。
+     */
+    protected long createAgent(String name) {
+        Resp resp = post("/agents", Map.of("name", name));
+        assertThat(resp.code()).as("create agent: %s", resp.body()).isZero();
+        return Long.parseLong(resp.data().path("id").asText());
+    }
+
+    /**
+     * 以指定身份建 Agent（归属越权用例需要「B 的 Agent」）。
+     *
+     * @param headers 通常是 asUser(long)；传 null 用默认身份
+     */
+    protected long createAgent(String name, Map<String, String> headers) {
+        Resp resp = post("/agents", Map.of("name", name), headers);
+        assertThat(resp.code()).as("create agent as other user: %s", resp.body()).isZero();
+        return Long.parseLong(resp.data().path("id").asText());
     }
 
     protected long activeBindingRows(long agentId, long kbId) {

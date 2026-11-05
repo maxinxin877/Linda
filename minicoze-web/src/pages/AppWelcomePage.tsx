@@ -1,8 +1,7 @@
 // src/pages/AppFirstPage.tsx
-import React from 'react';
-import { Layout, Typography, Space, Button, Row, Col } from 'antd';
+import React, { useState } from 'react';
+import { Layout, Typography, Space, Button, Card, Row, Col } from 'antd';
 import { Link } from 'react-router-dom';
-import styled from 'styled-components';
 import MiniCozeLogo from '../assets/miniCoze-logo.svg?react';
 import {
   MessageOutlined,
@@ -13,14 +12,16 @@ import {
   ApiOutlined,
 } from '@ant-design/icons';
 import type { ModuleItem } from '@/types';
-import HoverCard from '@/components/cssComponents/HoverCard';
+import { isAuthenticated, isLoginWithinWindow } from '../utils/token';
 
 const { Header, Content, Footer } = Layout;
 const { Title, Paragraph } = Typography;
 
 const AppFirstPage: React.FC = () => {
- 
   const currentYear = new Date().getFullYear();
+  // 5 分钟内登录过：CTA 直接进工作台；超窗或没登录过：一律先去登录页重新提交凭据
+  const canSkipLogin = isAuthenticated() && isLoginWithinWindow();
+  const ctaLink = canSkipLogin ? '/app/home' : '/login';
 
   // 六大模块介绍数据
   const modules = [
@@ -71,9 +72,9 @@ const AppFirstPage: React.FC = () => {
           background: 'linear-gradient(135deg, #fdfbfb 0%, #f0f2ff 100%)',
         }}
       >
-        <HeaderLeft>
+        <div style={{ display: 'flex', alignItems: 'center' }}>
           <MiniCozeLogo style={{ height: 60 }} />
-        </HeaderLeft>
+        </div>
       </Header>
 
       {/* ==================== 第一屏：欢迎 ==================== */}
@@ -100,7 +101,7 @@ const AppFirstPage: React.FC = () => {
               专为创造者打造的「智能体工坊」，让想象与 AI 并进，让搭建充满「乐趣」与「惊喜」
             </Paragraph>
             <Space size={'large'}>
-              <Link to={'/app'}>
+              <Link to={ctaLink}>
                 <Button
                   type="primary"
                   size="large"
@@ -209,7 +210,7 @@ const AppFirstPage: React.FC = () => {
         <Paragraph style={{ fontSize: 18, color: '#666', marginBottom: 40 }}>
           点击下方按钮，立即进入你的智能体工坊
         </Paragraph>
-        <Link to="/app">
+        <Link to={ctaLink}>
           <Button
             type="primary"
             size="large"
@@ -230,10 +231,36 @@ const AppFirstPage: React.FC = () => {
 
 function ModuleCard({module}:{module:ModuleItem}){
 
+  const [hovered,setHovered] = useState(false)
+  const loggedIn = isAuthenticated()
+  const link = loggedIn ? module.link : `/login?redirect=${encodeURIComponent(module.link)}`
 
   return(
-  <Link to={module.link} style={{ display: 'block', width: '100%' }}>
-    <HoverCard>
+  <Link to={link} style={{ display: 'block', width: '100%' }}>
+    <Card
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      hoverable
+      bordered={false}
+      style={{
+        height: '100%',
+        width: '100%',
+        borderRadius: 16,
+        boxShadow: '0 4px 20px rgba(12, 7, 10, 0.1)',
+        textAlign: 'center',
+        padding: '16px 8px',
+        display: 'flex',
+        flexDirection: 'column',
+        border: hovered ? '1px solid #ed9ac6' : '1px solid transparent',
+      }}
+      bodyStyle={{
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'center',
+        flex: 1,
+        padding: '32px 16px',
+      }}
+    >
       <div style={{ marginBottom: 24 }}>{module.icon}</div>
       <Title level={4} style={{ marginBottom: 16 }}>
         {module.title}
@@ -241,16 +268,11 @@ function ModuleCard({module}:{module:ModuleItem}){
       <Paragraph style={{ color: '#666', marginBottom: 0 }}>
         {module.desc}
       </Paragraph>
-    </HoverCard>
+    </Card>
   </Link>
   )
 }
 
 
 export default AppFirstPage;
-
-const HeaderLeft = styled.div`
-  display: flex;
-  align-items: center;
-`;
 

@@ -1,27 +1,60 @@
 // minicoze-web/src/router/index.tsx
-import { createBrowserRouter } from 'react-router-dom';
-import AppLayout from '../layouts/AppLayout';
-import AppWelcomePage from '@/pages/AppWelcomePage';
-import ChatPage from '@/pages/ChatPage';
-import HomePage from '@/pages/HomePage';
-import AgentsPage from '@/pages/AgentsPage';
-import AgentEditPage from '@/pages/AgentEditPage';
-import AgentPage from '@/pages/AgentPage';
-import ModelsPage from '@/pages/models/ModelsPage';
-import WorkflowPage from '@/pages/WorkflowPage';
-import SdkPage from '@/pages/SdkPage';
-import PluginPage from '@/pages/PluginManagePage';
-import SettingPage from '@/pages/SettingPage';
-import KnowledgePage from '@/pages/KnowledgePage';
-import FileListPage from '@/pages/FileListPage';
-import NoFoundPage from '@/pages/NoFoundPage';
+import { Suspense, lazy } from 'react';
+import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
+import PageLoading from '../components/PageLoading';
 import ErrorBoundary from '@/components/status/ErrorBoundary';
-import ModalConfigPage from '@/pages/ModalConfigPage';
-import KnowledgeDetailPage from '@/pages/KnowledgeDetailPage';
-import ChunkManagePage from '@/pages/ChunkManagePage';
-import KnowledgeTestPage from '@/pages/KnowledgeTestPage';
-import UsagePage from '@/pages/UsagePage';
-import HelpPage from '@/pages/HelpPage';
+import { isAuthenticated, isLoginWithinWindow } from '../utils/token';
+
+// 布局壳
+const AppLayout = lazy(() => import('../layouts/AppLayout'));
+
+// 登录 / 注册 / OAuth（基础 A）
+const LoginPage = lazy(() => import('../pages/LoginPage'));
+const RegisterPage = lazy(() => import('../pages/RegisterPage'));
+const OAuthCallbackPage = lazy(() => import('../pages/OAuthCallbackPage'));
+
+// /app 体系下的业务页面
+const ChatPage = lazy(() => import('../pages/ChatPage'));
+const HomePage = lazy(() => import('../pages/HomePage'));
+const AgentPage = lazy(() => import('../pages/AgentPage'));
+const AgentsPage = lazy(() => import('../pages/AgentsPage'));
+const AgentEditPage = lazy(() => import('../pages/AgentEditPage'));
+const ModelsPage = lazy(() => import('../pages/models/ModelsPage'));
+const KnowledgePage = lazy(() => import('../pages/KnowledgePage'));
+const FileListPage = lazy(() => import('../pages/FileListPage'));
+const WorkflowPage = lazy(() => import('../pages/WorkflowPage'));
+const PluginPage = lazy(() => import('../pages/Plugin'));
+const PluginDetailPage = lazy(() => import('../pages/PluginDetailPage'));
+const SdkPage = lazy(() => import('../pages/SdkPage'));
+const SettingPage = lazy(() => import('../pages/SettingPage'));
+
+// 个人中心（基础 A）
+const ProfilePage = lazy(() => import('../pages/ProfilePage'));
+
+// 欢迎页（独立全屏布局，不套 AppLayout）
+const WelcomePage = lazy(() => import('../pages/AppWelcomePage'));
+
+// 404
+const NotFoundPage = lazy(() => import('../pages/NoFoundPage'));
+
+/** 路由守卫：未登录时跳转到欢迎页 */
+function ProtectedRoute() {
+  return isAuthenticated() ? <Outlet /> : <Navigate to="/" replace />;
+}
+
+/** 反向守卫：5 分钟内已登录的用户访问登录/注册页时自动回首页；超窗则放行，允许重新登录 */
+function GuestGuard() {
+  return isAuthenticated() && isLoginWithinWindow() ? (
+    <Navigate to="/app" replace />
+  ) : (
+    <Outlet />
+  );
+}
+
+/** 懒加载页面包裹 Suspense */
+function withSuspense(element: React.ReactNode) {
+  return <Suspense fallback={<PageLoading />}>{element}</Suspense>;
+}
 
 // 路由级错误兜底：任何页面渲染异常都落到统一错误页
 const boundaryWrapper = (
@@ -31,56 +64,68 @@ const boundaryWrapper = (
 );
 
 const router = createBrowserRouter([
-  // 1.欢迎页
+  // 根路径 + 欢迎页：打开网站先落地到这里。
+  // 用 index 路由而不是「再来一条 path: '/'」——两条同 path 的路由同时命中 /，
+  // 只靠 score 排序 + 声明顺序解析，调整顺序或加子路由就会悄悄改掉落地页
   {
     path: '/',
-    element: <AppWelcomePage />,
-    errorElement: boundaryWrapper
-  },
-
-  // 2.后台系统
-  {
-    path: 'app',
-    element: <AppLayout />,
     errorElement: boundaryWrapper,
     children: [
-      // 对话页，独立入口
-      { index: true, element: <ChatPage /> },
-      { path: 'agents', element: <AgentsPage /> },
-      { path: 'agents/:agentId/edit', element: <AgentEditPage /> },
-      { path: 'chat/:id', element: <ChatPage /> },
-
-      // 其他模块
-      { path: 'home', element: <HomePage /> },
-      { path: 'agent', element: <AgentPage /> },
-      { path: 'models', element: <ModelsPage /> },
-      { path: 'workflow', element: <WorkflowPage /> },
-      { path: 'plugin', element: <PluginPage /> },
-      { path: 'sdk', element: <SdkPage /> },
-      { path: 'settings', element: <SettingPage /> },
-      { path: 'modal-config', element: <ModalConfigPage /> },
-      { path: 'usage', element: <UsagePage /> },
-      { path: 'help', element: <HelpPage /> },
-
-      // 知识库
+      { index: true, element: withSuspense(<WelcomePage />) },
       {
-        path: 'knowledge',
+        // 无 path 的布局路由：只给子路由套访客守卫，本身不参与路径匹配
+        element: withSuspense(<GuestGuard />),
         children: [
-          { index: true, element: <KnowledgePage /> },
-          { path: 'files', element: <FileListPage /> },
-          { path: ':id', element: <KnowledgeDetailPage /> },
-          { path: 'documents/:docId/chunks', element: <ChunkManagePage /> },
-          { path: 'test/:id', element: <KnowledgeTestPage /> }
+          { path: 'login', element: withSuspense(<LoginPage />) },
+          { path: 'register', element: withSuspense(<RegisterPage />) }
         ]
-      },
-
-      // 404兜底页 (有侧边栏)
-      { path: '*', element: <NoFoundPage /> }
+      }
     ]
   },
 
-  // 404兜底页（无侧边栏）
-  { path: '*', element: <NoFoundPage /> }
+  // 需要登录的业务区（/app 体系，统一套 AppLayout 布局壳）
+  {
+    path: '/app',
+    element: withSuspense(<ProtectedRoute />),
+    errorElement: boundaryWrapper,
+    children: [
+      {
+        element: withSuspense(<AppLayout />),
+        children: [
+          { index: true, element: <Navigate to="/app/home" replace /> },
+          { path: 'home', element: withSuspense(<HomePage />) },
+          { path: 'chat', element: withSuspense(<ChatPage />) },
+          { path: 'chat/:id', element: withSuspense(<ChatPage />) },
+          { path: 'agent', element: withSuspense(<AgentPage />) },
+          { path: 'agents', element: withSuspense(<AgentsPage />) },
+          { path: 'agents/:agentId/edit', element: withSuspense(<AgentEditPage />) },
+          { path: 'models', element: withSuspense(<ModelsPage />) },
+          { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
+          { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
+          { path: 'workflow', element: withSuspense(<WorkflowPage />) },
+          { path: 'plugin', element: withSuspense(<PluginPage />) },
+          { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },
+          { path: 'sdk', element: withSuspense(<SdkPage />) },
+          { path: 'settings', element: withSuspense(<SettingPage />) },
+          { path: 'profile', element: withSuspense(<ProfilePage />) }
+        ]
+      }
+    ]
+  },
+  // OAuth 回调
+  {
+    path: '/oauth',
+    element: withSuspense(<GuestGuard />),
+    errorElement: boundaryWrapper,
+    children: [
+      { path: 'callback', element: withSuspense(<OAuthCallbackPage />) }
+    ]
+  },
+  // 404
+  {
+    path: '*',
+    element: withSuspense(<NotFoundPage />)
+  }
 ]);
 
 export default router;

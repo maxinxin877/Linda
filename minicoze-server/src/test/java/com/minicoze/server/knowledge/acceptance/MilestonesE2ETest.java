@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.knowledge.support.Fixtures;
 import com.minicoze.server.knowledge.support.RagIntegrationTestBase;
 import com.minicoze.server.knowledge.support.TestFileServer;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,11 +18,19 @@ import org.junit.jupiter.api.Test;
 class MilestonesE2ETest extends RagIntegrationTestBase {
 
     private static final String SERVICE_TOKEN = "test-internal-token-0123456789abcdef";
-    private static final long AGENT_ID = 970000000000000001L;
+
+    /**
+     * 绑定段用的 Agent，在用例开头真建（见 {@link #createAgent(String)}）。
+     *
+     * <p>🔴 原先是硬编码的假 id；绑定入口合并到核心 A 后写操作会先校验 agent 行归属，
+     * 假 id 直接 40400，M4 段会在「绑定」这一步就挂。
+     */
+    private Long AGENT_ID;
 
     @Test
     @DisplayName("M1-M4: KB lifecycle, PDF ingest, retrieval with trace, bind/unbind/rebind")
     void milestones() {
+        AGENT_ID = createAgent("milestones-" + System.nanoTime());
         // ---------- M1: create -> list -> detail -> rename -> delete ----------
         String m1 = createKb("M1-KB");
         assertThat(get("/knowledge-bases").data().path("total").asLong()).isEqualTo(1);
@@ -58,11 +67,12 @@ class MilestonesE2ETest extends RagIntegrationTestBase {
         assertThat(testHit.data().path("returnedCount").asInt()).isGreaterThanOrEqualTo(1);
 
         String traceId = "aaaabbbbccccddddeeeeffff00001111";
-        // 绑定表归核心 A 所有，RAG 侧无写入接口，测试直接造一行绑定
-        insertBinding(AGENT_ID, Long.parseLong(m2), TEST_USER_ID);
+        Resp bound = put("/agents/" + AGENT_ID + "/knowledge-bases",
+                Map.of("items", List.of(Map.of("knowledgeBaseId", Long.parseLong(m2)))));
+        assertThat(bound.code()).isZero();
 
         Resp agentHit = post("/internal/knowledge/retrieve",
-                Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID), "conversationId", "424242"),
+                Map.of("query", Fixtures.QUERY, "agentId", AGENT_ID, "conversationId", 424242L),
                 Map.of("X-Service-Token", SERVICE_TOKEN, "X-Trace-Id", traceId));
         assertThat(agentHit.code()).isZero();
         assertThat(agentHit.data().path("returnedCount").asInt()).isGreaterThanOrEqualTo(1);
@@ -81,13 +91,15 @@ class MilestonesE2ETest extends RagIntegrationTestBase {
         softDeleteBinding(AGENT_ID, Long.parseLong(m2));
         assertThat(internalHitCount()).isZero();
 
-        insertBinding(AGENT_ID, Long.parseLong(m2), TEST_USER_ID);
+// A 侧无单条 POST，重绑用 PUT 全量表达
+        assertThat(put("/agents/" + AGENT_ID + "/knowledge-bases",
+                Map.of("items", List.of(Map.of("knowledgeBaseId", Long.parseLong(m2))))).code()).isZero();
         assertThat(internalHitCount()).isGreaterThanOrEqualTo(1);
     }
 
     private int internalHitCount() {
         Resp resp = post("/internal/knowledge/retrieve",
-                Map.of("query", Fixtures.QUERY, "agentId", String.valueOf(AGENT_ID)),
+                Map.of("query", Fixtures.QUERY, "agentId", AGENT_ID),
                 Map.of("X-Service-Token", SERVICE_TOKEN));
         assertThat(resp.code()).isZero();
         return resp.data().path("returnedCount").asInt();

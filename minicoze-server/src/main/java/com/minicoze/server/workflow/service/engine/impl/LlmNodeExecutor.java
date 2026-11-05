@@ -1,0 +1,114 @@
+package com.minicoze.server.workflow.service.engine.impl;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.ErrorCode;
+import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.workflow.dto.CanvasGraphDTO;
+import com.minicoze.server.workflow.service.engine.NodeExecutor;
+
+import com.minicoze.server.modelmanagement.service.ModelGatewayService;
+import com.minicoze.server.modelmanagement.vo.ModelCredentialsVO;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestTemplate;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+
+@Component
+public class LlmNodeExecutor implements NodeExecutor {
+
+    private static final Logger log = LoggerFactory.getLogger(LlmNodeExecutor.class);
+
+    private final ObjectMapper objectMapper;
+    private final RestTemplate restTemplate;
+    private final ModelGatewayService modelGatewayService;
+
+    @Value("${minicoze.ai.base-url:http://localhost:8000}")
+    private String aiBaseUrl;
+
+    public LlmNodeExecutor(ObjectMapper objectMapper, ModelGatewayService modelGatewayService) {
+        this.objectMapper = objectMapper;
+        this.restTemplate = new RestTemplate();
+        this.modelGatewayService = modelGatewayService;
+    }
+
+    @Override
+    public String execute(CanvasGraphDTO.Node node, String inputData, String traceId) {
+        try {
+            String prompt = "";
+            String systemPrompt = "";
+            String modelConfigIdStr = "";
+
+            if (node.getData() != null) {
+                if (node.getData().has("userPrompt")) prompt = node.getData().get("userPrompt").asText();
+                if (node.getData().has("systemPrompt")) systemPrompt = node.getData().get("systemPrompt").asText();
+                if (node.getData().has("modelConfigId")) modelConfigIdStr = node.getData().get("modelConfigId").asText();
+            }
+
+            if (prompt == null || prompt.isEmpty()) {
+                prompt = inputData;
+            }
+
+            if (modelConfigIdStr == null || modelConfigIdStr.isEmpty()) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "LLM节点未配置模型ID (modelConfigId)");
+            }
+
+            Long modelConfigId = Long.parseLong(modelConfigIdStr);
+            ModelCredentialsVO cred = modelGatewayService.credentials(modelConfigId);
+
+            if (cred == null || cred.apiKey() == null) {
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "获取模型配置失败，API Key 为空");
+            }
+
+            Map<String, Object> requestBody = new HashMap<>();
+            requestBody.put("message", prompt);
+            requestBody.put("history", new ArrayList<>());
+            requestBody.put("system_prompt", systemPrompt);
+            requestBody.put("model", cred.modelName());
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("X-Trace-Id", traceId);
+            headers.set("X-Service-Token", System.getenv("AGENT_INTERNAL_TOKEN"));
+
+            log.info("🧠 LLM 节点正在请求 Python，Model: {}, ConfigId: {}, TraceId: {}",
+                    cred.modelName(), modelConfigId, traceId);
+
+            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
+            String pythonUrl = aiBaseUrl + "/ai/chat";
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
+
+            if (response == null || !response.containsKey("reply")) {
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Python 服务返回格式错误，缺少 reply 字段");
+            }
+
+            String reply = (String) response.get("reply");
+            log.info("🤖 大模型返回: {}", reply);
+
+            Map<String, String> output = new HashMap<>();
+            output.put("output", reply);
+            return objectMapper.writeValueAsString(output);
+
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("LLM 节点执行失败, traceId: {}", traceId, e);
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "LLM 节点执行失败: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public String getType() {
+        return "llm";
+    }
+}

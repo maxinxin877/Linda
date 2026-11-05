@@ -10,7 +10,6 @@ public class OAuthProperties {
 
     private Provider google = new Provider();
     private Provider github = new Provider();
-    private String redirectUri = "http://localhost:3000/oauth/callback";
 
     public Provider getGoogle() {
         return google;
@@ -26,14 +25,6 @@ public class OAuthProperties {
 
     public void setGithub(Provider github) {
         this.github = github;
-    }
-
-    public String getRedirectUri() {
-        return redirectUri;
-    }
-
-    public void setRedirectUri(String redirectUri) {
-        this.redirectUri = redirectUri;
     }
 
     /**

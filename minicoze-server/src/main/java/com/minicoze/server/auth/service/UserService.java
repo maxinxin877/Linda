@@ -33,6 +33,19 @@ public interface UserService {
     CurrentUserVO toCurrentUserVO(User user);
 
     /**
-     * 将工作空间转换为简要 VO。
+     * 取当前令牌版本号，供认证过滤器逐请求比对（审查报告 P2 3.3）。
+     *
+     * @return 用户不存在时返回 null，调用方据此判定令牌无效
      */
+    Long tokenVersionOf(Long userId);
+
+    /** 记录本次下发的刷新令牌 jti，使此前下发的刷新令牌失效（审查报告 P2 3.7） */
+    void saveRefreshJti(Long userId, String jti);
+
+    /**
+     * 吊销该用户的全部令牌：{@code token_version + 1} 并清空 {@code refresh_jti}，
+     * 使其手上所有 access / refresh 在下一次请求即失效。
+     * <p>两个调用方：改密（审查报告 P2 3.3）、检测到刷新令牌重放时的止损处置。
+     */
+    void revokeAllTokens(Long userId);
 }
