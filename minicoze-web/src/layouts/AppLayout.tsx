@@ -72,15 +72,6 @@ function AppLayout() {
 
   const path = location.pathname;
 
-  // 对话页：侧边栏显示对话记录
-  if (path === '/app' || path.startsWith('/app/chat')) {
-    return [
-      { key: '/app/chat/1', label: '对话记录 1' },
-      { key: '/app/chat/2', label: '对话记录 2' },
-      { key: '/app/chat/3', label: '对话记录 3' },
-    ];
-  }
-
   // 知识库：侧边栏显示知识库目录 + 文件资源
   if (path.startsWith('/app/knowledge')) {
     return [
@@ -92,7 +83,7 @@ function AppLayout() {
   // 其他模块：侧边栏显示功能导航
   return [
     { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
-    { key: '/app/chat', icon: <MessageOutlined />, label: <Link to="/app/chat">对话</Link> },
+    { key: '/app/conversation', icon: <MessageOutlined />, label: <Link to="/app/conversation">对话</Link> },
     { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
     { key: '/app/models', icon: <CloudServerOutlined />, label: <Link to="/app/models">模型管理</Link> },
     { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
@@ -107,12 +98,19 @@ function AppLayout() {
 
   // 面包屑动态路由（点击面包屑可返回指定页面）
   function getBreadcrumbItems(pathname: string) {
-    if (pathname === '/app' || pathname === '/app/home') {
+    if (pathname === '/app') return [{ title: '首页' }];
+    if (pathname === '/app/conversation') {
       return [
         { title: <Link to="/app">首页</Link> },
-        { title: '工作台' },
+        { title: '对话' },
       ];
     }
+    if (pathname === '/app/home') {
+          return [
+            { title: <Link to="/app">首页</Link> },
+            { title: '工作台' },
+          ];
+        }
     if (pathname === '/app/chat') {
       return [
         { title: <Link to="/app">首页</Link> },
@@ -285,6 +283,8 @@ function AppLayout() {
                   icon={<UserOutlined />}
                 />
                 <span>{user?.nickname || user?.username || user?.email || '未登录'}</span>
+
+
               </div>
             </Dropdown>
             </ConfigProvider>
