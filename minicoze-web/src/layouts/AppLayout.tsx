@@ -89,7 +89,8 @@ function AppLayout() {
     { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
     { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
     { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件市场</Link> },
-    { key: '/app/sdk', icon: <ApiOutlined />, label: <Link to="/app/sdk">API / SDK</Link> },
+    // 文档页是核心 D 的交付物（/app/docs）；这里直接指过去，避免点进来是空白占位页
+  { key: '/app/docs', icon: <ApiOutlined />, label: <Link to="/app/docs">API / SDK</Link> },
     // 核心 D：API Key 管理（6 接口）。/app/docs、/app/try 只挂路由不进菜单
     { key: '/app/keys', icon: <KeyOutlined />, label: <Link to="/app/keys">API Key</Link> },
     { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },

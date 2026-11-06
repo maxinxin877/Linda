@@ -1,20 +1,31 @@
 package com.minicoze.server.openapi.service.impl;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.openapi.dto.CreateApiKeyRequestDTO;
+import com.minicoze.server.openapi.dto.PageRequestDTO;
 import com.minicoze.server.openapi.entity.ApiKey;
 import com.minicoze.server.openapi.mapper.ApiKeyMapper;
 import com.minicoze.server.openapi.util.ApiKeyUtil;
 import com.minicoze.server.openapi.vo.ApiKeyVO;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -33,6 +44,17 @@ import static org.mockito.Mockito.when;
 class ApiKeyServiceImplTest {
 
     private static final String SALT = "unit-test-salt";
+
+    /**
+     * LambdaQueryWrapper 要把方法引用解析成列名，必须能查到实体元数据。
+     * 不启动 Spring 时这份缓存是空的，getSqlSegment() 会抛
+     * "can not find lambda cache for this entity"。
+     */
+    @BeforeAll
+    static void initTableMetadata() {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), ApiKey.class);
+    }
 
     private final ApiKeyMapper apiKeyMapper = mock(ApiKeyMapper.class);
 
@@ -109,6 +131,28 @@ class ApiKeyServiceImplTest {
         assertEquals("100", vo.id());
         assertNull(vo.secret(), "详情接口永远不返回明文");
         assertEquals("sk-ab", vo.keyPrefix());
+    }
+
+    @Test
+    void listExcludesRevokedKeys() {
+        when(apiKeyMapper.selectPage(any(), any())).thenAnswer(invocation -> {
+            Page<ApiKey> page = invocation.getArgument(0);
+            page.setRecords(List.of(ownedKey()));
+            page.setTotal(1);
+            return page;
+        });
+
+        PageRequestDTO pageReq = new PageRequestDTO();
+        pageReq.setPage(1);
+        pageReq.setPageSize(10);
+        service.list(1L, pageReq);
+
+        ArgumentCaptor<Wrapper<ApiKey>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(apiKeyMapper).selectPage(any(), captor.capture());
+        String where = captor.getValue().getSqlSegment();
+        // 撤销即删除：列表必须按状态过滤，否则界面上删完还留着一条
+        assertTrue(where.contains("status"), "列表 SQL 必须带状态条件，实际：" + where);
+        assertFalse(where.contains("status = "), "应该是排除 revoked，不是只查某一种状态：" + where);
     }
 
     private ApiKey ownedKey() {

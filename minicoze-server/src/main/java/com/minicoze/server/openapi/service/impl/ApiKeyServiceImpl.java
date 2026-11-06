@@ -54,6 +54,10 @@ public class ApiKeyServiceImpl implements ApiKeyService {
         //2.mp分页查询，只查当前用户的apikey
         apiKeyMapper.selectPage(page, new LambdaQueryWrapper<ApiKey>()
                 .eq(ApiKey::getUserId, userId)
+                // 撤销即删除：列表不再返回已撤销的 Key。
+                // 行本身保留（api_call_log 引用了 key_id，物理删除会让历史账本失去归属），
+                // 但界面上按删除处理，需要追溯时走详情接口按 id 查。
+                .ne(ApiKey::getStatus, STATUS_REVOKED)
                 //按创建时间倒序，再按id倒序兜底
                 .orderByDesc(ApiKey::getCreatedAt)
                 .orderByDesc(ApiKey::getId));
