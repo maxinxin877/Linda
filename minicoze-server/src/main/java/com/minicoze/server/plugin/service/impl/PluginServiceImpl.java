@@ -26,6 +26,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
@@ -145,26 +147,57 @@ public class PluginServiceImpl implements PluginService {
 
     @Override
     public Map<String, Object> testTool(String pluginId, String toolId, TestToolRequestDTO request) {
+        PluginEntity plugin = getPluginOrThrow(pluginId);
         PluginToolEntity tool = requireTool(pluginId, toolId);
         validateArgs(tool, request.getArgs());
 
-        Map<String, Object> mockResult = new HashMap<>();
-        mockResult.put("toolCallId", "tc_test_" + System.currentTimeMillis());
-        mockResult.put("success", true);
+        // Python 注册表的 key 是「插件code__工具code」，库里 plugin_tool.code 存的是裸名，只能在这里拼
+        String toolName = plugin.getCode() + "__" + tool.getCode();
+        long startTime = System.currentTimeMillis();
 
-        Map<String, Object> data = new HashMap<>();
-        JsonNode args = request.getArgs();
-        if (args != null && args.has("city")) {
-            data.put("city", args.get("city").asText());
-            data.put("temp", 22);
-            data.put("condition", "晴天");
-        } else {
-            data.put("result", "模拟执行成功");
+        Map<String, Object> result = new HashMap<>();
+        result.put("toolCallId", "tc_test_" + startTime);
+
+        try {
+            String pythonUrl = "http://localhost:8000/ai/tools/" + toolName + "/invoke";
+            Map<String, Object> requestBody = new HashMap<>();
+            requestBody.put("args", objectMapper.convertValue(request.getArgs(), Map.class));
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("X-Service-Token", System.getenv("AGENT_INTERNAL_TOKEN"));
+            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
+
+            if (response == null) {
+                result.put("success", false);
+                result.put("data", null);
+                result.put("error", "Python 返回为空");
+            } else {
+                result.put("success", Boolean.TRUE.equals(response.get("success")));
+                result.put("data", response.get("data"));
+                result.put("error", response.get("error"));
+            }
+        } catch (HttpStatusCodeException e) {
+            result.put("success", false);
+            result.put("data", null);
+            result.put("error", e.getStatusCode().value() == 404
+                    ? "Python 侧没有注册工具 " + toolName + "（当前 Python 只有 4 个内置实现）"
+                    : "Python 返回 HTTP " + e.getStatusCode().value() + ": " + e.getResponseBodyAsString());
+        } catch (ResourceAccessException e) {
+            result.put("success", false);
+            result.put("data", null);
+            result.put("error", "连不上 Python 服务 http://localhost:8000，请先启动它：" + e.getMessage());
+        } catch (Exception e) {
+            result.put("success", false);
+            result.put("data", null);
+            result.put("error", "调用 Python 失败：" + e.getMessage());
         }
-        mockResult.put("data", data);
-        mockResult.put("error", null);
-        mockResult.put("durationMs", 85);
-        return mockResult;
+
+        result.put("durationMs", (int) (System.currentTimeMillis() - startTime));
+        return result;
     }
 
     // ==================== 正式执行（写流水） ====================
