@@ -17,6 +17,7 @@ import {
   type ConversationSummary
 } from '../api/conversations';
 import AgentPickerModal from '../components/AgentPickerModal';
+import { useSearchParams } from 'react-router-dom';
 import ConversationHistory from '../components/ConversationHistory';
 import {
   DEFAULT_MOCK_AGENT_ID,
@@ -103,6 +104,9 @@ function mergeChatMessages(
 }
 
 export default function ChatPage() {
+  const [searchParams] = useSearchParams();
+  const previewMode = searchParams.get('preview') === 'true';
+  const previewAgentId = searchParams.get('agentId');
   const [text, setText] = useState('');
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -133,6 +137,14 @@ export default function ChatPage() {
   const historyRequestRef = useRef(0);
   const initialHistoryRequestedRef = useRef(false);
   const activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
+
+  useEffect(() => {
+    if (previewMode && previewAgentId) {
+      setSelectedAgentId(previewAgentId);
+      setSelectedAgentName(null);
+      setAgentPickerOpen(false);
+    }
+  }, [previewMode, previewAgentId]);
   const messages = activeSession?.messages ?? [];
   const selectedConversationId = activeSession?.conversationId ?? null;
   const nextCursor =
@@ -535,7 +547,7 @@ export default function ChatPage() {
             ...(activeSession?.conversationId
               ? { conversationId: activeSession.conversationId }
               : {}),
-            isPreview: false
+            isPreview: previewMode
           },
           handlers,
           {
