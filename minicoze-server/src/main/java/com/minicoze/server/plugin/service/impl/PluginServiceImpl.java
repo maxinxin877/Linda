@@ -20,6 +20,7 @@ import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
 import com.minicoze.server.plugin.vo.ToolInvokeVO;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -35,16 +36,27 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+/**
+ * Service implementation for plugin management and operations.
+ * Handles CRUD operations for plugins and tools, as well as tool invocation.
+ */
 @Service
 public class PluginServiceImpl implements PluginService {
 
+    /**
+     * Data access mappers for entities
+     */
     private final PluginMapper pluginMapper;
     private final PluginToolMapper toolMapper;
     private final PluginInvocationMapper invocationMapper;
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
 
-    // 🔴 1. 定义内置工具白名单（根据朱涛的文档）
+    // 🔴 读取配置中的 AI 服务地址，防止在 Docker 环境下 localhost 失效
+    @Value("${minicoze.ai.base-url}")
+    private String aiBaseUrl;
+
+    // 定义内置工具白名单（根据朱涛的文档）
     private static final List<String> BUILT_IN_TOOLS = Arrays.asList(
             "system__get_current_time",
             "system__echo_text",
@@ -106,7 +118,7 @@ public class PluginServiceImpl implements PluginService {
     public PluginDetailVO addTool(String pluginId, CreatePluginToolRequestDTO request) {
         PluginEntity plugin = getPluginOrThrow(pluginId);
 
-        // 🔴 2. 核心拦截：一期暂不支持自定义工具，仅支持白名单内置工具
+        // 核心拦截：一期暂不支持自定义工具，仅支持白名单内置工具
         if (!BUILT_IN_TOOLS.contains(request.getCode())) {
             throw new BusinessException(ErrorCode.PARAM_INVALID,
                     "一期系统暂不支持自定义工具，仅支持内置工具");
@@ -186,10 +198,21 @@ public class PluginServiceImpl implements PluginService {
         invocation.setStartedAt(LocalDateTime.now());
         invocationMapper.insert(invocation);
 
+        // catch 分支要把实际请求的 URL 打出来，所以提到 try 外声明
+        String pythonUrl = null;
         try {
             validateArgs(tool, args);
 
-            String pythonUrl = "http://localhost:8000/ai/tools/" + toolCode + "/invoke";
+            // 🔴 base-url 归一化：去掉结尾所有 "/"。
+            //   配成 "http://localhost:8000/" → 拼出 "//ai/tools/..."，
+            //   配成 "http://localhost:8000/ai" → 拼出 "/ai/ai/tools/..."，
+            //   两种都是 FastAPI 的 404 {"detail":"Not Found"}，且完全看不出是 URL 拼错。
+            String base = aiBaseUrl == null ? "" : aiBaseUrl.trim();
+            while (base.endsWith("/")) {
+                base = base.substring(0, base.length() - 1);
+            }
+            pythonUrl = base + "/ai/tools/" + toolCode + "/invoke";
+
             Map<String, Object> requestBody = new HashMap<>();
             requestBody.put("args", objectMapper.convertValue(args, Map.class));
 
@@ -226,10 +249,14 @@ public class PluginServiceImpl implements PluginService {
             long duration = System.currentTimeMillis() - startTime;
             invocation.setStatus("failed");
             invocation.setDurationMs((int) duration);
-            invocation.setErrorSummary(e.getMessage());
+            // 🔴 带上实际请求的 URL 与异常类型：否则只看到"调用失败"，无法判断是
+            //    base-url 拼错、Python 服务没起、还是工具名不在 AVAILABLE_TOOLS 里。
+            String reason = "url=" + pythonUrl + " cause=" + e.getClass().getSimpleName()
+                    + ": " + e.getMessage();
+            invocation.setErrorSummary(reason);
             invocation.setFinishedAt(LocalDateTime.now());
             invocationMapper.updateById(invocation);
-            return new ToolInvokeVO(toolCallId, false, null, "Java调Python失败: " + e.getMessage(), 0);
+            return new ToolInvokeVO(toolCallId, false, null, "Java调Python失败(" + reason + ")", 0);
         }
     }
 
@@ -252,9 +279,7 @@ public class PluginServiceImpl implements PluginService {
     @Override
     public String getToolCodeByPluginAndCode(Long pluginId, String toolCode, String fullToolCode) {
         if (pluginId == null) throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 不能为空");
-        if (toolCode == null || toolCode.isBlank()) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "tool_code 不能为空");
-        }
+        if (toolCode == null || toolCode.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "tool_code 不能为空");
 
         PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
                 .eq(PluginToolEntity::getPluginId, pluginId)
