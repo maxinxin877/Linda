@@ -91,7 +91,7 @@ function AppLayout() {
     { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件市场</Link> },
     // 文档页是核心 D 的交付物（/app/docs）；这里直接指过去，避免点进来是空白占位页
   { key: '/app/docs', icon: <ApiOutlined />, label: <Link to="/app/docs">API / SDK</Link> },
-    // 核心 D：API Key 管理（6 接口）。/app/docs、/app/try 只挂路由不进菜单
+    // 核心 D：API Key 管理（6 接口）。/app/try 是调试工具，只挂路由不进菜单
     { key: '/app/keys', icon: <KeyOutlined />, label: <Link to="/app/keys">API Key</Link> },
     { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
     ];
@@ -164,10 +164,23 @@ function AppLayout() {
         { title: '插件详情' },
       ];
     }
-    if (pathname === '/app/sdk') {
+    // /app/sdk 是历史路径，内容已与 /app/docs 相同，面包屑按同一级处理
+    if (pathname === '/app/sdk' || pathname === '/app/docs') {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: 'API/SDK' },
+      ];
+    }
+    if (pathname === '/app/keys') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: 'API Key' },
+      ];
+    }
+    if (pathname === '/app/try') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: 'API 试用' },
       ];
     }
     if (pathname === '/app/settings') {
