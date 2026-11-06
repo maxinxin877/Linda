@@ -14,9 +14,9 @@ import java.time.LocalDateTime;
 /**
  * 调用流水写入器。
  *
- * <p>⚠️ <b>所有写库都吞异常</b>：日志是旁路，绝不能因为记日志失败反过来把业务调用搞挂。
+ *  所有写库都吞异常：日志是旁路，绝不能因为记日志失败反过来把业务调用搞挂。
  *
- * <p>占位行的识别：占位行<b>没有状态列</b>，靠「token 全 NULL + error_code 空」隐式判断。
+ * 占位行的识别：占位行没有状态列，靠「token 全 NULL + error_code 空」隐式判断。
  */
 @Service
 public class ApiCallLogWriter {
@@ -127,7 +127,7 @@ public class ApiCallLogWriter {
             row.setRequestBody(truncate(row.getRequestBody()));
             row.setResponseBody(truncate(row.getResponseBody()));
             row.setUserAgent(truncate(row.getUserAgent()));
-            // 🔴 必须真正落库：这是限流拒绝场景的一次性完整行，不走 begin/finish
+            //  必须真正落库：这是限流拒绝场景的一次性完整行，不走 begin/finish
             apiCallLogMapper.insert(row);
 
         } catch (Exception e) {
@@ -159,7 +159,7 @@ public class ApiCallLogWriter {
     /**
      * 某把 Key 今日（零点起）已消耗的单数，限流拦截器专用。
      *
-     * <p>⚠️ 计数已排除 error_code=42900 的行（限流拒绝本身不占配额，否则重复计数），
+     *  计数已排除 error_code=42900 的行（限流拒绝本身不占配额，否则重复计数），
      * 占位行也算一单（真实调用，只是还没落定）。
      */
     public long countTodayUsed(Long apiKeyId) {

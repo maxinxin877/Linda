@@ -2,6 +2,7 @@ package com.minicoze.server.common;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.exception.BusinessException;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
 import java.io.IOException;
@@ -26,6 +27,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
  * 全局异常处理。
  * 状态码取 ErrorCode.getHttpStatus()，不用「按 code 段推断」：新增码落在区间外时区间推断会
  * 静默变 200，字段漏了则编译不过。
+ * 唯一例外是 API Key 域（对外开放面）：4xxxx 业务码必须落成真实 400，见 paramErrorStatus。
  * 手写响应体而不走 @ResponseBody：SSE 接口的 Accept 只有 text/event-stream，
  * 走内容协商会二次失败并抛栈。
  */
@@ -42,10 +44,11 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 业务异常。状态码按 ErrorCode 逐条取值。
+     * 业务异常。状态码按 ErrorCode 逐条取值，对外 API 的 4xxxx 再抬成 400。
      */
     @ExceptionHandler(BusinessException.class)
-    public void handleBusinessException(BusinessException ex, HttpServletResponse response) throws IOException {
+    public void handleBusinessException(BusinessException ex, HttpServletRequest request,
+                                        HttpServletResponse response) throws IOException {
         int code = ex.getCode();
 
         // 正常路径带枚举对象，直接取状态位
@@ -65,34 +68,40 @@ public class GlobalExceptionHandler {
         } else {
             status = HttpStatus.OK;
         }
+        // 枚举声明的是 200 且码属 4xxxx 时，只有对外 API 需要抬成 400
+        if (status == HttpStatus.OK) {
+            status = paramErrorStatus(request, code);
+        }
         write(response, status, Result.fail(code, ex.getMessage()));
     }
 
     /** @Valid 校验失败 */
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public void handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
+    public void handleMethodArgumentNotValid(MethodArgumentNotValidException ex, HttpServletRequest request,
                                              HttpServletResponse response) throws IOException {
         String detail = ex.getBindingResult().getFieldErrors().stream()
                 .map(error -> error.getField() + ": " + error.getDefaultMessage())
                 .collect(Collectors.joining("; "));
-        write(response, HttpStatus.OK, Result.fail(ErrorCode.PARAM_INVALID.getCode(),
-                detail.isEmpty() ? ErrorCode.PARAM_INVALID.getMessage() : detail));
+        write(response, paramErrorStatus(request, ErrorCode.PARAM_INVALID.getCode()),
+                Result.fail(ErrorCode.PARAM_INVALID.getCode(),
+                        detail.isEmpty() ? ErrorCode.PARAM_INVALID.getMessage() : detail));
     }
 
     /** 方法参数约束校验失败 */
     @ExceptionHandler(ConstraintViolationException.class)
-    public void handleConstraintViolation(ConstraintViolationException ex,
+    public void handleConstraintViolation(ConstraintViolationException ex, HttpServletRequest request,
                                           HttpServletResponse response) throws IOException {
-        write(response, HttpStatus.OK,
+        write(response, paramErrorStatus(request, ErrorCode.PARAM_INVALID.getCode()),
                 Result.fail(ErrorCode.PARAM_INVALID.getCode(), ex.getMessage()));
     }
 
     /** 请求体不可读（如 JSON 格式错误），按参数问题处理 */
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public void handleMessageNotReadable(HttpMessageNotReadableException ex,
+    public void handleMessageNotReadable(HttpMessageNotReadableException ex, HttpServletRequest request,
                                          HttpServletResponse response) throws IOException {
         log.warn("request body not readable: {}", ex.getMessage());
-        write(response, HttpStatus.OK, Result.fail(ErrorCode.PARAM_INVALID));
+        write(response, paramErrorStatus(request, ErrorCode.PARAM_INVALID.getCode()),
+                Result.fail(ErrorCode.PARAM_INVALID));
     }
 
     /**
@@ -100,18 +109,18 @@ public class GlobalExceptionHandler {
      * 属于参数问题，必须回 40000。
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
-    public void handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+    public void handleTypeMismatch(MethodArgumentTypeMismatchException ex, HttpServletRequest request,
                                    HttpServletResponse response) throws IOException {
         log.warn("argument type mismatch: name={} value={}", ex.getName(), ex.getValue());
-        writeWithCode(response, ErrorCode.PARAM_INVALID, "参数 " + ex.getName() + " 格式非法");
+        writeWithCode(request, response, ErrorCode.PARAM_INVALID, "参数 " + ex.getName() + " 格式非法");
     }
 
     /** 必填请求参数缺失（如 /auth/oauth/callback 漏 provider）：客户端错误，不能落兜底 500 */
     @ExceptionHandler(MissingServletRequestParameterException.class)
-    public void handleMissingParam(MissingServletRequestParameterException ex,
+    public void handleMissingParam(MissingServletRequestParameterException ex, HttpServletRequest request,
                                    HttpServletResponse response) throws IOException {
         log.warn("missing request parameter: {}", ex.getParameterName());
-        writeWithCode(response, ErrorCode.PARAM_INVALID, "缺少必要参数: " + ex.getParameterName());
+        writeWithCode(request, response, ErrorCode.PARAM_INVALID, "缺少必要参数: " + ex.getParameterName());
     }
 
     /** Accept 头无法满足（406）：不写 body，且不计入兜底 500 */
@@ -188,14 +197,35 @@ public class GlobalExceptionHandler {
     /**
      * 按错误码 + 自定义消息写响应。
      */
-    private void writeWithCode(HttpServletResponse response, ErrorCode code, String message)
-            throws IOException {
+    private void writeWithCode(HttpServletRequest request, HttpServletResponse response,
+                               ErrorCode code, String message) throws IOException {
         HttpStatus status = HttpStatus.resolve(code.getHttpStatus());
         if (status == null) {
             log.warn("ErrorCode {} 的 httpStatus={} 非法，兜底 200", code.name(), code.getHttpStatus());
             status = HttpStatus.OK;
         }
+        if (status == HttpStatus.OK) {
+            status = paramErrorStatus(request, code.getCode());
+        }
         write(response, status, Result.fail(code.getCode(), message));
+    }
+
+    /**
+     * 4xxxx 业务码的响应状态：内部接口维持 200，对外 API 抬成 400。
+     *
+     * 内部接口按项目约定用 body.code 区分业务失败（前端 unwrap 已按此实现），
+     * 一旦改成 4xx，前端错误拦截器会走另一条路径，instanceof ApiError 的分支全部失效。
+     * 对外 API 相反：网关、APM、Nginx 只看状态码，参数错误返回 200 会被统计成成功，
+     * 付费方看到的成功率永远是 100%，且 OpenAPI 契约里 401/404/429/502 都用真实码，
+     * 唯独参数错误藏在 200 里，客户端无法用一套逻辑判断。
+     * 分档跟着认证域走，域边界见 ApiPathDomains。
+     */
+    private HttpStatus paramErrorStatus(HttpServletRequest request, int code) {
+        // 只抬 4xxxx 这一段：5xxxx 与 3xxxx 的枚举本身已经声明了真实状态码，不该被这里覆盖
+        if (code < 40000 || code >= 50000) {
+            return HttpStatus.OK;
+        }
+        return ApiPathDomains.isApiKeyDomain(request) ? HttpStatus.BAD_REQUEST : HttpStatus.OK;
     }
 
     /** 直接写统一结构 JSON */

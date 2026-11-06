@@ -8,15 +8,15 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * API Key 限流器（核心 D），两道闸：
- * <ul>
- *   <li><b>QPS</b> —— 内存滑动窗口（1s），快、无 IO；重启清零（短窗口统计，丢了无所谓）</li>
- *   <li><b>日配额</b> —— 查 api_call_log 当日 count，必须准所以落库</li>
- * </ul>
+ * 
+ *   QPS —— 内存滑动窗口（1s），快、无 IO；重启清零（短窗口统计，丢了无所谓）
+ *   日配额 —— 查 api_call_log 当日 count，必须准所以落库
+ * 
  *
- * <p>⚠️ 配额从 {@link com.minicoze.server.openapi.ApiKeyContext} 拿：鉴权过滤器已经把
- * qpsLimit / dailyLimit 绑进上下文，这里<b>不用再查库</b>。
+ *  配额从 {@link com.minicoze.server.openapi.ApiKeyContext} 拿：鉴权过滤器已经把
+ * qpsLimit / dailyLimit 绑进上下文，这里不用再查库。
  *
- * <p>⚠️ 计数排除 error_code=42900（限流拒绝不占配额），见 ApiCallLogMapper#countQuotaUsed。
+ *  计数排除 error_code=42900（限流拒绝不占配额），见 ApiCallLogMapper#countQuotaUsed。
  */
 @Component
 public class ApiKeyRateLimiter {
@@ -31,7 +31,7 @@ public class ApiKeyRateLimiter {
     /**
      * QPS 滑动窗口，key = apiKeyId。
      *
-     * <p>条目不主动删除：数量以 api_key 表为上界，队列本身在滑动中自我修剪，不会无限增长。
+     * 条目不主动删除：数量以 api_key 表为上界，队列本身在滑动中自我修剪，不会无限增长。
      */
     private final ConcurrentHashMap<Long, Deque<Long>> qpsWindows = new ConcurrentHashMap<>();
 
@@ -63,7 +63,7 @@ public class ApiKeyRateLimiter {
     }
 
     /**
-     * 日配额是否已用尽。⚠️ 计数排除 error_code=42900 的行。
+     * 日配额是否已用尽。 计数排除 error_code=42900 的行。
      */
     public boolean isDailyQuotaExhausted(Long apiKeyId, Integer dailyLimit) {
         if (apiKeyId == null || dailyLimit == null || dailyLimit <= 0) {

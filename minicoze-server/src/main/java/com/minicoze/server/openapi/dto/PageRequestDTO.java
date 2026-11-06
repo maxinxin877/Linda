@@ -6,7 +6,7 @@ import jakarta.validation.constraints.Min;
 /**
  * 分页请求 DTO。
  *
- * <p>page 从 1 开始，pageSize 上限 100（超限直接返回 40000），见接口文档 §1.5。
+ * page 从 1 开始，pageSize 上限 100（超限直接返回 40000），见接口文档 §1.5。
  */
 public class PageRequestDTO {
 

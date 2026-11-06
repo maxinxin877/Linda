@@ -29,7 +29,7 @@ const stepItems = [
         <div style={{ marginTop: 8 }}>
             <Text type="secondary">去「Agent 搭建」页面，给你的 AI 取个名字，写下它的专属 Prompt（提示词），并挂载刚才创建的知识库或插件。</Text>
             <br />
-            <Link to="/app/agent">
+            <Link to="/app/agents">
             <Button type="link" size="small" style={{ padding: 0, marginTop: 8 }}>去搭建agent →</Button>
             </Link>
         </div>

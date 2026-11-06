@@ -1,4 +1,6 @@
-package com.minicoze.sdk;
+package com.minicoze.sdk.example;
+
+import com.minicoze.sdk.MinicozeClient;
 
 import com.minicoze.sdk.exception.MinicozeException;
 import com.minicoze.sdk.handler.StreamHandler;
@@ -14,7 +16,8 @@ public class RateLimitCase {
     // Key 从环境变量读取，仓库里不落明文（架构文档 §13 验收项）
     private static final String API_KEY = System.getenv("MINICOZE_API_KEY");
 
-    private static final String AGENT_ID = "123";
+    // agentId 也走环境变量：不同环境可用的 Agent 不一样，写死会让示例换个环境就跑不通
+    private static final String AGENT_ID = System.getenv().getOrDefault("MINICOZE_AGENT_ID", "123");
 
     public static void main(String[] args) {
         if (API_KEY == null || API_KEY.isBlank()) {
@@ -23,7 +26,7 @@ public class RateLimitCase {
             return;
         }
         MinicozeClient client = MinicozeClient.builder()
-                .baseUrl("http://localhost:8080/api")
+                .baseUrl(System.getenv().getOrDefault("MINICOZE_BASE_URL", "http://localhost:8080/api"))
                 .apiKey(API_KEY)
                 // 关掉重试，否则会退避重试 3 轮，等十几秒才抛
                 .retryPolicy(RetryPolicy.disabled())

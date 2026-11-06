@@ -1,0 +1,1086 @@
+.workflow-editor {
+  --color-primary: #ed9ac6;
+  --color-primary-dark: #e79fd8;
+  --color-primary-light: #e997b8e6;
+  --color-primary-pale: #fce8f0;
+  --color-primary-shadow: rgba(237, 154, 198, 0.1);
+  --color-primary-shadow-hover: rgba(237, 154, 198, 0.3);
+}
+
+/* 页面整体 */
+.workflow-editor {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f7f8fa;
+  color: #30352f;
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+}
+
+/* 顶部 Header */
+.workflow-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 60px;
+  padding: 0 28px;
+  background: #ffffff;
+  border: none;
+  border-radius: 0;
+}
+
+.workflow-header__info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.workflow-back-button {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: #aa6b88;
+}
+
+.workflow-back-button:hover {
+  color: var(--color-primary-dark);
+}
+
+.workflow-header__info strong {
+  color: #344b37;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+}
+
+.workflow-subtitle {
+  color: #92988f;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* 主画布 */
+.workflow-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #f7f8fa;
+}
+
+/* React Flow 填满画布 */
+.workflow-canvas .react-flow {
+  width: 100%;
+  height: 100%;
+  background: #f7f8fa;
+}
+
+/* 节点卡片 */
+.workflow-canvas .react-flow__node {
+  min-width: 120px;
+  padding: 12px 18px;
+  border: 1px solid #eadde5;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #594450;
+  font-size: 13px;
+  box-shadow: 0 2px 8px var(--color-primary-shadow);
+}
+
+/* 节点选中状态 */
+.workflow-canvas .react-flow__node.selected {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-shadow);
+}
+
+/* 开始节点 */
+.workflow-canvas .react-flow__node-input {
+  border-color: #b8d0b7;
+  background: #f3f8f0;
+}
+
+/* 结束节点 */
+.workflow-canvas .react-flow__node-output {
+  border-color: #e6d5a9;
+  background: #fffaf0;
+}
+
+/* 连线 */
+.workflow-canvas .react-flow__edge-path {
+  stroke: #d6a8c1;
+  stroke-width: 1.6;
+}
+
+/* 连线箭头 */
+.workflow-canvas .react-flow__arrowhead {
+  fill: #d6a8c1;
+}
+
+/* 左下角画布控制器 */
+.workflow-canvas .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid #f0dce6;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px var(--color-primary-shadow);
+}
+
+.workflow-canvas .react-flow__controls-button {
+  width: 30px;
+  height: 30px;
+  border-bottom: 1px solid #f5eaf0;
+  background: #ffffff;
+  fill: #697568;
+}
+
+.workflow-canvas .react-flow__controls-button:hover {
+  background: var(--color-primary-pale);
+}
+
+/* ========================================
+   底部工具栏：一个圆角外框包住两个按钮
+   ======================================== */
+.workflow-toolbar {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  z-index: 10;
+
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  padding: 6px;
+  border: 1px solid #f0dce6;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.97);
+
+  box-shadow:
+    0 4px 18px var(--color-primary-shadow),
+    0 1px 3px rgba(50, 30, 40, 0.04);
+
+  transform: translateX(-50%);
+}
+
+/* 工具栏按钮基础样式 */
+.workflow-toolbar__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+
+  height: 38px;
+  padding: 0 15px;
+
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: #65505d;
+
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.15s ease;
+}
+
+/* 普通按钮悬停 */
+.workflow-toolbar__button:hover {
+  border-color: #f5d9e7;
+  background: var(--color-primary-pale);
+  color: #a84f7c;
+}
+
+/* 点击反馈 */
+.workflow-toolbar__button:active {
+  transform: translateY(1px);
+}
+
+/* 添加节点主按钮 */
+.workflow-toolbar__button--primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: #ffffff;
+  box-shadow: 0 2px 6px var(--color-primary-shadow);
+}
+
+.workflow-toolbar__button--primary:hover {
+  border-color: var(--color-primary-dark);
+  background: var(--color-primary-dark);
+  color: #ffffff;
+  box-shadow: 0 3px 10px var(--color-primary-shadow-hover);
+}
+
+/* 缩略图激活状态 */
+.workflow-toolbar__button--active {
+  border-color: #f0c6dc;
+  background: var(--color-primary-pale);
+  color: #a84f7c;
+}
+
+/* 工具栏图标 */
+.toolbar-plus {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.toolbar-thumbnail-icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+
+/* ========================================
+   添加节点菜单：独立悬浮面板
+   ======================================== */
+.workflow-node-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 12px);
+  z-index: 11;
+
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  width: 192px;
+  padding: 7px;
+
+  border: 1px solid #f1dce7;
+  border-radius: 12px;
+  background: #ffffff;
+
+  box-shadow:
+    0 10px 30px rgba(237, 154, 198, 0.16),
+    0 3px 8px rgba(60, 35, 50, 0.05);
+
+  animation: node-menu-appear 0.16s ease-out;
+}
+
+/* 菜单选项 */
+.workflow-node-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #51434c;
+
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+
+  cursor: pointer;
+
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+/* 菜单选项悬停 */
+.workflow-node-menu__item:hover {
+  border-color: #f7dce9;
+  background: var(--color-primary-pale);
+  color: #a84f7c;
+}
+
+/* 菜单节点图标 */
+.node-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+
+  width: 30px;
+  height: 30px;
+
+  border: 1px solid #f0dce6;
+  border-radius: 8px;
+  background: #fff7fb;
+  color: #bd7098;
+
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 悬停时图标同步强调 */
+.workflow-node-menu__item:hover .node-menu-icon {
+  border-color: #edc1d8;
+  background: #ffffff;
+  color: #a84f7c;
+}
+
+/* 菜单出现动画 */
+@keyframes node-menu-appear {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 右下角缩略图 */
+.workflow-canvas .react-flow__minimap {
+  right: 16px;
+  bottom: 16px;
+  overflow: hidden;
+  border: 1px solid #f1dce7;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 2px 10px var(--color-primary-shadow);
+}
+
+/* 小屏幕适配 */
+@media (max-width: 600px) {
+  .workflow-header {
+    height: 54px;
+    padding: 0 16px;
+  }
+
+  .workflow-header__info {
+    gap: 10px;
+  }
+
+  .workflow-toolbar {
+    bottom: 16px;
+    gap: 4px;
+    padding: 5px;
+  }
+
+  .workflow-toolbar__button {
+    height: 36px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .workflow-node-menu {
+    width: 176px;
+  }
+}
+
+.workflow-action-status {
+  padding: 8px 28px;
+  border-bottom: 1px solid #f0e4ea;
+  background: #fffafd;
+  font-size: 12px;
+}
+
+.workflow-action-status--success {
+  color: #52754f;
+}
+
+/* ================================
+   节点配置抽屉
+   ================================ */
+
+.node-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 20;
+
+  width: min(360px, calc(100vw - 24px));
+  height: 100%;
+
+  box-sizing: border-box;
+
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+
+  background: #ffffff;
+  border-left: 1px solid #f1dce7;
+
+  box-shadow: -6px 0 20px rgba(237, 154, 198, 0.1);
+}
+
+/* 抽屉顶部 */
+.node-drawer__header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 64px;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  padding: 0 20px;
+
+  background: #ffffff;
+  border-bottom: 1px solid #f3e8ee;
+}
+
+/* 节点名称 */
+.node-drawer__header h3 {
+  margin: 0;
+
+  color: #344b37;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* 关闭按钮 */
+.node-drawer__header button {
+  width: 32px;
+  height: 32px;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  border: none;
+  border-radius: 8px;
+
+  background: transparent;
+  color: #92988f;
+
+  font-size: 22px;
+  line-height: 1;
+
+  cursor: pointer;
+}
+
+.node-drawer__header button:hover {
+  background: #fce8f0;
+  color: #a84f7c;
+}
+
+.node-drawer__header button svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.node-drawer__header button:focus-visible {
+  outline: 2px solid #ed9ac6;
+  outline-offset: 2px;
+}
+
+/* 抽屉内容区域 */
+.node-drawer__content {
+  padding: 20px 20px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 配置项标签 */
+.node-drawer__content label {
+  color: #344b37;
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+/* 输入框和文本域 */
+.node-drawer__content input,
+.node-drawer__content textarea {
+  width: 100%;
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+
+  border: 1px solid #ead7e1;
+  border-radius: 8px;
+
+  background: #fff;
+  color: #493943;
+  font: inherit;
+  font-size: 13px;
+
+  outline: none;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+/* 输入框聚焦状态 */
+.node-drawer__content input:focus,
+.node-drawer__content textarea:focus {
+  border-color: #ed9ac6;
+  box-shadow: 0 0 0 3px rgba(237, 154, 198, 0.12);
+}
+
+/* 多行输入框 */
+.node-drawer__content textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+
+/* 开始节点：输入参数配置区 */
+.start-input-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 16px;
+  background: #fff8fb;
+  border: 1px solid #f5dce8;
+  border-radius: 10px;
+}
+
+/* 参数字段标签 */
+.start-input-item label {
+  margin-top: 4px;
+  color: #75566a;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* 参数名称输入框、类型选择框 */
+.start-input-item input[type="text"],
+.start-input-item select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: 10px 12px;
+  color: #493943;
+  font-size: 13px;
+  background: #ffffff;
+  border: 1px solid #ead7e1;
+  border-radius: 8px;
+  outline: none;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+/* 参数说明文本框 */
+.start-input-item textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 72px;
+  padding: 10px 11px;
+  color: #493943;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  background: #ffffff;
+  border: 1px solid #ead7e1;
+  border-radius: 8px;
+  outline: none;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+/* 输入框聚焦效果 */
+.start-input-item input[type="text"]:focus,
+.start-input-item select:focus,
+.start-input-item textarea:focus {
+  border-color: #ed9ac6;
+  box-shadow: 0 0 0 3px rgba(237, 154, 198, 0.12);
+}
+
+/* 必填项复选框 */
+.start-input-item input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 4px;
+  accent-color: #ed9ac6;
+  cursor: pointer;
+}
+
+/* 输入参数标题 */
+.node-drawer__content h4 {
+  margin: 0 0 14px;
+  color: #493943;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* 配置抽屉下拉框 */
+.node-drawer select,
+.start-input-item select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 36px 8px 12px;
+
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #493943;
+
+  background-color: #fff;
+  border: 1px solid #ead7e1;
+  border-radius: 8px;
+
+  cursor: pointer;
+  outline: none;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease;
+}
+
+/* 鼠标悬停 */
+.node-drawer select:hover,
+.start-input-item select:hover {
+  border-color: #e9b3cf;
+  background-color: #fffafd;
+}
+
+/* 聚焦状态 */
+.node-drawer select:focus,
+.start-input-item select:focus {
+  border-color: #ed9ac6;
+  box-shadow: 0 0 0 3px rgba(237, 154, 198, 0.14);
+}
+
+/* 下拉选项 */
+.node-drawer select option,
+.start-input-item select option {
+  color: #493943;
+  background-color: #fff;
+  font-size: 13px;
+}
+
+/* 禁用状态 */
+.node-drawer select:disabled,
+.start-input-item select:disabled {
+  color: #a99aa3;
+  background-color: #f8f3f6;
+  cursor: not-allowed;
+  opacity: 0.8;
+}
+
+/* 添加参数按钮 */
+.start-add-input-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 8px 14px;
+  margin-top: 10px;
+  color: #c66d9d;
+  background: #fce8f0;
+  border: 1px solid #f3c8dc;
+  border-radius: 7px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.start-add-input-button:hover {
+  color: #a94f80;
+  background: #f9d8e7;
+  border-color: #e9a9c9;
+}
+
+.start-add-input-button:active {
+  transform: scale(0.98);
+}
+
+/* 删除参数按钮 */
+.start-delete-input-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 5px 10px;
+  color: #b96b83;
+  background: #fff;
+  border: 1px solid #efd5de;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.start-delete-input-button:hover {
+  color: #a43f60;
+  background: #fff0f4;
+  border-color: #e6a6ba;
+}
+
+.start-delete-input-button:active {
+  transform: scale(0.97);
+}
+
+.start-add-input-button:focus-visible,
+.start-delete-input-button:focus-visible {
+  outline: 2px solid #ed9ac6;
+  outline-offset: 2px;
+}
+
+/* 运行参数表单字段 */
+.workflow-run-parameter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #f1e3ea;
+  border-radius: 10px;
+  background: #fffafd;
+}
+
+.workflow-run-parameter label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #553e4b;
+  font-size: 13px;
+}
+
+.workflow-run-parameter label span {
+  color: #a18794;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.workflow-run-parameter > p {
+  margin: 0;
+  color: #97868f;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 运行结果面板 */
+.workflow-run-result-panel {
+  position: absolute;
+  right: 24px;
+  bottom: 82px;
+  left: 24px;
+  z-index: 30;
+  display: flex;
+  max-height: min(500px, calc(100vh - 160px));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #efdae5;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #4b3e46;
+  box-shadow: 0 16px 48px rgba(61, 38, 49, 0.18);
+}
+
+.workflow-run-result-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #f1e5eb;
+  background: #fffafd;
+}
+
+.workflow-run-result-panel__header > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.workflow-run-result-panel__header h2 {
+  margin: 0;
+  color: #443740;
+  font-size: 17px;
+}
+
+.workflow-run-result-panel__header button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #9f9097;
+  cursor: pointer;
+}
+
+.workflow-run-result-panel__header button:hover {
+  background: #fce8f0;
+  color: #a84f7c;
+}
+
+.workflow-run-result-panel__header button svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.workflow-run-result-panel__status {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.workflow-run-result-panel__status--running {
+  background: #edf1ff;
+  color: #5266c9;
+}
+
+.workflow-run-result-panel__status--success {
+  background: #edf8ef;
+  color: #4e7953;
+}
+
+.workflow-run-result-panel__status--error {
+  background: #fff0f3;
+  color: #ad4058;
+}
+
+.workflow-run-result-panel__body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 20px 20px;
+}
+
+.workflow-run-result-panel__loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 110px;
+  color: #7f7480;
+  font-size: 13px;
+}
+
+.workflow-run-result-panel__spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid #f0d8e4;
+  border-top-color: var(--color-primary-dark);
+  border-radius: 50%;
+  animation: workflow-run-spin 0.8s linear infinite;
+}
+
+@keyframes workflow-run-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.workflow-run-result-panel__error {
+  padding: 12px 14px;
+  border: 1px solid #f1cdd5;
+  border-radius: 9px;
+  background: #fff5f7;
+}
+
+.workflow-run-result-panel__error h3,
+.workflow-run-result-section h3 {
+  margin: 0 0 9px;
+  color: #4e4149;
+  font-size: 13px;
+}
+
+.workflow-run-result-panel__error pre,
+.workflow-run-result-section pre,
+.workflow-run-node-results pre,
+.workflow-run-result-json pre {
+  max-height: 220px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 7px;
+  background: #f8f5f7;
+  color: #4f454c;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.workflow-run-result-panel__error pre {
+  background: #ffffff;
+  color: #a9364f;
+}
+
+.workflow-run-result-section {
+  margin-bottom: 16px;
+}
+
+.workflow-run-result-section__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.workflow-run-result-section__title h3 {
+  margin: 0;
+}
+
+.workflow-run-result-section__title span {
+  color: #a28e98;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+}
+
+.workflow-run-node-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.workflow-run-node-results article {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #f0e4ea;
+  border-radius: 9px;
+  background: #fffafd;
+}
+
+.workflow-run-node-results header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.workflow-run-node-results header span {
+  color: #867680;
+  font-size: 11px;
+}
+
+.workflow-run-node-results h4 {
+  margin: 8px 0 5px;
+  color: #806f79;
+  font-size: 11px;
+}
+
+.workflow-run-node-results__error pre {
+  color: #a9364f;
+}
+
+.workflow-run-result-panel__duration {
+  margin: 0 0 14px;
+  color: #8b7b84;
+  font-size: 12px;
+}
+
+.workflow-run-result-json {
+  border-top: 1px solid #f1e5eb;
+  padding-top: 13px;
+}
+
+.workflow-run-result-json summary {
+  margin-bottom: 10px;
+  color: #806f79;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (max-width: 680px) {
+  .workflow-run-result-panel {
+    right: 12px;
+    bottom: 68px;
+    left: 12px;
+    max-height: 58vh;
+  }
+
+  .workflow-run-result-panel__header,
+  .workflow-run-result-panel__body {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+}
+
+/* 顶部操作区：统一控制按钮布局 */
+.workflow-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.workflow-header__info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.workflow-name-title {
+  max-width: 280px;
+  overflow: hidden;
+  color: #3f3540;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-name-input {
+  width: 240px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid #ed9ac6;
+  border-radius: 8px;
+  outline: none;
+  background: #fffafd;
+  color: #3f3540;
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: 0 0 0 3px rgba(237, 154, 198, 0.12);
+}
+
+.workflow-name-edit-button {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: #c16d9d;
+}

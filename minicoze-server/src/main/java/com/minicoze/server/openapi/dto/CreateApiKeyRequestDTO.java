@@ -7,7 +7,7 @@ import jakarta.validation.constraints.Size;
 /**
  * 创建 API Key 的请求体，见接口文档 §3.2。
  *
- * <p>{@code qpsLimit} / {@code dailyLimit} 传 null 时由数据库默认值兜底（10 / 1000），
+ * {@code qpsLimit} / {@code dailyLimit} 传 null 时由数据库默认值兜底（10 / 1000），
  * 此处只校验下限，不在这里写默认值 —— 避免代码和 DDL 两处维护同一个数字，
  * 将来改配额默认值只改一处即可。
  */

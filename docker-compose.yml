@@ -33,6 +33,8 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-dev}
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      ALIYUN_OSS_ACCESS_KEY_ID: ${ALIYUN_OSS_ACCESS_KEY_ID}
+      ALIYUN_OSS_ACCESS_KEY_SECRET: ${ALIYUN_OSS_ACCESS_KEY_SECRET}
       # 完整 URL 优先；未设置时 application.yml 用 POSTGRES_HOST/PORT/DB 组合
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/minicoze}
       POSTGRES_HOST: ${POSTGRES_HOST:-postgres}
@@ -53,6 +55,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-minicoze-dev-only-secret-please-change-me-32bytes}
       JWT_EXPIRE_SECONDS: ${JWT_EXPIRE_SECONDS:-7200}
       JWT_ISSUER: ${JWT_ISSUER:-minicoze-server}
+      MODEL_API_KEY_AES_KEY: ${MODEL_API_KEY_AES_KEY:?MODEL_API_KEY_AES_KEY 必须设置}
       # Java↔Python 内部通道令牌（请求头 X-Service-Token）。
       # ⚠️ 未配置时 minicoze-server 启动失败（fail-fast），这是有意的：
       #    内部接口没有第二条认证路径，「未配置则放行」等于对全网敞开。

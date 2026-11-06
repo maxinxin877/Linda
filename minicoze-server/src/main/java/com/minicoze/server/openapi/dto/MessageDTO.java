@@ -6,7 +6,7 @@ import jakarta.validation.constraints.Pattern;
 /**
  * 一条对话消息，见接口文档 §2.1。
  *
- * <p>role 仅三种：system / user / assistant。核心 E 的 message 表只有
+ * role 仅三种：system / user / assistant。核心 E 的 message 表只有
  * USER / ASSISTANT，system 由核心 D 在透传前合并进 systemPrompt（本期 Mock 不涉及）。
  */
 public record MessageDTO(

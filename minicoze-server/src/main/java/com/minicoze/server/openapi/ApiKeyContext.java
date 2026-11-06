@@ -3,13 +3,13 @@ package com.minicoze.server.openapi;
 /**
  * 当前请求的 API Key 身份上下文（ThreadLocal）。
  *
- * <p>由 {@link ApiKeyAuthFilter} 在鉴权通过后绑定，请求结束时在 finally 里清理。
+ * 由 {@link ApiKeyAuthFilter} 在鉴权通过后绑定，请求结束时在 finally 里清理。
  *
- * <p>⚠️ <b>必须在 finally 里 {@link #clear()}</b>：Tomcat 线程池复用线程，
+ *  必须在 finally 里 {@link #clear()}：Tomcat 线程池复用线程，
  * 不清理会把上一个请求的 Key 身份泄漏给下一个不相干请求 —— 表现为
  * 「A 用户的调用记到了 B 用户账上」，是最难查的一类污染。
  *
- * <p>⚠️ <b>跨线程不自动传递</b>：SSE / 线程池场景须显式传值，
+ *  跨线程不自动传递：SSE / 线程池场景须显式传值，
  * 直接 {@code CompletableFuture.supplyAsync(...)} 会拿到 null。
  */
 public final class ApiKeyContext {

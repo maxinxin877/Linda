@@ -1,20 +1,24 @@
-// minicoze-web/src/types/api.ts
+﻿// minicoze-web/src/types/api.ts
 
-/** 与后端 com.minicoze.server.common.Result 对齐的统一响应结构 */
+/** 涓庡悗绔?com.minicoze.server.common.Result 瀵归綈鐨勭粺涓€鍝嶅簲缁撴瀯 */
 export interface ApiResult<T = unknown> {
   code: number;
   message: string;
   data: T;
 }
 
-/** GET /api/health 的 data */
+/** GET /api/health 鐨?data */
 export interface HealthData {
   service: string;
   status: string;
 }
 
-/** 对话请求体占位（不实现真实业务） */
+/** 瀵硅瘽璇锋眰浣撳崰浣嶏紙涓嶅疄鐜扮湡瀹炰笟鍔★級 */
 export interface ChatRequest {
-  message: string;
-  sessionId?: string;
+  conversationId?: string;
+  agentId: string;
+  content: string;
+  variables?: Record<string, unknown>;
+  isPreview?: boolean;
 }
+

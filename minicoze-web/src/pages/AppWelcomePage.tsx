@@ -35,7 +35,7 @@ const AppFirstPage: React.FC = () => {
       icon: <RobotOutlined style={{ fontSize: 40, color: '#ed9ac6' }} />,
       title: '单 Agent 搭建',
       desc: '创建和配置你的专属智能体，定义它的性格与能力',
-      link: '/app/agent',
+      link: '/app/agents',
     },
     {
       icon: <DatabaseOutlined style={{ fontSize: 40, color: '#ed9ac6' }} />,

@@ -42,11 +42,11 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Agent 运行接口（API Key 域），见接口文档 §2.1 / §2.2。
  *
- * <p>🔴 <b>类上路径不要写 /api</b>：context-path 已经是 /api，写了会变成 /api/api/v1/agents。
+ *  类上路径不要写 /api：context-path 已经是 /api，写了会变成 /api/api/v1/agents。
  * 真实路径 = /api + /v1/agents/**，正好落在 OpenApiSecurityConfig 的 securityMatcher 范围内，
  * 鉴权与限流自动生效，不用再改任何安全配置。
  *
- * <p>🔑 <b>/run 与 /stream 共用同一个 AgentRunService</b>：
+ * 🔑 /run 与 /stream 共用同一个 AgentRunService：
  * /run 只是把帧聚合成 JSON，不是另一条链路。
  */
 @Tag(name = "agent run ", description = "agent同步运行与流式运行")
@@ -102,6 +102,9 @@ public class AgentRunController {
                                      @Valid @RequestBody RunRequestDTO request
     ) {
         Long userId = requireUserId();
+        // 路径变量非法是调用方问题，必须落到 40000；不校验会在下游 parseLong 处抛
+        // NumberFormatException，被全局兜底成 50000，让调用方误以为服务端故障
+        parseAgentId(agentId);
         //在请求线程上取
         String traceId = TraceIdContext.get();
         // 入参规范化：总长度校验 + 多条 system 合并（架构文档 §6.2 v2.6 约定）
@@ -118,7 +121,7 @@ public class AgentRunController {
             return Result.success(vo);
         } finally {
             // 上游 traceId 只在帧里出现，写进 request 由切面落 upstream_trace_id。
-            // 🔴 必须放 finally：失败时更需要它 —— 排障要拿它去对核心 E 的日志
+            //  必须放 finally：失败时更需要它 —— 排障要拿它去对核心 E 的日志
             exposeUpstreamTraceId(aggregator.upstreamTraceId());
         }
     }
@@ -143,8 +146,9 @@ public class AgentRunController {
 
 
         Long userId = requireUserId();
-        // ⚠️ 必须在 writeSseHeaders 之前校验：一旦写成 text/event-stream，
+        //  必须在 writeSseHeaders 之前校验：一旦写成 text/event-stream，
         // 再抛异常就只能返回 JSON 体 + SSE 的 Content-Type，客户端解析会错乱
+        parseAgentId(agentId);
         RunRequestDTO normalized = normalize(request);
         String traceId = TraceIdContext.get();
         writeSseHeaders(response);
@@ -184,7 +188,7 @@ public class AgentRunController {
             }
 
             // 客户端断连也必须收尾，否则漏记、日配额偏小
-            // ⚠️ 流式路径刻意不解析 done 帧取 token：纯透传，token 用量留给二期计费补
+            //  流式路径刻意不解析 done 帧取 token：纯透传，token 用量留给二期计费补
             if (logId != null) {
                 apiCallLogWriter.finish(logId, new ApiCallLogWriter.Finish(
                         finalStatus.get(), null, null, null, null,
@@ -194,7 +198,7 @@ public class AgentRunController {
             }
         };
 
-        // 🔴 三个回调必须注册在 subscribe 之前：
+        //  三个回调必须注册在 subscribe 之前：
         // Mock 是同步流（无延迟），subscribe 那一刻就全部跑完并 complete，
         // 之后再注册的 onCompletion 永远不会触发，占位行会一直停在"未落定"。
         emitter.onCompletion(cleanup);
@@ -259,7 +263,7 @@ public class AgentRunController {
                             cleanup.run();
                             emitter.complete();
                         },
-                        //3.complete:上游正常跑完。⚠️ 必须自己 cleanup，不能只写 emitter::complete
+                        //3.complete:上游正常跑完。 必须自己 cleanup，不能只写 emitter::complete
                         () -> {
                             cleanup.run();
                             emitter.complete();
@@ -281,15 +285,15 @@ public class AgentRunController {
 
     /**
      * 入参规范化，对应架构文档 §6.2 的 v2.6 约定：
-     * <ol>
-     *   <li>messages 最多 <b>50 条</b>（含 system）—— 条数由 DTO 上的 {@code @Size} 兜住，这里只补总长</li>
-     *   <li>content 总字符 <b>≤ 32K</b>，超限返 {@code 40000}</li>
-     *   <li>多条 system 按出现顺序以 {@code \n\n} 拼接成一条（<b>不覆盖、不取最后一条</b>）</li>
-     * </ol>
+     * 
+     *   messages 最多 50 条（含 system）—— 条数由 DTO 上的 {@code @Size} 兜住，这里只补总长
+     *   content 总字符 ≤ 32K，超限返 {@code 40000}
+     *   多条 system 按出现顺序以 {@code \n\n} 拼接成一条（不覆盖、不取最后一条）
+     * 
      *
-     * <p>⚠️ 为什么必须合并：核心 E 会把 system 抽出来拼到 Agent 配置的 systemPrompt 之后，
+     *  为什么必须合并：核心 E 会把 system 抽出来拼到 Agent 配置的 systemPrompt 之后，
      * 散落多条会变成多条 system 消息，部分模型端点直接 400。
-     * <p>⚠️ 为什么合并后要挪到末尾：E 约定「最后一条 user 之后只允许 system」。
+     *  为什么合并后要挪到末尾：E 约定「最后一条 user 之后只允许 system」。
      */
     private RunRequestDTO normalize(RunRequestDTO request) {
         List<MessageDTO> source = request.messages();
@@ -350,9 +354,23 @@ public class AgentRunController {
     }
 
     /**
+     * 解析路径上的 agentId。
+     *
+     * 非数字属于调用方错误，报 40000；若放任下游 Long.parseLong 抛异常，
+     * 会被全局兜底成 50000（服务器内部错误），调用方会误判为服务端故障并重试。
+     */
+    private long parseAgentId(String agentId) {
+        try {
+            return Long.parseLong(agentId);
+        } catch (NumberFormatException e) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "agentId 必须是数字");
+        }
+    }
+
+    /**
      * 取 Key 归属的 userId。
      *
-     * <p>⚠️ 必须在<b>这里</b>取：下游 subscribe 回调跑在 reactor 线程，
+     *  必须在这里取：下游 subscribe 回调跑在 reactor 线程，
      * ThreadLocal 不跨线程传递，那时候读 ApiKeyContext 是 null。
      */
     private Long requireUserId() {
@@ -369,7 +387,7 @@ public class AgentRunController {
     private void writeSseHeaders(HttpServletResponse response) {
         response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE + ";charset=UTF-8");
         response.setHeader("Cache-Control", "no-cache, no-transform");
-        // ⚠️ 不要手动写 Connection: keep-alive —— HTTP/1.1 默认就是 keep-alive，Tomcat 自己管。
+        //  不要手动写 Connection: keep-alive —— HTTP/1.1 默认就是 keep-alive，Tomcat 自己管。
         // 注意：curl 报 (18) transfer closed with outstanding read data remaining 与本处无关，
         // 真因是安全链在 ASYNC 派发上又做了一次授权，见 OpenApiSecurityConfig 里的说明。
         response.setHeader("X-Accel-Buffering", "no");
@@ -402,9 +420,9 @@ public class AgentRunController {
     /**
      * 把 SSE 帧流聚合成 /run 的响应体，见接口文档 §2.1 的字段来源表。
      *
-     * <p>只有这里才解析帧内容；/stream 是原样透传、零解析。
+     * 只有这里才解析帧内容；/stream 是原样透传、零解析。
      */
-    private static final class RunAggregator {
+    static final class RunAggregator {
         private final ObjectMapper objectMapper;
         private final String agentId;
         private final String traceId;
@@ -474,10 +492,15 @@ public class AgentRunController {
                 case "error" -> {
                     // 错误帧也带 traceId（D 侧降级生成的），失败场景排障全靠它
                     upstreamTraceId = node.path("traceId").asText(upstreamTraceId);
-                    //上游降级成error帧时，/run不能静默返回空内容
-                    int code = node.path("code").asInt(ErrorCode.UPSTREAM_ERROR.getCode());
-                    String message = node.path("message").asText("上游执行失败");
-                    throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "上游返回" + code + ":" + message);
+                    // 上游降级成 error 帧时，/run 不能静默返回空内容
+                    int upstreamCode = node.path("code").asInt(ErrorCode.UPSTREAM_ERROR.getCode());
+                    String upstreamMessage = node.path("message").asText("上游执行失败");
+                    // 上游业务码本身携带「谁的错」：40400 不可重试，5xx 可重试。
+                    // 一律压成 50201 会让调用方与 SDK 的重试策略失去判断依据，
+                    // 排障也只能靠正则从 message 里抠数字。能映射就映射，映射不了才降级。
+                    ErrorCode mapped = ErrorCode.fromCode(upstreamCode);
+                    throw new BusinessException(mapped != null ? mapped : ErrorCode.UPSTREAM_ERROR,
+                            upstreamMessage);
                 }
                 default -> {
                     // 未知帧类型：透传策略下不应出现，忽略即可

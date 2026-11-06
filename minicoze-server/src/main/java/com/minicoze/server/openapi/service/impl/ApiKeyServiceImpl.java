@@ -112,7 +112,7 @@ public class ApiKeyServiceImpl implements ApiKeyService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
 
-        //5.插入（⚠️ 本方法绝对不能加 @Transactional：PG 唯一索引冲突后事务进入 aborted 状态，
+        //5.插入（ 本方法绝对不能加 @Transactional：PG 唯一索引冲突后事务进入 aborted 状态，
         //   同一事务里再 SELECT 会报 "current transaction is aborted"）
         try {
             apiKeyMapper.insert(entity);
@@ -231,7 +231,7 @@ public class ApiKeyServiceImpl implements ApiKeyService {
     }
 
     //根据(userId, 幂等键)查对应的api key记录
-    //🔴 userId 不能省：幂等键是"每个用户自己的请求编号"，不是全局编号。
+    // userId 不能省：幂等键是"每个用户自己的请求编号"，不是全局编号。
     //   不带 userId 时，两个用户用了同一个键会查出 2 行 → selectOne 直接抛 TooManyResultsException
     private ApiKey selectByIdempotencyKey(Long userId, String idempotencyKey) {
         if (idempotencyKey == null) {

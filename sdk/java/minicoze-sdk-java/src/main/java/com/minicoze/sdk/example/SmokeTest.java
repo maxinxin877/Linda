@@ -1,4 +1,6 @@
-package com.minicoze.sdk;
+package com.minicoze.sdk.example;
+
+import com.minicoze.sdk.MinicozeClient;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.sdk.exception.MinicozeException;
@@ -11,7 +13,8 @@ public class SmokeTest {
     private static final String API_KEY = System.getenv("MINICOZE_API_KEY");
 
 
-    private static final String AGENT_ID = "100";
+    // agentId 也走环境变量：不同环境可用的 Agent 不一样，写死会让示例换个环境就跑不通
+    private static final String AGENT_ID = System.getenv().getOrDefault("MINICOZE_AGENT_ID", "100");
 
     public static void main(String[] args) {
         if (API_KEY == null || API_KEY.isBlank()) {
@@ -20,7 +23,7 @@ public class SmokeTest {
             return;
         }
         MinicozeClient client = MinicozeClient.builder()
-                .baseUrl("http://localhost:8080/api")
+                .baseUrl(System.getenv().getOrDefault("MINICOZE_BASE_URL", "http://localhost:8080/api"))
                 .apiKey(API_KEY)
                 .build();
 
@@ -70,7 +73,7 @@ public class SmokeTest {
         // ===== 3. 错误路径：假 Key =====
         try {
             MinicozeClient bad = MinicozeClient.builder()
-                    .baseUrl("http://localhost:8080/api")
+                    .baseUrl(System.getenv().getOrDefault("MINICOZE_BASE_URL", "http://localhost:8080/api"))
                     .apiKey("sk-00000000000000000000000000000000")
                     .retryPolicy(com.minicoze.sdk.retry.RetryPolicy.disabled())
                     .build();

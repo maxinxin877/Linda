@@ -3,6 +3,7 @@ package com.minicoze.server.openapi;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.common.ApiPathDomains;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.openapi.entity.ApiKey;
@@ -31,18 +32,18 @@ import java.util.List;
 /**
  * API Key 域鉴权过滤器，见接口文档 §1.2、架构文档 §4.2 第 ② 步。
  *
- * <p>只拦 API Key 域：<code>/v1/agents/**</code>、<code>/v1/usage</code>。
- * 🔴 <b>绝不能用 <code>/api/v1/**</code> 一刀切</b>：会误伤 JWT 域的
- * <code>/api/v1/api-keys/**</code>（你自己刚写完的管理接口），
- * 以及核心 E 的 <code>/api/v1/conversations/**</code>、<code>/api/v1/traces/**</code>。
+ * 只拦 API Key 域：/v1/agents/**、/v1/usage。
+ *  绝不能用 /api/v1/** 一刀切：会误伤 JWT 域的
+ * /api/v1/api-keys/**（你自己刚写完的管理接口），
+ * 以及核心 E 的 /api/v1/conversations/**、/api/v1/traces/**。
  *
- * <p>⚠️ <b>路径不含 context-path</b>：{@code context-path=/api} 已由容器剥离，
- * 这里写 <code>/v1/...</code> 即可；写 <code>/api/v1/...</code> 会永远匹配不上。
+ *  路径不含 context-path：{@code context-path=/api} 已由容器剥离，
+ * 这里写 /v1/... 即可；写 /api/v1/... 会永远匹配不上。
  *
- * <p>⚠️ <b>不声明为 Bean</b>：Filter 声明成 Bean 会被 Servlet 容器再注册一次，
+ *  不声明为 Bean：Filter 声明成 Bean 会被 Servlet 容器再注册一次，
  * 导致执行两遍。由 {@code OpenApiSecurityConfig} 手动 new（与 {@code JwtAuthenticationFilter} 同款）。
  *
- * <p>⚠️ <b>鉴权失败要自己写响应体</b>：过滤器在 DispatcherServlet 之前执行，
+ *  鉴权失败要自己写响应体：过滤器在 DispatcherServlet 之前执行，
  * 抛 {@code BusinessException} 进不了 {@code GlobalExceptionHandler}，必须手写 JSON。
  */
 public class ApiKeyAuthFilter extends OncePerRequestFilter {
@@ -84,11 +85,11 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         this.objectMapper = objectMapper;
     }
 
-    //本过滤器归属的路径（不含context-path）,与与 OpenApiSecurityConfig#securityMatcher 保持一致，双保险。
+    // 本过滤器归属的路径（不含 context-path），与 OpenApiSecurityConfig#securityMatcher 同一口径，双保险。
+    // 判定收在 ApiPathDomains：异常处理器的状态码分档也依赖它，三处各写一份迟早错位。
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = request.getRequestURI().substring(request.getContextPath().length());
-        return !(path.startsWith("/v1/agents") || "/v1/usage".equals(path));
+        return !ApiPathDomains.isApiKeyDomain(request);
     }
 
 
@@ -109,7 +110,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         }
 
         // ③ 算哈希 → 按唯一索引查表（O(1)）
-        //    ⚠️ 这里不能用 ApiKeyUtil.matches()：matches 是「明文 vs 已知哈希」的比对，
+        //     这里不能用 ApiKeyUtil.matches()：matches 是「明文 vs 已知哈希」的比对，
         //    而本场景是「只有明文、要去库里找」，必须用 hash 值当查询条件。
         ApiKey key = apiKeyMapper.selectOne(new LambdaQueryWrapper<ApiKey>()
                 .eq(ApiKey::getKeyHash, apiKeyUtil.hash(secret)));
@@ -149,7 +150,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     /**
      * 更新最后使用时间，节流：距上次更新不足 5 分钟则跳过。
      *
-     * <p>这是每个 API 调用都要经过的热路径，无脑 UPDATE 等于把写压力翻倍。
+     * 这是每个 API 调用都要经过的热路径，无脑 UPDATE 等于把写压力翻倍。
      * 只用 UPDATE 不用 updateById：避免把整行回写（顺带覆盖 updated_at）。
      */
     private void touchLastUsed(ApiKey key) {

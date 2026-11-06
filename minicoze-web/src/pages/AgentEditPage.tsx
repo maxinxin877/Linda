@@ -7,6 +7,7 @@ import {
   Input,
   InputNumber,
   Layout,
+  Modal,
   Row,
   Select,
   Space,
@@ -20,14 +21,23 @@ import {
   getAgent,
   getBindings,
   getDraft,
+  getKnowledgeBases,
   getModelConfigs,
+  getPlugins,
+  getWorkflows,
   publishAgent,
   saveDraft,
+  saveKnowledgeBindings,
+  savePluginBindings,
+  saveWorkflowBindings,
   updateAgent,
   type AgentDraft,
   type AgentInput,
   type AgentItem,
-  type ModelConfig
+  type KnowledgeBaseOption,
+  type ModelConfig,
+  type PluginOption,
+  type WorkflowOption
 } from '../api/agents';
 
 export default function AgentEditPage() {
@@ -37,6 +47,9 @@ export default function AgentEditPage() {
   const [draft, setDraft] = useState<AgentDraft>();
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [resources, setResources] = useState({ plugins: 0, 'knowledge-bases': 0, workflows: 0 });
+  const [resourceType, setResourceType] = useState<'plugins' | 'knowledge-bases' | 'workflows'>();
+  const [resourceOptions, setResourceOptions] = useState<Array<PluginOption | KnowledgeBaseOption | WorkflowOption>>([]);
+  const [selectedResources, setSelectedResources] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -86,6 +99,32 @@ export default function AgentEditPage() {
       setSaving(false);
     }
   };
+  const openResources = async (type: 'plugins' | 'knowledge-bases' | 'workflows') => {
+    const bindings = await getBindings(agentId, type);
+    setSelectedResources(bindings.map((item: any) => String(type === 'plugins' ? item.pluginId : item.resourceId)));
+    const options = type === 'plugins'
+      ? (await getPlugins()).list ?? []
+      : type === 'workflows' ? (await getWorkflows()).list ?? [] : (await getKnowledgeBases()).list ?? [];
+    setResourceOptions(options);
+    setResourceType(type);
+  };
+  const saveResources = async () => {
+    if (!resourceType) return;
+    try {
+      if (resourceType === 'plugins') {
+        await savePluginBindings(agentId, selectedResources.map((pluginId, sortOrder) => ({ pluginId, enabled: true, sortOrder })));
+      } else if (resourceType === 'workflows') {
+        await saveWorkflowBindings(agentId, selectedResources.map((workflowId) => ({ workflowId, enabled: true })));
+      } else {
+        await saveKnowledgeBindings(agentId, selectedResources.map((knowledgeBaseId) => ({ knowledgeBaseId, enabled: true, topK: 5, scoreThreshold: 0.1 })));
+      }
+      setResources((current) => ({ ...current, [resourceType]: selectedResources.length }));
+      setResourceType(undefined);
+      message.success('资源绑定已保存');
+    } catch {
+      message.error('资源绑定保存失败，请检查资源状态后重试');
+    }
+  };
   const publish = async () => {
     setPublishing(true);
     try {
@@ -105,7 +144,7 @@ export default function AgentEditPage() {
     <Layout.Content className="agent-edit">
       <Space direction="vertical" size={22} style={{ width: '100%' }}>
         <Space>
-          <Button onClick={() => navigate('/agents')}>返回</Button>
+          <Button onClick={() => navigate('/app/agents')}>返回</Button>
           <Typography.Title level={2} style={{ margin: 0 }}>
             配置 Agent
           </Typography.Title>
@@ -171,13 +210,13 @@ export default function AgentEditPage() {
                   <Typography.Text type="secondary">
                     已绑定 {resources['knowledge-bases']} 个
                   </Typography.Text>
-                  <Button type="link" onClick={() => message.info('知识库绑定面板待接入')}>
+                  <Button type="link" onClick={() => void openResources('knowledge-bases')}>
                     管理绑定
                   </Button>
                 </Card>
                 <Card size="small" title="插件">
                   <Typography.Text type="secondary">已绑定 {resources.plugins} 个</Typography.Text>
-                  <Button type="link" onClick={() => message.info('插件绑定面板待接入')}>
+                  <Button type="link" onClick={() => void openResources('plugins')}>
                     管理绑定
                   </Button>
                 </Card>
@@ -185,7 +224,7 @@ export default function AgentEditPage() {
                   <Typography.Text type="secondary">
                     已绑定 {resources.workflows} 个
                   </Typography.Text>
-                  <Button type="link" onClick={() => message.info('工作流绑定面板待接入')}>
+                  <Button type="link" onClick={() => void openResources('workflows')}>
                     管理绑定
                   </Button>
                 </Card>
@@ -193,7 +232,7 @@ export default function AgentEditPage() {
             </Col>
           </Row>
           <div className="agent-edit-actions">
-            <Button onClick={() => navigate('/agents')}>取消</Button>
+            <Button onClick={() => navigate('/app/agents')}>取消</Button>
             <Space>
               <Button type="primary" htmlType="submit" loading={saving}>
                 保存配置
@@ -209,6 +248,28 @@ export default function AgentEditPage() {
           </div>
         </Form>
       </Space>
+      <Modal
+        title={resourceType === 'plugins' ? '绑定插件' : resourceType === 'knowledge-bases' ? '绑定知识库' : '绑定工作流'}
+        open={Boolean(resourceType)}
+        onCancel={() => setResourceType(undefined)}
+        onOk={() => void saveResources()}
+        okText="保存绑定"
+        cancelText="取消"
+      >
+        <Select
+          mode="multiple"
+          value={selectedResources}
+          onChange={setSelectedResources}
+          options={resourceOptions.map((item) => 'id' in item
+            ? { value: String(item.id), label: `${item.name} · ${item.code}` }
+            : 'workflowId' in item
+              ? { value: String(item.workflowId), label: `${item.name} · ${item.code}` }
+              : { value: String(item.kbId), label: item.name })}
+          placeholder="选择可用资源"
+          style={{ width: '100%' }}
+          optionFilterProp="label"
+        />
+      </Modal>
     </Layout.Content>
   );
 }
