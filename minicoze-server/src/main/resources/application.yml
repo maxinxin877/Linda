@@ -268,8 +268,10 @@ minicoze:
       - /auth/register
       - /auth/oauth/**
       - /auth/refresh
-      # 登出只清 Cookie，不需要身份：不在白名单时 access_token 过期后点退出会被拦成 401，
-      # 服务端那两个 httpOnly Cookie 一个都删不掉（JwtAuthenticationFilter 的注释即按此前提写的）
+      # 登出仍需留在白名单：不在白名单时 access_token 过期后点退出会被拦成 401，
+      # 服务端那两个 httpOnly Cookie 一个都删不掉（JwtAuthenticationFilter 的注释即按此前提写的）。
+      # 登出现在还会吊销服务端令牌，但那是尽力而为——从 refresh_token Cookie 认身份，
+      # 认不出（已过期 / 伪造 / 根本没有）就跳过吊销，Cookie 照清、照样返回成功。
       - /auth/logout
       - /doc.html
       - /swagger-ui.html
