@@ -49,6 +49,15 @@ export const saveDraft = (id: string, data: Omit<AgentDraft, 'agentId' | 'draftV
   http.put<AgentDraft>(`/agents/${id}/draft`, data);
 export const getBindings = (id: string, type: 'plugins' | 'knowledge-bases' | 'workflows') =>
   http.get<unknown[]>(`/agents/${id}/${type}`);
+export interface PluginOption { id: string; name: string; code: string; status: string; }
+export interface WorkflowOption { workflowId: string; name: string; code: string; status: string; }
+export interface KnowledgeBaseOption { kbId: string; name: string; description?: string; status: string; documentCount?: number; }
+export const getPlugins = () => http.get<{ list: PluginOption[] }>('/plugins', { params: { page: 1, pageSize: 100 } });
+export const getWorkflows = () => http.get<{ list: WorkflowOption[] }>('/workflows');
+export const getKnowledgeBases = () => http.get<{ list: KnowledgeBaseOption[] }>('/knowledge-bases', { params: { page: 1, pageSize: 100 } });
+export const savePluginBindings = (id: string, items: Array<{ pluginId: string; enabled: boolean; sortOrder: number }>) => http.put<void>(`/agents/${id}/plugins`, { items });
+export const saveWorkflowBindings = (id: string, items: Array<{ workflowId: string; enabled: boolean }>) => http.put<void>(`/agents/${id}/workflows`, { items });
+export const saveKnowledgeBindings = (id: string, items: Array<{ knowledgeBaseId: string; enabled: boolean; topK: number; scoreThreshold: number }>) => http.put<void>(`/agents/${id}/knowledge-bases`, { items });
 export interface ModelConfig {
   id: string;
   providerCode: string;

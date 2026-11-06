@@ -64,7 +64,7 @@ export default function AgentsPage() {
       setName('');
       setOpen(false);
       await load();
-      navigate(`/agents/${created.id}/edit`);
+      navigate(`/app/agents/${created.id}/edit`);
     } finally {
       setLoading(false);
     }
@@ -168,7 +168,7 @@ export default function AgentsPage() {
           locale={{ emptyText: '还没有 Agent，先从上面的对话开始' }}
           renderItem={(item) => (
             <List.Item>
-              <Card hoverable onClick={() => navigate(`/agents/${item.id}/edit`)}>
+              <Card hoverable onClick={() => navigate(`/app/agents/${item.id}/edit`)}>
                 <Space direction="vertical" size={4}>
                   <Typography.Text strong>{item.name}</Typography.Text>
                   <Typography.Text type="secondary" ellipsis>

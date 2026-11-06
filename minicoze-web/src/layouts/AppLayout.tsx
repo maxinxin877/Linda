@@ -83,8 +83,8 @@ function AppLayout() {
   // 其他模块：侧边栏显示功能导航
   return [
     { key: '/app/home', icon: <HomeOutlined />, label: <Link to="/app/home">工作台</Link> },
-    { key: '/app/conversation', icon: <MessageOutlined />, label: <Link to="/app/conversation">对话</Link> },
-    { key: '/app/agent', icon: <RobotOutlined />, label: <Link to="/app/agent">Agent 搭建</Link> },
+    { key: '/app/chat', icon: <MessageOutlined />, label: <Link to="/app/chat">对话</Link> },
+    { key: '/app/agents', icon: <RobotOutlined />, label: <Link to="/app/agents">Agent 搭建</Link> },
     { key: '/app/models', icon: <CloudServerOutlined />, label: <Link to="/app/models">模型管理</Link> },
     { key: '/app/knowledge', icon: <DatabaseOutlined />, label: <Link to="/app/knowledge">知识库</Link> },
     { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
@@ -117,7 +117,7 @@ function AppLayout() {
         { title: '对话' },
       ];
     }
-    if (pathname === '/app/agent') {
+    if (pathname === '/app/agents') {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: 'Agent搭建' },
