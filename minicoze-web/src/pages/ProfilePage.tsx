@@ -7,6 +7,7 @@ import {
   Card,
   Descriptions,
   Form,
+  Image,
   Input,
   Modal,
   Space,
@@ -17,12 +18,30 @@ import {
   LogoutOutlined,
   LockOutlined,
   EditOutlined,
-  SaveOutlined
+  SaveOutlined,
+  ArrowLeftOutlined
 } from '@ant-design/icons';
 import { useAuthStore } from '../store';
 import { message } from '../utils/message';
+import FileUploader from '../components/FileUploader';
 
 const { Title, Text } = Typography;
+
+/**
+ * 后端 createdAt 是不带时区后缀的本地时间 ISO 串（如 2026-11-05T23:17:59.826153），
+ * 直接塞给 Date 会按本地时区解析，正好对；显示到分钟就够，微秒没有阅读价值。
+ * 解析不出来就原样返回，不拿「—」盖掉真实数据。
+ */
+function formatDateTime(value?: string): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  );
+}
 
 export default function ProfilePage() {
   const navigate = useNavigate();
@@ -33,6 +52,7 @@ export default function ProfilePage() {
   const [pwdForm] = Form.useForm();
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const avatarUrl = Form.useWatch('avatar', editForm);
 
   const handleLogout = async () => {
     await logout();
@@ -112,11 +132,16 @@ export default function ProfilePage() {
           </Title>
           <Text type="secondary">{user.email}</Text>
         </div>
-        {!editing && (
-          <Button type="primary" icon={<EditOutlined />} onClick={startEditing}>
-            编辑资料
+        <Space>
+          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/app/home')}>
+            返回
           </Button>
-        )}
+          {!editing && (
+            <Button type="primary" icon={<EditOutlined />} onClick={startEditing}>
+              编辑资料
+            </Button>
+          )}
+        </Space>
       </div>
 
       {!editing ? (
@@ -125,14 +150,24 @@ export default function ProfilePage() {
           <Descriptions.Item label="用户名">{user.username || '—'}</Descriptions.Item>
           <Descriptions.Item label="昵称">{user.nickname || '—'}</Descriptions.Item>
           <Descriptions.Item label="邮箱">{user.email || '—'}</Descriptions.Item>
-          <Descriptions.Item label="头像 URL">
+          <Descriptions.Item label="头像">
             {user.avatar ? (
-              <Text copyable>{user.avatar}</Text>
+              <Space direction="vertical" size={4}>
+                <Image
+                  src={user.avatar}
+                  width={64}
+                  height={64}
+                  style={{ objectFit: 'cover', borderRadius: 4 }}
+                />
+                <Text type="secondary" copyable>
+                  {user.avatar}
+                </Text>
+              </Space>
             ) : (
               '—'
             )}
           </Descriptions.Item>
-          <Descriptions.Item label="注册时间">{user.createdAt || '—'}</Descriptions.Item>
+          <Descriptions.Item label="注册时间">{formatDateTime(user.createdAt)}</Descriptions.Item>
         </Descriptions>
       ) : (
         <Form
@@ -155,12 +190,23 @@ export default function ProfilePage() {
           >
             <Input placeholder="请输入昵称" />
           </Form.Item>
-          <Form.Item
-            label="头像 URL"
-            name="avatar"
-            rules={[{ max: 512, message: '头像 URL 不能超过 512 字符' }]}
-          >
-            <Input placeholder="https://example.com/avatar.png" />
+          <Form.Item label="头像">
+            <Space align="center" size={12}>
+              <Avatar size={56} src={avatarUrl || undefined} icon={<UserOutlined />} />
+              <FileUploader
+                type="avatar"
+                buttonText="选择图片上传"
+                onSuccess={(info) => editForm.setFieldValue('avatar', info.fileUrl)}
+              />
+              {!!avatarUrl && (
+                <Button type="link" onClick={() => editForm.setFieldValue('avatar', '')}>
+                  清除
+                </Button>
+              )}
+            </Space>
+          </Form.Item>
+          <Form.Item name="avatar" hidden rules={[{ max: 512, message: '头像 URL 不能超过 512 字符' }]}>
+            <Input />
           </Form.Item>
           <Form.Item>
             <Space>
