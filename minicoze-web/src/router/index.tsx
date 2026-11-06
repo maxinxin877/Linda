@@ -18,7 +18,6 @@ const ConversationChatPage = lazy(() => import('../pages/ConversationChatPage'))
 
 // ÒµÎñÒ³Ãæ
 const HomePage = lazy(() => import('../pages/HomePage'));
-const AgentPage = lazy(() => import('../pages/AgentPage'));
 const AgentsPage = lazy(() => import('../pages/AgentsPage'));
 const AgentEditPage = lazy(() => import('../pages/AgentEditPage'));
 const ModelsPage = lazy(() => import('../pages/models/ModelsPage'));
@@ -102,7 +101,7 @@ const router = createBrowserRouter([
           { path: 'chat/:id', element: withSuspense(<ConversationChatPage />) },
 
           { path: 'home', element: withSuspense(<HomePage />) },
-          { path: 'agent', element: withSuspense(<AgentPage />) },
+          { path: 'agent', element: <Navigate to="/app/agents" replace /> },
           { path: 'agents', element: withSuspense(<AgentsPage />) },
           { path: 'agents/:agentId/edit', element: withSuspense(<AgentEditPage />) },
           { path: 'models', element: withSuspense(<ModelsPage />) },

@@ -30,6 +30,7 @@ export const getAgents = (params?: Record<string, string | number>) =>
   http.get<AgentPage>('/agents', { params });
 export const getAgent = (id: string) => http.get<AgentItem>(`/agents/${id}`);
 export const createAgent = (data: AgentInput) => http.post<AgentItem>('/agents', data);
+export const deleteAgent = (id: string) => http.delete<void>(`/agents/${id}`);
 export const updateAgent = (id: string, data: AgentInput & { revision: string }) =>
   http.put<AgentItem>(`/agents/${id}`, data);
 export interface AgentDraft {
