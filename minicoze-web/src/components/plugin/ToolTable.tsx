@@ -1,17 +1,24 @@
 // minicoze-web/src/components/plugin/ToolTable.tsx
 import { Button, Space, Table, Tag, Typography, theme } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import type { PluginToolVO } from '../../types/plugin';
+import type { JsonSchema, PluginToolVO } from '../../types/plugin';
 import { toolExample } from '../../utils/jsonSchemaForm';
 import SchemaDoc from './SchemaDoc';
 import SchemaJsonBlock from './SchemaJsonBlock';
-import { STATUS_LABEL } from './pluginLabels';
+import { BUILTIN_OUTPUT_SCHEMAS, STATUS_LABEL } from './pluginLabels';
 
 const { Text, Paragraph } = Typography;
 
 interface ToolTableProps {
   tools: PluginToolVO[];
+  /** 兜底声明按「插件code__工具code」查，所以要把插件 code 传进来 */
+  pluginCode: string;
   onTest: (tool: PluginToolVO) => void;
+}
+
+/** 后端给了值就以后端为准，只有 null 才用前端那份兜底。{} 是「声明了输出但没写内容」，不能被兜底盖掉 */
+function outputSchemaOf(tool: PluginToolVO, pluginCode: string): JsonSchema | null {
+  return tool.outputSchema ?? BUILTIN_OUTPUT_SCHEMAS[`${pluginCode}__${tool.code}`] ?? null;
 }
 
 /**
@@ -21,7 +28,7 @@ interface ToolTableProps {
  * SchemaDoc 内部就是一张 antd Table，套进单元格会出现嵌套横向滚动容器、
  * 继承 hover/padding、列宽跟外层 scroll.x 打架。字段表放到展开行里，那里有整行宽度。
  */
-function ToolTable({ tools, onTest }: ToolTableProps) {
+function ToolTable({ tools, pluginCode, onTest }: ToolTableProps) {
   const { token } = theme.useToken();
 
   const columns: ColumnsType<PluginToolVO> = [
@@ -62,7 +69,9 @@ function ToolTable({ tools, onTest }: ToolTableProps) {
       title: '输出参数',
       key: 'outputSchema',
       width: 280,
-      render: (_, tool) => <SchemaJsonBlock schema={tool.outputSchema} title="输出参数" />
+      render: (_, tool) => (
+        <SchemaJsonBlock schema={outputSchemaOf(tool, pluginCode)} title="输出参数" />
+      )
     },
     {
       title: '调用示例',
@@ -137,7 +146,7 @@ function ToolTable({ tools, onTest }: ToolTableProps) {
         expandedRowRender: (tool) => (
           <div style={{ padding: token.paddingXS }}>
             <SchemaDoc schema={tool.parameters} title="输入参数字段表" />
-            <SchemaDoc schema={tool.outputSchema} title="输出参数字段表" />
+            <SchemaDoc schema={outputSchemaOf(tool, pluginCode)} title="输出参数字段表" />
             <Paragraph style={{ marginBottom: 0 }}>
               <Text type="secondary">
                 工具 ID：{tool.id} · 插件 ID：{tool.pluginId} · 执行路径：
