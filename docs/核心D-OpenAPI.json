@@ -98,7 +98,7 @@
           "api key"
         ],
         "summary": "key列表",
-        "description": "分页返回当前用户的key，永不返回明文",
+        "description": "分页返回当前用户的 Key，永不返回明文。已撤销的 Key 不出现在列表里（撤销即删除）；需要追溯时用详情接口按 id 查询",
         "operationId": "list",
         "parameters": [
           {
