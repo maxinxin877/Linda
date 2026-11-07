@@ -29,6 +29,7 @@ import {
 } from '../api/conversations';
 import AgentPickerModal from '../components/AgentPickerModal';
 import ConversationHistory from '../components/ConversationHistory';
+import { CodeBlock } from '../components/chat/CodeBlock';
 import {
   DEFAULT_MOCK_AGENT_ID,
   MOCK_AGENTS,
@@ -428,11 +429,11 @@ function renderMarkdownBlocks(tokens: Token[]): ReactNode[] {
         return null;
       case 'code':
         return (
-          <pre key={key} className="chat-markdown__code-block">
-            <code className={token.lang ? `language-${token.lang.split(/\s+/)[0]}` : undefined}>
-              {token.text}
-            </code>
-          </pre>
+          <CodeBlock
+            key={key}
+            code={(token as Tokens.Code).text}
+            lang={(token as Tokens.Code).lang}
+          />
         );
       case 'heading': {
         const heading = token as Tokens.Heading;
@@ -521,6 +522,14 @@ function AssistantOutput({ item }: { item: ChatMessage }) {
 
   return (
     <div className={`chat-message__bubble chat-answer${streaming ? ' chat-answer--streaming' : ''}`}>
+      {/* 思考过程在气泡最上方：它是回答的来路，读者先看到「怎么想的」再读结论 */}
+      {item.reasoning && (
+        <details className="chat-reasoning">
+          <summary>思考过程</summary>
+          <div>{item.reasoning}</div>
+        </details>
+      )}
+
       <div className="chat-answer__content">
         <AnimatedStatusIcon status="reasoning" animated={streaming} />
         <div className="chat-answer__text">
@@ -533,13 +542,6 @@ function AssistantOutput({ item }: { item: ChatMessage }) {
           )}
         </div>
       </div>
-
-      {item.reasoning && (
-        <details className="chat-reasoning">
-          <summary>思考过程</summary>
-          <div>{item.reasoning}</div>
-        </details>
-      )}
 
       {item.toolCalls?.map((tool) =>
         isKnowledgeTool(tool.toolName) ? (
