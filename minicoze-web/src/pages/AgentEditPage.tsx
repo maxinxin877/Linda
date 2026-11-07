@@ -8,6 +8,8 @@ import {
   InputNumber,
   Layout,
   Modal,
+  Radio,
+  Tooltip,
   Row,
   Select,
   Space,
@@ -57,14 +59,13 @@ export default function AgentEditPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(true);
   const [previewText, setPreviewText] = useState('');
   const [previewMessages, setPreviewMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
   const [previewConversationId, setPreviewConversationId] = useState<string>();
   const [previewRunning, setPreviewRunning] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [form] = Form.useForm();
-
   /** 拉取各类资源绑定的展示名称（知识库/插件/工作流） */
   const loadResourceNames = useCallback(async () => {
     const [p, k, w] = await Promise.all([
@@ -87,6 +88,16 @@ export default function AgentEditPage() {
     });
   }, [agentId]);
 
+  const renderResourceNames = (names: string[]) => names.length > 0 ? (
+    <Space wrap size={[4, 4]} className="agent-resource-tags">
+      {names.slice(0, 3).map((name) => <Tag key={name}>{name}</Tag>)}
+      {names.length > 3 && (
+        <Tooltip title={names.slice(3).join('、')}>
+          <Tag>+{names.length - 3}</Tag>
+        </Tooltip>
+      )}
+    </Space>
+  ) : <Typography.Text type="secondary">暂未绑定</Typography.Text>;
   useEffect(() => {
     void Promise.all([
       getAgent(agentId),
@@ -97,7 +108,14 @@ export default function AgentEditPage() {
         setAgent(a);
         setDraft(d);
         setModels(modelPage.items ?? modelPage.list ?? []);
-        form.setFieldsValue({ ...a, ...d });
+        form.setFieldsValue({
+          ...a,
+          ...d,
+          temperature: d.temperature ?? 0.7,
+          topP: d.topP ?? 1,
+          maxTokens: d.maxTokens ?? 1024,
+          historyTurns: d.historyTurns ?? 10
+        });
         void loadResourceNames()
           .catch(() => message.error('资源名称加载失败，请刷新后重试'));
       })
@@ -223,7 +241,14 @@ export default function AgentEditPage() {
           <Typography.Title level={2} style={{ margin: 0 }}>
             配置 Agent
           </Typography.Title>
+          <Radio.Group value="single" optionType="button" buttonStyle="solid" size="small">
+            <Radio.Button value="single">单 Agent</Radio.Button>
+            <Tooltip title="多 Agent 功能暂未实现">
+              <Radio.Button value="multi" disabled>多 Agent</Radio.Button>
+            </Tooltip>
+          </Radio.Group>
           {agent?.status === 'PUBLISHED' && <Tag color="green">已发布</Tag>}
+          {agent?.status !== 'PUBLISHED' && <Tag>草稿</Tag>}
           <Button onClick={() => setPreviewOpen((current) => !current)}>
             预览调试
           </Button>
@@ -247,7 +272,7 @@ export default function AgentEditPage() {
               </Card>
             </Col>
             <Col xs={24} lg={10}>
-              <Card title="模型参数">
+              <Card className="agent-model-card" title="模型参数">
                 <Form.Item name="modelConfigId" label="模型配置">
                   <Select
                     allowClear
@@ -284,24 +309,20 @@ export default function AgentEditPage() {
                 </Row>
               </Card>
               <div className="resource-grid">
-                <Card size="small" title="知识库">
-                  <Typography.Text type="secondary">
-                    {resourceNames['knowledge-bases'].length ? resourceNames['knowledge-bases'].join('、') : '暂未绑定'}
-                  </Typography.Text>
+                <Card size="small" className="agent-resource-card" title={<span className="agent-resource-title"><span>知识库</span><Typography.Text type="secondary">已绑定 {resourceNames['knowledge-bases'].length} 个</Typography.Text></span>}>
+                  {renderResourceNames(resourceNames['knowledge-bases'])}
                   <Button type="link" onClick={() => setBindingOpen(true)}>
                     管理绑定
                   </Button>
                 </Card>
-                <Card size="small" title="插件">
-                  <Typography.Text type="secondary">{resourceNames.plugins.length ? resourceNames.plugins.join('、') : '暂未绑定'}</Typography.Text>
+                <Card size="small" className="agent-resource-card" title={<span className="agent-resource-title"><span>插件</span><Typography.Text type="secondary">已绑定 {resourceNames.plugins.length} 个</Typography.Text></span>}>
+                  {renderResourceNames(resourceNames.plugins)}
                   <Button type="link" onClick={() => void openResources('plugins')}>
                     管理绑定
                   </Button>
                 </Card>
-                <Card size="small" title="工作流">
-                  <Typography.Text type="secondary">
-                    {resourceNames.workflows.length ? resourceNames.workflows.join('、') : '暂未绑定'}
-                  </Typography.Text>
+                <Card size="small" className="agent-resource-card" title={<span className="agent-resource-title"><span>工作流</span><Typography.Text type="secondary">已绑定 {resourceNames.workflows.length} 个</Typography.Text></span>}>
+                  {renderResourceNames(resourceNames.workflows)}
                   <Button type="link" onClick={() => void openResources('workflows')}>
                     管理绑定
                   </Button>
@@ -326,7 +347,7 @@ export default function AgentEditPage() {
                   style={{ height: '100%' }}
                   bodyStyle={{ display: 'flex', flexDirection: 'column', height: 'calc(100% - 57px)' }}
                 >
-                  <div style={{ flex: 1, minHeight: 320, overflowY: 'auto', padding: 12, background: token.colorFillAlter }}>
+                  <div style={{ flex: 1, minHeight: 320, padding: 12, background: '#fafafa' }}>
                     {previewMessages.length === 0 && <Typography.Text type="secondary">保存草稿后，在这里测试 Agent 效果</Typography.Text>}
                     {previewMessages.map((item, index) => (
                       <div key={index} style={{ marginBottom: 10, textAlign: item.role === 'user' ? 'right' : 'left' }}>
