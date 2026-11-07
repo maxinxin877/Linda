@@ -29,6 +29,15 @@ import '../styles/trace.css';
 const { Text } = Typography;
 
 /**
+ * 行数不超过这个值时，画布按内容高度收住而不撑满一屏。
+ *
+ * 6 这个数字来自实测：每行 34px（对话行 48px），6 行约 218px 加轴高，
+ * 再往上撑满 781px 就会开始出现大片纯空白。超过 6 行时，撑满
+ * 反而合理——内容足够多，滚动也才有意义。
+ */
+const COMPACT_ROW_LIMIT = 6;
+
+/**
  * 链路详情：一块时间轴画布 + 一个检视面板。
  *
  * 为什么不用标签页：切走标签就看不到"检索发生在插件之前还是之后"，
@@ -129,9 +138,13 @@ export default function TraceDetailPage() {
     timeline.ttftMs != null && timeline.totalMs > 0
       ? Math.round((timeline.ttftMs / timeline.totalMs) * 100)
       : null;
+  // 超过 5 秒染红：这是用户能明显感到"卡"的量级，不是随便挑的阈值
+  const isSlow = trace.durationMs != null && trace.durationMs > 5000;
+
+  const isCompact = timeline.spans.length <= COMPACT_ROW_LIMIT;
 
   return (
-    <div className="trace-page">
+    <div className={`trace-page${isCompact ? ' trace-page--compact' : ''}`}>
       <div className="trace-shell">
         <div className="trace-head">
           <button type="button" className="trace-head__back" onClick={() => navigate('/app/traces')}>
@@ -142,38 +155,58 @@ export default function TraceDetailPage() {
             {trace.traceId}
           </Text>
 
+          {/*
+            两层：总耗时与首 token 是判断"这轮慢不慢"的主证据，
+            调用次数是辅助信息。之前八个指标同一字号排一行，
+            每个都不突出，读者得自己找重点。
+          */}
           <div className="trace-head__metrics">
-            <div className="trace-head__metric trace-head__metric--hero">
-              <b className={trace.durationMs != null && trace.durationMs > 5000 ? 'is-slow' : ''}>
-                {formatDuration(trace.durationMs)}
-              </b>
-              <span>总耗时</span>
+            <div className="trace-head__primary">
+              <div className="trace-head__metric trace-head__metric--hero">
+                <b className={isSlow ? 'is-slow' : ''}>{formatDuration(trace.durationMs)}</b>
+                <span>总耗时</span>
+              </div>
+              <div className="trace-head__metric trace-head__metric--hero2">
+                <b>{formatDuration(trace.firstTokenMs)}</b>
+                <span>首 token{ttftShare != null ? `（占 ${ttftShare}%）` : ''}</span>
+              </div>
             </div>
-            <div className="trace-head__metric">
-              <b>{formatDuration(trace.firstTokenMs)}</b>
-              <span>首 token{ttftShare != null ? `（占 ${ttftShare}%）` : ''}</span>
-            </div>
-            <div className="trace-head__metric">
-              <b>{formatCount(trace.llmCallCount)}</b>
-              <span>次模型</span>
-            </div>
-            <div className="trace-head__metric">
-              <b>{formatCount(trace.toolCallCount)}</b>
-              <span>次工具</span>
-            </div>
-            <div className="trace-head__metric">
-              <b>{formatCount(trace.referenceCount)}</b>
-              <span>条引用</span>
-            </div>
-            {trace.conversationId && (
-              <Button
-                size="small"
-                onClick={() => navigate(`/app/chat/${trace.conversationId}`)}
-                style={{ marginLeft: 4 }}
+            <div className="trace-head__secondary">
+              <div className="trace-head__metric">
+                <b>{formatCount(trace.llmCallCount)}</b>
+                <span>次模型</span>
+              </div>
+              {/*
+                工具指标带失败态：toolCallCount 只说明"调用了几次"，
+                全失败时它同样是 3，看起来和全部成功一模一样。
+                这里把失败数并进同一个指标，有失败时染红并显式标注。
+              */}
+              <div
+                className={`trace-head__metric${
+                  (trace.toolFailedCount ?? 0) > 0 ? ' trace-head__metric--bad' : ''
+                }`}
               >
-                打开会话
-              </Button>
-            )}
+                <b>{formatCount(trace.toolCallCount)}</b>
+                <span>
+                  次工具
+                  {(trace.toolFailedCount ?? 0) > 0
+                    ? `（${formatCount(trace.toolFailedCount)} 次失败）`
+                    : ''}
+                </span>
+              </div>
+              <div className="trace-head__metric">
+                <b>{formatCount(trace.referenceCount)}</b>
+                <span>条引用</span>
+              </div>
+              {trace.conversationId && (
+                <Button
+                  size="small"
+                  onClick={() => navigate(`/app/chat/${trace.conversationId}`)}
+                >
+                  打开会话
+                </Button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -225,7 +258,12 @@ export default function TraceDetailPage() {
           />
         )}
 
-        <div className="trace-layout">
+        {/*
+          短链路（行少）时不把画布撑满一屏：3 行数据放在 781px 画布里会剩下
+          600 多像素纯空白，比滚动更刺眼。改为"画布贴着内容、检视面板吃掉剩余"，
+          两块空白就合并成一件事解决。长链路仍撑满并在内部滚动。
+        */}
+        <div className={`trace-layout${isCompact ? ' trace-layout--compact' : ''}`}>
           <div className="trace-layout__canvas">
             <TraceWaterfall
               spans={timeline.spans}

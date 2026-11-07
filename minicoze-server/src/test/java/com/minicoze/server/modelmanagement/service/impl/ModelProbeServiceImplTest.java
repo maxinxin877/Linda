@@ -110,12 +110,16 @@ class ModelProbeServiceImplTest {
         when(configMapper.selectAliveById(2L)).thenReturn(embeddingConfig(1024));
         when(providerMapper.selectAliveByCode("qwen")).thenReturn(provider("active"));
         server.expect(requestTo("https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"))
-                .andExpect(jsonPath("$.dimensions").value(1024))
+                // 反向断言：请求体里不应再出现 dimensions。
+                // 该参数各服务商支持度不同（siliconflow 收到即 400），
+                // 维度是否正确改为靠校验返回向量长度来保证，见下面的 BAD_RESPONSE 断言。
+                .andExpect(jsonPath("$.dimensions").doesNotExist())
                 .andRespond(withSuccess("{\"data\":[{\"embedding\":[0.1,0.2,0.3]}]}",
                         MediaType.APPLICATION_JSON));
 
         ModelProbeResultVO result = service.probe(2L, 100L);
 
+        // 关键断言：不传 dimensions 之后，维度漂移仍然能被发现
         assertThat(result.ok()).isFalse();
         assertThat(result.reason()).isEqualTo("BAD_RESPONSE");
         assertThat(result.message()).contains("3").contains("1024");
@@ -192,7 +196,59 @@ class ModelProbeServiceImplTest {
         server.verify();   // 只有一次请求
     }
 
+    @Test
+    @DisplayName("baseUrl 已是完整端点 → 不拼成 /embeddings/embeddings")
+    void shouldNotDoubleAppendEmbeddingsPath() {
+        // 复现真实配置：用户把完整端点直接填进了 base_url。
+        // 修复前探活会请求 .../v1/embeddings/embeddings，上游回 404，
+        // 界面显示「上游不认识该模型标识」，完全看不出是 URL 拼错。
+        ModelConfigEntity config = embeddingConfig(1024);
+        config.setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings");
+        when(configMapper.selectAliveById(2L)).thenReturn(config);
+        when(providerMapper.selectAliveByCode("qwen")).thenReturn(provider("active"));
+
+        // 期望只打一次请求，且路径没有重复段；若实现拼了两次，wiremock 会因未匹配而失败
+        server.expect(requestTo("https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"))
+                .andRespond(withSuccess(
+                        "{\"data\":[{\"embedding\":[" + vectorOf(1024) + "]}]}",
+                        MediaType.APPLICATION_JSON));
+
+        ModelProbeResultVO result = service.probe(2L, 100L);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.reason()).isEqualTo("OK");
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("baseUrl 带结尾斜杠 → 归一后仍只拼一次 /embeddings")
+    void shouldTrimTrailingSlashBeforeAppending() {
+        ModelConfigEntity config = embeddingConfig(1024);
+        config.setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1/");
+        when(configMapper.selectAliveById(2L)).thenReturn(config);
+        when(providerMapper.selectAliveByCode("qwen")).thenReturn(provider("active"));
+        server.expect(requestTo("https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"))
+                .andRespond(withSuccess(
+                        "{\"data\":[{\"embedding\":[" + vectorOf(1024) + "]}]}",
+                        MediaType.APPLICATION_JSON));
+
+        ModelProbeResultVO result = service.probe(2L, 100L);
+
+        assertThat(result.ok()).isTrue();
+        server.verify();
+    }
+
     // ------------------------------------------------------------------
+
+    /** 生成 n 维全 0.1 的向量字面量，用于构造足够的响应体 */
+    private static String vectorOf(int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            if (i > 0) sb.append(',');
+            sb.append("0.1");
+        }
+        return sb.toString();
+    }
 
     private static ModelConfigEntity chatConfig() {
         ModelConfigEntity config = new ModelConfigEntity();

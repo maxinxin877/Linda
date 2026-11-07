@@ -148,6 +148,14 @@ export default function TraceWaterfall({
               </span>
             </>
           )}
+          {/*
+            把"这里为什么是空的"直接写出来。
+            一行灰字比一大片纯白诚实：读者看到的是"本轮只有这么多事件"，
+            而不是"这个图是不是没加载完"。
+          */}
+          <span className="trace-canvas__plot-note">
+            本轮共 {spans.length} 个事件，其余时间没有可画的活动
+          </span>
         </div>
       </div>
     </div>

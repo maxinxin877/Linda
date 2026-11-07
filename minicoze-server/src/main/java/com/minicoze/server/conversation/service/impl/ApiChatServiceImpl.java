@@ -163,7 +163,7 @@ public class ApiChatServiceImpl implements ApiChatService {
 
         boolean won = traceService.finish(prep.traceId(), TraceStatus.SUCCEEDED,
                 s.promptTokens(), s.completionTokens(), s.totalTokens(),
-                s.llmCallCount(), s.toolCallCount(), s.referenceCount(),
+                s.llmCallCount(), s.toolCallCount(), s.toolFailedCount(), s.referenceCount(),
                 s.ttftMs(), s.durationMs(),
                 s.modelId(), s.modelName(), null, null);
         if (!won) {

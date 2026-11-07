@@ -100,6 +100,36 @@
   flex-wrap: wrap;
 }
 
+/*
+ * 主证据（总耗时 / 首 token）与辅助信息（调用次数）分两层。
+ * 原来八个指标同字号挤一行，每个都平，读者得自己找重点。
+ */
+.trace-head__primary {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+}
+
+.trace-head__secondary {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding-left: 16px;
+  border-left: 1px solid var(--trace-rule);
+}
+
+.trace-head__secondary .trace-head__metric b {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--trace-ink-2);
+}
+
+/* 工具失败时该指标整体染红，让"这轮有工具没跑成"在头部就能被看见 */
+.trace-head__metric--bad b,
+.trace-head__metric--bad span {
+  color: var(--trace-failed);
+}
+
 .trace-head__metric {
   display: flex;
   align-items: baseline;
@@ -182,6 +212,61 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/*
+ * 短链路：画布贴着内容收住，检视面板吃掉剩余高度。
+ *
+ * 为什么不干脆让两块都按内容高度：那样页面底部又会空出一大块，
+ * 而且面板内容多少不定。让画布收、面板撑，页面就被填满了，
+ * 而且"时间轴"本身也不该为了凑高度而拉长——轴长应有信息含义。
+ */
+.trace-layout--compact {
+  align-items: flex-start;
+}
+
+.trace-layout--compact .trace-canvas {
+  flex: 0 0 auto;
+}
+
+.trace-layout--compact .trace-canvas__plot-fill {
+  display: none;
+}
+
+.trace-layout--compact .trace-inspector {
+  /*
+   * 面板宽度保持原样（388/432px），只让它在纵向撑满。
+   * 之前误写了 flex:1，结果面板横向也吃掉所有剩余空间，
+   * 被拉到 789px —— 比画布还宽，比例完全失衡。
+   */
+  flex: 0 0 auto;
+  align-self: stretch;
+  min-height: 0;
+}
+
+/*
+ * 短链路下画布右侧会空出一块（画布按内容收窄、面板固定宽）。
+ * 让画布吃掉剩余横向空间，把时间轴拉满，比留白更合理：
+ * 轴越长，事件的相对位置越容易分辨。
+ */
+.trace-layout--compact .trace-layout__canvas {
+  flex: 1;
+}
+
+/*
+ * 短链路时页面不再撑满一屏。
+ *
+ * 之前为了让"一条链路一屏看完"而写死 min-height，但链路只有 3 行时，
+ * 这个规则反过来制造了两块巨大的空白（画布下 + 面板下）。
+ * 内容短就该让页面短——一屏看完指的是"不用滚动"，不是"必须占满"。
+ */
+.trace-page--compact {
+  min-height: 0;
+}
+
+/* 紧凑模式下主体不再纵向撑满：空出来的高度留给页面末尾，而不是塞在画布下面 */
+.trace-page--compact .trace-layout {
+  flex: 0 0 auto;
 }
 
 .trace-canvas {
@@ -278,6 +363,17 @@
   font-size: 10px;
   letter-spacing: 0.02em;
   color: var(--trace-ink-3);
+  white-space: nowrap;
+}
+
+/* 绘图区里的说明文字：解释这块空白，而不是装饰它 */
+.trace-canvas__plot-note {
+  position: absolute;
+  left: 50%;
+  top: 60px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: #a8b0bc;
   white-space: nowrap;
 }
 
@@ -507,6 +603,19 @@
   line-height: 1.35;
 }
 
+/*
+ * 结论句：面板里唯一一句成句的话，用来回答"慢在哪"。
+ * 用左侧细线标记而不是底色块——它是提示不是警告，不该抢过失败信息的注意力。
+ */
+.trace-inspector__verdict {
+  margin-top: 10px;
+  padding-left: 10px;
+  border-left: 2px solid var(--trace-brand);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--trace-ink-2);
+}
+
 .trace-inspector__body {
   padding: var(--trace-s3) var(--trace-s4) var(--trace-s4);
   overflow-y: auto;
@@ -726,6 +835,8 @@
 
 .trace-input-cell {
   display: block;
+  /* 输入内容普遍很短，不限制宽度会让这一列白占近半张表 */
+  max-width: 560px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -744,6 +855,12 @@
 .trace-count-cell b {
   font-weight: 600;
   color: var(--trace-ink);
+}
+
+/* 工具失败：只把这一小段染红，整行仍保持中性——失败不等于这轮出错 */
+.trace-count-cell__bad,
+.trace-count-cell__bad b {
+  color: var(--trace-failed);
 }
 
 .trace-empty-hint {

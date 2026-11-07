@@ -55,8 +55,23 @@ public class TraceServiceImpl implements TraceService {
                           Integer firstTokenMs, Integer durationMs,
                           Long modelId, String modelName,
                           String errorCode, String errorMessage) {
+        // 老调用方不提供工具失败次数，落库为 null（与改造前一致）
+        return finish(traceId, status, promptTokens, completionTokens, totalTokens,
+                llmCallCount, toolCallCount, null, referenceCount, firstTokenMs, durationMs,
+                modelId, modelName, errorCode, errorMessage);
+    }
+
+    @Override
+    public boolean finish(String traceId, String status,
+                          Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                          Integer llmCallCount, Integer toolCallCount, Integer toolFailedCount,
+                          Integer referenceCount,
+                          Integer firstTokenMs, Integer durationMs,
+                          Long modelId, String modelName,
+                          String errorCode, String errorMessage) {
         return agentTraceMapper.finish(traceId, status, promptTokens, completionTokens, totalTokens,
-                llmCallCount, toolCallCount, referenceCount, firstTokenMs, durationMs,
+                llmCallCount, toolCallCount, toolFailedCount, referenceCount,
+                firstTokenMs, durationMs,
                 modelId, modelName, errorCode, errorMessage,
                 LocalDateTime.now()) > 0;
     }

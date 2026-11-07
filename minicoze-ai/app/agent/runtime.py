@@ -94,6 +94,9 @@ class AgentRuntime:
         # 本轮统计，done 事件要用
         self._llm_call_count = 0
         self._tool_call_count = 0
+        # 工具失败次数：与 toolCallCount 分开统计，
+        # 否则「调用了 3 次、失败了 3 次」和「调用了 3 次、全成功」在链路上长得一模一样
+        self._tool_failed_count = 0
         self._reference_count = 0
         self._prompt_tokens = 0
         self._completion_tokens = 0
@@ -536,6 +539,11 @@ class AgentRuntime:
         except Exception as exc:  # noqa: BLE001 —— 工具失败不中断整轮
             logger.warning("[runtime] 工具执行失败 toolName=%s reason=%s", tool_name, exc)
             self._tool_call_count += 1
+            # 🔴 单独记失败次数：toolCallCount 记的是「调用了几次」，
+            #    全失败时它也 > 0，只看这个数无法判断这轮是否健康。
+            #    没有这个计数，链路上会显示「成功 + 有工具调用」，
+            #    而实际上工具一个都没跑成 —— 用户排查时会以为是工具没被调用。
+            self._tool_failed_count += 1
             yield RuntimeEvent(SseEventType.TOOL_RESULT, {
                 "toolCallId": call_id,
                 "toolName": tool_name,
@@ -648,6 +656,11 @@ class AgentRuntime:
         # 🔴 pluginId = plugin.id，由 Java 组装工具时通过 refId 传下来
         #    （Python 不查库；工具名里只有 code，没有 id）
         plugin_id = self._ref_id_of(tool_name, tool_specs, what="插件")
+        # 🔴 pluginCode 同样由 Java 下发（本回合新增）。工具名是两段拼接，
+        #    没有前缀就无法在 plugin.code == tool.code 时正确反推 tool.code，
+        #    内置的 http__request / math__calculator 正好踩中这个坑。
+        spec = tool_specs.get(tool_name)
+        plugin_code = getattr(spec, "plugin_code", None) if spec else None
         client = PluginClient()
         try:
             data = await client.invoke(
@@ -658,6 +671,7 @@ class AgentRuntime:
                 args=arguments,
                 # 与工作流同源：让核心 F 把 message_id 落进 plugin_invocation
                 message_id=self._tool_message_id(),
+                plugin_code=plugin_code,
             )
         except ToolExecutionUnavailable as exc:
             raise RuntimeError(str(exc)) from exc
@@ -838,6 +852,10 @@ class AgentRuntime:
             "reasoningTokens": self._reasoning_tokens,
             "llmCallCount": self._llm_call_count,
             "toolCallCount": self._tool_call_count,
+            # 🔴 新增字段：工具失败次数。Java 侧 AgentRunSummary 已同步解析，
+            #    落库到 agent_trace.tool_failed_count，链路页据此提示「这轮有工具失败」。
+            #    全 0 时前端不显示，不改变既有观感。
+            "toolFailedCount": self._tool_failed_count,
             "referenceCount": self._reference_count,
             "finishReason": finish_reason,
             # degraded=true 表示工具轮数触顶后降级为直接回答，前端可据此提示

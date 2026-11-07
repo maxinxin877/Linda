@@ -322,6 +322,7 @@ function AppLayout() {
         </Header>
 
         <Content
+          className={location.pathname.startsWith('/app/agents/') ? 'app-content-agent-edit' : undefined}
           style={{
             margin: '24px 16px',
             padding: 24,

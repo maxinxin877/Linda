@@ -334,10 +334,19 @@
   background: var(--chat-primary-pale);
 }
 
+/*
+ * 内容轴：消息区与输入区共用这一条宽度。
+ *
+ * 用 clamp 随视口增长，而不是写死 964px：
+ * 宽屏（2534px）下原来只占 38%，右侧空出 685px，中间内容被压成一条窄柱。
+ * - 下限 964px：窄屏保持原样，不因为 clamp 反而缩水
+ * - 中段 68vw：随窗口线性增长
+ * - 上限 1440px：再宽正文行长会失控，26 寸以上屏幕也不必铺满
+ */
 .chat-messages {
   box-sizing: border-box;
   width: 100%;
-  max-width: 964px;
+  max-width: clamp(964px, 68vw, 1440px);
   flex: 1;
   min-height: 0;
   padding: 28px 32px 20px;
@@ -495,8 +504,13 @@
   display: flex;
   align-items: flex-start;
   width: 100%;
-  max-width: 760px;
-  margin-inline: auto;
+  /*
+   * 不再写死 760px：容器加宽到 1440 后，这一层仍把每条消息锁在 760 并居中，
+   * 两侧各空出约 190px，才是"中间留白太多"的直接原因。
+   * 放开到容器全宽，正文行长仍受 .chat-markdown 的舒适宽度约束（见下方）。
+   */
+  max-width: 100%;
+  margin-inline: 0;
   padding: 0;
   border: none;
   gap: 10px;
@@ -592,6 +606,33 @@
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/*
+ * AI 气泡：贴合内容，不再撑满整行。
+ *
+ * 之前只限制段落宽度，气泡仍被撑到 1330px，文字挤在左边、右侧空掉，
+ * 留白从容器外侧挪到了气泡内部，比原来更难看。
+ * 现在气泡跟着内容走，行长上限由下面段落那条规则决定。
+ */
+.chat-message--assistant .chat-message__bubble {
+  width: fit-content;
+  max-width: 100%;
+}
+
+/*
+ * 正文行长上限 108ch ≈ 60 个汉字。
+ *
+ * 比常见建议（34-40 字）宽，是针对这里的取舍：
+ * 容器只有 1440、左侧还有 240 的对话历史，若收到 40 字，右侧会重新出现大片留白，
+ * 用户已经很明确地反馈过"留白太多"。60 字在 27 寸屏上仍可读，
+ * 且让内容真正铺开。若觉得还是太宽，把 108ch 调小即可。
+ */
+.chat-message--assistant .chat-markdown > p,
+.chat-message--assistant .chat-markdown > ul,
+.chat-message--assistant .chat-markdown > ol,
+.chat-message--assistant .chat-markdown > blockquote {
+  max-width: 108ch;
 }
 
 .chat-markdown > :first-child {
@@ -694,6 +735,141 @@
   color: inherit;
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
   font-size: 12px;
+}
+
+/*
+ * 代码块（只作用于 ``` 围栏代码，不影响对话其它部分）。
+ *
+ * 沿用原 .chat-markdown__code-block 的底（#f8f5f7 / 圆角 8 / 边框 #eadde5），
+ * 只在其上叠加三件事：顶部语言+复制工具条、语法着色、横向滚动兜底。
+ * 保持同一套底色是为了让代码块和它周围的正文仍是同一个视觉家族，
+ * 而不是在粉色气泡里插一块突兀的深色面板。
+ */
+.chat-code {
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 0.65em 0;
+  border: 1px solid #eadde5;
+  border-radius: 8px;
+  background: #f8f5f7;
+  overflow: hidden;
+}
+
+.chat-code__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 6px 3px 12px;
+  border-bottom: 1px solid #eee4ea;
+}
+
+.chat-code__lang {
+  color: #9a8391;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+/*
+ * 复制按钮静息时很淡，鼠标进到代码块才变实。
+ * 常驻高对比会让每个代码块都挂一个抢眼按钮，一段回答里出现两个就互相打架。
+ */
+.chat-code__copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: #9a8391;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.7;
+  cursor: pointer;
+  opacity: 0.6;
+  transition:
+    opacity 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.chat-code:hover .chat-code__copy,
+.chat-code__copy:focus-visible {
+  opacity: 1;
+}
+
+.chat-code__copy:hover {
+  border-color: #e6d6df;
+  background: #ffffff;
+  color: #6f5a66;
+}
+
+.chat-code__copy--done {
+  color: #4a9e7f;
+  opacity: 1;
+}
+
+.chat-code__copy:focus-visible {
+  outline: 2px solid var(--chat-primary);
+  outline-offset: 1px;
+}
+
+.chat-code__pre {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  color: #493943;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  /* 代码不折行：折行会破坏缩进，长行交给横向滚动 */
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 2;
+}
+
+.chat-code__pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: inherit;
+}
+
+.chat-code__line {
+  display: block;
+}
+
+/* 语法着色的四色：低饱和，落在原有粉紫底子上不跳 */
+.chat-code__tok--keyword {
+  color: #8662b8;
+  font-weight: 500;
+}
+
+.chat-code__tok--string {
+  color: #35795f;
+}
+
+.chat-code__tok--comment {
+  color: #a2989e;
+  font-style: italic;
+}
+
+.chat-code__tok--number {
+  color: #a2652a;
+}
+
+.chat-code__tok--type {
+  color: #3a6f9a;
+}
+
+.chat-code__tok--function {
+  color: #8f4f7c;
 }
 
 .chat-markdown hr {
@@ -901,10 +1077,11 @@
   color: #a5969f;
 }
 
+/* 思考过程位于气泡最上方，因此间距改为「下边距」而不是上边距 */
 .chat-reasoning {
   box-sizing: border-box;
   width: 100%;
-  margin-top: 10px;
+  margin-bottom: 10px;
   padding: 10px 12px;
   border: 1px dashed #e7d8e1;
   border-radius: 8px;
@@ -936,10 +1113,12 @@
 
 .chat-composer {
   box-sizing: border-box;
-  width: min(760px, 70%);
-  max-width: 760px;
+  /* 与 .chat-messages 同宽同轴：两处必须用同一个 clamp，否则输入框比消息区窄、左边缘也对不上 */
+  width: 100%;
+  max-width: clamp(964px, 68vw, 1440px);
   flex-shrink: 0;
-  padding: 0 0 20px;
+  /* 左右内边距与消息区一致（32px），让输入框边框和气泡左边缘对齐 */
+  padding: 0 32px 20px;
 }
 
 .chat-composer__controls {
