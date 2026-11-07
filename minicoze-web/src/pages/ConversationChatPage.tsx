@@ -1,5 +1,6 @@
 // minicoze-web/src/pages/ConversationChatPage.tsx
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DownOutlined,
   MenuFoldOutlined,
@@ -439,6 +440,10 @@ function mergeChatMessages(
 }
 
 export default function ChatPage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const previewMode = searchParams.get('preview') === 'true';
+  const previewAgentId = searchParams.get('agentId');
   const [text, setText] = useState('');
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -478,6 +483,13 @@ export default function ChatPage() {
   const activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
   const selectedAgent = agents.find((agent) => agent.id === selectedAgentId) ?? null;
   const selectedAgentName = activeSession?.agentName ?? selectedAgent?.name ?? null;
+
+  useEffect(() => {
+    if (previewMode && previewAgentId) {
+      setSelectedAgentId(previewAgentId);
+      setAgentPickerOpen(false);
+    }
+  }, [previewMode, previewAgentId]);
   const messages = activeSession?.messages ?? [];
   const selectedConversationId = activeSession?.conversationId ?? null;
   const nextCursor =
@@ -934,7 +946,7 @@ export default function ChatPage() {
             ...(activeSession?.conversationId
               ? { conversationId: activeSession.conversationId }
               : {}),
-            isPreview: false
+            isPreview: previewMode
           },
           handlers,
           {
@@ -1023,15 +1035,29 @@ export default function ChatPage() {
             </Button>
           </div>
 
-          <Button
-            type="primary"
-            className="chat-new-button"
-            icon={<PlusOutlined />}
-            onClick={handleNewChat}
-            disabled={agentsLoading || !selectedAgentId}
-          >
-            新建对话
-          </Button>
+          <div className="chat-topbar__actions">
+            <Button
+              className="chat-trace-button"
+              onClick={() =>
+                navigate(
+                  selectedConversationId
+                    ? `/app/traces?conversationId=${selectedConversationId}`
+                    : '/app/traces'
+                )
+              }
+            >
+              查看链路
+            </Button>
+            <Button
+              type="primary"
+              className="chat-new-button"
+              icon={<PlusOutlined />}
+              onClick={handleNewChat}
+              disabled={agentsLoading || !selectedAgentId}
+            >
+              新建对话
+            </Button>
+          </div>
         </div>
 
         <div

@@ -69,7 +69,67 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                                            @Param("limit") int limit,
                                            @Param("offset") long offset);
 
-    /** 按 traceId 取全字段（内部用，不对外暴露） */
+    /**
+     * 工作台聚合统计：按时间窗口汇总当前用户的链路。
+     *
+     * 为什么不让前端拿列表自己算：列表接口没有 total，
+     * 前端只能算"最近 50 条"，于是"成功率"变成"这 50 条的成功率"——
+     * 窗口随翻页漂移，用户看到的数字会自己变。这里用真正的
+     * {@code started_at >= since} 时间窗口，口径稳定。
+     *
+     * 🔴 只统计顶层链路（{@code parent_trace_id IS NULL}）：
+     * 工具/工作流内部再发起的子链路挂在父链路上，算进来会把
+     * "用户发起了几次对话"夸大成"系统跑了多少次调用"。
+     *
+     * 🔴 {@code since} 必须显式 CAST：JDBC 占位符无类型，PG 会报
+     * {@code could not determine data type of parameter}。
+     */
+    @Select("""
+            SELECT COUNT(*) AS totalCount,
+                   COUNT(*) FILTER (WHERE status = 'SUCCEEDED') AS succeededCount,
+                   COUNT(*) FILTER (WHERE status = 'FAILED' OR status = 'TIMEOUT') AS failedCount,
+                   COUNT(*) FILTER (WHERE status = 'ABORTED') AS abortedCount,
+                   COUNT(*) FILTER (WHERE status = 'RUNNING') AS runningCount,
+                   COALESCE(SUM(total_tokens), 0) AS totalTokens,
+                   COALESCE(ROUND(AVG(total_tokens)), 0) AS avgTokens,
+                   COALESCE(ROUND(AVG(first_token_ms)), 0) AS avgFirstTokenMs,
+                   COALESCE(ROUND(AVG(duration_ms)), 0) AS avgDurationMs,
+                   COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY duration_ms), 0) AS p50DurationMs,
+                   COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY duration_ms), 0) AS p95DurationMs
+            FROM agent_trace
+            WHERE user_id = #{userId}
+              AND parent_trace_id IS NULL
+              AND started_at >= CAST(#{since} AS TIMESTAMP)
+            """)
+    TraceStatsRow selectStats(@Param("userId") Long userId,
+                              @Param("since") LocalDateTime since);
+
+    /**
+     * 工作台每日趋势：按天汇总运行次数与平均耗时。
+     *
+     * 用 {@code date_trunc('day', ...)} 让 PG 直接按天分桶，
+     * 前端不必自己解析时间戳分组（那种做法在时区边界上必错）。
+     *
+     * 没有数据的日期**不会出现在结果里**，补零由调用方做——
+     * SQL 里生成日期序列要 union 一张日历表，对一个工作台小图不值得。
+     */
+    @Select("""
+            SELECT date_trunc('day', started_at) AS day,
+                   COUNT(*) AS totalCount,
+                   COUNT(*) FILTER (WHERE status = 'FAILED' OR status = 'TIMEOUT') AS failedCount
+            FROM agent_trace
+            WHERE user_id = #{userId}
+              AND parent_trace_id IS NULL
+              AND started_at >= CAST(#{since} AS TIMESTAMP)
+            GROUP BY day
+            ORDER BY day
+            """)
+    List<TraceDailyRow> selectDailyStats(@Param("userId") Long userId,
+                                         @Param("since") LocalDateTime since);
+
+    /**
+     * 按 traceId 取全字段（内部用，不对外暴露）
+     */
     @Select("SELECT * FROM agent_trace WHERE trace_id = #{traceId}")
     AgentTraceEntity selectByTraceId(@Param("traceId") String traceId);
 

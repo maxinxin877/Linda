@@ -20,14 +20,13 @@ import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
 import com.minicoze.server.plugin.vo.ToolInvokeVO;
+import com.minicoze.server.security.TraceIdContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
-import org.springframework.web.client.HttpStatusCodeException;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
@@ -45,9 +44,6 @@ import java.util.stream.Collectors;
 @Service
 public class PluginServiceImpl implements PluginService {
 
-    /**
-     * Data access mappers for entities
-     */
     private final PluginMapper pluginMapper;
     private final PluginToolMapper toolMapper;
     private final PluginInvocationMapper invocationMapper;
@@ -63,7 +59,9 @@ public class PluginServiceImpl implements PluginService {
             "system__get_current_time",
             "system__echo_text",
             "weather__get_weather",
-            "search__web_search"
+            "search__web_search",
+            "http__request",
+            "math__calculator"
     );
 
     public PluginServiceImpl(PluginMapper pluginMapper, PluginToolMapper toolMapper,
@@ -151,52 +149,20 @@ public class PluginServiceImpl implements PluginService {
         PluginToolEntity tool = requireTool(pluginId, toolId);
         validateArgs(tool, request.getArgs());
 
-        // Python 注册表的 key 是「插件code__工具code」，库里 plugin_tool.code 存的是裸名，只能在这里拼
-        String toolName = plugin.getCode() + "__" + tool.getCode();
-        long startTime = System.currentTimeMillis();
+        // 🔴 采用 humei 分支的优化：不再返回 mock 假数据，走真实执行链路
+        String traceId = TraceIdContext.newTraceId();
+        String toolCallId = "tc_test_" + System.currentTimeMillis();
+
+        ToolInvokeVO vo = invokeTool(pluginId, tool.getCode(), request.getArgs(),
+                traceId, toolCallId, null);
 
         Map<String, Object> result = new HashMap<>();
-        result.put("toolCallId", "tc_test_" + startTime);
+        result.put("toolCallId", vo.toolCallId());
+        result.put("success", vo.success());
+        result.put("data", vo.data());
+        result.put("error", vo.error());
+        result.put("durationMs", vo.durationMs());
 
-        try {
-            String pythonUrl = "http://localhost:8000/ai/tools/" + toolName + "/invoke";
-            Map<String, Object> requestBody = new HashMap<>();
-            requestBody.put("args", objectMapper.convertValue(request.getArgs(), Map.class));
-
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("X-Service-Token", System.getenv("AGENT_INTERNAL_TOKEN"));
-            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
-
-            @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
-
-            if (response == null) {
-                result.put("success", false);
-                result.put("data", null);
-                result.put("error", "Python 返回为空");
-            } else {
-                result.put("success", Boolean.TRUE.equals(response.get("success")));
-                result.put("data", response.get("data"));
-                result.put("error", response.get("error"));
-            }
-        } catch (HttpStatusCodeException e) {
-            result.put("success", false);
-            result.put("data", null);
-            result.put("error", e.getStatusCode().value() == 404
-                    ? "Python 侧没有注册工具 " + toolName + "（当前 Python 只有 4 个内置实现）"
-                    : "Python 返回 HTTP " + e.getStatusCode().value() + ": " + e.getResponseBodyAsString());
-        } catch (ResourceAccessException e) {
-            result.put("success", false);
-            result.put("data", null);
-            result.put("error", "连不上 Python 服务 http://localhost:8000，请先启动它：" + e.getMessage());
-        } catch (Exception e) {
-            result.put("success", false);
-            result.put("data", null);
-            result.put("error", "调用 Python 失败：" + e.getMessage());
-        }
-
-        result.put("durationMs", (int) (System.currentTimeMillis() - startTime));
         return result;
     }
 
@@ -231,15 +197,10 @@ public class PluginServiceImpl implements PluginService {
         invocation.setStartedAt(LocalDateTime.now());
         invocationMapper.insert(invocation);
 
-        // catch 分支要把实际请求的 URL 打出来，所以提到 try 外声明
         String pythonUrl = null;
         try {
             validateArgs(tool, args);
 
-            // 🔴 base-url 归一化：去掉结尾所有 "/"。
-            //   配成 "http://localhost:8000/" → 拼出 "//ai/tools/..."，
-            //   配成 "http://localhost:8000/ai" → 拼出 "/ai/ai/tools/..."，
-            //   两种都是 FastAPI 的 404 {"detail":"Not Found"}，且完全看不出是 URL 拼错。
             String base = aiBaseUrl == null ? "" : aiBaseUrl.trim();
             while (base.endsWith("/")) {
                 base = base.substring(0, base.length() - 1);
@@ -282,8 +243,6 @@ public class PluginServiceImpl implements PluginService {
             long duration = System.currentTimeMillis() - startTime;
             invocation.setStatus("failed");
             invocation.setDurationMs((int) duration);
-            // 🔴 带上实际请求的 URL 与异常类型：否则只看到"调用失败"，无法判断是
-            //    base-url 拼错、Python 服务没起、还是工具名不在 AVAILABLE_TOOLS 里。
             String reason = "url=" + pythonUrl + " cause=" + e.getClass().getSimpleName()
                     + ": " + e.getMessage();
             invocation.setErrorSummary(reason);
@@ -388,7 +347,6 @@ public class PluginServiceImpl implements PluginService {
             map.put("toolCode", tool.getCode());
             map.put("toolName", tool.getName());
 
-            // 防大模型空指针崩溃
             map.put("description", tool.getDescription() != null ? tool.getDescription() : "");
             map.put("parameters", toParametersMap(tool.getParameters()));
             result.add(map);
@@ -401,12 +359,11 @@ public class PluginServiceImpl implements PluginService {
      */
     private Object toParametersMap(JsonNode node) {
         if (node == null || node.isNull() || node.isMissingNode() || node.isEmpty()) {
-            return new HashMap<String, Object>(); // 返回空对象，防止大模型解析 null 崩溃
+            return new HashMap<String, Object>();
         }
         if (!node.isObject()) {
-            return new HashMap<String, Object>(); // 非对象的脏数据也按空对象兜底
+            return new HashMap<String, Object>();
         }
-        // 核心动作：利用 Jackson 把它彻底转成 Map<String, Object>
         return objectMapper.convertValue(node, new TypeReference<Map<String, Object>>() {});
     }
 

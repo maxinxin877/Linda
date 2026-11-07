@@ -118,6 +118,15 @@ services:
       # 🔴 TRACE_GENERATE_WHEN_MISSING 刻意不设置：Python 侧兜底生成 traceId
       #    会掩盖「Java 没传下来」，联调期必须保持 false。
       TIMEOUT_SECONDS: ${TIMEOUT_SECONDS:-30}
+      # ---- 知识库预检索（首字延迟优化）----
+      # 打开后，Python 在第一次模型调用之前先按用户输入检索一次，把结果直接
+      # 拼进上下文，省掉「模型先决定调检索、再决定、最后才答」的 1-2 轮往返
+      # （实测每轮 1.2-2.0s）。代价是寒暄类问题也会多跑一次检索。
+      # 默认 false：这是有权衡的开关，不能替使用者默认决定。
+      # 单个 Agent 可在其配置里用 extra.prefetchKnowledge 覆盖本项。
+      KNOWLEDGE_PREFETCH_ENABLED: ${KNOWLEDGE_PREFETCH_ENABLED:-false}
+      # 预检索注入上下文的最大切片数：塞太多会把 prompt 拉长，抵消省下的时间。
+      KNOWLEDGE_PREFETCH_TOP_K: ${KNOWLEDGE_PREFETCH_TOP_K:-3}
       # ---- 日志文件（与 Java 侧 FILE appender 对齐）----
       # 落盘而非只依赖 stdout：容器重建后 stdout 里的历史日志就没了，
       # 而跨服务排障要靠 traceId 串起两侧日志。
