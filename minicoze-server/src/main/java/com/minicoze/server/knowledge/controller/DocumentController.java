@@ -4,6 +4,7 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.knowledge.dto.ChunkEnabledDTO;
 import com.minicoze.server.knowledge.dto.CreateChunkDTO;
+import com.minicoze.server.knowledge.dto.BatchDocDTO;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
 import com.minicoze.server.knowledge.dto.UpdateChunkDTO;
 import com.minicoze.server.knowledge.service.ChunkService;
@@ -11,6 +12,8 @@ import com.minicoze.server.knowledge.service.ChunkWriteService;
 import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.vo.ChunkVO;
+import com.minicoze.server.knowledge.vo.BatchResultVO;
+import com.minicoze.server.knowledge.vo.DocImpactVO;
 import com.minicoze.server.knowledge.vo.DocVO;
 import com.minicoze.server.knowledge.vo.IndexStatusVO;
 import com.minicoze.server.knowledge.vo.PageVO;
@@ -77,11 +80,38 @@ public class DocumentController {
         return Result.success(documentService.indexStatus(Ids.parse(docId, "docId")));
     }
 
-    @Operation(summary = "2.9 删除文档（软删 + 清向量）")
+    @Operation(summary = "2.10 删除文档（软删 + 清向量）")
     @DeleteMapping("/documents/{docId}")
     public Result<Void> delete(@PathVariable String docId) {
         documentService.delete(Ids.parse(docId, "docId"));
         return Result.success(null);
+    }
+
+    @Operation(summary = "2.10 删除影响预览（只读）",
+            description = "返回该文档删除时会连带清理的切片数/向量数，以及仍启用该库绑定的 Agent 数。")
+    @GetMapping("/documents/{docId}/impact")
+    public Result<DocImpactVO> impact(@PathVariable String docId) {
+        return Result.success(documentService.impact(Ids.parse(docId, "docId")));
+    }
+
+    @Operation(summary = "2.11 批量删除文档",
+            description = "逐条独立处理，单条失败不影响其余；所有 docId 必须属于该知识库，"
+                    + "混入他人文档整体返回 40400。单次最多 50 个。")
+    @PostMapping("/knowledge-bases/{kbId}/documents/batch-delete")
+    public Result<BatchResultVO> batchDelete(@PathVariable String kbId,
+                                             @Valid @RequestBody BatchDocDTO dto) {
+        return Result.success(documentService.batchDelete(
+                Ids.parse(kbId, "kbId"), dto.documentIds()));
+    }
+
+    @Operation(summary = "2.11 批量重新解析",
+            description = "逐条独立处理，单条失败不影响其余；非 FAILED 文档该条返回 44002。"
+                    + "所有 docId 必须属于该知识库，混入他人文档整体返回 40400。")
+    @PostMapping("/knowledge-bases/{kbId}/documents/batch-reparse")
+    public Result<BatchResultVO> batchReparse(@PathVariable String kbId,
+                                               @Valid @RequestBody BatchDocDTO dto) {
+        return Result.success(documentService.batchReparse(
+                Ids.parse(kbId, "kbId"), dto.documentIds()));
     }
 
     @Operation(summary = "2.10 切片只读分页")

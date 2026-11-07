@@ -8,21 +8,25 @@ import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
+import com.minicoze.server.knowledge.mapper.AgentKbBindingReadMapper;
 import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
 import com.minicoze.server.knowledge.service.DocumentService;
+import com.minicoze.server.knowledge.vo.BatchResultVO;
+import com.minicoze.server.knowledge.vo.DocImpactVO;
 import com.minicoze.server.knowledge.vo.DocVO;
 import com.minicoze.server.knowledge.vo.IndexStatusVO;
 import com.minicoze.server.knowledge.vo.PageVO;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.knowledge.vo.RegisterDocResultVO;
 import com.minicoze.server.knowledge.support.Ids;
-import com.minicoze.server.knowledge.support.FileSignatureValidator;
+import com.minicoze.server.common.document.FileSignatureValidator;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
@@ -47,6 +51,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final KnowledgeChunkMapper chunkMapper;
     private final ChunkVectorMapper chunkVectorMapper;
     private final KnowledgeBaseMapper knowledgeBaseMapper;
+    private final AgentKbBindingReadMapper agentKbBindingReadMapper;
     private final DocumentIndexJob documentIndexJob;
     private final FileFetcher fileFetcher;
 
@@ -54,12 +59,14 @@ public class DocumentServiceImpl implements DocumentService {
                                KnowledgeChunkMapper chunkMapper,
                                ChunkVectorMapper chunkVectorMapper,
                                KnowledgeBaseMapper knowledgeBaseMapper,
+                               AgentKbBindingReadMapper agentKbBindingReadMapper,
                                DocumentIndexJob documentIndexJob,
                                FileFetcher fileFetcher) {
         this.documentMapper = documentMapper;
         this.chunkMapper = chunkMapper;
         this.chunkVectorMapper = chunkVectorMapper;
         this.knowledgeBaseMapper = knowledgeBaseMapper;
+        this.agentKbBindingReadMapper = agentKbBindingReadMapper;
         this.documentIndexJob = documentIndexJob;
         this.fileFetcher = fileFetcher;
     }
@@ -204,6 +211,112 @@ public class DocumentServiceImpl implements DocumentService {
         return indexStatus(docId);
     }
 
+    /**
+     * 2.10 删除影响预览。
+     *
+     * <p>只读查询，不改变任何状态。前端用它填充删除确认弹窗：
+     * 「将删除文档《x》，同时移除 N 个切片与 N 个向量」。
+     *
+     * <p>归属校验走 {@link #requireVisibleDocument}，与删除端点同一口径。
+     */
+    @Override
+    public DocImpactVO impact(Long docId) {
+        KnowledgeDocumentEntity doc = requireVisibleDocument(docId);
+        KnowledgeBaseEntity kb = knowledgeBaseMapper.selectById(doc.getKbId());
+        long chunkCount = chunkMapper.countActiveByDocument(docId);
+        long vectorCount = chunkVectorMapper.countByDocument(docId);
+        long boundAgents = agentKbBindingReadMapper.countEnabledByKb(doc.getKbId());
+        return new DocImpactVO(
+                Ids.str(doc.getId()),
+                doc.getOriginalName(),
+                Ids.str(doc.getKbId()),
+                kb == null ? null : kb.getName(),
+                (int) Math.min(chunkCount, Integer.MAX_VALUE),
+                (int) Math.min(vectorCount, Integer.MAX_VALUE),
+                (int) Math.min(boundAgents, Integer.MAX_VALUE),
+                doc.getStatus(),
+                doc.getFailedReason() != null && !doc.getFailedReason().isBlank());
+    }
+
+    /**
+     * 2.11 批量删除文档。
+     *
+     * <p>逐条独立处理，单条失败不影响其余；每条内部复用 {@link #delete} 的软删链路
+     * （文档软删 + 切片软删 + 向量物理删 + READY 文档计数 -1）。
+     *
+     * <p>🔴 刻意不用 {@code @Transactional}：这里要逐条独立提交，
+     * 否则一条异常会回滚全部；且每条都可能抛业务异常，需要被捕获成单项结果。
+     */
+    @Override
+    public BatchResultVO batchDelete(Long kbId, List<String> documentIds) {
+        List<Long> ids = requireAllInKb(kbId, documentIds);
+        List<BatchResultVO.BatchItemVO> items = new ArrayList<>(ids.size());
+        int succeeded = 0;
+        for (Long docId : ids) {
+            try {
+                delete(docId);
+                items.add(new BatchResultVO.BatchItemVO(Ids.str(docId), true, null, "已删除"));
+                succeeded++;
+            } catch (BusinessException e) {
+                items.add(new BatchResultVO.BatchItemVO(
+                        Ids.str(docId), false, e.getCode(), e.getMessage()));
+            }
+        }
+        return new BatchResultVO(ids.size(), succeeded, ids.size() - succeeded, items);
+    }
+
+    /**
+     * 2.11 批量重新解析（仅 FAILED 文档）。
+     *
+     * <p>逐条复用 {@link #reparse}。同样**不用** {@code @Transactional}：
+     * {@code reparse} 最后要投递 @Async Job，事务内投递会让 Job 读到旧状态。
+     */
+    @Override
+    public BatchResultVO batchReparse(Long kbId, List<String> documentIds) {
+        List<Long> ids = requireAllInKb(kbId, documentIds);
+        List<BatchResultVO.BatchItemVO> items = new ArrayList<>(ids.size());
+        int succeeded = 0;
+        for (Long docId : ids) {
+            try {
+                reparse(docId);
+                items.add(new BatchResultVO.BatchItemVO(Ids.str(docId), true, null, "已提交重新解析"));
+                succeeded++;
+            } catch (BusinessException e) {
+                items.add(new BatchResultVO.BatchItemVO(
+                        Ids.str(docId), false, e.getCode(), e.getMessage()));
+            }
+        }
+        return new BatchResultVO(ids.size(), succeeded, ids.size() - succeeded, items);
+    }
+
+    /**
+     * 校验所有文档 ID 属于该知识库且当前用户可见。
+     *
+     * <p>混入他人或不属于本库的 docId 时**整体**抛 40400，而不是逐条报错 ——
+     * 逐条报错等于用返回结果探测他人资源是否存在。
+     */
+    private List<Long> requireAllInKb(Long kbId, List<String> documentIds) {
+        requireActiveKb(kbId);
+        List<Long> ids = new ArrayList<>();
+        for (String raw : documentIds) {
+            ids.add(Ids.parse(raw, "documentId"));
+        }
+        // 去重且保持入参顺序
+        List<Long> distinct = ids.stream().distinct().toList();
+        if (distinct.isEmpty()) {
+            return distinct;
+        }
+        List<KnowledgeDocumentEntity> rows = documentMapper.selectList(
+                new LambdaQueryWrapper<KnowledgeDocumentEntity>()
+                        .in(KnowledgeDocumentEntity::getId, distinct)
+                        .eq(KnowledgeDocumentEntity::getKbId, kbId)
+                        .isNull(KnowledgeDocumentEntity::getDeletedAt));
+        if (rows.size() != distinct.size()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "部分文档不存在或不属于该知识库");
+        }
+        return distinct;
+    }
+
     @Override
     @Transactional
     public void softDeleteByKb(Long kbId) {
@@ -300,7 +413,8 @@ public class DocumentServiceImpl implements DocumentService {
                 entity.getParsedChars(),
                 entity.getTotalChunks(),
                 entity.getTotalChars(),
-                entity.getCreatedAt());
+                entity.getCreatedAt(),
+                entity.getUpdatedAt());
     }
 
     private String extension(String fileName) {

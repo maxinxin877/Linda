@@ -222,7 +222,9 @@ public class AgentServiceImpl implements AgentService {
             Long kbId = parseId(item.knowledgeBaseId(), "knowledgeBaseId");
             KnowledgeBaseEntity kb = knowledgeBaseMapper.selectById(kbId);
             if (kb == null || !userId.equals(kb.getCreatedBy()) || !"ACTIVE".equalsIgnoreCase(kb.getStatus()) || kb.getDeletedAt() != null) {
-                throw new BusinessException(ErrorCode.NOT_FOUND, "知识库不存在或无权访问");
+                // 用知识库专属码（44001 / HTTP 200）：与知识库模块其余「不存在或无权访问」保持一致，
+                // 前端按业务码提示「知识库不存在」，而不是当成 HTTP 404 的网络错误。
+                throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在或无权访问");
             }
         }
         kbBindingMapper.softDeleteByAgent(agentId);

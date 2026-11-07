@@ -104,20 +104,17 @@ class KbOwnershipAcceptanceTest extends RagIntegrationTestBase {
     }
 
     /**
-     * 知识库归属在绑定环节的校验，合并后已经丢失。
+     * 知识库归属在绑定环节的校验。
      *
-     * <p>🔴 <b>本用例断言的是缺陷现状，不是期望行为</b>：
-     * B 侧原 {@code BindingServiceImpl.validateKbsExist} 会校验知识库归属并回 44001；
-     * 删掉 {@code AgentKnowledgeController} 后这条校验随入口一起消失，
-     * 核心 A 的 {@code saveKnowledgeBindings} 只校验 Agent 归属。
-     * 后果：B 可以把 A 的私有知识库绑到**自己的** Agent 上，再通过检索读到别人的内容，
-     * 知识库归属私有化形同虚设。
+     * <p>🔒 <b>已修复</b>：{@code AgentServiceImpl.saveKnowledgeBindings} 现在会校验
+     * 知识库归属（{@code createdBy == 当前用户} 且 status=ACTIVE 且未软删），
+     * 不满足时抛 {@code ErrorCode.NOT_FOUND}（44001），且不会写入任何绑定行。
      *
-     * <p>已记入待办交核心 A 补校验。补上后本用例会失败（期望 44001、实际 0），
-     * 届时把断言改为 {@code isEqualTo(44001)} 并改名去掉「缺口」字样。
+     * <p>本用例最初断言的是缺陷现状（B 能越权绑定），归属校验补上后已按预期
+     * 更新为断言 44001 + 绑定行未落库。
      */
     @Test
-    @DisplayName("【缺陷记录】B 能把 A 的私有库绑到自己 Agent 上（核心 A 缺知识库归属校验）")
+    @DisplayName("B 不能把 A 的私有库绑到自己 Agent 上（44001，且不落库）")
     void crossUserBindingIsRejected() {
         String kbId = createKb("A-私有库越权", MODEL_ACTIVE_1024);
         long kbPk = Long.parseLong(kbId);
@@ -127,11 +124,11 @@ class KbOwnershipAcceptanceTest extends RagIntegrationTestBase {
                 Map.of("items", List.of(Map.of("knowledgeBaseId", kbPk))), asUser(USER_B));
 
         assertThat(bindByB.code())
-                .as("核心 A 尚未校验知识库归属；补校验后此处应为 44001")
-                .isZero();
+                .as("知识库归属校验应拒绝越权绑定，返回 44001")
+                .isEqualTo(44001);
         assertThat(activeBindingRows(agentOfB, kbPk))
-                .as("绑定行真的落库了 —— 这就是越权成立的证据")
-                .isEqualTo(1L);
+                .as("越权绑定必须不落库")
+                .isZero();
     }
 
     @Test

@@ -1,9 +1,27 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Typography, Button, Card, Space, message, Tag, Empty, Modal, Form, Input, Switch, Tooltip, Alert } from 'antd';
-import { EditOutlined, DeleteOutlined, ArrowLeftOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  Typography,
+  Button,
+  Card,
+  Space,
+  Tag,
+  Modal,
+  Form,
+  Input,
+  Switch,
+  Tooltip,
+  Pagination,
+  Select,
+  theme,
+} from 'antd';
+import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { http } from '@/utils/request';
+import { message } from '@/utils/message';
 import { ConfirmDelete } from '@/utils/confirm';
+import EmptyState from '@/components/status/EmptyState';
+import LoadingState from '@/components/status/LoadingState';
+import ErrorState from '@/components/status/ErrorState';
 
 const { Title, Text } = Typography;
 
@@ -15,53 +33,151 @@ interface ChunkItem {
   enabled: boolean;
 }
 
+/** 后端单页上限 100；一页取全量，前端分页（与详情页文档列表同一口径） */
+const MAX_CHUNKS = 100;
+const PAGE_SIZE = 10;
+
+/** 启用状态筛选选项 */
+type EnabledFilter = 'all' | 'enabled' | 'disabled';
+
 function ChunkManagePage() {
   const { docId } = useParams();
   const navigate = useNavigate();
+  // 所属知识库 ID 从 URL 查参数拿（后端没有「单文档详情」端点，切片接口也不返回 kbId）。
+  // 有它才能确定「返回」该去哪；没有就退回浏览历史。
+  const [searchParams] = useSearchParams();
+  const kbId = searchParams.get('kbId');
+  /**
+   * 检索测试页跳过来时带的 chunkId：定位到具体那一片并高亮。
+   * 没有它就当普通列表看。
+   */
+  const highlightChunkId = searchParams.get('chunkId');
+  const { token } = theme.useToken();
 
   const [data, setData] = useState<ChunkItem[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [page, setPage] = useState(1);
+
+  // ---------- 筛选 ----------
+  // 内容关键词（输入即时过滤，不打接口）
+  const [keyword, setKeyword] = useState('');
+  // 启用状态：全部 / 已启用 / 已禁用
+  const [enabledFilter, setEnabledFilter] = useState<EnabledFilter>('all');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   // null = 新增模式；有值 = 编辑模式
   const [editingChunk, setEditingChunk] = useState<ChunkItem | null>(null);
+  // 编辑时的原文快照：用于「修改前后对比」，避免用户凭记忆改
+  const [originalContent, setOriginalContent] = useState<string>('');
   const [form] = Form.useForm();
 
-  // 1. 获取切片列表
   const fetchChunks = useCallback(async () => {
+    if (!docId) return;
     try {
       setLoading(true);
-      const res = await http.get<{ list: ChunkItem[]; total: number }>(`/documents/${docId}/chunks?page=1&pageSize=100`);
+      setLoadFailed(false);
+      const res = await http.get<{ list: ChunkItem[]; total: number }>(
+        `/documents/${docId}/chunks`,
+        { params: { page: 1, pageSize: MAX_CHUNKS } }
+      );
       setData(res?.list || []);
+      setTotal(res?.total || 0);
     } catch (error) {
-      message.error('获取切片列表失败');
       console.error('获取切片列表失败', error);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
   }, [docId]);
 
   useEffect(() => {
-    if (docId) fetchChunks();
-  }, [docId, fetchChunks]);
+    void fetchChunks();
+  }, [fetchChunks]);
 
-  // 2. 新增
+  // ---------- 分页 ----------
+
+  /**
+   * 前端过滤：关键词（内容包含，忽略大小写）+ 启用状态。
+   * 切片总量最多 100 条（后端单页上限），一次拉全量后本地过滤，无需打接口。
+   */
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return data.filter((c) => {
+      if (enabledFilter === 'enabled' && !c.enabled) return false;
+      if (enabledFilter === 'disabled' && c.enabled) return false;
+      if (kw && !c.content.toLowerCase().includes(kw)) return false;
+      return true;
+    });
+  }, [data, keyword, enabledFilter]);
+
+  const paged = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, page]);
+
+  // 过滤后数据变少时（比如删到当前页为空）回退一页，避免停在空白页
+  useEffect(() => {
+    const maxPage = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    if (page > maxPage) setPage(maxPage);
+  }, [filtered.length, page]);
+
+  /**
+   * 定位到检索命中的那一片：
+   * 1. 找到它在全量列表里的下标 → 算出它应该在哪一页 → 切过去
+   * 2. 切页后滚动到视口中央并高亮
+   */
+  useEffect(() => {
+    if (!highlightChunkId || data.length === 0) return;
+    const idx = data.findIndex((c) => c.chunkId === highlightChunkId);
+    if (idx < 0) return;
+    const targetPage = Math.floor(idx / PAGE_SIZE) + 1;
+    if (targetPage !== page) {
+      setPage(targetPage);
+      return; // 等切页完成，下一个 effect 会继续滚动
+    }
+    // 等 DOM 渲染出来再滚动
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(`chunk-${highlightChunkId}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [highlightChunkId, data, page]);
+
+  const enabledCount = useMemo(() => data.filter((c) => c.enabled).length, [data]);
+
+  /** 是否有筛选生效（用于区分「无切片」与「筛选无结果」） */
+  const hasFilter = keyword.trim() !== '' || enabledFilter !== 'all';
+
+  const resetFilters = () => {
+    setKeyword('');
+    setEnabledFilter('all');
+    setPage(1);
+  };
+
+  // ---------- 新增 ----------
+
   const handleAdd = () => {
     setEditingChunk(null);
+    setOriginalContent('');
     form.resetFields();
     form.setFieldsValue({ enabled: true });
     setIsModalOpen(true);
   };
 
-  // 3. 编辑
+  // ---------- 编辑 ----------
+
   const handleEdit = (item: ChunkItem) => {
     setEditingChunk(item);
+    setOriginalContent(item.content);
     form.setFieldsValue({ content: item.content, enabled: item.enabled });
     setIsModalOpen(true);
   };
 
-  // 4. 提交（新增 / 编辑共用）
+  // ---------- 提交（新增 / 编辑共用）----------
+
   const handleOk = async () => {
     try {
       const values = await form.validateFields();
@@ -73,19 +189,19 @@ function ChunkManagePage() {
         await http.put(`/documents/chunks/${editingChunk.chunkId}`, {
           content: values.content,
         });
-        message.success('切片修改成功');
+        message.success('保存成功');
       } else {
         // 新增模式：POST /documents/{docId}/chunks
         await http.post(`/documents/${docId}/chunks`, {
           content: values.content,
           enabled: values.enabled !== false,
         });
-        message.success('切片新增成功');
+        message.success('新增成功');
       }
 
       setIsModalOpen(false);
       form.resetFields();
-      fetchChunks();
+      void fetchChunks();
     } catch (error) {
       // 业务错误码（44002 状态非法 / 40400 不存在）已由 request 拦截器统一提示
       console.error('切片操作失败', error);
@@ -94,110 +210,211 @@ function ChunkManagePage() {
     }
   };
 
-  // 5. 启用 / 禁用
+  // ---------- 启用 / 禁用 ----------
+
   const handleToggleEnabled = async (item: ChunkItem, enabled: boolean) => {
     try {
       await http.patch(`/documents/chunks/${item.chunkId}/enabled`, { enabled });
       message.success(enabled ? '切片已启用' : '切片已禁用（不再参与检索召回）');
-      fetchChunks();
+      void fetchChunks();
     } catch (error) {
-      message.error('操作失败');
       console.error('切换切片启用状态失败', error);
     }
   };
 
-  // 6. 删除切片
+  // ---------- 删除 ----------
+
   const handleDelete = (chunkId: string) => {
-    ConfirmDelete(async () => {
-      try {
-        await http.delete(`/documents/chunks/${chunkId}`);
-        message.success('切片已删除');
-        fetchChunks();
-      } catch (error) {
-        console.error('删除切片失败', error);
-      }
-    }, '确认删除该切片？', '删除后该切片内容与向量都会被移除，将不再参与检索召回。');
+    ConfirmDelete(
+      async () => {
+        try {
+          await http.delete(`/documents/chunks/${chunkId}`);
+          message.success('删除成功');
+          void fetchChunks();
+        } catch (error) {
+          console.error('删除切片失败', error);
+        }
+      },
+      '确认删除该切片？',
+      '删除后该切片内容与向量都会被移除，将不再参与检索召回。'
+    );
   };
 
   return (
     <div style={{ maxWidth: 1000, margin: '0 auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <Button type="text" icon={<ArrowLeftOutlined />} onClick={() => navigate(-1)} />
-          <Title level={2} style={{ margin: 0 }}>切片管理</Title>
-          <Text type="secondary">文档 ID: {docId}</Text>
-        </div>
+      {/* 头部：返回 + 标题 + 统计 */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          onClick={() =>
+            // 有 kbId 就回该库详情页；没有（直接打开 URL）退回历史，
+            // 否则 navigate(-1) 会把用户带出应用。
+            kbId
+              ? navigate(`/app/knowledge/${kbId}`)
+              : navigate(-1)
+          }
+          aria-label="返回"
+        />
+        <Title level={2} style={{ margin: 0 }}>
+          切片管理
+        </Title>
+      </div>
+      <Text type="secondary" style={{ display: 'block', marginBottom: 24 }}>
+        共 {total} 个切片，其中 {enabledCount} 个参与检索召回
+        {total > data.length ? `（当前加载 ${data.length} 条）` : ''}
+      </Text>
 
-        <Space>
-          <Button type="default" icon={<PlusOutlined />} onClick={handleAdd}>
+      {/* 筛选工具栏：关键词 + 启用状态 */}
+      <div
+        style={{
+          display: 'flex',
+          gap: 12,
+          marginBottom: 16,
+          flexWrap: 'wrap',
+          alignItems: 'center',
+        }}
+      >
+        <Input
+          allowClear
+          placeholder="搜索切片内容"
+          value={keyword}
+          onChange={(e) => {
+            setKeyword(e.target.value);
+            setPage(1);
+          }}
+          style={{ width: 260 }}
+        />
+        <Select
+          value={enabledFilter}
+          onChange={(v) => {
+            setEnabledFilter(v);
+            setPage(1);
+          }}
+          style={{ width: 140 }}
+          options={[
+            { value: 'all', label: '全部状态' },
+            { value: 'enabled', label: '已启用' },
+            { value: 'disabled', label: '已禁用' },
+          ]}
+        />
+        {hasFilter && (
+          <>
+            <Text type="secondary" style={{ fontSize: 13 }}>
+              匹配 {filtered.length} 个切片
+            </Text>
+            <Button type="link" size="small" onClick={resetFilters}>
+              清除筛选
+            </Button>
+          </>
+        )}
+        <div style={{ marginLeft: 'auto' }}>
+          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
             新增切片
           </Button>
-          <Tooltip title="仅「索引失败」的文档可重新解析；已就绪的文档调用会返回 44002">
-            <Button
-              type="primary"
-              icon={<ReloadOutlined />}
-              onClick={async () => {
-                try {
-                  const hide = message.loading('正在触发重新切片...', 0);
-                  await http.post(`/documents/${docId}/reparse`);
-                  hide();
-                  message.success('已触发重新切片，请稍后刷新查看');
-                  fetchChunks();
-                } catch (error) {
-                  console.error('触发重新切片失败', error);
-                }
-              }}
-            >
-              重新切片
-            </Button>
-          </Tooltip>
-        </Space>
+        </div>
       </div>
 
-      <Alert
-        type="info"
-        showIcon
-        style={{ marginBottom: 16 }}
-        message="手工修改会同步重算向量"
-        description="新增 / 编辑切片时，后端会在同一事务里写入向量（维度与知识库冻结值一致），修改后即可被检索召回；禁用切片只是不参与召回，内容与向量仍然保留。注意：重新切片会按原文重建全部切片，手工修改会被覆盖。"
-      />
-
-      {loading ? (
-        <div style={{ textAlign: 'center', padding: '50px 0' }}>加载中...</div>
+      {loading && data.length === 0 ? (
+        <LoadingState mode="card" />
+      ) : loadFailed ? (
+        <ErrorState type="network" onRetry={() => void fetchChunks()} />
       ) : data.length === 0 ? (
-        <Empty description="暂无切片数据" />
+        <EmptyState type="list" title="暂无切片" description="该文档还没有生成切片" />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          type="search"
+          title="没有匹配的切片"
+          description="换个关键词或清除筛选条件再试"
+          action={
+            <Button onClick={resetFilters}>清除筛选</Button>
+          }
+        />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {data.map((item) => (
-            <Card
-              key={item.chunkId}
-              title={
-                <Space>
-                  <Tag color="blue">切片 #{item.chunkOrd + 1}</Tag>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{item.charCount} 字符</Text>
-                  {!item.enabled && <Tag color="error">已禁用</Tag>}
-                </Space>
-              }
-              extra={
-                <Space>
-                  <Space size={4}>
-                    <Text type="secondary" style={{ fontSize: 12 }}>启用</Text>
-                    <Switch
-                      size="small"
-                      checked={item.enabled}
-                      onChange={(checked) => handleToggleEnabled(item, checked)}
-                    />
+        <>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {paged.map((item) => {
+              const highlighted = item.chunkId === highlightChunkId;
+              return (
+              <Card
+                key={item.chunkId}
+                id={`chunk-${item.chunkId}`}
+                styles={{ body: { padding: '16px 20px' } }}
+                style={{
+                  borderRadius: 12,
+                  // 检索跳转过来的那一片：主色边框 + 淡主色背景，一眼能找到
+                  border: highlighted
+                    ? `1px solid ${token.colorPrimary}`
+                    : undefined,
+                  background: highlighted ? token.colorPrimaryBg : undefined,
+                  scrollMarginTop: 80,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: 12,
+                    gap: 12,
+                  }}
+                >
+                  <Space size={8}>
+                    <Tag color={item.enabled ? 'blue' : 'default'}>
+                      切片 #{item.chunkOrd + 1}
+                    </Tag>
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      {item.charCount} 字符
+                    </Text>
+                    {!item.enabled && <Tag color="error">已禁用</Tag>}
                   </Space>
-                  <Button type="text" size="small" icon={<EditOutlined />} onClick={() => handleEdit(item)}>编辑</Button>
-                  <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => handleDelete(item.chunkId)}>删除</Button>
-                </Space>
-              }
-              styles={{ body: { padding: '16px 24px', background: '#fafafa' } }}
-            >
-              <Text style={{ fontSize: 15, lineHeight: 1.6 }}>{item.content}</Text>
-            </Card>
-          ))}
-        </div>
+                  <Space size={4}>
+                    <Tooltip title={item.enabled ? '禁用后不再参与检索召回' : '启用后重新参与检索召回'}>
+                      <Switch
+                        size="small"
+                        checked={item.enabled}
+                        onChange={(checked) => void handleToggleEnabled(item, checked)}
+                      />
+                    </Tooltip>
+                    {/* 规范：文字按钮不用图标 */}
+                    <Button type="link" size="small" onClick={() => handleEdit(item)}>
+                      编辑
+                    </Button>
+                    <Button type="link" size="small" danger onClick={() => handleDelete(item.chunkId)}>
+                      删除
+                    </Button>
+                  </Space>
+                </div>
+                <Text
+                  style={{
+                    fontSize: 14,
+                    lineHeight: '22px',
+                    color: token.colorText,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {item.content}
+                </Text>
+              </Card>
+              );
+            })}
+          </div>
+
+          {filtered.length > PAGE_SIZE && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+              <Pagination
+                current={page}
+                pageSize={PAGE_SIZE}
+                total={filtered.length}
+                size="small"
+                showSizeChanger={false}
+                showTotal={(t, range) => `第 ${range[0]}-${range[1]} 条 / 共 ${t} 条`}
+                onChange={setPage}
+              />
+            </div>
+          )}
+        </>
       )}
 
       <Modal
@@ -217,18 +434,73 @@ function ChunkManagePage() {
           <Form.Item
             label="切片内容"
             name="content"
-            rules={[{ required: true, message: '切片内容不能为空' }]}
+            rules={[
+              { required: true, message: '切片内容不能为空' },
+              { max: 20000, message: '切片内容不能超过 20000 字符' },
+            ]}
           >
             <Input.TextArea
               rows={10}
               placeholder={editingChunk ? '请输入修改后的切片内容...' : '请输入要新增的切片内容...'}
+              showCount
+              maxLength={20000}
             />
           </Form.Item>
           {!editingChunk && (
-            <Form.Item label="是否启用" name="enabled" valuePropName="checked">
+            <Form.Item
+              label="是否启用"
+              name="enabled"
+              valuePropName="checked"
+              extra="禁用的切片不参与检索召回，内容与向量仍然保留"
+            >
               <Switch checkedChildren="启用" unCheckedChildren="禁用" />
             </Form.Item>
           )}
+
+          {/* 编辑态：原文对照，避免用户凭记忆改 */}
+          {editingChunk && (
+            <details style={{ marginBottom: 16 }}>
+              <summary
+                style={{
+                  fontSize: 13,
+                  color: token.colorTextSecondary,
+                  cursor: 'pointer',
+                  marginBottom: 8,
+                }}
+              >
+                查看修改前的原文
+              </summary>
+              <Text
+                style={{
+                  display: 'block',
+                  fontSize: 13,
+                  lineHeight: '22px',
+                  color: token.colorTextTertiary,
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  background: token.colorFillQuaternary,
+                  borderRadius: 8,
+                  padding: 12,
+                  maxHeight: 200,
+                  overflow: 'auto',
+                }}
+              >
+                {originalContent}
+              </Text>
+            </details>
+          )}
+
+          <div style={{ fontSize: 12, color: token.colorTextTertiary }}>
+            {editingChunk ? (
+              <>
+                保存后后端会在同一事务里重算向量：会调用一次向量模型接口，可能需要几秒，
+                若向量服务不可用则本次修改会失败并回滚（原文保持不变）。
+                内容变化也会改变这条切片的召回表现，请确认改动符合预期。
+              </>
+            ) : (
+              '新增的切片会追加到文档末尾，并同步写入向量。'
+            )}
+          </div>
         </Form>
       </Modal>
     </div>

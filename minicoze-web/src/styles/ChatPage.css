@@ -100,17 +100,44 @@
 .conversation-history__item {
   box-sizing: border-box;
   display: flex;
-  flex-direction: column;
-  gap: 5px;
+  align-items: center;
+  gap: 2px;
   width: 100%;
-  padding: 10px 11px;
+  padding: 0 5px 0 0;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
   color: #65505d;
+}
+
+.conversation-history__item-open {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 5px 10px 11px;
+  border: 0;
+  background: transparent;
+  color: inherit;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.conversation-history__delete.ant-btn {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: #b0889b;
+  opacity: 0.55;
+}
+
+.conversation-history__item:hover .conversation-history__delete.ant-btn,
+.conversation-history__delete.ant-btn:focus-visible {
+  color: #c45472;
+  opacity: 1;
 }
 
 .conversation-history__item:hover {
@@ -316,6 +343,13 @@
   padding: 28px 32px 20px;
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.chat-messages::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .chat-error {
@@ -459,33 +493,58 @@
 
 .chat-message-list .ant-list-item.chat-message {
   display: flex;
+  align-items: flex-start;
   width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
   padding: 0;
   border: none;
+  gap: 10px;
 }
 
 .chat-message__body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  width: fit-content;
-  max-width: 88%;
+  flex: 1;
+  width: auto;
+  max-width: 100%;
   min-width: 0;
 }
 
 /* 消息角色标记 */
 
+.chat-message__avatar {
+  display: inline-flex;
+  flex: 0 0 36px;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin-top: 18px;
+  border: 1px solid #f0dce6;
+  border-radius: 10px;
+  background: var(--chat-primary-pale);
+  color: #a84f7c;
+  font-size: 18px;
+}
+
 .chat-message__role {
+  max-width: 100%;
   margin: 0 0 7px 3px;
+  overflow: hidden;
   color: var(--chat-text-secondary);
   font-size: 12px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 默认 AI 消息 */
 
 .chat-message__bubble {
   box-sizing: border-box;
+  min-width: 0;
   max-width: 100%;
   padding: 13px 16px;
 
@@ -527,6 +586,155 @@
   background: var(--chat-primary-pale);
   color: #65505d;
   box-shadow: none;
+}
+
+.chat-markdown {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.chat-markdown > :first-child {
+  margin-top: 0;
+}
+
+.chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-markdown p,
+.chat-markdown ul,
+.chat-markdown ol,
+.chat-markdown blockquote,
+.chat-markdown pre,
+.chat-markdown table {
+  margin: 0.65em 0;
+}
+
+.chat-markdown h1,
+.chat-markdown h2,
+.chat-markdown h3,
+.chat-markdown h4,
+.chat-markdown h5,
+.chat-markdown h6 {
+  margin: 0.8em 0 0.45em;
+  color: inherit;
+  line-height: 1.4;
+}
+
+.chat-markdown h1 {
+  font-size: 1.35em;
+}
+
+.chat-markdown h2 {
+  font-size: 1.2em;
+}
+
+.chat-markdown h3,
+.chat-markdown h4,
+.chat-markdown h5,
+.chat-markdown h6 {
+  font-size: 1.05em;
+}
+
+.chat-markdown ul,
+.chat-markdown ol {
+  padding-left: 1.5em;
+}
+
+.chat-markdown li + li {
+  margin-top: 0.25em;
+}
+
+.chat-markdown__task {
+  list-style: none;
+}
+
+.chat-markdown__task input {
+  margin: 0 0.5em 0 -1.2em;
+}
+
+.chat-markdown blockquote {
+  padding: 0.2em 0 0.2em 0.85em;
+  border-left: 3px solid #efc3d8;
+  color: #81727c;
+}
+
+.chat-markdown a {
+  color: #a84f7c;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.chat-markdown__inline-code {
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+  background: #f8edf3;
+  color: #8f476b;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-size: 0.9em;
+}
+
+.chat-markdown__code-block {
+  max-width: 100%;
+  overflow: auto;
+  padding: 11px 12px;
+  border: 1px solid #eadde5;
+  border-radius: 8px;
+  background: #f8f5f7;
+  color: #493943;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.chat-markdown__code-block code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+}
+
+.chat-markdown hr {
+  margin: 0.9em 0;
+  border: 0;
+  border-top: 1px solid #eadde5;
+}
+
+.chat-markdown__table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.chat-markdown table {
+  border-collapse: collapse;
+}
+
+.chat-markdown th,
+.chat-markdown td {
+  padding: 6px 9px;
+  border: 1px solid #eadde5;
+  text-align: left;
+}
+
+.chat-markdown th {
+  background: #fbf1f6;
+  font-weight: 600;
+}
+
+.chat-markdown .is-center {
+  text-align: center;
+}
+
+.chat-markdown .is-right {
+  text-align: right;
+}
+
+.chat-markdown img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
 }
 
 /* ========================================
@@ -787,7 +995,7 @@
 .chat-composer__footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 16px;
   min-height: 52px;
   padding: 8px 10px 10px 20px;
@@ -824,15 +1032,6 @@
   border-radius: 9px;
   font-size: 13px;
   font-weight: 500;
-}
-
-.chat-composer__hint {
-  min-width: 0;
-  margin: 0;
-  color: #aaa0a8;
-  font-size: 11px;
-  line-height: 1.5;
-  text-align: left;
 }
 
 /* ========================================
@@ -1014,7 +1213,8 @@
 .chat-new-button:focus-visible,
 .chat-agent-button:focus-visible,
 .chat-send-button:focus-visible,
-.conversation-history__item:focus-visible,
+.conversation-history__item-open:focus-visible,
+.conversation-history__delete:focus-visible,
 .conversation-history__toggle:focus-visible {
   outline: 2px solid var(--chat-primary);
   outline-offset: 2px;
@@ -1051,7 +1251,7 @@
   }
 
   .chat-message__body {
-    max-width: 95%;
+    max-width: 100%;
   }
 }
 
@@ -1093,10 +1293,6 @@
 
   .chat-composer__footer {
     padding: 8px 8px 9px 14px;
-  }
-
-  .chat-composer__hint {
-    display: none;
   }
 
   .chat-message__bubble {

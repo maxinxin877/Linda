@@ -1,11 +1,14 @@
 // src/pages/FileListPage.tsx
 import { useState, useEffect, useMemo } from 'react';
-import { Typography, Table, Tag, Space, Button, message, Tabs, Input } from 'antd';
-import { DownloadOutlined, DeleteOutlined, EyeOutlined, SearchOutlined} from '@ant-design/icons';
+import { Typography, Table, Tag, Space, Button, Tabs, Input } from 'antd';
+import { SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { FileItem } from '@/types/file'; 
 import FileUploader from '@/components/FileUploader';
+import FilePreviewModal from '@/components/FilePreviewModal';
+import EmptyState from '@/components/status/EmptyState';
 import { http } from '@/utils/request';
+import { message } from '@/utils/message';
 import { ConfirmDelete } from '@/utils/confirm'; 
 
 const { Title } = Typography;
@@ -19,6 +22,9 @@ function FileListPage() {
   const [searchText, setSearchText] = useState('');
   const [activeTab, setActiveTab] = useState('all');
 
+  // 预览弹窗：预览中的文件（null = 未打开）
+  const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
+
    useEffect(() => {
     if (!searchText) {
       setDebouncedSearchText('');
@@ -28,10 +34,11 @@ function FileListPage() {
 
     setLoading(true); 
     
+    // 防抖 300ms：原来 3s，边打字边等，体感像卡死
     const timer = setTimeout(() => {
       setDebouncedSearchText(searchText);
       setLoading(false); 
-    }, 3000);
+    }, 300);
 
     return () => clearTimeout(timer);
   }, [searchText]);
@@ -48,7 +55,12 @@ function FileListPage() {
     try {
       setLoading(true);
       const res = await http.get<FileItem[]>('/upload/files');
-      setData(res || []); 
+      // 后端 /upload/files 不排序，返回是旧→新：刚上传的文件落到最后一页，传完看不到。
+      // 这里按上传时间倒序，新文件置顶。
+      const list = (res || []).slice().sort((a, b) =>
+        (b.createdAt || '').localeCompare(a.createdAt || '')
+      );
+      setData(list); 
     } catch (error) {
       console.error('获取文件失败', error);
       message.error('获取文件列表失败');
@@ -69,33 +81,54 @@ function FileListPage() {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
-    const renderType = (type: string) => {
-    const map: Record<string, { color: string; text: string }> = {
-      avatar: { color: 'green', text: '头像' },
-      image: { color: 'purple', text: '图片' },
-      file: { color: 'blue', text: '文档/文件' }, 
-    };
-    return <Tag color={map[type]?.color}>{map[type]?.text || '未知'}</Tag>;
+  // 格式标签：原先所有文档一律显示「文档/文件」，PDF / DOCX / MD / TXT
+  // 全糊成一个标签，看不出真实格式。现在按扩展名区分。
+  const FORMAT_COLOR: Record<string, string> = {
+    pdf: 'volcano',
+    docx: 'blue',
+    doc: 'blue',
+    md: 'geekblue',
+    markdown: 'geekblue',
+    txt: 'default',
+    csv: 'orange',
+    json: 'cyan',
+  };
+
+  const extOf = (fileName: string) => {
+    const i = fileName.lastIndexOf('.');
+    return i > 0 ? fileName.slice(i + 1).toLowerCase() : '';
+  };
+
+  const renderFormat = (record: FileItem) => {
+    // 头像 / 图片的「分类」信息价值高于扩展名，保留原语义
+    if (record.fileType === 'avatar') return <Tag color="green">头像</Tag>;
+    if (record.fileType === 'image') return <Tag color="purple">图片</Tag>;
+
+    const ext = extOf(record.fileName);
+    if (!ext) return <Tag>未知</Tag>;
+    return <Tag color={FORMAT_COLOR[ext]}>{ext.toUpperCase()}</Tag>;
   };
 
 
   const columns: ColumnsType<FileItem> = [
     { title: '文件名称', dataIndex: 'fileName', key: 'fileName', ellipsis: true },
-    { title: '分类', dataIndex: 'fileType', key: 'fileType', render: (text) => renderType(text) },
-    { title: '大小', dataIndex: 'fileSize', key: 'fileSize', render: (size) => formatSize(size) },
-    { title: '上传时间', dataIndex: 'createdAt', key: 'createdAt',  render: (time) => time ? time.replace('T', ' ') : '-'  },
+    { title: '格式', key: 'format', width: 96, render: (_, record) => renderFormat(record) },
+    { title: '大小', dataIndex: 'fileSize', key: 'fileSize', width: 100, render: (size) => formatSize(size) },
+    { title: '上传时间', dataIndex: 'createdAt', key: 'createdAt', width: 170, render: (time) => time ? time.replace('T', ' ').slice(0, 16) : '-'  },
     {
+      // 规范：操作列固定最右、文字按钮不用图标
       title: '操作',
       key: 'action',
+      width: 168,
+      fixed: 'right',
       render: (_, record) => (
-        <Space size="middle">
-          <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => message.info('预览待开发')}>预览</Button>
-          <Button type="link" size="small" icon={<DownloadOutlined />} onClick={() => window.open(record.fileUrl)}>下载</Button>
+        <Space size={4}>
+          <Button type="link" size="small" onClick={() => setPreviewFile(record)}>预览</Button>
+          <Button type="link" size="small" onClick={() => window.open(record.fileUrl)}>下载</Button>
           <Button 
             type="link" 
             size="small" 
             danger 
-            icon={<DeleteOutlined />} 
             onClick={() => {
               ConfirmDelete(async () => { // 
                 try {
@@ -136,6 +169,10 @@ function FileListPage() {
           <FileUploader
             type="file"
             buttonText="上传文件"
+            // 文件资源页是通用文件管理，不限文档格式（accept="*" 表示不做扩展名限制）
+            accept="*"
+            // 成功提示由本页自己给出，避免两条 toast
+            silentSuccess
             onSuccess={() => {
               message.success('文件上传成功，准备刷新列表');
               fetchFiles();
@@ -162,8 +199,22 @@ function FileListPage() {
         rowKey="id"
         loading={loading}
         scroll={{ x: 'max-content' }}
-        pagination={{ pageSize: 10, showSizeChanger: false }}
-        style={{ background: '#fff', borderRadius: 8 }}
+        pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `共 ${t} 条` }}
+        locale={{
+          emptyText:
+            searchText || activeTab !== 'all' ? (
+              <EmptyState type="search" description="换个关键词或切换分类试试" />
+            ) : (
+              <EmptyState type="upload" />
+            ),
+        }}
+        style={{ borderRadius: 8 }}
+      />
+
+      <FilePreviewModal
+        file={previewFile}
+        open={!!previewFile}
+        onClose={() => setPreviewFile(null)}
       />
     </div>
   );

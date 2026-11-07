@@ -14,6 +14,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
+import com.minicoze.server.knowledge.mapper.KbStatsMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
@@ -45,6 +46,8 @@ class KnowledgeBaseOwnershipTest {
     @Mock
     private KnowledgeBaseMapper knowledgeBaseMapper;
     @Mock
+    private KbStatsMapper kbStatsMapper;
+    @Mock
     private ModelCatalogClient modelCatalogClient;
     @Mock
     private DocumentService documentService;
@@ -73,7 +76,7 @@ class KnowledgeBaseOwnershipTest {
     }
 
     private KnowledgeBaseServiceImpl service() {
-        return new KnowledgeBaseServiceImpl(knowledgeBaseMapper, modelCatalogClient, documentService,
+        return new KnowledgeBaseServiceImpl(knowledgeBaseMapper, kbStatsMapper, modelCatalogClient, documentService,
                 envEmbedderProvider);
     }
 
@@ -206,7 +209,7 @@ class KnowledgeBaseOwnershipTest {
         when(knowledgeBaseMapper.selectPage(any(), captor.capture()))
                 .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 20));
 
-        service().list(1, 20, null);
+        service().list(1, 20, null, null, null);
 
         LambdaQueryWrapper<KnowledgeBaseEntity> wrapper = captor.getValue();
         assertThat(wrapper.getSqlSegment()).contains("created_by");

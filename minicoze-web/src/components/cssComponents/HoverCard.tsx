@@ -46,9 +46,10 @@ function HoverCard({
         flexDirection: 'column',
         border: hovered ? '1px solid #ed9ac6' : '1px solid transparent',
       }}
-      bodyStyle={finalBodyStyle}
-    >
-        {children}
+      // antd 5.14+ 已废弃 Card 的 bodyStyle，改用 styles.body；
+      // 对外 props 名保持 bodyStyle 不变，调用方无需改动
+      styles={{ body: finalBodyStyle }}
+    >        {children}
     </Card>
     )
 }
