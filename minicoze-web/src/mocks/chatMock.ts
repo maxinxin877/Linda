@@ -11,6 +11,8 @@ import {
 
 export type ChatMessageStatus = 'streaming' | 'completed' | 'error' | 'stopped';
 
+export type ChatReference = SseReferenceData;
+
 export interface ChatToolCall {
   toolCallId: string;
   toolName: string;
@@ -19,9 +21,8 @@ export interface ChatToolCall {
   output?: unknown;
   error?: string | null;
   durationMs?: number;
+  references?: ChatReference[];
 }
-
-export type ChatReference = SseReferenceData;
 
 export type ChatMessage = {
   id: string;

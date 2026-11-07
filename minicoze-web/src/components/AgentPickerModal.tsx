@@ -1,67 +1,41 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Empty, Input, Modal, Spin } from 'antd';
-import { getAgents, type AgentItem } from '../api/agents';
+import type { AgentItem } from '../api/agents';
 
 type AgentPickerModalProps = {
   open: boolean;
-  mockAgents?: readonly AgentItem[];
+  currentAgentId: string | null;
+  agents: AgentItem[];
+  loading: boolean;
+  loadError: string | null;
   onCancel: () => void;
   onConfirm: (agent: AgentItem) => void;
+  onRetry: () => void;
 };
 
 export default function AgentPickerModal({
   open,
-  mockAgents,
+  currentAgentId,
+  agents,
+  loading,
+  loadError,
   onCancel,
-  onConfirm
+  onConfirm,
+  onRetry
 }: AgentPickerModalProps) {
-  const [agents, setAgents] = useState<AgentItem[]>([]);
   const [query, setQuery] = useState('');
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const loadedForOpenRef = useRef(false);
   const normalizedQuery = query.trim().toLowerCase();
   const filteredAgents = agents.filter((agent) =>
     agent.name.toLowerCase().includes(normalizedQuery)
   );
   const selectedAgent = agents.find((agent) => agent.id === selectedAgentId) ?? null;
 
-  const loadAgents = useCallback(async (): Promise<void> => {
-    if (mockAgents) {
-      setAgents([...mockAgents]);
-      setLoadError(null);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setLoadError(null);
-
-    try {
-      const response = await getAgents();
-      setAgents(response.items);
-    } catch (requestError) {
-      setAgents([]);
-      setLoadError(requestError instanceof Error ? requestError.message : 'Agent 列表加载失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [mockAgents]);
-
   useEffect(() => {
-    if (!open) {
-      loadedForOpenRef.current = false;
-      return;
-    }
-
-    if (loadedForOpenRef.current) return;
-
-    loadedForOpenRef.current = true;
+    if (!open) return;
     setQuery('');
-    setSelectedAgentId(null);
-    void loadAgents();
-  }, [loadAgents, open]);
+    setSelectedAgentId(currentAgentId);
+  }, [currentAgentId, open]);
 
   const resetPicker = (): void => {
     setQuery('');
@@ -127,7 +101,7 @@ export default function AgentPickerModal({
               message="Agent 列表加载失败"
               description={loadError}
               action={
-                <Button size="small" onClick={() => void loadAgents()}>
+                <Button size="small" onClick={onRetry}>
                   重试
                 </Button>
               }
