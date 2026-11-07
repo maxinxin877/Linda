@@ -54,6 +54,13 @@ public class AgentTraceEntity {
     private Integer totalTokens;
     private Integer llmCallCount;
     private Integer toolCallCount;
+    /**
+     * 工具失败次数。
+     *
+     * 与 toolCallCount 分开：后者只表示调用了几次，全失败时同样 > 0，
+     * 单看它无法判断这轮是否健康。为 0 时前端不展示。
+     */
+    private Integer toolFailedCount;
     private Integer referenceCount;
 
     /** 首字耗时（毫秒） */
@@ -191,6 +198,14 @@ public class AgentTraceEntity {
 
     public void setToolCallCount(Integer toolCallCount) {
         this.toolCallCount = toolCallCount;
+    }
+
+    public Integer getToolFailedCount() {
+        return toolFailedCount;
+    }
+
+    public void setToolFailedCount(Integer toolFailedCount) {
+        this.toolFailedCount = toolFailedCount;
     }
 
     public Integer getReferenceCount() {

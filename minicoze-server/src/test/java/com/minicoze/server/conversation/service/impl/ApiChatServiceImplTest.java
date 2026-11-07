@@ -397,10 +397,10 @@ class ApiChatServiceImplTest {
         stubAgent(infoWithOwner(OWNER_ID));
         ApiChatPrepare prep = service.begin(req(msg("user", "hi")), TRACE_ID, OWNER_ID);
         when(traceService.finish(any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any())).thenReturn(true);
+                any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
 
         AgentRunSummary summary = new AgentRunSummary(
-                "deepseek-chat", 3L, "{}", 1200, 300, 10, 20, 30, 1, 0, 0);
+                "deepseek-chat", 3L, "{}", 1200, 300, 10, 20, 30, 1, 0, 0, 0);
         service.finish(prep, "回答", summary);
 
         verify(traceService).finish(
@@ -410,6 +410,8 @@ class ApiChatServiceImplTest {
                 org.mockito.ArgumentMatchers.eq(20),
                 org.mockito.ArgumentMatchers.eq(30),
                 org.mockito.ArgumentMatchers.eq(1),
+                org.mockito.ArgumentMatchers.eq(0),
+                // 工具失败次数：summary 里给的是 0，与调用方一致
                 org.mockito.ArgumentMatchers.eq(0),
                 org.mockito.ArgumentMatchers.eq(0),
                 org.mockito.ArgumentMatchers.eq(300),
@@ -425,6 +427,7 @@ class ApiChatServiceImplTest {
     void timeoutWritesTimeoutStatus() {
         stubAgent(infoWithOwner(OWNER_ID));
         ApiChatPrepare prep = service.begin(req(msg("user", "hi")), TRACE_ID, OWNER_ID);
+        // timeout 路径走的是 14 参数的重载（不记录工具失败数），桩保持 14 个 any()
         when(traceService.finish(any(), any(), any(), any(), any(), any(), any(), any(),
                 any(), any(), any(), any(), any(), any())).thenReturn(true);
 
