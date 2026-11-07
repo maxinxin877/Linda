@@ -3,6 +3,7 @@ package com.minicoze.server.knowledge.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
@@ -28,6 +29,14 @@ public class KnowledgeBaseEntity {
     private String status;
     /** 仅原子 UPDATE 维护 */
     private Integer documentCount;
+    /** 库级默认召回条数；NULL = 继承全局默认 5 */
+    private Integer defaultTopK;
+    /** 库级默认最小相似度；NULL = 继承全局默认 0.35 */
+    private BigDecimal defaultScoreThreshold;
+    /** emoji / image */
+    private String iconType;
+    /** emoji 字符或图片 URL */
+    private String iconValue;
     private Long createdBy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -50,6 +59,14 @@ public class KnowledgeBaseEntity {
     public void setStatus(String status) { this.status = status; }
     public Integer getDocumentCount() { return documentCount; }
     public void setDocumentCount(Integer documentCount) { this.documentCount = documentCount; }
+    public Integer getDefaultTopK() { return defaultTopK; }
+    public void setDefaultTopK(Integer defaultTopK) { this.defaultTopK = defaultTopK; }
+    public BigDecimal getDefaultScoreThreshold() { return defaultScoreThreshold; }
+    public void setDefaultScoreThreshold(BigDecimal defaultScoreThreshold) { this.defaultScoreThreshold = defaultScoreThreshold; }
+    public String getIconType() { return iconType; }
+    public void setIconType(String iconType) { this.iconType = iconType; }
+    public String getIconValue() { return iconValue; }
+    public void setIconValue(String iconValue) { this.iconValue = iconValue; }
     public Long getCreatedBy() { return createdBy; }
     public void setCreatedBy(Long createdBy) { this.createdBy = createdBy; }
     public LocalDateTime getCreatedAt() { return createdAt; }

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Typography, Button, Table, Tag, Space, Select, Progress, Tooltip, theme } from 'antd';
+import { Typography, Button, Table, Tag, Space, Select, Progress, Tooltip, theme, Modal, InputNumber, Row, Col } from 'antd';
 import {
   ArrowLeftOutlined,
   ExperimentOutlined,
@@ -20,6 +20,7 @@ import HoverCard from '@/components/cssComponents/HoverCard';
 import EmptyState from '@/components/status/EmptyState';
 import LoadingState from '@/components/status/LoadingState';
 import ErrorState from '@/components/status/ErrorState';
+import KbIconView from '@/components/KbIconView';
 import { ConfirmDelete } from '@/utils/confirm';
 
 const { Title, Text } = Typography;
@@ -40,6 +41,18 @@ interface KbInfo {
   status: string;
   /** ⚠️ 后端仅统计已 READY 的文档 */
   documentCount: number;
+  /** 库级默认召回条数；null = 继承全局默认 */
+  defaultTopK?: number | null;
+  /** 库级默认最小相似度；null = 继承全局默认 */
+  defaultScoreThreshold?: number | null;
+  /** 图标类型：emoji / image */
+  iconType?: string | null;
+  /** 图标值：emoji 字符或图片 URL */
+  iconValue?: string | null;
+  /** 当前生效的召回条数（库级优先，否则全局默认） */
+  effectiveTopK?: number | null;
+  /** 当前生效的最小相似度（库级优先，否则全局默认） */
+  effectiveMinScore?: number | null;
   createdAt: string;
   /** 最后更新时间 */
   updatedAt?: string | null;
@@ -151,6 +164,11 @@ function KnowledgeDetailPage() {
   const [kbStats, setKbStats] = useState<KbStats | null>(null);
   const [modelInfo, setModelInfo] = useState<EmbeddingModelInfo | null>(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
+  /** 库级检索配置编辑弹窗 */
+  const [retrieveConfigOpen, setRetrieveConfigOpen] = useState(false);
+  const [retrieveTopK, setRetrieveTopK] = useState<number>(5);
+  const [retrieveThreshold, setRetrieveThreshold] = useState<number>(0.35);
+  const [retrieveSaving, setRetrieveSaving] = useState(false);
   const [progressMap, setProgressMap] = useState<Record<string, IndexStatus>>({});
   /** 展开行：文档 ID 集合。重复上传时自动展开对应行，让用户直接看到它的状态 */
   const [expandedRowKeys, setExpandedRowKeys] = useState<React.Key[]>([]);
@@ -374,6 +392,42 @@ function KnowledgeDetailPage() {
     }
   }, [id, selectedCount, selectedDocIds, fetchData]);
 
+  // ---------- 库级检索配置 ----------
+
+  /** 打开编辑弹窗：预填当前生效值（库级为 null 时展示全局默认） */
+  const openRetrieveConfig = useCallback(() => {
+    if (!kbInfo) return;
+    setRetrieveTopK(kbInfo.defaultTopK ?? kbInfo.effectiveTopK ?? 5);
+    setRetrieveThreshold(
+      kbInfo.defaultScoreThreshold ?? kbInfo.effectiveMinScore ?? 0.35
+    );
+    setRetrieveConfigOpen(true);
+  }, [kbInfo]);
+
+  /**
+   * 保存库级检索配置。
+   *
+   * ⚠️ 独立端点：这里 topK/scoreThreshold 传 null 的语义是「清空、恢复继承全局」，
+   * 与普通更新接口的「null = 不改」不同。
+   */
+  const saveRetrieveConfig = useCallback(async () => {
+    if (!kbInfo) return;
+    try {
+      setRetrieveSaving(true);
+      await http.put(`/knowledge-bases/${kbInfo.kbId}/retrieve-config`, {
+        topK: retrieveTopK,
+        scoreThreshold: retrieveThreshold,
+      });
+      message.success('检索配置已保存');
+      setRetrieveConfigOpen(false);
+      void fetchData();
+    } catch (error) {
+      console.error('保存检索配置失败', error);
+    } finally {
+      setRetrieveSaving(false);
+    }
+  }, [kbInfo, retrieveTopK, retrieveThreshold, fetchData]);
+
   // 2.16 失败重解析：只有 FAILED 能调，是失败文档唯一的出口，之前界面上没有入口
   const handleReparse = useCallback(
     async (docId: string) => {
@@ -548,10 +602,19 @@ function KnowledgeDetailPage() {
   const modelLabel = modelInfo
     ? modelInfo.name
     : kbInfo?.embeddingModel || '未记录';
+  // ⚠️ 维度必须以「库实际使用的」为准（kbInfo.embeddingDim），不能用模型的默认维度：
+  //    建库时可以在模型支持的档位里换维度，模型的默认维度不等于库的真实维度。
+  //    两者不一致时把模型默认维度作为补充说明，避免用户以为库用了模型默认维度。
+  const kbDim = kbInfo?.embeddingDim ?? null;
+  const modelDim = modelInfo?.embeddingDim ?? null;
   const modelHint = modelInfo
-    ? `${modelInfo.modelName}${modelInfo.embeddingDim ? ` · ${modelInfo.embeddingDim} 维` : ''}`
-    : kbInfo?.embeddingDim
-      ? `${kbInfo.embeddingDim} 维（快照，未核验）`
+    ? `${modelInfo.modelName}` +
+      (kbDim ? ` · 本库 ${kbDim} 维` : modelDim ? ` · ${modelDim} 维` : '') +
+      (kbDim && modelDim && kbDim !== modelDim
+        ? `（模型默认 ${modelDim} 维）`
+        : '')
+    : kbDim
+      ? `${kbDim} 维（快照，未核验）`
       : undefined;
 
   const stats: { label: string; value: string; hint?: string; danger?: boolean }[] = [
@@ -588,7 +651,7 @@ function KnowledgeDetailPage() {
 
   return (
     <div>
-      {/* 头部：返回 + 标题 + 状态 */}
+      {/* 头部：返回 + 图标 + 标题 + 状态 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
         <Button
           type="text"
@@ -596,6 +659,14 @@ function KnowledgeDetailPage() {
           onClick={() => navigate('/app/knowledge')}
           aria-label="返回知识库列表"
         />
+        {kbInfo && (
+          <KbIconView
+            iconType={kbInfo.iconType}
+            iconValue={kbInfo.iconValue}
+            size={24}
+            muted={kbInfo.status !== 'ACTIVE'}
+          />
+        )}
         <Title level={2} style={{ margin: 0 }}>
           {kbInfo?.name || '知识库详情'}
         </Title>
@@ -664,6 +735,46 @@ function KnowledgeDetailPage() {
               </div>
             ))}
           </Rowish>
+
+          {/* 检索配置：展示生效值与来源，并提供编辑入口 */}
+          <div
+            style={{
+              margin: '24px 0 16px',
+              padding: '16px 20px',
+              background: token.colorBgContainer,
+              border: `1px solid ${token.colorBorderSecondary}`,
+              borderRadius: token.borderRadiusLG,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 500, color: token.colorText }}>
+                  检索配置
+                </div>
+                <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 4 }}>
+                  召回 {kbInfo?.effectiveTopK ?? 5} 条 · 分数阈值{' '}
+                  {kbInfo?.effectiveMinScore ?? 0.35}
+                  {kbInfo?.defaultTopK === null || kbInfo?.defaultTopK === undefined
+                    ? '（继承全局默认）'
+                    : '（本库自定义）'}
+                </div>
+              </div>
+              <Button aria-label="edit-retrieve-config" onClick={openRetrieveConfig}>
+                编辑
+              </Button>
+            </div>
+            <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 12 }}>
+              优先级：请求参数 &gt; Agent 绑定时的设置 &gt; 本库配置 &gt; 全局默认
+            </div>
+          </div>
 
           {/* 工具栏：筛选 + 刷新 + 次要操作 + 唯一主按钮 */}
           <div
@@ -874,6 +985,51 @@ function KnowledgeDetailPage() {
           />
         </>
       )}
+
+      {/* 库级检索配置编辑弹窗 */}
+      <Modal
+        title="编辑检索配置"
+        open={retrieveConfigOpen}
+        onCancel={() => setRetrieveConfigOpen(false)}
+        onOk={() => void saveRetrieveConfig()}
+        confirmLoading={retrieveSaving}
+        okText="保存"
+        cancelText="取消"
+        okButtonProps={{ 'aria-label': 'save-retrieve-config' }}
+        width={520}
+      >
+        <Row gutter={12} style={{ marginTop: 20 }}>
+          <Col span={12}>
+            <div style={{ fontSize: 13, color: token.colorTextTertiary, marginBottom: 8 }}>
+              召回数量
+            </div>
+            <InputNumber
+              min={1}
+              max={20}
+              step={1}
+              value={retrieveTopK}
+              onChange={(v) => setRetrieveTopK(v ?? 5)}
+              style={{ width: '100%' }}
+            />
+          </Col>
+          <Col span={12}>
+            <div style={{ fontSize: 13, color: token.colorTextTertiary, marginBottom: 8 }}>
+              分数阈值
+            </div>
+            <InputNumber
+              min={0}
+              max={1}
+              step={0.05}
+              value={retrieveThreshold}
+              onChange={(v) => setRetrieveThreshold(v ?? 0.35)}
+              style={{ width: '100%' }}
+            />
+          </Col>
+        </Row>
+        <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 12 }}>
+          改动立即生效，不需要重新索引文档。Agent 绑定时设置的参数会覆盖这里的值。
+        </Text>
+      </Modal>
     </div>
   );
 }

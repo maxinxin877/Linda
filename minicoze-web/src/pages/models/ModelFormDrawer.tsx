@@ -20,9 +20,44 @@ interface FormValues {
   modelName: string;
   modelType: ModelType;
   embeddingDim?: number;
+  /** 该模型支持的向量维度档位（数组，提交时转 CSV） */
+  embeddingDims?: number[];
   baseUrl?: string;
   apiKey?: string;
   remark?: string;
+}
+
+/**
+ * 可选向量维度档位。
+ *
+ * <p>只列「已建 HNSW 索引」的维度 —— 后端 pgvector 的索引建在
+ * {@code ((embedding::vector(N)) vector_cosine_ops)} 表达式上，N 必须与检索 SQL 一致，
+ * 否则索引不命中、检索退化为全表顺序扫描。
+ *
+ * <p>后端有同一份白名单（EmbeddingDims.INDEXED_DIMS）并会在保存时校验，
+ * 两边必须保持一致。
+ */
+const DIM_PRESETS = [256, 512, 1024, 1536];
+
+/** CSV → 数字数组（去重、升序、忽略脏数据） */
+function parseDims(csv?: string | null): number[] | undefined {
+  if (!csv) return undefined;
+  const dims = csv
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (dims.length === 0) return undefined;
+  return Array.from(new Set(dims)).sort((a, b) => a - b);
+}
+
+/** 数字数组 → CSV */
+function formatDims(dims?: number[]): string {
+  if (!dims || dims.length === 0) return '';
+  return Array.from(new Set(dims))
+    .sort((a, b) => a - b)
+    .join(',');
 }
 
 const API_KEY_RULE = {
@@ -57,6 +92,7 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
         modelName: record.modelName,
         modelType: record.modelType,
         embeddingDim: record.embeddingDim ?? undefined,
+        embeddingDims: parseDims(record.embeddingDims),
         baseUrl: record.baseUrl ?? undefined,
         remark: record.remark ?? undefined,
         apiKey: undefined
@@ -77,6 +113,9 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
           modelName: values.modelName.trim(),
           modelType: values.modelType,
           embeddingDim: values.modelType === 'embedding' ? values.embeddingDim : undefined,
+          // 支持档位：CSV 提交。传空串 = 清除，只保留默认维度一档
+          embeddingDims:
+            values.modelType === 'embedding' ? formatDims(values.embeddingDims) : undefined,
           // 空串 = 清除模型级覆盖，回到"继承服务商默认地址"
           baseUrl: values.baseUrl?.trim() ?? '',
           apiKey: values.apiKey?.trim() ? values.apiKey.trim() : undefined,
@@ -90,6 +129,8 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
           modelName: values.modelName.trim(),
           modelType: values.modelType,
           embeddingDim: values.modelType === 'embedding' ? values.embeddingDim : undefined,
+          embeddingDims:
+            values.modelType === 'embedding' ? formatDims(values.embeddingDims) : undefined,
           baseUrl: values.baseUrl?.trim() || undefined,
           apiKey: (values.apiKey ?? '').trim(),
           remark: values.remark?.trim() || undefined
@@ -182,6 +223,23 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
               max={8192}
               style={{ width: '100%' }}
               placeholder="请输入向量维度"
+            />
+          </Form.Item>
+        ) : null}
+
+        {modelType === 'embedding' ? (
+          <Form.Item
+            name="embeddingDims"
+            label="支持的维度档位"
+            extra="该模型支持哪些向量维度；建库时只能从中选。留空表示仅支持上面填写的默认维度"
+            tooltip="不同服务商的模型支持维度不同，填了服务商不支持的档位会在建库探活时报错"
+          >
+            <Select
+              aria-label="embedding-dims-select"
+              mode="multiple"
+              allowClear
+              placeholder="选择支持的维度档位（可留空）"
+              options={DIM_PRESETS.map((d) => ({ value: d, label: `${d} 维` }))}
             />
           </Form.Item>
         ) : null}

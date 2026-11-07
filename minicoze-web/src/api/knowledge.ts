@@ -19,6 +19,18 @@ export interface KnowledgeBaseItem {
   status: string;
   /** ⚠️ 后端仅统计已 READY 的文档 —— 这是「检索就绪数」，不是库里的文档总数。真实总数看 getKnowledgeBaseStats().totalDocs */
   documentCount: number;
+  /** 库级默认召回条数；null = 继承全局默认 */
+  defaultTopK?: number | null;
+  /** 库级默认最小相似度；null = 继承全局默认 */
+  defaultScoreThreshold?: number | null;
+  /** 图标类型：emoji / image */
+  iconType?: string | null;
+  /** 图标值：emoji 字符或图片 URL */
+  iconValue?: string | null;
+  /** 当前生效的召回条数（库级优先，否则全局默认） */
+  effectiveTopK?: number | null;
+  /** 当前生效的最小相似度（库级优先，否则全局默认） */
+  effectiveMinScore?: number | null;
   createdAt: string;
   /** 最后更新时间：改名/改描述/状态变更/文档增删都会刷新 */
   updatedAt?: string | null;
@@ -77,13 +89,34 @@ export const createKnowledgeBase = (body: {
   name: string;
   description?: string;
   embeddingModelId: string;
+  /** 向量维度；不传 = 用模型配置的默认维度。必须在该模型支持的档位内 */
+  embeddingDim?: number;
+  /** 库级默认召回条数；不传 = 继承全局默认 */
+  defaultTopK?: number | null;
+  /** 库级默认最小相似度；不传 = 继承全局默认 */
+  defaultScoreThreshold?: number | null;
+  /** 图标类型：emoji / image */
+  iconType?: string;
+  /** 图标值：emoji 字符或图片 URL */
+  iconValue?: string;
 }) => http.post<KnowledgeBaseItem>('/knowledge-bases', body);
 
-/** ⚠️ 后端禁止改 embeddingModelId/Dim（传了即 40000），这里只开放名称与描述 */
+/** ⚠️ 后端禁止改 embeddingModelId/Dim（传了即 40000），这里只开放名称、描述与图标 */
 export const updateKnowledgeBase = (
   kbId: string,
-  body: { name?: string; description?: string }
+  body: { name?: string; description?: string; iconType?: string; iconValue?: string }
 ) => http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}`, body);
+
+/**
+ * 更新库级检索配置（topK / 阈值）。
+ *
+ * ⚠️ 独立端点：这里两个字段传 null 的语义是「清空库级值、恢复继承全局默认」，
+ * 与 updateKnowledgeBase 里「null = 不改」不同。
+ */
+export const updateKnowledgeBaseRetrieveConfig = (
+  kbId: string,
+  body: { topK?: number | null; scoreThreshold?: number | null }
+) => http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}/retrieve-config`, body);
 
 export const deleteKnowledgeBase = (kbId: string) =>
   http.delete<void>(`/knowledge-bases/${kbId}`);
@@ -130,3 +163,28 @@ export interface EmbeddingProbe {
  */
 export const probeEmbedding = () =>
   http.get<EmbeddingProbe>('/embeddings/models');
+
+/** 与后端 ModelEmbeddingProbeVO 对齐 */
+export interface ModelEmbeddingProbe {
+  /** 模型配置 ID */
+  modelConfigId: string;
+  /** 模型名称 */
+  modelName?: string | null;
+  /** 探活使用的向量维度 */
+  dim?: number | null;
+  /** 该模型是否可达（后端真的发了一次 embed 请求） */
+  reachable: boolean;
+  /** 失败原因；可达时为 null */
+  reason?: string | null;
+}
+
+/**
+ * 单个 Embedding 模型探活。
+ *
+ * ⚠️ 探活失败也是 code=0，结论在 data.reachable 里。
+ * 后端会按指定维度真的发一次 embed 请求（打到真实服务商），结果可信。
+ */
+export const probeEmbeddingModel = (modelConfigId: string, dim?: number) =>
+  http.get<ModelEmbeddingProbe>(`/embeddings/models/${modelConfigId}/probe`, {
+    params: dim === undefined ? undefined : { dim },
+  });

@@ -11,6 +11,7 @@
         <result column="model_name"          property="modelName"/>
         <result column="model_type"          property="modelType"/>
         <result column="embedding_dim"       property="embeddingDim"/>
+        <result column="embedding_dims"      property="embeddingDims"/>
         <result column="base_url"            property="baseUrl"/>
         <result column="api_key_cipher"      property="apiKeyCipher"/>
         <result column="api_key_iv"          property="apiKeyIv"/>
@@ -26,7 +27,7 @@
     </resultMap>
 
     <sql id="Base_Column_List">
-        id, provider_code, name, model_name, model_type, embedding_dim, base_url,
+        id, provider_code, name, model_name, model_type, embedding_dim, embedding_dims, base_url,
         api_key_cipher, api_key_iv, api_key_prefix, api_key_fingerprint, api_key_updated_at,
         status, remark, created_by, created_at, updated_at, deleted_at
     </sql>

@@ -47,5 +47,9 @@ public record ModelConfigUpdateDTO(
 
         @Schema(description = "不可修改（删除后重建）；传入不同值返回 40000",
                 example = "1024")
-        Integer embeddingDim) {
+        Integer embeddingDim,
+
+        @Schema(description = "该模型支持的向量维度档位（CSV）；可修改 —— 只影响未来新建库的可选范围，不影响已建库（库维度已冻结）", example = "256,512,1024,2048")
+        @Size(max = 255, message = "embeddingDims 最长 255 字符")
+        String embeddingDims) {
 }

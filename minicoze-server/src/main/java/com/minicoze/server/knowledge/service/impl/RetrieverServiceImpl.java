@@ -16,6 +16,7 @@ import com.minicoze.server.knowledge.service.RetrieverService;
 import com.minicoze.server.knowledge.vo.HitVO;
 import com.minicoze.server.knowledge.vo.RetrieveResultVO;
 import com.minicoze.server.knowledge.support.Ids;
+import com.minicoze.server.knowledge.support.RetrieveDefaults;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
 import java.time.LocalDateTime;
@@ -55,7 +56,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class RetrieverServiceImpl implements RetrieverService {
 
     private static final Logger log = LoggerFactory.getLogger(RetrieverServiceImpl.class);
-    private static final int DEFAULT_TOP_K = 5;
+    private static final int DEFAULT_TOP_K = RetrieveDefaults.TOP_K;
     private static final int MAX_KB_IDS = 50;
     private static final String STATUS_ACTIVE = "ACTIVE";
     /** 检索事务超时：HNSW 扫描不该拖住连接池 */
@@ -96,8 +97,13 @@ public class RetrieverServiceImpl implements RetrieverService {
     @Override
     public RetrieveResultVO retrieveTest(Long kbId, RetrieveTestDTO dto) {
         KnowledgeBaseEntity kb = requireOwnedKb(kbId);
-        int topK = checkTopK(dto.topK());
-        double minScore = checkMinScore(dto.minScore());
+        // 检索测试页的 topK / 阈值：请求没传时用库级配置，库级也没配才用全局默认。
+        int topK = dto.topK() != null ? checkTopK(dto.topK())
+                : (kb.getDefaultTopK() != null ? kb.getDefaultTopK() : checkTopK(null));
+        double minScore = dto.minScore() != null ? checkMinScore(dto.minScore())
+                : (kb.getDefaultScoreThreshold() != null
+                        ? checkMinScore(kb.getDefaultScoreThreshold().doubleValue())
+                        : checkMinScore(null));
         return doRetrieve(dto.query(), List.of(kb), Map.of(kb.getId(), new KbParams(topK, minScore)),
                 null, topK, minScore, null);
     }
@@ -176,19 +182,23 @@ public class RetrieverServiceImpl implements RetrieverService {
         // 绑定行优先级（仅当请求未显式指定时生效）
         List<AgentKbBindingEntity> bindings =
                 agentId == null ? List.of() : bindingMapper.selectActiveByAgent(agentId);
-        int effectiveTopK = requestedTopK > 0 ? requestedTopK : resolveTopK(bindings, targetKbIds);
+        int effectiveTopK = requestedTopK > 0 ? requestedTopK : resolveTopK(bindings, kbs);
         double effectiveMinScore =
-                requestedMinScore >= 0 ? requestedMinScore : resolveMinScore(bindings, targetKbIds);
+                requestedMinScore >= 0 ? requestedMinScore : resolveMinScore(bindings, kbs);
         Map<Long, KbParams> params = resolveKbParams(kbs, bindings, requestedTopK, requestedMinScore);
         return doRetrieve(dto.query(), kbs, params, agentId, effectiveTopK, effectiveMinScore,
                 dto.conversationId());
     }
 
     /**
-     * 每个库一套检索参数：请求级参数优先，其次绑定行上的参数，最后全局默认。
+     * 每个库一套检索参数：请求级参数优先，其次绑定行上的参数，再其次库级配置，最后全局默认。
      *
      * <p>绑定行上的 topK/scoreThreshold 是「这个 Agent 挂这个库时的检索参数」，
      * 聚合成一个全局值再套到所有库上会让 A 库的阈值管到 B 库。
+     *
+     * <p>库级配置（{@code knowledge_base.default_top_k} / {@code default_score_threshold}）
+     * 是「这个库自己的默认召回参数」，优先级在绑定行之下、全局默认之上。
+     * 库级值为 NULL 时表示继承全局默认，存量库因此不需要迁移。
      */
     private Map<Long, KbParams> resolveKbParams(List<KnowledgeBaseEntity> kbs,
                                                  List<AgentKbBindingEntity> bindings,
@@ -206,11 +216,14 @@ public class RetrieverServiceImpl implements RetrieverService {
             int topK = requestedTopK > 0
                     ? requestedTopK
                     : (binding != null && binding.getTopK() != null
-                            ? binding.getTopK() : DEFAULT_TOP_K);
+                            ? binding.getTopK()
+                            : (kb.getDefaultTopK() != null ? kb.getDefaultTopK() : DEFAULT_TOP_K));
             double minScore = requestedMinScore >= 0
                     ? requestedMinScore
                     : (binding != null && binding.getScoreThreshold() != null
-                            ? binding.getScoreThreshold().doubleValue() : defaultMinScore);
+                            ? binding.getScoreThreshold().doubleValue()
+                            : (kb.getDefaultScoreThreshold() != null
+                                    ? kb.getDefaultScoreThreshold().doubleValue() : defaultMinScore));
             params.put(kb.getId(), new KbParams(topK, minScore));
         }
         return params;
@@ -445,27 +458,56 @@ public class RetrieverServiceImpl implements RetrieverService {
         return ids;
     }
 
-    private int resolveTopK(List<AgentKbBindingEntity> bindings, List<Long> kbIds) {
-        int max = 0;
+    /**
+     * 跨库聚合的 topK（用于 trace 记录）：取各库有效值里的最大值。
+     *
+     * <p>有效值优先级：绑定行 > 库级 > 全局默认。取 max 是为了「库多时召回不丢」——
+     * 任何一个库都可能被命中，topK 取最小会把其它库的命中挤掉。
+     */
+    private int resolveTopK(List<AgentKbBindingEntity> bindings, List<KnowledgeBaseEntity> kbs) {
+        Map<Long, AgentKbBindingEntity> bindingByKb = new HashMap<>();
         for (AgentKbBindingEntity binding : bindings) {
-            if (!Boolean.TRUE.equals(binding.getEnabled()) || !kbIds.contains(binding.getKnowledgeBaseId())) {
-                continue;
+            if (Boolean.TRUE.equals(binding.getEnabled())) {
+                bindingByKb.putIfAbsent(binding.getKnowledgeBaseId(), binding);
             }
-            if (binding.getTopK() != null) {
-                max = Math.max(max, binding.getTopK());
+        }
+        int max = 0;
+        for (KnowledgeBaseEntity kb : kbs) {
+            AgentKbBindingEntity binding = bindingByKb.get(kb.getId());
+            Integer value = binding != null && binding.getTopK() != null
+                    ? binding.getTopK() : kb.getDefaultTopK();
+            if (value != null) {
+                max = Math.max(max, value);
             }
         }
         return max > 0 ? max : DEFAULT_TOP_K;
     }
 
-    private double resolveMinScore(List<AgentKbBindingEntity> bindings, List<Long> kbIds) {
-        Double min = null;
+    /**
+     * 跨库聚合的最小相似度（用于 trace 记录）：取各库有效值里的最小值。
+     *
+     * <p>有效值优先级：绑定行 > 库级 > 全局默认。取 min 是为了「阈值不放宽」——
+     * 库多时用最大的阈值会把弱相关库的有效召回也过滤掉。
+     */
+    private double resolveMinScore(List<AgentKbBindingEntity> bindings, List<KnowledgeBaseEntity> kbs) {
+        Map<Long, AgentKbBindingEntity> bindingByKb = new HashMap<>();
         for (AgentKbBindingEntity binding : bindings) {
-            if (!Boolean.TRUE.equals(binding.getEnabled()) || !kbIds.contains(binding.getKnowledgeBaseId())) {
-                continue;
+            if (Boolean.TRUE.equals(binding.getEnabled())) {
+                bindingByKb.putIfAbsent(binding.getKnowledgeBaseId(), binding);
             }
-            if (binding.getScoreThreshold() != null) {
-                double value = binding.getScoreThreshold().doubleValue();
+        }
+        Double min = null;
+        for (KnowledgeBaseEntity kb : kbs) {
+            AgentKbBindingEntity binding = bindingByKb.get(kb.getId());
+            Double value;
+            if (binding != null && binding.getScoreThreshold() != null) {
+                value = binding.getScoreThreshold().doubleValue();
+            } else if (kb.getDefaultScoreThreshold() != null) {
+                value = kb.getDefaultScoreThreshold().doubleValue();
+            } else {
+                value = null;
+            }
+            if (value != null) {
                 min = min == null ? value : Math.min(min, value);
             }
         }

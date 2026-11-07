@@ -153,7 +153,7 @@ class KnowledgeBaseOwnershipTest {
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
         assertThatThrownBy(() -> service().update(5L,
-                new com.minicoze.server.knowledge.dto.UpdateKbDTO("renamed", null, null, null, null)))
+                new com.minicoze.server.knowledge.dto.UpdateKbDTO("renamed", null, null, null, null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND));

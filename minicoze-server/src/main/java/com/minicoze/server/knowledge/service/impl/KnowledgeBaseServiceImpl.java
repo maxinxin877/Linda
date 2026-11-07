@@ -15,7 +15,10 @@ import com.minicoze.server.knowledge.vo.KbStatsVO;
 import com.minicoze.server.knowledge.vo.KbVO;
 import com.minicoze.server.knowledge.vo.PageVO;
 import com.minicoze.server.knowledge.support.Ids;
+import com.minicoze.server.knowledge.support.KbConfigValidator;
+import com.minicoze.server.knowledge.support.RetrieveDefaults;
 import com.minicoze.server.security.CurrentUserHolder;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -52,6 +55,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final ModelCatalogClient modelCatalogClient;
     private final DocumentService documentService;
     private final ObjectProvider<EnvEmbedder> envEmbedderProvider;
+
+    /** 全局默认最小相似度：与检索侧同一份配置，算生效值时不能各写一个 0.35 */
+    @org.springframework.beans.factory.annotation.Value(
+            "${minicoze.knowledge.retrieve.default-min-score:0.35}")
+    private double defaultMinScore;
 
     public KnowledgeBaseServiceImpl(KnowledgeBaseMapper knowledgeBaseMapper,
                                     KbStatsMapper kbStatsMapper,
@@ -90,6 +98,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             ModelCatalogClient.EmbeddingModel model = modelCatalogClient.requireEmbeddingModel(modelConfigId);
             embeddingModel = model.modelName();
             embeddingDim = model.embeddingDim() == null ? 0 : model.embeddingDim();
+            // 用户可以选该模型支持的其它维度档位（上游支持可变 dimensions 时才放开）
+            embeddingDim = KbConfigValidator.checkEmbeddingDim(
+                    dto.embeddingDim(), model.embeddingDim(), model.embeddingDims());
         }
         // 维度区间校验：委托路径的 dim<=0 已由 requireEmbeddingModel 拦掉，
         // 这里补上界，并兜住 ENV 兜底路径（配置写错时同样不能建库）
@@ -107,6 +118,14 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         entity.setEmbeddingModelId(modelConfigId);
         entity.setStatus(STATUS_ACTIVE);
         entity.setDocumentCount(0);
+        // 库级检索参数：null = 继承全局默认，存量库行为不变
+        entity.setDefaultTopK(KbConfigValidator.checkDefaultTopK(dto.defaultTopK()));
+        Double threshold = KbConfigValidator.checkDefaultScoreThreshold(dto.defaultScoreThreshold());
+        entity.setDefaultScoreThreshold(threshold == null ? null : BigDecimal.valueOf(threshold));
+        // 图标：缺省用默认 emoji
+        KbConfigValidator.Icon icon = KbConfigValidator.checkIcon(dto.iconType(), dto.iconValue());
+        entity.setIconType(icon.type());
+        entity.setIconValue(icon.value());
         entity.setCreatedBy(CurrentUserHolder.requireUserId());
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
@@ -252,7 +271,40 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             update.set(KnowledgeBaseEntity::getDescription, dto.description());
             entity.setDescription(dto.description());
         }
+        // 图标：type/value 都传才改；只传一个视为不完整，忽略（不猜）
+        if (dto.iconType() != null && dto.iconValue() != null) {
+            KbConfigValidator.Icon icon = KbConfigValidator.checkIcon(dto.iconType(), dto.iconValue());
+            update.set(KnowledgeBaseEntity::getIconType, icon.type());
+            update.set(KnowledgeBaseEntity::getIconValue, icon.value());
+            entity.setIconType(icon.type());
+            entity.setIconValue(icon.value());
+        }
         knowledgeBaseMapper.update(null, update);
+        return toVO(entity);
+    }
+
+    /**
+     * 更新库级检索配置（topK / 阈值）。
+     *
+     * <p>两个字段都可空：null = 清空库级值，恢复继承全局默认。
+     * 单独开端点是为了避开 {@link com.minicoze.server.knowledge.dto.UpdateKbDTO}
+     * 里「null = 不改」的字段缺省语义。
+     */
+    @Override
+    public KbVO updateRetrieveConfig(Long kbId,
+                                      com.minicoze.server.knowledge.dto.UpdateKbRetrieveConfigDTO dto) {
+        KnowledgeBaseEntity entity = requireOwned(kbId);
+        Integer topK = KbConfigValidator.checkDefaultTopK(dto.topK());
+        Double threshold = KbConfigValidator.checkDefaultScoreThreshold(dto.scoreThreshold());
+        LambdaUpdateWrapper<KnowledgeBaseEntity> update = new LambdaUpdateWrapper<KnowledgeBaseEntity>()
+                .eq(KnowledgeBaseEntity::getId, kbId)
+                .set(KnowledgeBaseEntity::getDefaultTopK, topK)
+                .set(KnowledgeBaseEntity::getDefaultScoreThreshold,
+                        threshold == null ? null : BigDecimal.valueOf(threshold))
+                .set(KnowledgeBaseEntity::getUpdatedAt, LocalDateTime.now());
+        knowledgeBaseMapper.update(null, update);
+        entity.setDefaultTopK(topK);
+        entity.setDefaultScoreThreshold(threshold == null ? null : BigDecimal.valueOf(threshold));
         return toVO(entity);
     }
 
@@ -383,7 +435,28 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 entity.getEmbeddingDim(),
                 entity.getStatus(),
                 entity.getDocumentCount(),
+                entity.getDefaultTopK(),
+                entity.getDefaultScoreThreshold() == null
+                        ? null : entity.getDefaultScoreThreshold().doubleValue(),
+                entity.getIconType(),
+                entity.getIconValue(),
+                // 生效值：库级优先，库级为 null 时继承全局默认。
+                // 前端直接用它展示，不用在前端复算优先级链。
+                effectiveTopK(entity),
+                effectiveMinScore(entity),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt());
+    }
+
+    /** 库级 topK 优先，否则全局默认。 */
+    private Integer effectiveTopK(KnowledgeBaseEntity entity) {
+        return entity.getDefaultTopK() != null ? entity.getDefaultTopK() : RetrieveDefaults.TOP_K;
+    }
+
+    /** 库级阈值优先，否则全局默认。 */
+    private Double effectiveMinScore(KnowledgeBaseEntity entity) {
+        return entity.getDefaultScoreThreshold() != null
+                ? entity.getDefaultScoreThreshold().doubleValue()
+                : defaultMinScore;
     }
 }

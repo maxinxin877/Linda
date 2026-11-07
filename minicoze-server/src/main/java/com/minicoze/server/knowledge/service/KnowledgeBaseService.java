@@ -2,6 +2,7 @@ package com.minicoze.server.knowledge.service;
 
 import com.minicoze.server.knowledge.dto.CreateKbDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbDTO;
+import com.minicoze.server.knowledge.dto.UpdateKbRetrieveConfigDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbStatusDTO;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.vo.KbStatsVO;
@@ -41,6 +42,16 @@ public interface KnowledgeBaseService {
     KbStatsVO stats(Long kbId);
 
     KbVO update(Long kbId, UpdateKbDTO dto);
+
+    /**
+     * 更新库级检索配置（topK / 阈值）。
+     *
+     * <p>两个字段都可空：null = 清空该库的库级值，恢复继承全局默认。
+     *
+     * <p>单独开端点而不塞进 {@link UpdateKbDTO}：后者的字段缺省语义是
+     * 「null = 不改」，而这里要的是「null = 清空回退继承」，两者冲突。
+     */
+    KbVO updateRetrieveConfig(Long kbId, UpdateKbRetrieveConfigDTO dto);
 
     /**
      * 2.6：启用 / 停用知识库。

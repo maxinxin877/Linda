@@ -30,6 +30,10 @@ public record ModelConfigCreateDTO(
         @Schema(description = "向量维度；modelType=embedding 时必填且 >0；chat 必须为空", example = "1024")
         Integer embeddingDim,
 
+        @Schema(description = "该模型支持的向量维度档位（CSV，如 256,512,1024,2048）；modelType=embedding 时可选，不填 = 只支持 embeddingDim", example = "256,512,1024,2048")
+        @Size(max = 255, message = "embeddingDims 最长 255 字符")
+        String embeddingDims,
+
         @Schema(description = "覆盖服务商默认地址；为空则继承", example = "https://api.deepseek.com/v1")
         @Size(max = 255, message = "baseUrl 最长 255 字符")
         String baseUrl,

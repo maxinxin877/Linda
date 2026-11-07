@@ -1,6 +1,7 @@
 package com.minicoze.server.knowledge.service;
 
 import com.minicoze.server.knowledge.vo.EmbeddingProbeVO;
+import com.minicoze.server.knowledge.vo.ModelEmbeddingProbeVO;
 
 /**
  * 2.17 Embedding 探活。
@@ -13,4 +14,13 @@ public interface EmbeddingProbeService {
 
     /** 探活：不可达也返回 code=0 + reachable=false */
     EmbeddingProbeVO probe();
+
+    /**
+     * 探活单个模型：真的按指定维度发一次 embed 请求。
+     *
+     * @param modelConfigId 模型配置 ID
+     * @param dim           探活维度；null 时用模型配置的默认维度
+     * @return 探活结果；不可达也是正常返回（reachable=false + reason）
+     */
+    ModelEmbeddingProbeVO probeModel(Long modelConfigId, Integer dim);
 }

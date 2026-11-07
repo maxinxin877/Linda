@@ -102,13 +102,13 @@ class DuplicateKeyMappingTest {
         when(knowledgeBaseMapper.countActiveByName("kb", null)).thenReturn(0L);
         when(modelCatalogClient.requireEmbeddingModel(9L))
                 .thenReturn(new ModelCatalogClient.EmbeddingModel(9L, "m", "text-embedding-v3",
-                        "dashscope", 1024, "active", "embedding"));
+                        "dashscope", 1024, "active", "embedding", null));
         doThrow(new DuplicateKeyException("uq_kb_name_active"))
                 .when(knowledgeBaseMapper).insert(any(KnowledgeBaseEntity.class));
 
         KnowledgeBaseServiceImpl service = new KnowledgeBaseServiceImpl(knowledgeBaseMapper, kbStatsMapper, modelCatalogClient, documentService, envEmbedderProvider);
 
-        assertThatThrownBy(() -> service.create(new CreateKbDTO("kb", "desc", "9")))
+        assertThatThrownBy(() -> service.create(new CreateKbDTO("kb", "desc", "9", null, null, null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NAME_EXISTS));
@@ -121,13 +121,13 @@ class DuplicateKeyMappingTest {
         when(knowledgeBaseMapper.countActiveByName("kb", null)).thenReturn(0L);
         when(modelCatalogClient.requireEmbeddingModel(9L))
                 .thenReturn(new ModelCatalogClient.EmbeddingModel(9L, "m", "text-embedding-v3",
-                        "dashscope", 1024, "active", "embedding"));
+                        "dashscope", 1024, "active", "embedding", null));
         doThrow(new DuplicateKeyException("uq_something_else"))
                 .when(knowledgeBaseMapper).insert(any(KnowledgeBaseEntity.class));
 
         KnowledgeBaseServiceImpl service = new KnowledgeBaseServiceImpl(knowledgeBaseMapper, kbStatsMapper, modelCatalogClient, documentService, envEmbedderProvider);
 
-        assertThatThrownBy(() -> service.create(new CreateKbDTO("kb", "desc", "9")))
+        assertThatThrownBy(() -> service.create(new CreateKbDTO("kb", "desc", "9", null, null, null, null, null)))
                 .isInstanceOf(DuplicateKeyException.class);
     }
 

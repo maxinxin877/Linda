@@ -34,6 +34,8 @@ public record ModelConfigVO(
 
         @Schema(description = "向量维度，仅 embedding 有值", example = "1024")
         Integer embeddingDim,
+        /** 该模型支持的向量维度档位（CSV 文本）；null = 仅支持 embeddingDim */
+        String embeddingDims,
 
         @Schema(description = "覆盖的 Base URL；为空表示继承服务商", example = "https://api.deepseek.com/v1")
         String baseUrl,

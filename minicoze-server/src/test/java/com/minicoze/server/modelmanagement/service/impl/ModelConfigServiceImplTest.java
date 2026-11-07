@@ -120,7 +120,7 @@ class ModelConfigServiceImplTest {
         when(modelProviderMapper.selectAliveByCode("qwen")).thenReturn(provider("qwen", "通义千问", "active"));
 
         ModelConfigCreateDTO dto = new ModelConfigCreateDTO("qwen", "向量模型", "text-embedding-v4",
-                "embedding", null, null, "sk-12345678", null);
+                "embedding", null, null,null, "sk-12345678",null);
 
         assertThatThrownBy(() -> service.create(dto, USER_ID))
                 .isInstanceOf(BusinessException.class)
@@ -176,7 +176,7 @@ class ModelConfigServiceImplTest {
         when(modelConfigMapper.selectAliveById(CONFIG_ID)).thenReturn(chatEntity());
 
         assertThatThrownBy(() -> service.update(CONFIG_ID,
-                new ModelConfigUpdateDTO(null, null, null, null, null, null, "embedding", null), USER_ID))
+                new ModelConfigUpdateDTO(null, null, null, null, null, null, "embedding", null, null), USER_ID))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getCode())
                 .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
@@ -188,7 +188,7 @@ class ModelConfigServiceImplTest {
         when(modelConfigMapper.selectAliveById(CONFIG_ID)).thenReturn(chatEntity());
 
         assertThatThrownBy(() -> service.update(CONFIG_ID,
-                new ModelConfigUpdateDTO(null, null, null, null, null, null, null, 1024), USER_ID))
+                new ModelConfigUpdateDTO(null, null, null, null, null, null, null, 1024, null), USER_ID))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getCode())
                 .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
@@ -200,7 +200,7 @@ class ModelConfigServiceImplTest {
         when(modelConfigMapper.selectAliveById(CONFIG_ID)).thenReturn(chatEntity());
 
         assertThatThrownBy(() -> service.update(CONFIG_ID,
-                new ModelConfigUpdateDTO(null, null, null, null, null, "qwen", null, null), USER_ID))
+                new ModelConfigUpdateDTO(null, null, null, null, null, "qwen", null, null, null), USER_ID))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getCode())
                 .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
@@ -213,7 +213,7 @@ class ModelConfigServiceImplTest {
         when(modelProviderMapper.selectAliveByCode("deepseek")).thenReturn(provider("deepseek", "DeepSeek", "active"));
 
         service.update(CONFIG_ID,
-                new ModelConfigUpdateDTO(null, "deepseek-chat-new", null, "", "备注", null, null, null), USER_ID);
+                new ModelConfigUpdateDTO(null, "deepseek-chat-new", null, "", "备注", null, null, null, null), USER_ID);
 
         verify(apiKeyCryptoService, never()).encrypt(any());
         verify(modelConfigMapper).update(isNull(), any());
@@ -287,7 +287,7 @@ class ModelConfigServiceImplTest {
     // ------------------------------------------------------------------
 
     private static ModelConfigCreateDTO chatDto(String providerCode, String modelName, Integer dim) {
-        return new ModelConfigCreateDTO(providerCode, "我的模型", modelName, "chat", dim, null, "sk-12345678", null);
+        return new ModelConfigCreateDTO(providerCode, "我的模型", modelName, "chat", dim, null,null, "sk-12345678",null);
     }
 
     private static ModelProviderEntity provider(String code, String name, String status) {

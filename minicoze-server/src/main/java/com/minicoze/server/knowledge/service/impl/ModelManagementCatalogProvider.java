@@ -113,7 +113,8 @@ public class ModelManagementCatalogProvider implements ModelCatalogClient {
                     vo.providerCode(),
                     vo.embeddingDim(),
                     vo.status(),
-                    vo.modelType()));
+                    vo.modelType(),
+                    vo.embeddingDims()));
         }
         return models;
     }

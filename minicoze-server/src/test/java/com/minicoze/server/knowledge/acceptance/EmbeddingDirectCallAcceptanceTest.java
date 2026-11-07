@@ -133,9 +133,9 @@ class EmbeddingDirectCallAcceptanceTest extends RagInfraTestBase {
         ModelCatalogClient stubCatalogClient() {
             List<ModelCatalogClient.EmbeddingModel> all = List.of(
                     new ModelCatalogClient.EmbeddingModel(
-                            MODEL_1024, "stub-1024", NAME_1024, "stub", 1024, "active", "embedding"),
+                            MODEL_1024, "stub-1024", NAME_1024, "stub", 1024, "active", "embedding", null),
                     new ModelCatalogClient.EmbeddingModel(
-                            MODEL_1536, "stub-1536", NAME_1536, "stub", 1536, "active", "embedding"));
+                            MODEL_1536, "stub-1536", NAME_1536, "stub", 1536, "active", "embedding", null));
             return new ModelCatalogClient() {
                 @Override
                 public List<EmbeddingModel> listEmbeddingModels() {

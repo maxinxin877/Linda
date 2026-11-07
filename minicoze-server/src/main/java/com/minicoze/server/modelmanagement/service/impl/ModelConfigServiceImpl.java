@@ -14,6 +14,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.service.impl.EmbeddingDims;
 import com.minicoze.server.modelmanagement.dto.ApiKeyResetDTO;
 import com.minicoze.server.modelmanagement.dto.ModelConfigCreateDTO;
 import com.minicoze.server.modelmanagement.dto.ModelConfigUpdateDTO;
@@ -85,6 +86,9 @@ public class ModelConfigServiceImpl implements ModelConfigService {
         entity.setModelName(dto.modelName().trim());
         entity.setModelType(modelType);
         entity.setEmbeddingDim(TYPE_EMBEDDING.equals(modelType) ? dto.embeddingDim() : null);
+        entity.setEmbeddingDims(TYPE_EMBEDDING.equals(modelType)
+                ? normalizeDims(dto.embeddingDims(), dto.embeddingDim())
+                : null);
         entity.setBaseUrl(baseUrl);
         entity.setApiKeyCipher(encrypted.cipher());
         entity.setApiKeyIv(encrypted.iv());
@@ -185,6 +189,11 @@ public class ModelConfigServiceImpl implements ModelConfigService {
         if (dto.remark() != null) {
             update.set(ModelConfigEntity::getRemark, trimToNull(dto.remark()));
         }
+        if (dto.embeddingDims() != null) {
+            // 可改：只影响未来新建库的可选范围，已建库的维度已冻结、不受影响
+            update.set(ModelConfigEntity::getEmbeddingDims,
+                    normalizeDims(dto.embeddingDims(), current.getEmbeddingDim()));
+        }
         if (dto.apiKey() != null && !dto.apiKey().isBlank()) {
             // 传了新 Key：重新加密并覆盖四列；不传 / 空串 → 保持原 Key（不清空）
             ApiKeyCryptoService.EncryptedApiKey encrypted = apiKeyCryptoService.encrypt(dto.apiKey());
@@ -275,6 +284,59 @@ public class ModelConfigServiceImpl implements ModelConfigService {
             throw new BusinessException(ErrorCode.NOT_FOUND, "服务商不存在或已停用");
         }
         return provider;
+    }
+
+    /**
+     * 归一化「支持的维度档位」CSV。
+     *
+     * <p>校验：每个档位必须是合法维度（1..2000，与 EmbeddingDims 上界一致）且为正数。
+     * 不合法的档位直接报错 —— 脏档位会让建库页出现「选了才发现不行」。
+     *
+     * <p>返回值：null 或空串表示「只支持默认维度」。
+     */
+    private static String normalizeDims(String csv, Integer defaultDim) {
+        if (csv == null || csv.isBlank()) {
+            return null;
+        }
+        java.util.TreeSet<Integer> dims = new java.util.TreeSet<>();
+        if (defaultDim != null && defaultDim > 0) {
+            dims.add(defaultDim);
+        }
+        for (String part : csv.split(",")) {
+            String token = part.trim();
+            if (token.isEmpty()) {
+                continue;
+            }
+            int value;
+            try {
+                value = Integer.parseInt(token);
+            } catch (NumberFormatException e) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "embeddingDims 含有非法档位：" + token + "（应为正整数）");
+            }
+            if (value <= 0 || value > 2000) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "embeddingDims 档位必须在 1..2000 之间，当前值 " + value);
+            }
+            if (!EmbeddingDims.hasAnnIndex(value)) {
+                // 只有建了 HNSW 索引的维度才能开放给用户选，否则检索退化为顺序扫描
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "向量维度 " + value + " 尚未建立检索索引，无法作为可选档位；"
+                                + "当前可用维度：" + EmbeddingDims.INDEXED_DIMS);
+            }
+            dims.add(value);
+        }
+        if (dims.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Integer d : dims) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(d);
+        }
+        return sb.toString();
     }
 
     private void validateTypeAndDim(String modelType, Integer embeddingDim) {

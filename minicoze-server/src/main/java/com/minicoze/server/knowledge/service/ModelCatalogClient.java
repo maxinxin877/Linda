@@ -22,7 +22,9 @@ public interface ModelCatalogClient {
      * modelType 用于建库校验时区分「非 embedding 类型」（40000）。
      */
     record EmbeddingModel(Long id, String name, String modelName, String providerCode,
-                          Integer embeddingDim, String status, String modelType) {
+                          Integer embeddingDim, String status, String modelType,
+                          /** 该模型支持的向量维度档位（CSV）；null = 仅支持 embeddingDim 这一档 */
+                          String embeddingDims) {
     }
 
     List<EmbeddingModel> listEmbeddingModels();

@@ -130,11 +130,11 @@ public class StubModelCatalogConfig {
     static final class StubCatalogClient implements ModelCatalogClient {
 
         private static final EmbeddingModel ACTIVE = new EmbeddingModel(
-                9001L, "stub-1024", "stub-embed-1024", "stub", 1024, "active", "embedding");
+                9001L, "stub-1024", "stub-embed-1024", "stub", 1024, "active", "embedding", null);
         private static final EmbeddingModel ACTIVE_1536_MODEL = new EmbeddingModel(
-                9003L, "stub-1536", "stub-embed-1536", "stub", 1536, "active", "embedding");
+                9003L, "stub-1536", "stub-embed-1536", "stub", 1536, "active", "embedding", null);
         private static final EmbeddingModel ACTIVE_4096_MODEL = new EmbeddingModel(
-                9005L, "stub-4096", "stub-embed-4096", "stub", 4096, "active", "embedding");
+                9005L, "stub-4096", "stub-embed-4096", "stub", 4096, "active", "embedding", null);
 
         @Override
         public List<EmbeddingModel> listEmbeddingModels() {

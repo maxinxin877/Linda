@@ -46,6 +46,8 @@ export interface ModelConfig {
   modelName: string;
   modelType: ModelType;
   embeddingDim?: number | null;
+  /** 该模型支持的向量维度档位（CSV 文本）；null/空 = 仅支持 embeddingDim 这一档 */
+  embeddingDims?: string | null;
   baseUrl?: string | null;
   apiKeyPrefix: string;
   status: ModelStatus;
@@ -72,6 +74,8 @@ export interface ModelCreateInput {
   modelName: string;
   modelType: ModelType;
   embeddingDim?: number;
+  /** 该模型支持的向量维度档位（CSV）；不填 = 只支持 embeddingDim */
+  embeddingDims?: string;
   baseUrl?: string;
   apiKey: string;
   remark?: string;
@@ -87,6 +91,8 @@ export interface ModelUpdateInput {
   providerCode?: string;
   modelType?: ModelType;
   embeddingDim?: number | null;
+  /** 该模型支持的向量维度档位（CSV）；可改，只影响未来新建库的可选范围 */
+  embeddingDims?: string;
 }
 
 /** 启停结果（ModelStatusVO） */

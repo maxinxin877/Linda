@@ -14,6 +14,7 @@ import {
 import { SearchOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { http } from '@/utils/request';
+import { getKnowledgeBase } from '@/api/knowledge';
 import { message } from '@/utils/message';
 import EmptyState from '@/components/status/EmptyState';
 import LoadingState from '@/components/status/LoadingState';
@@ -64,6 +65,17 @@ function KnowledgeTestPage() {
   // 前端写死 0.1 会让无关问题也返回一堆低分命中（实测 "今天股市怎么样" 返回 3 条 0.16~0.17）。
   // 这里的输入框是「覆盖后端默认」用的：留空 = 用后端标定值。
   const [minScore, setMinScore] = useState<number | null>(null);
+  /**
+   * 本库生效的检索参数（库级配置优先，没有则继承全局默认）。
+   *
+   * <p>用来初始化上面的输入框，并告诉用户当前生效值是多少、来自哪里。
+   * 用户不填就等于用库级配置，与后端的优先级链一致。
+   */
+  const [kbDefaults, setKbDefaults] = useState<{
+    topK: number;
+    minScore: number;
+    fromLibrary: boolean;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<RetrieveResult | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
@@ -78,16 +90,37 @@ function KnowledgeTestPage() {
    *    不同模型的分数分布差异很大，调阈值时必须知道用的是哪个。
    */
   const [modelInfo, setModelInfo] = useState<EmbeddingModelInfo | null>(null);
+  /**
+   * 本库实际使用的向量维度。
+   *
+   * ⚠️ 不能用模型的默认维度代替：建库时可以在模型支持的档位里换维度，
+   *    模型的默认维度不等于库的真实维度，显示错了会误导用户调阈值。
+   */
+  const [kbDim, setKbDim] = useState<number | null>(null);
 
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
     (async () => {
       try {
-        const kb = await http.get<{ embeddingModelId: string | null }>(
-          `/knowledge-bases/${id}`
-        );
-        if (cancelled || !kb?.embeddingModelId) return;
+        const kb = await getKnowledgeBase(id);
+        if (cancelled) return;
+        // 库级生效值：库级配置优先，没配则继承全局默认（后端已算好）
+        const effTopK = kb?.effectiveTopK ?? 5;
+        const effMinScore = kb?.effectiveMinScore ?? 0.35;
+        const fromLibrary =
+          kb?.defaultTopK !== null &&
+          kb?.defaultTopK !== undefined &&
+          kb?.defaultScoreThreshold !== null &&
+          kb?.defaultScoreThreshold !== undefined;
+        setKbDefaults({ topK: effTopK, minScore: effMinScore, fromLibrary });
+        // 初始化输入框：直接用生效值，避免用户「看着 5 其实是 8」的错觉
+        setTopK(effTopK);
+        setMinScore(effMinScore);
+
+        if (!cancelled) setKbDim(kb?.embeddingDim ?? null);
+
+        if (!kb?.embeddingModelId) return;
         const m = await http.get<EmbeddingModelInfo>(`/models/${kb.embeddingModelId}`);
         if (!cancelled) setModelInfo(m);
       } catch (error) {
@@ -169,19 +202,35 @@ function KnowledgeTestPage() {
         </Space.Compact>
 
         <Space wrap size={12}>
-          <Tooltip title="本次最多返回的命中条数（1~20）">
+          <Tooltip
+            title={
+              kbDefaults
+                ? `本次最多返回的命中条数（1~20）。当前生效 ${kbDefaults.topK}，${
+                    kbDefaults.fromLibrary ? '来自本库配置' : '继承全局默认'
+                  }`
+                : '本次最多返回的命中条数（1~20）'
+            }
+          >
             <InputNumber
               size="small"
               min={1}
               max={20}
               step={1}
               value={topK}
-              onChange={(v) => setTopK(typeof v === 'number' ? v : 5)}
+              onChange={(v) => setTopK(typeof v === 'number' ? v : (kbDefaults?.topK ?? 5))}
               addonBefore="TopK"
               style={{ width: 130 }}
             />
           </Tooltip>
-          <Tooltip title="相似度阈值：留空则用后端标定值（0.35，按当前向量模型实测标定）。不同向量模型的分数分布差异很大，换模型后需重新标定">
+          <Tooltip
+            title={
+              kbDefaults
+                ? `相似度阈值。不同向量模型的分数分布差异很大，换模型后需重新标定。当前生效 ${kbDefaults.minScore}，${
+                    kbDefaults.fromLibrary ? '来自本库配置' : '继承全局默认'
+                  }`
+                : '相似度阈值：留空则用后端标定值（0.35，按当前向量模型实测标定）'
+            }
+          >
             <InputNumber
               size="small"
               min={0}
@@ -195,6 +244,13 @@ function KnowledgeTestPage() {
             />
           </Tooltip>
         </Space>
+
+        {kbDefaults && (
+          <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
+            当前生效：召回 {kbDefaults.topK} 条 / 阈值 {kbDefaults.minScore}
+            （{kbDefaults.fromLibrary ? '本库配置' : '继承全局默认'}）
+          </div>
+        )}
 
         <div style={{ marginTop: 12, fontSize: 13, color: token.colorTextTertiary }}>
           试试：
@@ -230,7 +286,11 @@ function KnowledgeTestPage() {
             <Tag color="processing">{modelInfo.name}</Tag>
             <Text type="secondary" style={{ fontSize: 13 }}>
               {modelInfo.modelName}
-              {modelInfo.embeddingDim ? ` · ${modelInfo.embeddingDim} 维` : ''}
+              {kbDim
+                ? ` · 本库 ${kbDim} 维`
+                : modelInfo.embeddingDim
+                  ? ` · ${modelInfo.embeddingDim} 维`
+                  : ''}
             </Text>
             {modelInfo.status !== 'active' && (
               <Tag color="error">模型已停用，检索不可用</Tag>

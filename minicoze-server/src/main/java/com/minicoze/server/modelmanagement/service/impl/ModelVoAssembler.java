@@ -60,6 +60,7 @@ final class ModelVoAssembler {
                 e.getModelName(),
                 e.getModelType(),
                 e.getEmbeddingDim(),
+                e.getEmbeddingDims(),
                 e.getBaseUrl(),
                 e.getApiKeyPrefix(),   // ← 唯一的密钥相关字段
                 e.getStatus(),

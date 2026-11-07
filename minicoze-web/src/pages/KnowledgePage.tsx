@@ -1,6 +1,5 @@
-import { Button, Row, Col, Typography, Tag, Modal, Form, Input, Select, Dropdown, Pagination, Tooltip, Divider, theme } from 'antd';
+import { Button, Row, Col, Typography, Tag, Modal, Form, Input, Select, Dropdown, Pagination, Tooltip, Divider, theme, InputNumber, Alert, Switch, Space } from 'antd';
 import {
-  DatabaseOutlined,
   PlusOutlined,
   MoreOutlined,
   EditOutlined,
@@ -12,12 +11,17 @@ import LoadingState from '@/components/status/LoadingState';
 import EmptyState from '@/components/status/EmptyState';
 import ErrorState from '@/components/status/ErrorState';
 import EmbeddingProbeHint from '@/components/EmbeddingProbeHint';
+import KbIconPicker from '@/components/KbIconPicker';
+import KbIconView from '@/components/KbIconView';
+import CreatedKbModal from '@/components/CreatedKbModal';
 import { ConfirmDelete } from '@/utils/confirm';
 import { message } from '@/utils/message';
 import { http, ApiError } from '@/utils/request';
 import { modelApi } from '@/api/model';
-import type { ModelConfig } from '@/types/model';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ModelConfig, ModelProvider } from '@/types/model';
+import type { KnowledgeBaseItem, ModelEmbeddingProbe } from '@/api/knowledge';
+import { probeEmbeddingModel } from '@/api/knowledge';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 const { Title, Text } = Typography;
@@ -28,21 +32,11 @@ const PAGE_SIZE = 12;
 /** 搜索输入防抖：避免每次按键都打接口 */
 const SEARCH_DEBOUNCE_MS = 300;
 
-/** 与后端 KbVO 对齐（minicoze-server knowledge/vo/KbVO.java） */
-interface KnowledgeBaseItem {
-  kbId: string;
-  name: string;
-  description: string | null;
-  embeddingModelId: string | null;
-  embeddingModel: string | null;
-  embeddingDim: number | null;
-  status: string;
-  /** ⚠️ 后端仅统计已 READY 的文档，见 KbVO 注释 */
-  documentCount: number;
-  createdAt: string;
-  /** 最后更新时间：改名/改描述/状态变更/文档增删都会刷新 */
-  updatedAt?: string | null;
-}
+/** 全局默认召回条数：与后端 RetrieveDefaults.TOP_K 对齐 */
+const GLOBAL_DEFAULT_TOP_K = 5;
+
+/** 全局默认最小相似度：与后端 minicoze.knowledge.retrieve.default-min-score 对齐 */
+const GLOBAL_DEFAULT_MIN_SCORE = 0.35;
 
 /** 与后端 PageVO 对齐 */
 interface PageResult<T> {
@@ -82,6 +76,11 @@ function KnowledgePage() {
   const { token } = theme.useToken();
 
   const [form] = Form.useForm();
+  // 图标选择器需要跟着表单值重渲染：用 useWatch 而不是 getFieldValue
+  //（后者在 Form.Item 外部拿不到订阅，不会触发重渲染）
+  const watchedIconType = Form.useWatch('iconType', form) as 'emoji' | 'image' | undefined;
+  const watchedIconValue = Form.useWatch('iconValue', form) as string | undefined;
+  const watchedModelId = Form.useWatch('embeddingModelId', form) as string | undefined;
 
   const [data, setData] = useState<KnowledgeBaseItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -104,10 +103,85 @@ function KnowledgePage() {
   const [editing, setEditing] = useState<KnowledgeBaseItem | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // 建库成功后的「下一步选择」弹窗
+  const [createdKb, setCreatedKb] = useState<{ kbId: string; kbName: string } | null>(null);
+
+  // 库级检索参数是否继承全局默认（true = 继承，不落库）
+  const [inheritDefaults, setInheritDefaults] = useState(true);
+
   // 可用向量模型：建库必填 embeddingModelId，从模型配置动态拉，
   // 写死 ID 在共享/生产环境会 40401「模型配置不存在或已删除」
   const [embeddingModels, setEmbeddingModels] = useState<ModelConfig[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
+
+  // 服务商信息：给模型下拉补充「协议 / 地址 / 说明」，
+  // 只靠 providerName 用户判断不了这个模型走的是哪种协议、能不能配 Key
+  const [providers, setProviders] = useState<ModelProvider[]>([]);
+
+  // 每个向量模型的探活结果：建库页要能提前知道「这个模型本身通不通」，
+  // 而不是只看「向量服务整体正常」—— 整体正常但某个模型的 Key 失效是很常见的
+  const [modelProbes, setModelProbes] = useState<Record<string, ModelEmbeddingProbe>>({});
+
+  /**
+   * 当前选中的向量模型。
+   *
+   * <p>建库页的维度下拉、探活标记、服务商信息都从它派生。
+   */
+  const selectedModel = useMemo(
+    () => embeddingModels.find((m) => m.id === watchedModelId),
+    [embeddingModels, watchedModelId]
+  );
+
+  /**
+   * 当前模型支持的向量维度档位。
+   *
+   * <p>来源：model_config.embedding_dims（CSV）。为空 = 只支持模型默认维度那一档
+   * —— 上游不支持可变维度时不能凭空造档位。
+   */
+  const supportedDims = useMemo<number[]>(() => {
+    if (!selectedModel) return [];
+    const csv = selectedModel.embeddingDims;
+    const dims = new Set<number>();
+    if (selectedModel.embeddingDim && selectedModel.embeddingDim > 0) {
+      dims.add(selectedModel.embeddingDim);
+    }
+    (csv || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((s) => {
+        const n = Number(s);
+        if (Number.isFinite(n) && n > 0) dims.add(n);
+      });
+    return Array.from(dims).sort((a, b) => a - b);
+  }, [selectedModel]);
+
+  /** 选中的模型对应的服务商信息 */
+  const selectedProvider = useMemo(
+    () => providers.find((p) => p.code === selectedModel?.providerCode),
+    [providers, selectedModel]
+  );
+
+  /**
+   * 选了模型就把维度带出来。
+   *
+   * <p>默认带模型自己的默认维度；用户手动改过（form 里已有值且不等于新模型默认）
+   * 则跟随新模型重置 —— 换模型后旧维度可能不在新模型的支持列表里。
+   */
+  useEffect(() => {
+    if (editing) return;
+    const modelDim = selectedModel?.embeddingDim;
+    if (!modelDim) return;
+    const current = form.getFieldValue('embeddingDim');
+    if (current === undefined || current === null) {
+      form.setFieldsValue({ embeddingDim: modelDim });
+    } else if (!supportedDims.includes(current)) {
+      // 切模型后旧维度可能不在新模型的支持列表里，回到该模型的默认维度
+      form.setFieldsValue({ embeddingDim: modelDim });
+    }
+    // supportedDims 变化时也要跑：切模型会让它变
+  }, [selectedModel?.id, selectedModel?.embeddingDim, supportedDims, editing, form]);
+
 
   // ---------- 列表 ----------
 
@@ -163,7 +237,20 @@ function KnowledgePage() {
         page: 1,
         pageSize: 50,
       });
-      setEmbeddingModels(res?.list || []);
+      const models = res?.list || [];
+      setEmbeddingModels(models);
+      // 逐个探活：真调一次上游 embed，结果按模型 ID 存，供下拉展示。
+      // ⚠️ 不做并发风暴：模型数量一般很小，但上游有频率限制，串行更稳妥。
+      const probes: Record<string, ModelEmbeddingProbe> = {};
+      for (const m of models) {
+        try {
+          const p = await probeEmbeddingModel(m.id, m.embeddingDim ?? undefined);
+          probes[m.id] = p;
+        } catch (error) {
+          console.error('探活向量模型失败', m.id, error);
+        }
+      }
+      setModelProbes(probes);
     } catch (error) {
       console.error('加载向量模型失败', error);
       setEmbeddingModels([]);
@@ -172,23 +259,61 @@ function KnowledgePage() {
     }
   }, []);
 
+  /** 服务商信息：单独拉，失败不阻塞建库 */
+  const loadProviders = useCallback(async () => {
+    try {
+      const res = await modelApi.listProviders({ status: 'active' });
+      setProviders(res?.list || []);
+    } catch (error) {
+      console.error('加载服务商失败', error);
+      setProviders([]);
+    }
+  }, []);
+
   useEffect(() => {
     void loadEmbeddingModels();
   }, [loadEmbeddingModels]);
+
+  useEffect(() => {
+    void loadProviders();
+  }, [loadProviders]);
 
   // ---------- 新建 / 编辑 ----------
 
   const openCreateModal = () => {
     setEditing(null);
     setModalOpen(true);
+    setInheritDefaults(true);
     form.resetFields();
+    // 建库时预填推荐值（= 全局默认），但 inheritDefaults=true 时不落库：
+    // 库级为 NULL 才是真正的「继承全局」，将来全局默认改了跟着变。
+    form.setFieldsValue({
+      iconType: 'emoji',
+      iconValue: '📘',
+      defaultTopK: GLOBAL_DEFAULT_TOP_K,
+      defaultScoreThreshold: GLOBAL_DEFAULT_MIN_SCORE,
+    });
     void loadEmbeddingModels(); // 打开时刷新一次，保证拿到最新配置
   };
 
   const openEditModal = (item: KnowledgeBaseItem) => {
     setEditing(item);
     setModalOpen(true);
-    form.setFieldsValue({ name: item.name, description: item.description || undefined });
+    // 编辑态：库级参数为空 = 继承全局；有值 = 库级自定义
+    const hasKbLevel =
+      item.defaultTopK !== null &&
+      item.defaultTopK !== undefined &&
+      item.defaultScoreThreshold !== null &&
+      item.defaultScoreThreshold !== undefined;
+    setInheritDefaults(!hasKbLevel);
+    form.setFieldsValue({
+      name: item.name,
+      description: item.description || undefined,
+      iconType: item.iconType || 'emoji',
+      iconValue: item.iconValue || '📘',
+      defaultTopK: item.defaultTopK ?? GLOBAL_DEFAULT_TOP_K,
+      defaultScoreThreshold: item.defaultScoreThreshold ?? GLOBAL_DEFAULT_MIN_SCORE,
+    });
   };
 
   const closeModal = () => {
@@ -203,24 +328,47 @@ function KnowledgePage() {
       setSubmitting(true);
 
       if (editing) {
-        // 2.4 更新：后端 UpdateKbDTO 只接受 name/description，
+        // 2.4 更新：后端 UpdateKbDTO 只接受 name/description/icon，
         // 传 embeddingModelId/Dim 会直接 40000（换模只能整库重建）
         await http.put(`/knowledge-bases/${editing.kbId}`, {
           name: values.name,
           description: values.description,
+          iconType: values.iconType,
+          iconValue: values.iconValue,
+        });
+        // 库级检索参数走独立端点：那里 null 的语义是「清空、恢复继承」，
+        // 与 updateKnowledgeBase 里「null = 不改」不同，不能合并。
+        await http.put(`/knowledge-bases/${editing.kbId}/retrieve-config`, {
+          topK: inheritDefaults ? null : values.defaultTopK,
+          scoreThreshold: inheritDefaults ? null : values.defaultScoreThreshold,
         });
         message.success('保存成功');
-      } else {
-        await http.post('/knowledge-bases', {
-          name: values.name,
-          description: values.description,
-          embeddingModelId: values.embeddingModelId,
-        });
-        message.success('创建成功');
+        closeModal();
+        void fetchList();
+        return;
       }
 
+      const created = await http.post<KnowledgeBaseItem>('/knowledge-bases', {
+        name: values.name,
+        description: values.description,
+        embeddingModelId: values.embeddingModelId,
+        // 向量维度：只在用户选了非默认档位时传；不传 = 用模型默认维度
+        ...(values.embeddingDim ? { embeddingDim: values.embeddingDim } : {}),
+        iconType: values.iconType,
+        iconValue: values.iconValue,
+        // 继承时不传（= NULL），库里存 NULL = 跟随全局默认
+        ...(inheritDefaults
+          ? {}
+          : {
+              defaultTopK: values.defaultTopK,
+              defaultScoreThreshold: values.defaultScoreThreshold,
+            }),
+      });
+      message.success('创建成功');
       closeModal();
       void fetchList();
+      // 建完库直接问下一步：上传文档 / 立即检索测试 / 回到列表
+      setCreatedKb({ kbId: created.kbId, kbName: created.name });
     } catch (error) {
       // 44004 = 库名已存在。接口拦截器已弹了 toast，这里额外把错误挂到字段上，
       // 让用户直接在输入框下方看到原因，不用回头找提示。
@@ -342,7 +490,13 @@ function KnowledgePage() {
             }}
             style={{ width: 240 }}
           />
-          <Button type="primary" size="large" icon={<PlusOutlined />} onClick={openCreateModal}>
+          <Button
+            type="primary"
+            size="large"
+            icon={<PlusOutlined />}
+            aria-label="open-create-kb"
+            onClick={openCreateModal}
+          >
             新建知识库
           </Button>
         </div>
@@ -375,6 +529,7 @@ function KnowledgePage() {
               return (
                 <Col xs={24} sm={12} lg={8} xl={6} key={item.kbId}>
                   <div
+                    data-kb-id={item.kbId}
                     style={{ height: '100%', cursor: 'pointer' }}
                     onClick={() => navigate(`/app/knowledge/${item.kbId}`)}
                   >
@@ -392,12 +547,10 @@ function KnowledgePage() {
                       >
                         {/* 行 1：图标 + 名称 + 操作菜单 */}
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <DatabaseOutlined
-                            style={{
-                              color: item.status === 'ACTIVE' ? token.colorPrimary : token.colorTextQuaternary,
-                              fontSize: 18,
-                              flexShrink: 0,
-                            }}
+                          <KbIconView
+                            iconType={item.iconType}
+                            iconValue={item.iconValue}
+                            muted={item.status !== 'ACTIVE'}
                           />
                           <div style={{ flex: 1, minWidth: 0 }}>
                             {/* 名称用真实 <Link>：键盘可达、可右键新标签打开 */}
@@ -436,10 +589,13 @@ function KnowledgePage() {
                                   {
                                     key: 'delete',
                                     icon: <DeleteOutlined />,
-                                    label: '删除',
+                                    label: (
+                                      <span aria-label="kb-menu-delete">删除</span>
+                                    ),
                                     danger: true,
                                   },
                                 ],
+                                className: 'kb-card-menu',
                                 onClick: ({ key }) => {
                                   if (key === 'edit') openEditModal(item);
                                   if (key === 'status') void handleToggleStatus(item);
@@ -481,6 +637,11 @@ function KnowledgePage() {
                           <Tag color={status.color} style={{ marginInlineEnd: 0 }}>
                             {status.label}
                           </Tag>
+                          {item.embeddingDim ? (
+                            <Tooltip title="向量维度：建库后不可修改，改维度需要重建整个知识库">
+                              <Tag style={{ marginInlineEnd: 0 }}>{item.embeddingDim} 维</Tag>
+                            </Tooltip>
+                          ) : null}
                           <Tooltip title="仅统计已就绪（READY）的文档，完整分布见知识库详情页">
                             <Text
                               type="secondary"
@@ -534,16 +695,52 @@ function KnowledgePage() {
         onCancel={closeModal}
         okText={editing ? '保存修改' : '确认创建'}
         cancelText="取消"
-        width={520}
+        okButtonProps={{ 'aria-label': 'submit-kb-form' }}
+        width={720}
       >
         <Form layout="vertical" form={form} style={{ marginTop: 24 }}>
-          <Form.Item
-            label="知识库名称"
-            name="name"
-            rules={[{ required: true, message: '请输入知识库名称' }]}
-          >
-            <Input placeholder="请输入知识库名称" maxLength={64} />
-          </Form.Item>
+          {/* 图标 + 名称：同一行 */}
+          <Row gutter={12} align="top">
+            <Col span={4}>
+              <Form.Item
+                label="图标"
+                name="iconType"
+                hidden
+              >
+                <Input />
+              </Form.Item>
+              <Form.Item
+                label="图标"
+                name="iconValue"
+                hidden
+              >
+                <Input />
+              </Form.Item>
+              <Form.Item label=" " colon={false} style={{ marginBottom: 24 }}>
+                <KbIconPicker
+                  value={{
+                    iconType: watchedIconType,
+                    iconValue: watchedIconValue,
+                  }}
+                  onChange={(next) => {
+                    form.setFieldsValue({
+                      iconType: next.iconType,
+                      iconValue: next.iconValue,
+                    });
+                  }}
+                />
+              </Form.Item>
+            </Col>
+            <Col span={20}>
+              <Form.Item
+                label="知识库名称"
+                name="name"
+                rules={[{ required: true, message: '请输入知识库名称' }]}
+              >
+                <Input placeholder="请输入知识库名称" maxLength={64} />
+              </Form.Item>
+            </Col>
+          </Row>
 
           <Form.Item label="知识库描述" name="description">
             <Input.TextArea placeholder="请输入知识库描述（可选）" rows={3} maxLength={2000} />
@@ -575,12 +772,34 @@ function KnowledgePage() {
               name="embeddingModelId"
               rules={[{ required: true, message: '请选择向量模型' }]}
               extra={
-                embeddingModels.length === 0 && !modelsLoading
-                  ? '当前没有可用的向量模型配置，请先到「模型管理」添加并启用一个 embedding 模型'
-                  : undefined
+                embeddingModels.length === 0 && !modelsLoading ? (
+                  <Space size={4}>
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      当前没有可用的向量模型配置
+                    </Text>
+                    <Link to="/app/models" style={{ fontSize: 12 }}>
+                      去模型管理添加
+                    </Link>
+                  </Space>
+                ) : selectedModel && selectedProvider ? (
+                  <Space size={4} wrap style={{ fontSize: 12 }}>
+                    <Text type="secondary">
+                      {selectedProvider.name} · {selectedProvider.protocol} 协议
+                    </Text>
+                    <Text type="secondary">·</Text>
+                    <Text type="secondary" style={{ wordBreak: 'break-all' }}>
+                      {selectedProvider.baseUrl}
+                    </Text>
+                  </Space>
+                ) : (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    向量维度由模型配置决定，建库后不可修改
+                  </Text>
+                )
               }
             >
               <Select
+                aria-label="embedding-model-select"
                 placeholder="请选择向量模型"
                 loading={modelsLoading}
                 notFoundContent="暂无可用向量模型"
@@ -589,13 +808,207 @@ function KnowledgePage() {
                 // 选中后框里显示的是雪花 ID（2118736767792418818）而不是模型名。
                 options={embeddingModels.map((m) => ({
                   value: m.id,
-                  label: `${m.name}（${m.modelName}${m.embeddingDim ? `，${m.embeddingDim}维` : ''}）`,
+                  label: `${m.providerName ? `${m.providerName} · ` : ''}${m.name}（${m.modelName}${m.embeddingDim ? `，${m.embeddingDim}维` : ''}）`,
                 }))}
+                optionRender={(option) => {
+                  const m = embeddingModels.find((x) => x.id === option.value);
+                  if (!m) return option.label;
+                  const provider = providers.find((p) => p.code === m.providerCode);
+                  const probe = modelProbes[m.id];
+                  return (
+                    <div>
+                      <div
+                        style={{
+                          fontSize: 14,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                        }}
+                      >
+                        <span>{m.providerName ? `${m.providerName} · ` : ''}</span>
+                        <span>{m.name}</span>
+                        {probe && (
+                          <Tag
+                            color={probe.reachable ? 'success' : 'error'}
+                            style={{ marginInlineEnd: 0 }}
+                          >
+                            {probe.reachable ? '可达' : '不可达'}
+                          </Tag>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 12, color: token.colorTextTertiary }}>
+                        {m.modelName}
+                        {m.embeddingDim ? ` · ${m.embeddingDim} 维` : ''}
+                        {provider ? ` · ${provider.protocol} 协议` : ''}
+                        {m.remark ? ` · ${m.remark}` : ''}
+                      </div>
+                      {probe && !probe.reachable && probe.reason && (
+                        <div style={{ fontSize: 12, color: token.colorError }}>
+                          {probe.reason}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }}
               />
             </Form.Item>
           )}
+
+          {/* 选中模型后的信息条：探活状态 + 服务商协议。
+              下拉里也能看到这些，但选项不展开就看不到 —— 这里再展示一次，
+              建库前就能确认「这个模型通不通、走的是什么协议」。 */}
+          {!editing && selectedModel && (
+            <div
+              data-testid="selected-model-info"
+              style={{
+                marginTop: -4,
+                marginBottom: 16,
+                padding: 12,
+                borderRadius: 8,
+                background: token.colorFillAlter,
+              }}
+            >
+              <Space size={8} wrap style={{ marginBottom: 8 }}>
+                <Text style={{ fontSize: 14 }}>{selectedModel.name}</Text>
+                {modelProbes[selectedModel.id] && (
+                  <Tag
+                    color={modelProbes[selectedModel.id].reachable ? 'success' : 'error'}
+                    style={{ marginInlineEnd: 0 }}
+                  >
+                    {modelProbes[selectedModel.id].reachable ? '可达' : '不可达'}
+                  </Tag>
+                )}
+                {selectedProvider && (
+                  <Tag style={{ marginInlineEnd: 0 }}>
+                    {selectedProvider.name} · {selectedProvider.protocol} 协议
+                  </Tag>
+                )}
+              </Space>
+              {modelProbes[selectedModel.id] &&
+                !modelProbes[selectedModel.id].reachable &&
+                modelProbes[selectedModel.id].reason && (
+                  <div style={{ fontSize: 12, color: token.colorError, marginBottom: 6 }}>
+                    {modelProbes[selectedModel.id].reason}
+                  </div>
+                )}
+              <div style={{ fontSize: 12, color: token.colorTextTertiary, wordBreak: 'break-all' }}>
+                {selectedModel.modelName}
+                {selectedProvider ? ` · ${selectedProvider.baseUrl}` : ''}
+                {selectedModel.remark ? ` · ${selectedModel.remark}` : ''}
+              </div>
+            </div>
+          )}
+
+          {/* 向量维度：只有模型支持多档维度时才有得选。
+              维度一旦建库就冻结（改维度 = 整库重建），且必须与 HNSW 索引表达式一致。 */}
+          {!editing && selectedModel && (
+            <Form.Item
+              label="向量维度"
+              name="embeddingDim"
+              tooltip={
+                supportedDims.length > 1
+                  ? '该模型支持多个维度档位。维度在建库后冻结，改维度需要重建整个知识库。'
+                  : '该模型只支持一个维度档位，由模型配置决定。'
+              }
+              extra={
+                supportedDims.length > 1 ? (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    维度越大召回越准、存储与检索开销也越高；建库后不可修改
+                  </Text>
+                ) : null
+              }
+            >
+              <Select
+                aria-label="embedding-dim-select"
+                placeholder="请选择向量维度"
+                options={supportedDims.map((d) => ({
+                  value: d,
+                  label:
+                    d === selectedModel.embeddingDim
+                      ? `${d} 维（模型默认）`
+                      : `${d} 维`,
+                }))}
+                disabled={supportedDims.length <= 1}
+              />
+            </Form.Item>
+          )}
+
+          {/* 库级检索配置：默认继承全局，改动后才落库 */}
+          <Divider style={{ margin: '4px 0 16px' }} orientation="left" plain>
+            检索配置
+          </Divider>
+          <Form.Item label=" " colon={false} style={{ marginBottom: 12 }}>
+            <Space size={8} wrap>
+              <Switch
+                checked={inheritDefaults}
+                onChange={(checked) => setInheritDefaults(checked)}
+                size="small"
+              />
+              <Text type="secondary" style={{ fontSize: 13 }}>
+                {inheritDefaults
+                  ? `继承全局默认（召回 ${GLOBAL_DEFAULT_TOP_K} 条 / 阈值 ${GLOBAL_DEFAULT_MIN_SCORE}）`
+                  : '使用本知识库的自定义配置'}
+              </Text>
+            </Space>
+          </Form.Item>
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item
+                label="召回数量"
+                name="defaultTopK"
+                tooltip="每次检索最多返回多少条切片。取值 1~20。"
+              >
+                <InputNumber
+                  min={1}
+                  max={20}
+                  step={1}
+                  style={{ width: '100%' }}
+                  disabled={inheritDefaults}
+                />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item
+                label="分数阈值"
+                name="defaultScoreThreshold"
+                tooltip="相似度低于该值的切片会被丢弃。取值 0~1。"
+              >
+                <InputNumber
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  style={{ width: '100%' }}
+                  disabled={inheritDefaults}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+            优先级：请求参数 &gt; Agent 绑定时的设置 &gt; 本库配置 &gt; 全局默认
+          </Text>
+
+          {/* 当前生效配置的只读说明：让用户在建库时就知道能力边界 */}
+          <Alert
+            type="info"
+            showIcon
+            message="当前能力边界"
+            description={
+              <div style={{ fontSize: 13, lineHeight: '22px' }}>
+                <div>· 切片：固定 500 字符 / 重叠 50，暂不可自定义</div>
+                <div>· 检索：纯向量召回，暂无关键词混合与重排序</div>
+                <div>· 文档格式：pdf / md / txt / doc / docx</div>
+              </div>
+            }
+          />
         </Form>
       </Modal>
+
+      {/* 建库成功后的下一步选择 */}
+      <CreatedKbModal
+        open={Boolean(createdKb)}
+        info={createdKb}
+        onClose={() => setCreatedKb(null)}
+      />
     </div>
   );
 }

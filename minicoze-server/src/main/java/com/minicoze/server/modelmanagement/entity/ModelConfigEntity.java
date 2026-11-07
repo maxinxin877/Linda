@@ -31,6 +31,14 @@ public class ModelConfigEntity implements Serializable {
 
     private Integer embeddingDim;
 
+    /**
+     * 该 embedding 模型支持的向量维度档位（CSV，如 {@code 256,512,1024,2048}）。
+     *
+     * <p>为空表示只支持 {@link #embeddingDim} 这一档 —— 上游不支持可变维度时
+     * 不能凭空造档位，建库页会据此限制用户选择。
+     */
+    private String embeddingDims;
+
     private String baseUrl;
 
     private String apiKeyCipher;
@@ -101,6 +109,14 @@ public class ModelConfigEntity implements Serializable {
 
     public void setEmbeddingDim(Integer embeddingDim) {
         this.embeddingDim = embeddingDim;
+    }
+
+    public String getEmbeddingDims() {
+        return embeddingDims;
+    }
+
+    public void setEmbeddingDims(String embeddingDims) {
+        this.embeddingDims = embeddingDims;
     }
 
     public String getBaseUrl() {

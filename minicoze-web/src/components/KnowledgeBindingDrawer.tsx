@@ -84,17 +84,22 @@ function KnowledgeBindingDrawer({
         getKnowledgeBindings(agentId),
       ]);
       setAllKbs(kbPage?.list || []);
+      const kbById = new Map((kbPage?.list || []).map((k) => [k.kbId, k]));
       setBindings(
-        (current || []).map((b: ResourceBinding) => ({
-          bindId: b.bindId,
-          knowledgeBaseId: b.resourceId,
-          enabled: b.enabled !== false,
-          topK: b.topK ?? 5,
-          scoreThreshold:
-            b.scoreThreshold === null || b.scoreThreshold === undefined
-              ? undefined
-              : Number(b.scoreThreshold),
-        }))
+        (current || []).map((b: ResourceBinding) => {
+          // 未设值的绑定参数：留空即用库级生效值，不写死 5
+          const kb = kbById.get(b.resourceId);
+          return {
+            bindId: b.bindId,
+            knowledgeBaseId: b.resourceId,
+            enabled: b.enabled !== false,
+            topK: b.topK ?? kb?.effectiveTopK ?? 5,
+            scoreThreshold:
+              b.scoreThreshold === null || b.scoreThreshold === undefined
+                ? undefined
+                : Number(b.scoreThreshold),
+          };
+        })
       );
     } catch (error) {
       console.error('获取知识库绑定失败', error);
@@ -141,9 +146,25 @@ function KnowledgeBindingDrawer({
           missing: false,
           empty: kb.documentCount === 0,
           docCount: kb.documentCount,
+          // 库级生效值：用于提示「不填则用知识库默认」
+          kbTopK: kb.effectiveTopK ?? 5,
+          kbMinScore: kb.effectiveMinScore ?? 0.35,
+          kbHasCustom:
+            kb.defaultTopK !== null &&
+            kb.defaultTopK !== undefined &&
+            kb.defaultScoreThreshold !== null &&
+            kb.defaultScoreThreshold !== undefined,
         };
       }
-      return { name: `已删除的知识库 (${kbId})`, missing: true, empty: false, docCount: 0 };
+      return {
+        name: `已删除的知识库 (${kbId})`,
+        missing: true,
+        empty: false,
+        docCount: 0,
+        kbTopK: 5,
+        kbMinScore: 0.35,
+        kbHasCustom: false,
+      };
     },
     [allKbs]
   );
@@ -281,10 +302,10 @@ function KnowledgeBindingDrawer({
               min={1}
               max={TOPK_MAX}
               disabled={meta.missing}
-              value={b.topK ?? 5}
+              value={b.topK ?? meta.kbTopK}
               onChange={(v) =>
                 updateBinding(b.knowledgeBaseId, {
-                  topK: typeof v === 'number' ? v : 5,
+                  topK: typeof v === 'number' ? v : meta.kbTopK,
                 })
               }
               style={{ width: 120, marginTop: 4 }}
@@ -299,7 +320,7 @@ function KnowledgeBindingDrawer({
               min={0}
               max={1}
               step={0.05}
-              placeholder="默认"
+              placeholder={`默认 ${meta.kbMinScore}`}
               disabled={meta.missing}
               value={b.scoreThreshold}
               onChange={(v) =>
@@ -320,7 +341,9 @@ function KnowledgeBindingDrawer({
             >
               {meta.missing
                 ? '该知识库已被删除，不会参与召回；移除这条绑定即可清理。'
-                : '阈值留空则用库级默认值；召回条数与阈值直接影响回答质量'}
+                : `本知识库默认：召回 ${meta.kbTopK} 条 / 阈值 ${meta.kbMinScore}${
+                    meta.kbHasCustom ? '（自定义）' : '（继承全局）'
+                  }。这里的设置优先于库级默认，留空则用库级值`}
             </Text>
           </div>
         </div>

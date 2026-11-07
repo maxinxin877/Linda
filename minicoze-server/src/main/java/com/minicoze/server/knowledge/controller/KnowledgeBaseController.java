@@ -3,6 +3,7 @@ package com.minicoze.server.knowledge.controller;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.knowledge.dto.CreateKbDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbDTO;
+import com.minicoze.server.knowledge.dto.UpdateKbRetrieveConfigDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbStatusDTO;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.support.Ids;
@@ -59,10 +60,21 @@ public class KnowledgeBaseController {
         return Result.success(knowledgeBaseService.get(Ids.parse(kbId, "kbId")));
     }
 
-    @Operation(summary = "2.4 更新知识库（仅名称/描述；改模型/维度 → 40000）")
+    @Operation(summary = "2.4 更新知识库（名称/描述/图标；改模型/维度 → 40000）")
     @PutMapping("/{kbId}")
     public Result<KbVO> update(@PathVariable String kbId, @Valid @RequestBody UpdateKbDTO dto) {
         return Result.success(knowledgeBaseService.update(Ids.parse(kbId, "kbId"), dto));
+    }
+
+    @Operation(summary = "更新库级检索配置（topK / 阈值）",
+            description = "两个字段都可空：null = 清空该库的库级值，恢复继承全局默认"
+                    + "（topK 5 / 阈值 0.35）。生效优先级：请求显式参数 > Agent 绑定行 > 库级 > 全局默认。"
+                    + "越界 → 40000。")
+    @PutMapping("/{kbId}/retrieve-config")
+    public Result<KbVO> updateRetrieveConfig(@PathVariable String kbId,
+                                              @Valid @RequestBody UpdateKbRetrieveConfigDTO dto) {
+        return Result.success(
+                knowledgeBaseService.updateRetrieveConfig(Ids.parse(kbId, "kbId"), dto));
     }
 
     @Operation(summary = "2.7 知识库统计",

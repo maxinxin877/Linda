@@ -3,6 +3,8 @@ package com.minicoze.server.knowledge.service.impl;
 import com.minicoze.server.knowledge.service.EmbeddingProbeService;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
 import com.minicoze.server.knowledge.vo.EmbeddingProbeVO;
+import com.minicoze.server.knowledge.vo.ModelEmbeddingProbeVO;
+import com.minicoze.server.knowledge.support.KbConfigValidator;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,5 +54,34 @@ public class EmbeddingProbeServiceImpl implements EmbeddingProbeService {
         log.debug("[knowledge] embedding 探活结果 list={} embed={} count={} reachable={}",
                 listReachable, embedReachable, models.size(), reachable);
         return new EmbeddingProbeVO(listReachable, embedReachable, models.size());
+    }
+
+    @Override
+    public ModelEmbeddingProbeVO probeModel(Long modelConfigId, Integer dim) {
+        ModelCatalogClient.EmbeddingModel model;
+        try {
+            model = modelCatalogClient.requireEmbeddingModel(modelConfigId);
+        } catch (Exception e) {
+            // 模型不存在/已停用/非 embedding 类型：都是「这个模型不能用」
+            return new ModelEmbeddingProbeVO(
+                    String.valueOf(modelConfigId), null, dim, false, e.getMessage());
+        }
+        int useDim;
+        try {
+            useDim = KbConfigValidator.checkEmbeddingDim(dim, model.embeddingDim(), model.embeddingDims());
+        } catch (Exception e) {
+            return new ModelEmbeddingProbeVO(
+                    String.valueOf(modelConfigId), model.modelName(), dim, false, e.getMessage());
+        }
+        try {
+            directEmbedder.embed(model.id(), useDim, List.of("ping"));
+            return new ModelEmbeddingProbeVO(
+                    String.valueOf(modelConfigId), model.modelName(), useDim, true, null);
+        } catch (Exception e) {
+            log.warn("[knowledge] embedding 模型探活失败 modelConfigId={} dim={}：{}",
+                    modelConfigId, useDim, e.getMessage());
+            return new ModelEmbeddingProbeVO(
+                    String.valueOf(modelConfigId), model.modelName(), useDim, false, e.getMessage());
+        }
     }
 }

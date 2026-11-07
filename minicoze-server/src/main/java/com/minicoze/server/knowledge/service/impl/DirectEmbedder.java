@@ -7,6 +7,7 @@ import com.minicoze.server.knowledge.service.Embedder;
 import com.minicoze.server.knowledge.service.EmbeddingCredentialProvider;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -72,7 +73,7 @@ public class DirectEmbedder implements Embedder {
         List<float[]> result = new ArrayList<>(texts.size());
         for (int from = 0; from < texts.size(); from += size) {
             List<String> batch = texts.subList(from, Math.min(from + size, texts.size()));
-            List<float[]> vectors = embedWithRetry(modelConfigId, credential, batch);
+            List<float[]> vectors = embedWithRetry(modelConfigId, credential, expectedDim, batch);
             if (vectors.size() != batch.size()) {
                 throw new BusinessException(ErrorCode.UPSTREAM_ERROR,
                         "Embedding 返回条数与请求不一致（可能错位），整批判失败");
@@ -117,6 +118,7 @@ public class DirectEmbedder implements Embedder {
 
     private List<float[]> embedWithRetry(Long modelConfigId,
                                          EmbeddingCredentialProvider.EmbeddingCredential credential,
+                                         int expectedDim,
                                          List<String> batch) {
         BusinessException last = null;
         for (int attempt = 0; attempt <= RETRY_BACKOFF_MS.length; attempt++) {
@@ -124,7 +126,7 @@ public class DirectEmbedder implements Embedder {
                 int chars = batch.stream().mapToInt(String::length).sum();
                 log.debug("[knowledge] direct embed modelConfigId={} batch={} chars={}",
                         modelConfigId, batch.size(), chars);
-                return call(credential, batch);
+                return call(credential, expectedDim, batch);
             } catch (BusinessException e) {
                 last = e;
                 // 只有显式标记为「可重试」的上游失败才重试；403/400/404、Key 失效重试无意义
@@ -141,14 +143,23 @@ public class DirectEmbedder implements Embedder {
 
     /** 直连服务商：OpenAI 兼容的 {@code POST {baseUrl}/embeddings} */
     private List<float[]> call(EmbeddingCredentialProvider.EmbeddingCredential credential,
+                               int expectedDim,
                                List<String> batch) {
         JsonNode root;
         try {
+            // 🔴 必须显式传 dimensions：上游不传时用自己的默认值，而默认值会随模型版本漂移。
+            //    探活路径（ModelProbeServiceImpl）已经这么做了，这里保持一致：
+            //    库维度由建库时选定并冻结，若上游实际返回的维度与库维度不符，
+            //    下方的向量维度校验会直接报 44003 让入库失败 —— 与其默默错位不如早失败。
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("model", credential.modelName());
+            body.put("input", batch);
+            body.put("dimensions", expectedDim);
             root = embeddingRestClient.post()
                     .uri(URI.create(embeddingsUri(credential.baseUrl())))
                     .header("Authorization", "Bearer " + credential.apiKey())
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("model", credential.modelName(), "input", batch))
+                    .body(body)
                     .retrieve()
                     .body(JsonNode.class);
         } catch (RestClientResponseException e) {
