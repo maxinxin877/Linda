@@ -1,5 +1,10 @@
 import { Button, Empty, Spin } from 'antd';
-import { HistoryOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
+import {
+  DeleteOutlined,
+  HistoryOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined
+} from '@ant-design/icons';
 import type { ConversationSummary } from '../api/conversations';
 
 type ConversationHistoryProps = {
@@ -13,6 +18,7 @@ type ConversationHistoryProps = {
   error: string | null;
   onToggle: () => void;
   onSelect: (conversation: ConversationSummary) => void;
+  onDelete: (conversation: ConversationSummary) => void;
   onLoadMore: () => void;
   onRetry: () => void;
 };
@@ -40,6 +46,7 @@ export default function ConversationHistory({
   error,
   onToggle,
   onSelect,
+  onDelete,
   onLoadMore,
   onRetry
 }: ConversationHistoryProps) {
@@ -96,22 +103,37 @@ export default function ConversationHistory({
                 const itemLoading = conversation.id === loadingConversationId;
 
                 return (
-                  <button
+                  <div
                     key={conversation.id}
-                    type="button"
                     className={`conversation-history__item ${
                       selected ? 'conversation-history__item--selected' : ''
                     }`}
-                    aria-pressed={selected}
-                    onClick={() => onSelect(conversation)}
                   >
-                    <span className="conversation-history__item-title">
-                      {conversation.title || '未命名对话'}
-                    </span>
-                    <span className="conversation-history__item-time">
-                      {itemLoading ? '正在加载消息...' : formatUpdatedAt(conversation.updatedAt)}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      className="conversation-history__item-open"
+                      aria-pressed={selected}
+                      onClick={() => onSelect(conversation)}
+                    >
+                      <span className="conversation-history__item-title">
+                        {conversation.title || '未命名对话'}
+                      </span>
+                      <span className="conversation-history__item-time">
+                        {itemLoading ? '正在加载消息...' : formatUpdatedAt(conversation.updatedAt)}
+                      </span>
+                    </button>
+                    <Button
+                      type="text"
+                      className="conversation-history__delete"
+                      icon={<DeleteOutlined />}
+                      aria-label="删除会话"
+                      title="删除会话"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDelete(conversation);
+                      }}
+                    />
+                  </div>
                 );
               })}
             </div>
