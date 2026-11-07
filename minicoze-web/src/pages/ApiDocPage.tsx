@@ -294,13 +294,12 @@ export default function ApiDocPage() {
           ))}
         </nav>
 
-        {/* 正文（自己的滚动容器） */}
+        {/* 正文（自己的滚动容器，宽度占满，与其他页面一致） */}
         <div
           ref={contentRef}
           style={{
             flex: 1,
             minWidth: 0,
-            maxWidth: 860,
             height: '100%',
             overflowY: 'auto',
             paddingRight: token.paddingSM
