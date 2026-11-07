@@ -1,4 +1,4 @@
-import { Button, Row, Col, Typography, Tag, Modal, Form, Input, Select, Dropdown, Pagination, Tooltip, Divider, theme, InputNumber, Alert, Switch, Space } from 'antd';
+import { Button, Row, Col, Typography, Tag, Modal, Form, Input, Select, Dropdown, Pagination, Tooltip, Divider, theme, InputNumber, Switch, Space } from 'antd';
 import {
   PlusOutlined,
   MoreOutlined,
@@ -986,20 +986,6 @@ function KnowledgePage() {
           <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
             优先级：请求参数 &gt; Agent 绑定时的设置 &gt; 本库配置 &gt; 全局默认
           </Text>
-
-          {/* 当前生效配置的只读说明：让用户在建库时就知道能力边界 */}
-          <Alert
-            type="info"
-            showIcon
-            message="当前能力边界"
-            description={
-              <div style={{ fontSize: 13, lineHeight: '22px' }}>
-                <div>· 切片：固定 500 字符 / 重叠 50，暂不可自定义</div>
-                <div>· 检索：纯向量召回，暂无关键词混合与重排序</div>
-                <div>· 文档格式：pdf / md / txt / doc / docx</div>
-              </div>
-            }
-          />
         </Form>
       </Modal>
 
