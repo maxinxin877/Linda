@@ -119,9 +119,51 @@ export interface TraceWorkflowRun {
   nodes: TraceWorkflowNode[];
 }
 
+/** 日趋势的一个点 */
+export interface TraceStatsDailyPoint {
+  /** yyyy-MM-dd */
+  day: string;
+  /** 计数类字段同样是字符串（后端 Long 全局序列化为 string） */
+  count: string;
+  failed: string;
+}
+
+/**
+ * 工作台运行统计（对应后端 WorkbenchStatsVO）。
+ *
+ * 🔴 计数与耗时全部是**字符串**：后端把 Long 统一序列化成 string 防 JS 精度丢失。
+ * 读的时候必须过 Number()，直接参与算术会得到 "41" + 1 = "411" 这种结果。
+ */
+export interface TraceStats {
+  days: number;
+  totalCount: string;
+  succeededCount: string;
+  failedCount: string;
+  abortedCount: string;
+  runningCount: string;
+  /** 0-100 的整数；窗口内无已结束链路时为 null */
+  successRate: number | null;
+  totalTokens: string;
+  avgTokens: string | null;
+  avgFirstTokenMs: string | null;
+  avgDurationMs: string | null;
+  p50DurationMs: string | null;
+  p95DurationMs: string | null;
+  daily: TraceStatsDailyPoint[];
+}
+
 /** 链路列表；参数 undefined 时 axios 不会带上该 query */
 export function getTraces(query: TraceListQuery = {}, config: RequestConfig = {}) {
   return http.get<TraceItem[]>('/traces', { ...config, params: query });
+}
+
+/**
+ * 运行统计；按时间窗口真正切分，不是"取最近 N 条"。
+ *
+ * @param days 统计窗口天数，后端夹紧到 1..90
+ */
+export function getTraceStats(days = 7, config: RequestConfig = {}) {
+  return http.get<TraceStats>('/traces/stats', { ...config, params: { days } });
 }
 
 /** 链路汇总；不属于当前用户与不存在同返 40400 */

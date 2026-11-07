@@ -60,12 +60,15 @@ export default function TraceListPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const conversationId = searchParams.get('conversationId') ?? '';
+  // status 支持从 URL 带进来：工作台的"失败 N"点进来应当直接筛好，
+  // 否则落地到一个未筛选的列表，用户还得自己再选一次。
+  const initialStatus = searchParams.get('status') ?? '';
 
   const [rows, setRows] = useState<TraceItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(initialStatus);
   const [source, setSource] = useState('');
   const [agentId, setAgentId] = useState<string>('');
   const [keyword, setKeyword] = useState('');

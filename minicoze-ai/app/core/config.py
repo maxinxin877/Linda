@@ -47,6 +47,16 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.7  # AgentConfig 未指定时的兜底值
     llm_max_tokens: int = 4096
 
+    # ---- 知识库预检索（首字延迟优化）----
+    # 让模型「先决定调检索 → 看结果 → 再决定 → 最后答」的代价是每轮一次完整
+    # 模型往返（实测 1.2-2.0s）。用户输入在开始时就是确定的，提前检索能省掉
+    # 1-2 轮往返。默认关闭：对寒暄白跑检索是浪费，且会改变回答口吻。
+    # 开关优先级：Agent 配置 extra.prefetchKnowledge > 这里的全局默认。
+    knowledge_prefetch_enabled: bool = False
+    # 预检索注入上下文的最大切片数。不设上限会把整段文档塞进 prompt，
+    # 反而把首 token 拖慢 —— 省下的轮数又被更长的 prompt 吃回去。
+    knowledge_prefetch_top_k: int = 3
+
     # ---- 工具执行回调 ----
     # 插件（核心 F）与工作流（核心 C）的执行器在 Java 侧，两个独立接口：
     #   插件 POST /tools/{toolName}/invoke → app/client/tool.py PluginClient
