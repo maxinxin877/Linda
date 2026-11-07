@@ -11,7 +11,13 @@ import org.springframework.web.bind.annotation.RestController;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.conversation.service.TraceService;
 import com.minicoze.server.conversation.vo.TraceVO;
+import com.minicoze.server.knowledge.service.RetrieveTraceQueryService;
+import com.minicoze.server.knowledge.vo.RetrieveTraceVO;
+import com.minicoze.server.plugin.service.PluginInvocationQueryService;
+import com.minicoze.server.plugin.vo.PluginInvocationVO;
 import com.minicoze.server.security.CurrentUserHolder;
+import com.minicoze.server.workflow.service.WorkflowRunQueryService;
+import com.minicoze.server.workflow.vo.WorkflowRunVO;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -24,6 +30,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
  * {@code AND user_id = ?}，不匹配与不存在同返 40400。不要复用
  * {@code AgentTraceMapper#selectIdentityByTraceId}（那条刻意不带归属条件），
  * 否则任何登录用户改 traceId 就能看别人的链路详情。
+ *
+ * 三个钻取接口（plugins / retrievals / workflow-runs）的归属校验一律走
+ * {@code traceService.detail}：插件调用、检索记录、工作流运行这三张表都没有 user_id 列，
+ * 只有 agent_trace 有。少了这一步，任何登录用户拿别人的 traceId 就能读出别人的
+ * 工具入参和检索文本——那比看别人的汇总数字严重得多。
  */
 @Tag(name = "对话-链路追踪", description = "按用户查询对话链路的执行明细与耗时统计")
 @RestController
@@ -31,9 +42,18 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 public class TraceController {
 
     private final TraceService traceService;
+    private final PluginInvocationQueryService pluginInvocationQueryService;
+    private final RetrieveTraceQueryService retrieveTraceQueryService;
+    private final WorkflowRunQueryService workflowRunQueryService;
 
-    public TraceController(TraceService traceService) {
+    public TraceController(TraceService traceService,
+            PluginInvocationQueryService pluginInvocationQueryService,
+            RetrieveTraceQueryService retrieveTraceQueryService,
+            WorkflowRunQueryService workflowRunQueryService) {
         this.traceService = traceService;
+        this.pluginInvocationQueryService = pluginInvocationQueryService;
+        this.retrieveTraceQueryService = retrieveTraceQueryService;
+        this.workflowRunQueryService = workflowRunQueryService;
     }
 
     /** GET /api/traces 链路列表（当前用户） */
@@ -67,5 +87,50 @@ public class TraceController {
             @PathVariable String traceId) {
         Long userId = CurrentUserHolder.requireUserId();
         return Result.success(traceService.detail(traceId, userId));
+    }
+
+    /** GET /api/traces/{traceId}/plugins 该链路的插件工具调用明细 */
+    @Operation(summary = "链路下的插件调用",
+            description = "返回该链路内每次插件工具调用的入参/出参/耗时/错误。"
+                    + "链路未调用插件时返回空数组。链路不属于当前用户时返回 40400。")
+    @GetMapping("/{traceId}/plugins")
+    public Result<List<PluginInvocationVO>> plugins(
+            @Parameter(description = "链路 id（32 位小写 hex）", required = true)
+            @PathVariable String traceId) {
+        requireOwnedTrace(traceId);
+        return Result.success(pluginInvocationQueryService.listByTraceId(traceId));
+    }
+
+    /** GET /api/traces/{traceId}/retrievals 该链路的知识库检索明细 */
+    @Operation(summary = "链路下的知识库检索",
+            description = "返回该链路内每次知识库检索的查询文本、涉及库、命中切片与相似度。"
+                    + "returnedCount 为 0 是正常结果（未命中），不是错误。")
+    @GetMapping("/{traceId}/retrievals")
+    public Result<List<RetrieveTraceVO>> retrievals(
+            @Parameter(description = "链路 id（32 位小写 hex）", required = true)
+            @PathVariable String traceId) {
+        requireOwnedTrace(traceId);
+        return Result.success(retrieveTraceQueryService.listByTraceId(traceId));
+    }
+
+    /** GET /api/traces/{traceId}/workflow-runs 该链路的工作流运行明细（含节点） */
+    @Operation(summary = "链路下的工作流运行",
+            description = "返回该链路内每次工作流运行及其节点耗时。"
+                    + "durationMs 由起止时间现算，运行未结束时为 null。")
+    @GetMapping("/{traceId}/workflow-runs")
+    public Result<List<WorkflowRunVO>> workflowRuns(
+            @Parameter(description = "链路 id（32 位小写 hex）", required = true)
+            @PathVariable String traceId) {
+        requireOwnedTrace(traceId);
+        return Result.success(workflowRunQueryService.listByTraceId(traceId));
+    }
+
+    /**
+     * 归属校验。复用 detail() 而不是新写一条 select：
+     * 它已经带 {@code AND user_id = ?}，异常口径也是现成的 40400。
+     * 返回值刻意丢弃——这里只关心"这个人能不能看这条链路"。
+     */
+    private void requireOwnedTrace(String traceId) {
+        traceService.detail(traceId, CurrentUserHolder.requireUserId());
     }
 }
