@@ -20,6 +20,7 @@ import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
 import com.minicoze.server.plugin.vo.ToolInvokeVO;
+import com.minicoze.server.security.TraceIdContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -61,7 +62,9 @@ public class PluginServiceImpl implements PluginService {
             "system__get_current_time",
             "system__echo_text",
             "weather__get_weather",
-            "search__web_search"
+            "search__web_search",
+            "http__request",
+            "math__calculator"
     );
 
     public PluginServiceImpl(PluginMapper pluginMapper, PluginToolMapper toolMapper,
@@ -148,23 +151,21 @@ public class PluginServiceImpl implements PluginService {
         PluginToolEntity tool = requireTool(pluginId, toolId);
         validateArgs(tool, request.getArgs());
 
-        Map<String, Object> mockResult = new HashMap<>();
-        mockResult.put("toolCallId", "tc_test_" + System.currentTimeMillis());
-        mockResult.put("success", true);
+        // 🔴 不再返回 mock 假数据：页面上的「测试」必须走真实执行链路（Java → Python），
+        //    否则测出来永远是「模拟执行成功」，联调时看不到真实报错，等于白测。
+        String traceId = TraceIdContext.newTraceId();
+        String toolCallId = "tc_test_" + System.currentTimeMillis();
 
-        Map<String, Object> data = new HashMap<>();
-        JsonNode args = request.getArgs();
-        if (args != null && args.has("city")) {
-            data.put("city", args.get("city").asText());
-            data.put("temp", 22);
-            data.put("condition", "晴天");
-        } else {
-            data.put("result", "模拟执行成功");
-        }
-        mockResult.put("data", data);
-        mockResult.put("error", null);
-        mockResult.put("durationMs", 85);
-        return mockResult;
+        ToolInvokeVO vo = invokeTool(pluginId, tool.getCode(), request.getArgs(),
+                traceId, toolCallId, null);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("toolCallId", vo.toolCallId());
+        result.put("success", vo.success());
+        result.put("data", vo.data());
+        result.put("error", vo.error());
+        result.put("durationMs", vo.durationMs());
+        return result;
     }
 
     // ==================== 正式执行（写流水） ====================
