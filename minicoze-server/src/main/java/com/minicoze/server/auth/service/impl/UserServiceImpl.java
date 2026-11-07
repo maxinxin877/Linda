@@ -2,6 +2,7 @@ package com.minicoze.server.auth.service.impl;
 
 import java.time.LocalDateTime;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -20,6 +21,13 @@ import com.minicoze.server.auth.vo.CurrentUserVO;
  */
 @Service
 public class UserServiceImpl implements UserService {
+
+    /**
+     * 头像允许的 data URL 形态：只收图片 MIME + 标准 base64 字符集。
+     * 刻意写死白名单，别让 data:text/html 或 data:application/javascript 蹭进同一分支。
+     */
+    private static final Pattern DATA_IMAGE_AVATAR = Pattern.compile(
+            "^data:image/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$");
 
     private final UserMapper userMapper;
     private final BCryptPasswordEncoder passwordEncoder;
@@ -145,8 +153,9 @@ public class UserServiceImpl implements UserService {
             String trimmedAvatar = avatar.trim();
             if (trimmedAvatar.isEmpty()) {
                 user.setAvatar(null);
-            } else if (!trimmedAvatar.startsWith("https://")) {
-                throw new BusinessException(ErrorCode.PARAM_INVALID, "头像地址必须以 https:// 开头");
+            } else if (!isAllowedAvatar(trimmedAvatar)) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "头像必须是 https:// 外链，或 image 类型的 base64 data URL");
             } else {
                 user.setAvatar(trimmedAvatar);
             }
@@ -154,6 +163,11 @@ public class UserServiceImpl implements UserService {
         user.setUpdatedAt(LocalDateTime.now());
         userMapper.updateById(user);
         return user;
+    }
+
+    /** 头像只认两种形态：https 外链、或图片类型的 base64 data URL */
+    private boolean isAllowedAvatar(String avatar) {
+        return avatar.startsWith("https://") || DATA_IMAGE_AVATAR.matcher(avatar).matches();
     }
 
     @Override

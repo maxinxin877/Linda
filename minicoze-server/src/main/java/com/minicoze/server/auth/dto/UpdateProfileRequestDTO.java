@@ -11,8 +11,8 @@ public class UpdateProfileRequestDTO {
     @Size(max = 128, message = "昵称长度不能超过 128 字符")
     private String nickname;
 
-    /** 头像 URL */
-    @Size(max = 512, message = "头像 URL 长度不能超过 512 字符")
+    /** 头像：https:// 外链，或前端压缩后的 image base64 data URL */
+    @Size(max = 200000, message = "头像内容长度不能超过 200000 字符（外链或压缩后的 base64）")
     private String avatar;
 
     public String getNickname() {
