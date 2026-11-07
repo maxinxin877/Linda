@@ -334,10 +334,19 @@
   background: var(--chat-primary-pale);
 }
 
+/*
+ * 内容轴：消息区与输入区共用这一条宽度。
+ *
+ * 用 clamp 随视口增长，而不是写死 964px：
+ * 宽屏（2534px）下原来只占 38%，右侧空出 685px，中间内容被压成一条窄柱。
+ * - 下限 964px：窄屏保持原样，不因为 clamp 反而缩水
+ * - 中段 68vw：随窗口线性增长
+ * - 上限 1440px：再宽正文行长会失控，26 寸以上屏幕也不必铺满
+ */
 .chat-messages {
   box-sizing: border-box;
   width: 100%;
-  max-width: 964px;
+  max-width: clamp(964px, 68vw, 1440px);
   flex: 1;
   min-height: 0;
   padding: 28px 32px 20px;
@@ -495,8 +504,13 @@
   display: flex;
   align-items: flex-start;
   width: 100%;
-  max-width: 760px;
-  margin-inline: auto;
+  /*
+   * 不再写死 760px：容器加宽到 1440 后，这一层仍把每条消息锁在 760 并居中，
+   * 两侧各空出约 190px，才是"中间留白太多"的直接原因。
+   * 放开到容器全宽，正文行长仍受 .chat-markdown 的舒适宽度约束（见下方）。
+   */
+  max-width: 100%;
+  margin-inline: 0;
   padding: 0;
   border: none;
   gap: 10px;
@@ -592,6 +606,33 @@
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/*
+ * AI 气泡：贴合内容，不再撑满整行。
+ *
+ * 之前只限制段落宽度，气泡仍被撑到 1330px，文字挤在左边、右侧空掉，
+ * 留白从容器外侧挪到了气泡内部，比原来更难看。
+ * 现在气泡跟着内容走，行长上限由下面段落那条规则决定。
+ */
+.chat-message--assistant .chat-message__bubble {
+  width: fit-content;
+  max-width: 100%;
+}
+
+/*
+ * 正文行长上限 108ch ≈ 60 个汉字。
+ *
+ * 比常见建议（34-40 字）宽，是针对这里的取舍：
+ * 容器只有 1440、左侧还有 240 的对话历史，若收到 40 字，右侧会重新出现大片留白，
+ * 用户已经很明确地反馈过"留白太多"。60 字在 27 寸屏上仍可读，
+ * 且让内容真正铺开。若觉得还是太宽，把 108ch 调小即可。
+ */
+.chat-message--assistant .chat-markdown > p,
+.chat-message--assistant .chat-markdown > ul,
+.chat-message--assistant .chat-markdown > ol,
+.chat-message--assistant .chat-markdown > blockquote {
+  max-width: 108ch;
 }
 
 .chat-markdown > :first-child {
@@ -1072,10 +1113,12 @@
 
 .chat-composer {
   box-sizing: border-box;
-  width: min(760px, 70%);
-  max-width: 760px;
+  /* 与 .chat-messages 同宽同轴：两处必须用同一个 clamp，否则输入框比消息区窄、左边缘也对不上 */
+  width: 100%;
+  max-width: clamp(964px, 68vw, 1440px);
   flex-shrink: 0;
-  padding: 0 0 20px;
+  /* 左右内边距与消息区一致（32px），让输入框边框和气泡左边缘对齐 */
+  padding: 0 32px 20px;
 }
 
 .chat-composer__controls {
