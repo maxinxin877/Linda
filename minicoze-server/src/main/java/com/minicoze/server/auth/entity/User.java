@@ -4,6 +4,7 @@ import java.io.Serializable;
 import java.time.LocalDateTime;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -29,6 +30,8 @@ public class User implements Serializable {
 
     private String nickname;
 
+    /** updateProfile 用 null 表示「用户清空头像」，默认 NOT_NULL 策略会跳过该列，导致旧图留在库里 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String avatar;
 
     private String provider;
