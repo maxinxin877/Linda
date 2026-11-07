@@ -1,5 +1,12 @@
 // minicoze-web/src/pages/ConversationChatPage.tsx
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode
+} from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DownOutlined,
@@ -40,6 +47,7 @@ const USE_MOCK_CHAT = import.meta.env.VITE_CHAT_MODE === 'mock';
 
 const CONVERSATION_PAGE_SIZE = 20;
 const MESSAGE_PAGE_SIZE = 50;
+const EMPTY_MESSAGES: ChatMessage[] = [];
 
 type ActiveWorkStatus = 'reasoning' | 'searching' | 'using_tool';
 type ResultState = 'active' | 'success' | 'failed' | 'stopped';
@@ -683,6 +691,10 @@ export default function ChatPage() {
   const requestInFlightRef = useRef(false);
   const activeRequestSessionRef = useRef<string | null>(null);
   const activeAssistantRef = useRef<{ sessionId: string; messageId: string } | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollToBottomRef = useRef(false);
+  const preserveScrollRef = useRef<{ height: number; top: number } | null>(null);
+  const isNearBottomRef = useRef(true);
   const historyRequestRef = useRef(0);
   const historyListRequestRef = useRef(0);
   const initialAgentsRequestedRef = useRef(false);
@@ -696,10 +708,29 @@ export default function ChatPage() {
       setAgentPickerOpen(false);
     }
   }, [previewMode, previewAgentId]);
-  const messages = activeSession?.messages ?? [];
+  const currentMessages = activeSession?.messages;
+  const messages = currentMessages ?? EMPTY_MESSAGES;
   const selectedConversationId = activeSession?.conversationId ?? null;
   const nextCursor =
     messagePage?.conversationId === selectedConversationId ? messagePage.nextCursor : null;
+
+  useLayoutEffect(() => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    const preserved = preserveScrollRef.current;
+    if (preserved) {
+      preserveScrollRef.current = null;
+      container.scrollTop =
+        container.scrollHeight - preserved.height + preserved.top;
+      return;
+    }
+
+    if (scrollToBottomRef.current || isNearBottomRef.current) {
+      scrollToBottomRef.current = false;
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [activeSessionId, currentMessages]);
 
   const loadAgents = useCallback(async (): Promise<void> => {
     if (USE_MOCK_CHAT) {
@@ -885,6 +916,8 @@ export default function ChatPage() {
         messages: toChatMessages(response.list)
       };
 
+      scrollToBottomRef.current = true;
+      isNearBottomRef.current = true;
       setSessions((currentSessions) => [
         session,
         ...currentSessions.filter(
@@ -946,6 +979,14 @@ export default function ChatPage() {
         cursor: nextCursor
       });
       const earlierMessages = toChatMessages(response.list);
+      const container = messagesContainerRef.current;
+
+      if (container) {
+        preserveScrollRef.current = {
+          height: container.scrollHeight,
+          top: container.scrollTop
+        };
+      }
 
       setSessions((currentSessions) =>
         currentSessions.map((session) =>
@@ -976,6 +1017,9 @@ export default function ChatPage() {
     setLoadingEarlier(false);
     setMessagePage(null);
     setActiveSessionId(null);
+    scrollToBottomRef.current = false;
+    preserveScrollRef.current = null;
+    isNearBottomRef.current = true;
     setText('');
     setError(null);
   };
@@ -1333,9 +1377,15 @@ export default function ChatPage() {
         </div>
 
         <div
+          ref={messagesContainerRef}
           className={`chat-messages${
             messages.length === 0 && !loadingConversationId ? ' chat-messages--empty' : ''
           }`}
+          onScroll={(event) => {
+            const container = event.currentTarget;
+            isNearBottomRef.current =
+              container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+          }}
         >
           {loadingConversationId ? (
             <div className="chat-empty">
