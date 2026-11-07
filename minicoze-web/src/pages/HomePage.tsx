@@ -171,13 +171,15 @@ export default function HomePage() {
     <div className="wb-page">
       <div className="wb-shell">
         <div className="wb-head">
-          <div>
+          <div className="wb-head__lead">
             <h1 className="wb-head__title">
               {greeting()}
               {displayName ? `，${displayName}` : ''}
             </h1>
+            {/* 说明句只在宽屏以下保留：宽屏上统计带已经把"你在看什么"说清楚了，
+                再多一行小字只是占纵向空间 */}
             <Text type="secondary" className="wb-head__sub">
-              这些是你最近的运行记录，点开任意一条看时间花在哪。
+              点开任意一条运行，看时间花在哪一步。
             </Text>
           </div>
           <div className="wb-head__actions">
@@ -194,93 +196,100 @@ export default function HomePage() {
         </div>
 
         {/*
-          统计带而不是四张卡：四个同尺寸数字会互相稀释，
-          而这几个指标本来就是"一句话读完"的关系。
+          统计带与趋势并排：两者都是"最近健不健康"的一句话结论，
+          上下堆叠会在中间多出一条 113px 的横带，把主体挤到首屏之外。
+          统计带占左侧固定份额，趋势吃满剩余宽度——柱子越多越能铺开。
         */}
-        <div className="wb-strip">
-          <span className="wb-strip__label">
-            近 {stats?.days ?? days} 天 <b>{formatCount(stats?.total)}</b> 次运行
-          </span>
-          <span className="wb-strip__dot" aria-hidden="true" />
-          <span className="wb-strip__item">
-            成功 <b>{stats?.successRate == null ? '—' : `${stats.successRate}%`}</b>
-          </span>
-          {(stats?.failed ?? 0) > 0 && (
-            <button
-              type="button"
-              className={`wb-strip__item wb-strip__item--bad${
-                onlyFailed ? ' wb-strip__item--on' : ''
-              }`}
-              onClick={() => setOnlyFailed((prev) => !prev)}
-              title="只看失败的运行"
-            >
-              失败 <b>{formatCount(stats?.failed)}</b>
-            </button>
-          )}
-          {onlyFailed && (
+        <div className="wb-overview">
+          <div className="wb-strip">
+            <span className="wb-strip__label">
+              近 {stats?.days ?? days} 天 <b>{formatCount(stats?.total)}</b> 次运行
+            </span>
+            <span className="wb-strip__item">
+              成功 <b>{stats?.successRate == null ? '—' : `${stats.successRate}%`}</b>
+            </span>
+            {(stats?.failed ?? 0) > 0 && (
+              <button
+                type="button"
+                className={`wb-strip__item wb-strip__item--bad${
+                  onlyFailed ? ' wb-strip__item--on' : ''
+                }`}
+                onClick={() => setOnlyFailed((prev) => !prev)}
+                title="只看失败的运行"
+              >
+                失败 <b>{formatCount(stats?.failed)}</b>
+              </button>
+            )}
+            {(stats?.running ?? 0) > 0 && (
+              <span className="wb-strip__item">
+                进行中 <b>{formatCount(stats?.running)}</b>
+              </span>
+            )}
+            <span className="wb-strip__item">
+              P50 <b>{formatDuration(stats?.p50Ms)}</b>
+            </span>
+            <span className="wb-strip__item">
+              P95 <b>{formatDuration(stats?.p95Ms)}</b>
+            </span>
+            <span className="wb-strip__item">
+              均 token <b>{formatCount(stats?.avgTokens)}</b>
+            </span>
+            {onlyFailed && (
+              <Button
+                type="link"
+                size="small"
+                className="wb-strip__inline-link"
+                onClick={() => navigate('/app/traces?status=FAILED')}
+              >
+                在链路列表里看
+              </Button>
+            )}
             <Button
               type="link"
               size="small"
-              style={{ padding: 0, height: 'auto', fontSize: 12 }}
-              onClick={() => navigate('/app/traces?status=FAILED')}
+              className="wb-strip__more"
+              onClick={() => navigate('/app/traces')}
             >
-              在链路列表里看
+              全部链路 <ArrowRightOutlined />
             </Button>
-          )}
-          {(stats?.running ?? 0) > 0 && (
-            <span className="wb-strip__item">
-              进行中 <b>{formatCount(stats?.running)}</b>
-            </span>
-          )}
-          <span className="wb-strip__item">
-            P50 <b>{formatDuration(stats?.p50Ms)}</b>
-          </span>
-          <span className="wb-strip__item">
-            P95 <b>{formatDuration(stats?.p95Ms)}</b>
-          </span>
-          <span className="wb-strip__item">
-            平均 token <b>{formatCount(stats?.avgTokens)}</b>
-          </span>
-          <Button
-            type="link"
-            size="small"
-            className="wb-strip__more"
-            onClick={() => navigate('/app/traces')}
-          >
-            全部链路 <ArrowRightOutlined />
-          </Button>
-        </div>
-
-        {/* 趋势：数据来自后端按天分桶，不是前端猜的 */}
-        {stats && stats.daily.length > 0 && (
-          <div className="wb-trend">
-            <div className="wb-trend__head">
-              <span>每天运行次数</span>
-              <span className="wb-trend__peak">峰值 {peakOf(stats)} 次</span>
-            </div>
-            <div className="wb-trend__bars">
-              {stats.daily.map((point) => {
-                const peak = peakOf(stats) || 1;
-                const height = Math.max(2, Math.round((point.count / peak) * 100));
-                return (
-                  <div
-                    key={point.day}
-                    className="wb-trend__bar"
-                    title={`${point.day}：${point.count} 次${point.failed > 0 ? `，失败 ${point.failed}` : ''}`}
-                  >
-                    <span
-                      className={`wb-trend__fill${point.failed > 0 ? ' wb-trend__fill--hint' : ''}`}
-                      style={{ height: `${height}%` }}
-                    />
-                    <span className="wb-trend__tick">
-                      {point.day.slice(8)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
           </div>
-        )}
+
+          {/* 趋势：数据来自后端按天分桶，不是前端猜的 */}
+          {stats && stats.daily.length > 0 && (
+            <div className="wb-trend">
+              <div className="wb-trend__head">
+                <span>每天运行次数</span>
+                <span className="wb-trend__peak">峰值 {peakOf(stats)} 次</span>
+              </div>
+              <div className="wb-trend__bars">
+                {stats.daily.map((point, index) => {
+                  const peak = peakOf(stats) || 1;
+                  const height = Math.max(2, Math.round((point.count / peak) * 100));
+                  return (
+                    <div
+                      key={point.day}
+                      className="wb-trend__bar"
+                      title={`${point.day}：${point.count} 次${point.failed > 0 ? `，失败 ${point.failed}` : ''}`}
+                    >
+                      <span
+                        className={`wb-trend__fill${point.failed > 0 ? ' wb-trend__fill--hint' : ''}`}
+                        style={{
+                          height: `${height}%`,
+                          // 错开生长：按索引给延迟，整条趋势约 420ms 长完。
+                          // 窗口切到 30 天时柱数变多，单根延迟相应压缩，总时长不失控。
+                          animationDelay: `${Math.round(
+                            (index * Math.min(20, 380 / stats.daily.length)) 
+                          )}ms`,
+                        }}
+                      />
+                      <span className="wb-trend__tick">{point.day.slice(8)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
 
         <div className="wb-body">
           <section className="wb-activity">
@@ -300,32 +309,53 @@ export default function HomePage() {
 
             {loading && <div className="wb-placeholder">正在加载…</div>}
 
-            {!loading && activities.length === 0 && !error && (
-              <div className="wb-empty">
-                <div className="wb-empty__title">
-                  {onlyFailed ? '这段时间没有失败的运行' : '还没有运行记录'}
+            {/*
+              key 里带上 onlyFailed 与 days：切换筛选或时间窗口时让容器重建，
+              触发一次整体淡入，而不是列表内容瞬间跳变。
+              用户点"只看失败"后能明确感到"换了一批数据"。
+            */}
+            <div className="wb-activity__list" key={`${onlyFailed ? 'fail' : 'all'}-${days}`}>
+              {!loading && activities.length === 0 && !error && (
+                <div className="wb-empty">
+                  <div className="wb-empty__title">
+                    {onlyFailed ? '这段时间没有失败的运行' : '还没有运行记录'}
+                  </div>
+                  <div className="wb-empty__desc">
+                    {onlyFailed
+                      ? `近 ${stats?.days ?? days} 天的运行都成功了。`
+                      : '去对话页发起一次提问，这里就会出现那一轮的执行链路。'}
+                  </div>
+                  <Button
+                    type="primary"
+                    onClick={() => navigate(onlyFailed ? '/app/traces' : '/app/chat')}
+                  >
+                    {onlyFailed ? '去链路列表' : '开始第一次对话'}
+                  </Button>
                 </div>
-                <div className="wb-empty__desc">
-                  {onlyFailed
-                    ? `近 ${stats?.days ?? days} 天的运行都成功了。`
-                    : '去对话页发起一次提问，这里就会出现那一轮的执行链路。'}
-                </div>
-                <Button
-                  type="primary"
-                  onClick={() => navigate(onlyFailed ? '/app/traces' : '/app/chat')}
-                >
-                  {onlyFailed ? '去链路列表' : '开始第一次对话'}
-                </Button>
-              </div>
-            )}
+              )}
 
-            {activities.map((item) => (
-              <ActivityRow
-                key={item.traceId}
-                item={item}
-                onOpen={() => navigate(`/app/traces/${item.traceId}`)}
-              />
-            ))}
+              {/* 数字列没有标签就是四个裸数字；一行表头把列含义说清楚，
+                  窄屏下这行隐藏（那里数字自带说明） */}
+              {activities.length > 0 && (
+                <div className="wb-row wb-row--head" aria-hidden="true">
+                  <span className="wb-row__time">时间</span>
+                  <span className="wb-row__main">运行</span>
+                  <span className="wb-row__cell">耗时</span>
+                  <span className="wb-row__cell">模型</span>
+                  <span className="wb-row__cell">工具</span>
+                  <span className="wb-row__cell">引用</span>
+                  <span />
+                </div>
+              )}
+
+              {activities.map((item) => (
+                <ActivityRow
+                  key={item.traceId}
+                  item={item}
+                  onOpen={() => navigate(`/app/traces/${item.traceId}`)}
+                />
+              ))}
+            </div>
 
             {!loading && !onlyFailed && failedInList === 0 && (stats?.failed ?? 0) > 0 && (
               <div className="wb-activity__note">
@@ -391,7 +421,15 @@ function peakOf(stats: WorkbenchStats): number {
   return stats.daily.reduce((max, point) => Math.max(max, point.count), 0);
 }
 
-/** 一条活动：时间在左，摘要在中，关键数字在右 */
+/**
+ * 一条活动。
+ *
+ * 宽屏下这里按列排：时间 | 摘要 | 耗时 | 模型 | 工具 | 引用。
+ * 不把四个数字挤在标题下面，是因为活动区会随视口铺到 1600px 以上，
+ * 两行式布局会让标题与右侧箭头之间空出巨大缝隙；
+ * 分列之后每一列的宽度都有内容支撑，扫读时数字还能纵向对齐比较。
+ * 窄屏（<=1080）退回两行式，靠 CSS 完成，不改 DOM 结构。
+ */
 function ActivityRow({ item, onOpen }: { item: ActivityItem; onOpen: () => void }) {
   const failed = item.status === 'FAILED' || item.status === 'TIMEOUT';
 
@@ -402,38 +440,34 @@ function ActivityRow({ item, onOpen }: { item: ActivityItem; onOpen: () => void 
       onClick={onOpen}
     >
       <span className="wb-row__time">{relativeTime(item.startedAt)}</span>
+
       <span className="wb-row__main">
-        <span className="wb-row__title">{item.title}</span>
-        <span className="wb-row__meta">
+        <span className="wb-row__line">
           <TraceStatusTag status={item.status} />
-          {/* 失败的运行常常没有耗时与模型调用（没跑到那一步），
-              这些位置显示"0 次"是噪音，只在有值时才出现 */}
-          {item.durationMs != null && (
-            <>
-              <span className="wb-row__num">{formatDuration(item.durationMs)}</span>
-              <span className="wb-row__sep">·</span>
-            </>
-          )}
-          {(item.llmCallCount ?? 0) > 0 && (
-            <>
-              <span className="wb-row__num">{formatCount(item.llmCallCount)} 次模型</span>
-              {(item.toolCallCount ?? 0) > 0 && <span className="wb-row__sep">·</span>}
-            </>
-          )}
-          {(item.toolCallCount ?? 0) > 0 && (
-            <span className="wb-row__num">{formatCount(item.toolCallCount)} 次工具</span>
-          )}
-          {(item.referenceCount ?? 0) > 0 && (
-            <>
-              <span className="wb-row__sep">·</span>
-              <span className="wb-row__num">引用 {formatCount(item.referenceCount)}</span>
-            </>
-          )}
+          <span className="wb-row__title">{item.title}</span>
         </span>
         {failed && item.errorMessage && (
           <span className="wb-row__err">{item.errorMessage}</span>
         )}
       </span>
+
+      {/*
+        失败的运行常常没有耗时与模型调用（没跑到那一步），
+        这些格子留空而不是写 0 —— 0 会被读成"很快"或"没调用模型"。
+      */}
+      <span className="wb-row__cell">
+        {item.durationMs != null ? formatDuration(item.durationMs) : ''}
+      </span>
+      <span className="wb-row__cell">
+        {(item.llmCallCount ?? 0) > 0 ? formatCount(item.llmCallCount) : ''}
+      </span>
+      <span className="wb-row__cell">
+        {(item.toolCallCount ?? 0) > 0 ? formatCount(item.toolCallCount) : ''}
+      </span>
+      <span className="wb-row__cell">
+        {(item.referenceCount ?? 0) > 0 ? formatCount(item.referenceCount) : ''}
+      </span>
+
       <span className="wb-row__go" aria-hidden="true">
         <ArrowRightOutlined />
       </span>

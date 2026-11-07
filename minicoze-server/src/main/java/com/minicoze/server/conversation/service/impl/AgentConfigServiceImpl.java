@@ -424,7 +424,11 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                     t.description(),
                     t.parameters() == null || t.parameters().isEmpty()
                             ? EMPTY_PARAMETERS : t.parameters(),
-                    t.pluginId()));   // 🔴 refId 必填：invoke 路径要 pluginId
+                    t.pluginId(),   // 🔴 refId 必填：invoke 路径要 pluginId
+                    // 🔴 pluginCode 也要下发：工具名是两段拼接，Python 只有拿到前缀
+                    //    才能精确剥出 tool.code。缺了它，当 plugin.code 与 tool.code
+                    //    相同时（http__request / math__calculator）会反推出错误结果。
+                    t.pluginCode()));
         }
 
         // ---- 工作流 ----
@@ -441,7 +445,9 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                             : w.name(),
                     w.parameters() == null || w.parameters().isEmpty()
                             ? EMPTY_PARAMETERS : w.parameters(),
-                    w.id()));   // 🔴 refId 必填：Python 靠它定位工作流
+                    w.id(),   // 🔴 refId 必填：Python 靠它定位工作流
+                    // 工作流不是插件，pluginCode 留空
+                    null));
         }
 
         log.info("[agent-config] 工具装配完成 plugins={} workflows={} total={}",

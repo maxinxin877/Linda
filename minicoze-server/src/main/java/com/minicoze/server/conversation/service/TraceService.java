@@ -48,6 +48,23 @@ public interface TraceService {
                    Long modelId, String modelName,
                    String errorCode, String errorMessage);
 
+    /**
+     * 收尾，并额外记录工具失败次数。
+     *
+     * 为什么单独加一个重载而不是改原签名：原来的 14 个参数已经很长，
+     * 再加一个会让所有调用点都要改一遍（含测试桩）。
+     * 不传本参数的调用方走上面那个重载，落库为 null——与改造前一致。
+     *
+     * @param toolFailedCount 本轮工具失败次数。null 表示调用方不提供（老路径）
+     */
+    boolean finish(String traceId, String status,
+                   Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                   Integer llmCallCount, Integer toolCallCount, Integer toolFailedCount,
+                   Integer referenceCount,
+                   Integer firstTokenMs, Integer durationMs,
+                   Long modelId, String modelName,
+                   String errorCode, String errorMessage);
+
     /** 中断：RUNNING → ABORTED。幂等 */
     boolean abort(String traceId, Long userId);
 }

@@ -145,6 +145,7 @@ class AgentTool(BaseModel):
     description: Optional[str] = None
     parameters: Optional[Dict[str, Any]] = None
     ref_id: Optional[int] = Field(default=None, alias="refId")
+    plugin_code: Optional[str] = Field(default=None, alias="pluginCode")
 
     model_config = {"populate_by_name": True, "extra": "allow"}
 

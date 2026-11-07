@@ -55,13 +55,16 @@ public class PluginServiceImpl implements PluginService {
     private String aiBaseUrl;
 
     // 定义内置工具白名单（根据朱涛的文档）
+    // 🔴 这里的值是 plugin.code，不是 ${plugin.code}__${tool.code} 拼出来的工具名。
+    //    V1.5.5 把内置插件的 plugin.code 从 http__request / math__calculator
+    //    改成单下划线，这里必须同步——否则会被判成"非内置工具"直接拒绝。
     private static final List<String> BUILT_IN_TOOLS = Arrays.asList(
             "system__get_current_time",
             "system__echo_text",
             "weather__get_weather",
             "search__web_search",
-            "http__request",
-            "math__calculator"
+            "http_request",        // 原 http__request
+            "math_calculator"      // 原 math__calculator
     );
 
     public PluginServiceImpl(PluginMapper pluginMapper, PluginToolMapper toolMapper,
@@ -170,12 +173,8 @@ public class PluginServiceImpl implements PluginService {
     @Override
     public ToolInvokeVO invokeTool(String pluginId, String toolCode, JsonNode args,
                                    String traceId, String toolCallId, String agentId) {
-        PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
-                .eq(PluginToolEntity::getPluginId, Long.valueOf(pluginId))
-                .eq(PluginToolEntity::getCode, toolCode)
-                .isNull(PluginToolEntity::getDeletedAt));
-        if (tool == null) throw new BusinessException(ErrorCode.NOT_FOUND, "该插件下工具不存在");
-
+        // 🔴 agentId 先解析：非法格式在这里就抛，此时还没开始计时与写流水，
+        //    属于「请求本身不合法」，不产生调用记录（与改造前一致）。
         Long agentIdVal = null;
         if (agentId != null && !agentId.isBlank()) {
             try {
@@ -185,9 +184,21 @@ public class PluginServiceImpl implements PluginService {
             }
         }
 
+        // 🔴 pluginId 同理先转成数值：路径参数是字符串，非法值应在写流水前拒绝。
+        //    不提前转的话，异常会落在下面的 insert 之后，留下一行永远停在 running 的脏流水。
+        Long pluginIdVal;
+        try {
+            pluginIdVal = Long.valueOf(pluginId);
+        } catch (NumberFormatException e) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 格式非法: " + pluginId);
+        }
+
         long startTime = System.currentTimeMillis();
         PluginInvocationEntity invocation = new PluginInvocationEntity();
-        invocation.setPluginId(tool.getPluginId());
+        // 🔴 pluginId 直接来自路径参数，它本身就是 plugin.id。
+        //    以前这里写 tool.getPluginId()，导致「工具查不到」时根本没机会写流水——
+        //    那正是「链路页看不到失败」的根因之一。
+        invocation.setPluginId(pluginIdVal);
         invocation.setAgentId(agentIdVal);
         invocation.setTraceId(traceId);
         invocation.setToolCallId(toolCallId);
@@ -195,11 +206,21 @@ public class PluginServiceImpl implements PluginService {
         invocation.setStatus("running");
         invocation.setArgsSummary(args);
         invocation.setStartedAt(LocalDateTime.now());
+        // 🔴 insert 必须在校验工具之前：工具查不到也是一次「已发生的调用失败」，
+        //    先写流水再抛异常，链路页才能看到这条失败。原实现在 tool == null
+        //    时直接抛，catch 里的 updateById 更新的是从未插入的行（影响 0 行）。
         invocationMapper.insert(invocation);
 
-        // catch 分支要把实际请求的 URL 打出来，所以提到 try 外声明
+        // pythonUrl 必须声明在 try 外：catch 要把实际请求的 URL 打进日志，
+        // URL 拼错时（多了斜杠 / 少了 /v1）能一眼看出来，否则只看到「调用失败」。
         String pythonUrl = null;
         try {
+            PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
+                    .eq(PluginToolEntity::getPluginId, pluginIdVal)
+                    .eq(PluginToolEntity::getCode, toolCode)
+                    .isNull(PluginToolEntity::getDeletedAt));
+            if (tool == null) throw new BusinessException(ErrorCode.NOT_FOUND, "该插件下工具不存在");
+
             validateArgs(tool, args);
 
             // 🔴 base-url 归一化：去掉结尾所有 "/"。

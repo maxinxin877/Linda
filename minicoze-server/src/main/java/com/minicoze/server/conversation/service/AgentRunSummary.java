@@ -21,11 +21,12 @@ public record AgentRunSummary(
         Integer totalTokens,
         Integer llmCallCount,
         Integer toolCallCount,
+        Integer toolFailedCount,
         Integer referenceCount) {
 
     /** 空汇总（异常路径下用） */
     public static AgentRunSummary empty() {
-        return new AgentRunSummary(null, null, null, null, null, 0, 0, 0, 0, 0, 0);
+        return new AgentRunSummary(null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0);
     }
 
     /** 从 done 帧载荷提取；缺字段一律按 0/null 处理，不抛异常 */
@@ -45,6 +46,9 @@ public record AgentRunSummary(
                 integer(done.get("totalTokens")),
                 integer(done.get("llmCallCount")),
                 integer(done.get("toolCallCount")),
+                // 工具失败次数：与 toolCallCount 分开，否则「调用 3 次全失败」
+                // 与「调用 3 次全成功」在链路上无法区分
+                integer(done.get("toolFailedCount")),
                 integer(done.get("referenceCount")));
     }
 

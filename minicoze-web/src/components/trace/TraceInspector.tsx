@@ -60,6 +60,7 @@ export default function TraceInspector({ span, timeline }: TraceInspectorProps) 
   }
 
   const detail = span.detail;
+  const verdict = buildVerdict(span, timeline);
 
   return (
     <aside className="trace-inspector">
@@ -71,6 +72,11 @@ export default function TraceInspector({ span, timeline }: TraceInspectorProps) 
           <Tag className="trace-tag-mono">{formatDuration(span.durationMs)}</Tag>
           <Tag className="trace-tag-mono">+{Math.round(span.startMs)}ms 起</Tag>
         </Space>
+        {/*
+          一句结论。下面有十几个字段，读者要先自己算才知道"慢在哪"。
+          把最该先知道的那件事放到最上面，字段退居为证据。
+        */}
+        {verdict && <div className="trace-inspector__verdict">{verdict}</div>}
       </div>
 
       <div className="trace-inspector__body">
@@ -203,4 +209,46 @@ function statusForTag(span: TraceSpan): string | null {
     default:
       return null;
   }
+}
+
+/**
+ * 一句话结论：这一行的时间主要花在哪。
+ *
+ * 全部来自时间轴上的真实数值，不猜、不夸大。取不到足够信息时返回 null，
+ * 面板就不显示这一行——宁可少一句话，也不要编一句看起来对的话。
+ */
+function buildVerdict(span: TraceSpan, timeline: TraceTimeline): string | null {
+  const total = timeline.totalMs;
+  if (total <= 0) return null;
+
+  // 对话行：首 token 占比是最有解释力的数字（实测这类链路 90% 在等首 token）
+  if (span.kind === 'conversation' && timeline.ttftMs != null) {
+    const share = Math.round((timeline.ttftMs / total) * 100);
+    if (share >= 70) {
+      return `总耗时里 ${share}% 在等首 token，模型开始吐字前几乎没有并行工作`;
+    }
+    return `首 token 用了 ${formatDuration(timeline.ttftMs)}，其余 ${formatDuration(
+      timeline.totalMs - timeline.ttftMs
+    )} 在生成`;
+  }
+
+  // 检索：命中数与相似度是重点，未命中要说清楚不是错误
+  if (span.detail.type === 'retrieval') {
+    const r = span.detail.retrieval;
+    const took = Math.round((span.durationMs / total) * 100);
+    if ((r.returnedCount ?? 0) === 0) {
+      return `未命中任何切片，耗时 ${formatDuration(span.durationMs)}（占本轮 ${took}%）`;
+    }
+    const top1 = r.top1Score != null ? `，最高相似度 ${r.top1Score.toFixed(2)}` : '';
+    return `命中 ${r.returnedCount} 条${top1}，耗时 ${formatDuration(span.durationMs)}（占本轮 ${took}%）`;
+  }
+
+  // 插件 / 工作流 / 节点：占本轮的比例
+  if (span.depth > 0) {
+    const took = Math.round((span.durationMs / total) * 100);
+    const share = took >= 1 ? `占本轮 ${took}%` : '占本轮比例不到 1%';
+    return `耗时 ${formatDuration(span.durationMs)}，${share}`;
+  }
+
+  return null;
 }

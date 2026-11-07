@@ -35,6 +35,8 @@ export interface TraceItem {
   totalTokens: number | null;
   llmCallCount: number | null;
   toolCallCount: number | null;
+  /** 工具失败次数。与 toolCallCount 分开：后者只表示调用了几次，全失败时同样 > 0 */
+  toolFailedCount: number | null;
   referenceCount: number | null;
   /** 首 token 耗时（整数毫秒）；未产出 token 时为 null */
   firstTokenMs: number | null;
