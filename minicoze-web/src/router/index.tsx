@@ -32,6 +32,10 @@ const FileListPage = lazy(() => import('../pages/FileListPage'));
 const WorkflowListPage = lazy(() => import('../pages/WorkflowListPage'));
 const WorkflowEditorPage = lazy(() => import('../pages/WorkflowEditorPage'));
 
+// 链路追踪：列表 + 详情钻取（对话 / 插件 / 知识库 / 工作流）
+const TraceListPage = lazy(() => import('../pages/TraceListPage'));
+const TraceDetailPage = lazy(() => import('../pages/TraceDetailPage'));
+
 const PluginPage = lazy(() => import('../pages/Plugin'));
 const PluginDetailPage = lazy(() => import('../pages/PluginDetailPage'));
 const SdkPage = lazy(() => import('../pages/SdkPage'));
@@ -123,6 +127,8 @@ const router = createBrowserRouter([
           { path: 'plugin', element: withSuspense(<PluginPage />) },
           { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },
           { path: 'sdk', element: withSuspense(<SdkPage />) },
+          { path: 'traces', element: withSuspense(<TraceListPage />) },
+          { path: 'traces/:traceId', element: withSuspense(<TraceDetailPage />) },
           { path: 'settings', element: withSuspense(<SettingPage />) },
 
           // API 绠＄悊

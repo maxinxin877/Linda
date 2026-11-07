@@ -1,5 +1,6 @@
 // minicoze-web/src/pages/ConversationChatPage.tsx
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DownOutlined,
   MenuFoldOutlined,
@@ -7,6 +8,7 @@ import {
   PlusOutlined,
   RobotOutlined
 } from '@ant-design/icons';
+// Empty 是链路追踪入口那一版需要的；Space 由对方版本移除，这里不再引入
 import { Alert, Button, Input, List, Spin, Tag } from 'antd';
 import type { AgentItem } from '../api/agents';
 import { streamChat } from '../api/chat';
@@ -17,7 +19,6 @@ import {
   type ConversationSummary
 } from '../api/conversations';
 import AgentPickerModal from '../components/AgentPickerModal';
-import { useSearchParams } from 'react-router-dom';
 import ConversationHistory from '../components/ConversationHistory';
 import {
   DEFAULT_MOCK_AGENT_ID,
@@ -104,6 +105,7 @@ function mergeChatMessages(
 }
 
 export default function ChatPage() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const previewMode = searchParams.get('preview') === 'true';
   const previewAgentId = searchParams.get('agentId');
@@ -642,6 +644,23 @@ export default function ChatPage() {
             disabled={!selectedAgentId}
           >
             新建对话
+          </Button>
+          {/*
+            链路入口。消息表本身不带 traceId（后端 MessageVO 没有这个字段，要加得动对方接口），
+            所以这里按"会话"维度进链路列表：列表页支持 conversationId 过滤，点进去就是这一轮轮的链路。
+          */}
+          <Button
+            className="chat-trace-button"
+            style={{ marginLeft: 8 }}
+            onClick={() =>
+              navigate(
+                selectedConversationId
+                  ? `/app/traces?conversationId=${selectedConversationId}`
+                  : '/app/traces'
+              )
+            }
+          >
+            查看链路
           </Button>
         </div>
 

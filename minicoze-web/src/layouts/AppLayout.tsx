@@ -18,7 +18,8 @@ import {
   CloudServerOutlined,
   SettingOutlined,
   LogoutOutlined,
-  KeyOutlined
+  KeyOutlined,
+  NodeIndexOutlined
 } from '@ant-design/icons';
 import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { useResetRoute } from '@/utils/resetRoute';
@@ -90,7 +91,8 @@ function AppLayout() {
     { key: '/app/workflow', icon: <ApartmentOutlined />, label: <Link to="/app/workflow">工作流</Link> },
     { key: '/app/plugin', icon: <AppstoreOutlined />, label: <Link to="/app/plugin">插件市场</Link> },
     // 文档页是核心 D 的交付物（/app/docs）；这里直接指过去，避免点进来是空白占位页
-  { key: '/app/docs', icon: <ApiOutlined />, label: <Link to="/app/docs">API / SDK</Link> },
+    { key: '/app/docs', icon: <ApiOutlined />, label: <Link to="/app/docs">API / SDK</Link> },
+    { key: '/app/traces', icon: <NodeIndexOutlined />, label: <Link to="/app/traces">链路追踪</Link> },
     // 核心 D：API Key 管理（6 接口）。/app/try 是调试工具，只挂路由不进菜单
     { key: '/app/keys', icon: <KeyOutlined />, label: <Link to="/app/keys">API Key</Link> },
     { key: '/app/settings', icon: <SettingOutlined />, label: <Link to="/app/settings">设置</Link> },
@@ -169,6 +171,20 @@ function AppLayout() {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: 'API/SDK' },
+      ];
+    }
+    // 详情页那条必须放在列表页判断之前，否则 /app/traces/xxx 会命中列表分支
+    if (pathname.startsWith('/app/traces/')) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/traces">链路追踪</Link> },
+        { title: '链路详情' },
+      ];
+    }
+    if (pathname === '/app/traces') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: '链路追踪' },
       ];
     }
     if (pathname === '/app/keys') {
