@@ -1,5 +1,6 @@
 // minicoze-web/src/pages/ConversationChatPage.tsx
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Alert, Button, Empty, Input, List, Space, Spin, Tag } from 'antd';
 import type { AgentItem } from '../api/agents';
 import { streamChat } from '../api/chat';
@@ -96,6 +97,7 @@ function mergeChatMessages(
 }
 
 export default function ChatPage() {
+  const navigate = useNavigate();
   const [text, setText] = useState('');
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -584,6 +586,23 @@ export default function ChatPage() {
         <div className="chat-toolbar">
           <Button type="primary" className="chat-new-button" onClick={handleNewChat}>
             + 新建对话
+          </Button>
+          {/*
+            链路入口。消息表本身不带 traceId（后端 MessageVO 没有这个字段，要加得动对方接口），
+            所以这里按"会话"维度进链路列表：列表页支持 conversationId 过滤，点进去就是这一轮轮的链路。
+          */}
+          <Button
+            className="chat-trace-button"
+            style={{ marginLeft: 8 }}
+            onClick={() =>
+              navigate(
+                selectedConversationId
+                  ? `/app/traces?conversationId=${selectedConversationId}`
+                  : '/app/traces'
+              )
+            }
+          >
+            查看链路
           </Button>
         </div>
 
