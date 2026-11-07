@@ -248,8 +248,9 @@ function PluginPage() {
           ))}
         </Row>
 
-        <div style={{ marginTop: token.marginLG, textAlign: 'right' }}>
+        <div style={{ marginTop: token.marginLG }}>
           <Pagination
+            align="center"
             current={page}
             pageSize={pageSize}
             total={filtered.length}

@@ -15,6 +15,7 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
+import com.minicoze.server.knowledge.mapper.AgentKbBindingReadMapper;
 import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
@@ -54,6 +55,8 @@ class DocumentOwnershipTest {
     @Mock
     private KnowledgeBaseMapper knowledgeBaseMapper;
     @Mock
+    private AgentKbBindingReadMapper agentKbBindingReadMapper;
+    @Mock
     private DocumentIndexJob documentIndexJob;
     @Mock
     private FileFetcher fileFetcher;
@@ -83,7 +86,7 @@ class DocumentOwnershipTest {
 
     private DocumentServiceImpl service() {
         return new DocumentServiceImpl(documentMapper, chunkMapper, chunkVectorMapper,
-                knowledgeBaseMapper, documentIndexJob, fileFetcher);
+                knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher);
     }
 
     private void login(Long userId) {

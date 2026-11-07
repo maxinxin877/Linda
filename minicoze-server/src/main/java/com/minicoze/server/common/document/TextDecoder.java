@@ -1,4 +1,4 @@
-package com.minicoze.server.knowledge.support;
+package com.minicoze.server.common.document;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;

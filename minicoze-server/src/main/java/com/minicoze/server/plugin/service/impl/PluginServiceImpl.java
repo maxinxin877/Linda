@@ -396,7 +396,8 @@ public class PluginServiceImpl implements PluginService {
         for (JsonNode field : required) {
             String fieldName = field.asText();
             JsonNode value = (args == null) ? null : args.get(fieldName);
-            if (value == null || value.isNull() || value.asText().isBlank()) {
+            // ObjectNode/ArrayNode 的 asText() 返回空串，只对字符串节点判空白
+            if (value == null || value.isNull() || (value.isTextual() && value.asText().isBlank())) {
                 throw new BusinessException(ErrorCode.PARAM_INVALID, "缺少必填参数: " + fieldName);
             }
         }

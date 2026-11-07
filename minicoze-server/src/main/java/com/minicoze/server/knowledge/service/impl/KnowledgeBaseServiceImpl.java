@@ -6,10 +6,12 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
+import com.minicoze.server.knowledge.mapper.KbStatsMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
+import com.minicoze.server.knowledge.vo.KbStatsVO;
 import com.minicoze.server.knowledge.vo.KbVO;
 import com.minicoze.server.knowledge.vo.PageVO;
 import com.minicoze.server.knowledge.support.Ids;
@@ -19,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -31,6 +34,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     private static final String STATUS_ACTIVE = "ACTIVE";
+    private static final String STATUS_DISABLED = "DISABLED";
+
+    /** 列表接口可用的 status 过滤值（复用上方两个常量，不重复定义字面量） */
+    private static final Set<String> KB_STATUSES = Set.of(STATUS_ACTIVE, STATUS_DISABLED);
+
+    /** 列表接口可用的排序字段 */
+    private static final Set<String> SORT_FIELDS = Set.of("created_at", "updated_at", "name");
 
     /** 库名唯一索引名（V1.1__kb_tables.sql）：只有撞它才映射成 44004 */
     private static final String NAME_UNIQUE_INDEX = "uq_kb_name_active";
@@ -38,15 +48,18 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private static final Logger log = LoggerFactory.getLogger(KnowledgeBaseServiceImpl.class);
 
     private final KnowledgeBaseMapper knowledgeBaseMapper;
+    private final KbStatsMapper kbStatsMapper;
     private final ModelCatalogClient modelCatalogClient;
     private final DocumentService documentService;
     private final ObjectProvider<EnvEmbedder> envEmbedderProvider;
 
     public KnowledgeBaseServiceImpl(KnowledgeBaseMapper knowledgeBaseMapper,
+                                    KbStatsMapper kbStatsMapper,
                                     ModelCatalogClient modelCatalogClient,
                                     DocumentService documentService,
                                     ObjectProvider<EnvEmbedder> envEmbedderProvider) {
         this.knowledgeBaseMapper = knowledgeBaseMapper;
+        this.kbStatsMapper = kbStatsMapper;
         this.modelCatalogClient = modelCatalogClient;
         this.documentService = documentService;
         this.envEmbedderProvider = envEmbedderProvider;
@@ -128,13 +141,14 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     @Override
-    public PageVO<KbVO> list(int page, int pageSize, String keyword) {
+    public PageVO<KbVO> list(int page, int pageSize, String keyword, String status, String sort) {
         int safePage = Pages.checkPage(page);
         int safePageSize = Pages.checkPageSize(pageSize);
+        // ⚠️ 这里不预设 orderBy：MyBatis-Plus 的 orderByXxx 是【追加】不是【替换】，
+        // 预设后再按 sort 切换会变成复合排序（"ORDER BY created_at DESC, id DESC, name ASC"），
+        // 结果永远按 created_at 排。排序统一由 applySort 决定。
         LambdaQueryWrapper<KnowledgeBaseEntity> wrapper = new LambdaQueryWrapper<KnowledgeBaseEntity>()
-                .isNull(KnowledgeBaseEntity::getDeletedAt)
-                .orderByDesc(KnowledgeBaseEntity::getCreatedAt)
-                .orderByDesc(KnowledgeBaseEntity::getId);
+                .isNull(KnowledgeBaseEntity::getDeletedAt);
         Long owner = currentOwner();
         if (owner != null) {
             wrapper.eq(KnowledgeBaseEntity::getCreatedBy, owner);
@@ -143,14 +157,72 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             // 契约：keyword 对 name 做大小写不敏感的模糊匹配（与 lower(name) 判重谓词一致）
             wrapper.apply("lower(name) LIKE lower({0})", "%" + keyword.trim() + "%");
         }
+        if (status != null && !status.isBlank()) {
+            // 与文档列表（DocumentServiceImpl.list）的 ?status= 过滤保持同一套语义
+            String normalized = status.trim().toUpperCase();
+            if (!KB_STATUSES.contains(normalized)) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "status 非法：" + status);
+            }
+            wrapper.eq(KnowledgeBaseEntity::getStatus, normalized);
+        }
+        applySort(wrapper, sort);
         Page<KnowledgeBaseEntity> result = knowledgeBaseMapper.selectPage(new Page<>(safePage, safePageSize), wrapper);
         List<KbVO> list = result.getRecords().stream().map(this::toVO).toList();
         return new PageVO<>(result.getTotal(), result.getCurrent(), result.getSize(), list);
     }
 
+    /**
+     * 排序。三个档位都带 id 作为稳定 tiebreaker —— 同值时按 id 排，
+     * 否则翻页可能出现重复或遗漏（数据库对同值行的返回顺序不保证）。
+     */
+    private void applySort(LambdaQueryWrapper<KnowledgeBaseEntity> wrapper, String sort) {
+        String sortField = (sort == null || sort.isBlank()) ? "created_at" : sort.trim().toLowerCase();
+        if (!SORT_FIELDS.contains(sortField)) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "sort 非法：" + sort);
+        }
+        switch (sortField) {
+            case "updated_at" -> wrapper.orderByDesc(KnowledgeBaseEntity::getUpdatedAt)
+                    .orderByDesc(KnowledgeBaseEntity::getId);
+            case "name" -> wrapper.orderByAsc(KnowledgeBaseEntity::getName)
+                    .orderByDesc(KnowledgeBaseEntity::getId);
+            default -> wrapper.orderByDesc(KnowledgeBaseEntity::getCreatedAt)
+                    .orderByDesc(KnowledgeBaseEntity::getId);
+        }
+    }
+
     @Override
     public KbVO get(Long kbId) {
         return toVO(requireOwned(kbId));
+    }
+
+    /**
+     * 2.7 知识库统计。
+     *
+     * <p>归属校验用 {@link #requireOwnedExisting}（不要求 ACTIVE）：
+     * 停用不等于删除，用户仍应能看到自己库里的数据体量。
+     *
+     * <p>口径说明：{@code totalDocs} 是全部未软删文档数，
+     * 与 {@code KbVO.documentCount}（只数 READY）不是一回事。
+     */
+    @Override
+    public KbStatsVO stats(Long kbId) {
+        requireOwnedExisting(kbId);
+        KbStatsMapper.DocCountRow doc = kbStatsMapper.countDocs(kbId);
+        KbStatsMapper.ChunkCountRow chunk = kbStatsMapper.countChunks(kbId);
+        return new KbStatsVO(
+                doc == null ? 0 : nullSafe(doc.getTotalDocs()),
+                doc == null ? 0 : nullSafe(doc.getReadyDocs()),
+                doc == null ? 0 : nullSafe(doc.getFailedDocs()),
+                doc == null ? 0 : nullSafe(doc.getProcessingDocs()),
+                chunk == null ? 0 : nullSafe(chunk.getTotalChunks()),
+                chunk == null ? 0 : nullSafe(chunk.getEnabledChunks()),
+                chunk == null ? 0 : nullSafe(chunk.getTotalChunkChars()),
+                chunk == null ? 0 : nullSafe(chunk.getTotalVectors()),
+                doc == null ? 0 : nullSafe(doc.getTotalParsedChars()));
+    }
+
+    private static int nullSafe(Integer v) {
+        return v == null ? 0 : v;
     }
 
     @Override
@@ -181,6 +253,36 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             entity.setDescription(dto.description());
         }
         knowledgeBaseMapper.update(null, update);
+        return toVO(entity);
+    }
+
+    /**
+     * 2.6 启用 / 停用知识库。
+     *
+     * <p>停用只是把 {@code status} 置为 DISABLED，库内文档/切片/向量原样保留：
+     * 运行时检索要求 {@code kb.status = 'ACTIVE'}，停用后该库自然不再被召回，
+     * 重新启用即可恢复，无需重建。
+     *
+     * <p>归属校验用 {@link #requireOwnedExisting}（不要求 ACTIVE）：
+     * 若用 {@link #requireOwned}，停用后就没法再启用、也没法删除自己的库了。
+     *
+     * <p>幂等：已是目标状态则直接返回当前视图，不报错。
+     */
+    @Override
+    @Transactional
+    public KbVO updateStatus(Long kbId, com.minicoze.server.knowledge.dto.UpdateKbStatusDTO dto) {
+        KnowledgeBaseEntity entity = requireOwnedExisting(kbId);
+        String target = dto.status() == null ? null : dto.status().trim().toUpperCase();
+        if (!STATUS_ACTIVE.equals(target) && !STATUS_DISABLED.equals(target)) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "status 只能是 ACTIVE 或 DISABLED：" + dto.status());
+        }
+        if (target.equals(entity.getStatus())) {
+            return toVO(entity);
+        }
+        knowledgeBaseMapper.updateStatus(kbId, target);
+        entity.setStatus(target);
+        entity.setUpdatedAt(LocalDateTime.now());
         return toVO(entity);
     }
 
@@ -281,6 +383,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 entity.getEmbeddingDim(),
                 entity.getStatus(),
                 entity.getDocumentCount(),
-                entity.getCreatedAt());
+                entity.getCreatedAt(),
+                entity.getUpdatedAt());
     }
 }

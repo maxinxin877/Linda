@@ -1,4 +1,4 @@
-package com.minicoze.server.knowledge.support;
+package com.minicoze.server.common.document;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;

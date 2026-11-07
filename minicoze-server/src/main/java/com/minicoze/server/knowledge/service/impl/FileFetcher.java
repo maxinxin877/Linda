@@ -2,6 +2,7 @@ package com.minicoze.server.knowledge.service.impl;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.storage.OssObjectReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,6 +19,7 @@ import java.util.Locale;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -35,6 +37,9 @@ import org.springframework.stereotype.Component;
  * <p>本地联调（file server 在 127.0.0.1）需要放开私网地址：
  * {@code minicoze.knowledge.file-fetch.allow-private-addresses=true}，默认关闭。
  * 长期方向仍是基础 B 提供「fileId → 内网可读地址」，RAG 不接受任意 URL。
+ *
+ * <p>⚠️ 临时例外：本桶（私有 OSS）的地址不走上面的匿名 HTTP 路径，而是委派给
+ * {@link OssObjectReader} 用服务端凭据直读——那是基础 B 修好前的过渡，落地后删除。
  */
 @Component
 public class FileFetcher {
@@ -49,6 +54,16 @@ public class FileFetcher {
     @Value("${minicoze.knowledge.file-fetch.allow-private-addresses:false}")
     private boolean allowPrivateAddresses;
 
+    /**
+     * ⚠️ 临时方案（仅知识库模块兜底）：本桶地址改走服务端凭据直读，绕开私有桶匿名 GET 的 403。
+     *
+     * <p>这是基础 B 尚未提供「fileId → 字节」通道前的过渡；正式修复落地后删除本字段与
+     * {@link #fetch(String)} 顶部的分支。用 {@code @Autowired(required=false)} 是为了不改变
+     * 本类无参构造（既有单测 {@code new FileFetcher()} 直接实例化它）。
+     */
+    @Autowired(required = false)
+    private OssObjectReader ossObjectReader;
+
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(CONNECT_TIMEOUT)
             // 重定向自己跟：自动跟随会在第一跳校验之后跳到未校验的地址
@@ -56,6 +71,11 @@ public class FileFetcher {
             .build();
 
     public byte[] fetch(String fileUrl) {
+        // ⚠️ 临时分支：本桶地址用服务端凭据直读（私有桶匿名 GET 必 403）。
+        //    正式修复 = 基础 B 提供 fileId → 字节接口，见 OssObjectReader 类注释，届时删除本分支。
+        if (ossObjectReader != null && ossObjectReader.isOwnBucketUrl(fileUrl)) {
+            return ossObjectReader.read(fileUrl);
+        }
         URI uri = parseUri(fileUrl);
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             requireReachableHost(uri);

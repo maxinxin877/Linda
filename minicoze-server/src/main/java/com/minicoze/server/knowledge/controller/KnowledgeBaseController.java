@@ -3,8 +3,10 @@ package com.minicoze.server.knowledge.controller;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.knowledge.dto.CreateKbDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbDTO;
+import com.minicoze.server.knowledge.dto.UpdateKbStatusDTO;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.support.Ids;
+import com.minicoze.server.knowledge.vo.KbStatsVO;
 import com.minicoze.server.knowledge.vo.KbVO;
 import com.minicoze.server.knowledge.vo.PageVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -38,13 +40,17 @@ public class KnowledgeBaseController {
         return Result.success(knowledgeBaseService.create(dto));
     }
 
-    @Operation(summary = "2.2 知识库分页列表（keyword 过滤库名）")
+    @Operation(summary = "2.2 知识库分页列表（keyword 过滤库名，status 过滤状态，sort 排序）")
     @GetMapping
     public Result<PageVO<KbVO>> list(@RequestParam(required = false) Integer page,
                                      @RequestParam(required = false) Integer pageSize,
-                                     @RequestParam(required = false) String keyword) {
+                                     @RequestParam(required = false) String keyword,
+                                     @RequestParam(required = false) String status,
+                                     @RequestParam(required = false) String sort) {
         return Result.success(knowledgeBaseService.list(
-                page == null ? 1 : page, pageSize == null ? 20 : pageSize, keyword));
+                page == null ? 1 : page,
+                pageSize == null ? 20 : pageSize,
+                keyword, status, sort));
     }
 
     @Operation(summary = "2.3 知识库详情（不存在/已删/非 ACTIVE → 44001）")
@@ -59,10 +65,28 @@ public class KnowledgeBaseController {
         return Result.success(knowledgeBaseService.update(Ids.parse(kbId, "kbId"), dto));
     }
 
+    @Operation(summary = "2.7 知识库统计",
+            description = "文档 5 态分布 + 切片/向量体量。totalDocs 是全部未软删文档数，"
+                    + "与 KbVO.documentCount（只数 READY）口径不同。停用库也可查。")
+    @GetMapping("/{kbId}/stats")
+    public Result<KbStatsVO> stats(@PathVariable String kbId) {
+        return Result.success(knowledgeBaseService.stats(Ids.parse(kbId, "kbId")));
+    }
+
     @Operation(summary = "2.5 删除知识库（软删 + 级联清理文档/切片/向量/绑定）")
     @DeleteMapping("/{kbId}")
     public Result<Void> delete(@PathVariable String kbId) {
         knowledgeBaseService.delete(Ids.parse(kbId, "kbId"));
         return Result.success(null);
+    }
+
+    @Operation(summary = "2.6 启用/停用知识库",
+            description = "停用只改 status，库内文档/切片/向量保留；"
+                    + "运行时检索要求 status=ACTIVE，停用后该库不再被召回，重新启用即恢复。"
+                    + "非法 status → 40000；幂等，重复设置同一状态不报错。")
+    @PutMapping("/{kbId}/status")
+    public Result<KbVO> updateStatus(@PathVariable String kbId,
+                                      @Valid @RequestBody UpdateKbStatusDTO dto) {
+        return Result.success(knowledgeBaseService.updateStatus(Ids.parse(kbId, "kbId"), dto));
     }
 }

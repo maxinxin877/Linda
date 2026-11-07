@@ -23,4 +23,14 @@ public interface AgentKbBindingReadMapper {
     /** 该 Agent 当前有效绑定（未软删），按创建顺序 */
     @Select("SELECT * FROM agent_kb_binding WHERE agent_id = #{agentId} AND deleted_at IS NULL ORDER BY created_at ASC")
     List<AgentKbBindingEntity> selectActiveByAgent(@Param("agentId") Long agentId);
+
+    /**
+     * 2.10 删除影响预览：统计仍引用着该知识库的启用中绑定数。
+     *
+     * <p>只读（RAG 模块不写 Agent 域数据）。仅统计 {@code enabled = true} 且未软删的行：
+     * 已禁用的绑定不参与召回，不构成删除影响。
+     */
+    @Select("SELECT COUNT(*) FROM agent_kb_binding "
+            + "WHERE knowledge_base_id = #{kbId} AND enabled = true AND deleted_at IS NULL")
+    long countEnabledByKb(@Param("kbId") Long kbId);
 }

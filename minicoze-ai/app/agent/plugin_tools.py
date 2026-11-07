@@ -57,24 +57,21 @@ class WeatherTool(BaseTool):
     def invoke(self, args: Dict[str, Any]) -> Any:
         city = args.get("city", "北京")
         try:
-            url = f"https://wttr.in/{city}?format=j1"
-            response = requests.get(url, timeout=5)
+            # j1 全量三日预报单次要 8 秒以上，改用单行格式（实测 1~4 秒）
+            url = f"https://wttr.in/{city}?format=%l|%C|%t"
+            response = requests.get(url, timeout=15)
             response.raise_for_status()
-            data = response.json()
-            
-            current_condition = data["current_condition"][0]
-            
-            if "lang_zh" in current_condition:
-                weather_desc = current_condition["lang_zh"][0]["value"]
-            else:
-                weather_desc = current_condition["weatherDesc"][0]["value"]
-                
-            temp_c = current_condition["temp_C"]
-            
+
+            text = response.text.strip()
+            if "|" not in text or "Unknown location" in text:
+                return {"error": f"未找到城市: {city}（wttr.in 返回: {text}）"}
+
+            _, weather_desc, temp = text.split("|", 2)
+
             return {
                 "city": city,
-                "weather": weather_desc,
-                "temp": f"{temp_c}℃"
+                "weather": weather_desc.strip(),
+                "temp": temp.strip()
             }
         except Exception as e:
             return {"error": f"查询天气失败: {str(e)}"}
@@ -91,6 +88,8 @@ class SearchTool(BaseTool):
     def invoke(self, args: Dict[str, Any]) -> Any:
         query = args.get("query", "")
         api_key = os.getenv("SEARCH_API_KEY")
+        if not api_key:
+            return {"error": "未配置 SEARCH_API_KEY 环境变量，无法调用 langsearch（找后端同学要密钥后写入 minicoze-ai 的启动环境再重试）"}
         
         try:
             url = "https://api.langsearch.com/v1/web-search"

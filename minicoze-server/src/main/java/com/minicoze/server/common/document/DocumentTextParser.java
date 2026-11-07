@@ -1,9 +1,7 @@
-package com.minicoze.server.knowledge.service.impl;
+package com.minicoze.server.common.document;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
-import com.minicoze.server.knowledge.support.FileSignatureValidator;
-import com.minicoze.server.knowledge.support.TextDecoder;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import org.apache.pdfbox.Loader;

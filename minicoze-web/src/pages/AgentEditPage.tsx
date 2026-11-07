@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Button,
   Card,
@@ -11,14 +11,16 @@ import {
   Row,
   Select,
   Space,
-  Spin,
   Tag,
   Typography,
-  message
+  theme
 } from 'antd';
 import { useNavigate, useParams } from 'react-router-dom';
 import { CloseOutlined } from '@ant-design/icons';
 import { streamChat } from '../api/chat';
+import { message } from '@/utils/message';
+import LoadingState from '@/components/status/LoadingState';
+import KnowledgeBindingDrawer from '@/components/KnowledgeBindingDrawer';
 import {
   getAgent,
   getBindings,
@@ -29,29 +31,28 @@ import {
   getWorkflows,
   publishAgent,
   saveDraft,
-  saveKnowledgeBindings,
   savePluginBindings,
   saveWorkflowBindings,
   updateAgent,
   type AgentDraft,
   type AgentInput,
   type AgentItem,
-  type KnowledgeBaseOption,
   type ModelConfig,
   type PluginOption,
   type WorkflowOption
 } from '../api/agents';
 
 export default function AgentEditPage() {
+  const { token } = theme.useToken();
   const { agentId = '' } = useParams();
   const navigate = useNavigate();
   const [agent, setAgent] = useState<AgentItem>();
   const [draft, setDraft] = useState<AgentDraft>();
   const [models, setModels] = useState<ModelConfig[]>([]);
-  const [resources, setResources] = useState({ plugins: 0, 'knowledge-bases': 0, workflows: 0 });
+  const [bindingOpen, setBindingOpen] = useState(false);
   const [resourceNames, setResourceNames] = useState({ plugins: [] as string[], 'knowledge-bases': [] as string[], workflows: [] as string[] });
-  const [resourceType, setResourceType] = useState<'plugins' | 'knowledge-bases' | 'workflows'>();
-  const [resourceOptions, setResourceOptions] = useState<Array<PluginOption | KnowledgeBaseOption | WorkflowOption>>([]);
+  const [resourceType, setResourceType] = useState<'plugins' | 'workflows'>();
+  const [resourceOptions, setResourceOptions] = useState<Array<PluginOption | WorkflowOption>>([]);
   const [selectedResources, setSelectedResources] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -63,37 +64,46 @@ export default function AgentEditPage() {
   const [previewRunning, setPreviewRunning] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [form] = Form.useForm();
+
+  /** 拉取各类资源绑定的展示名称（知识库/插件/工作流） */
+  const loadResourceNames = useCallback(async () => {
+    const [p, k, w] = await Promise.all([
+      getBindings(agentId, 'plugins'),
+      getBindings(agentId, 'knowledge-bases'),
+      getBindings(agentId, 'workflows')
+    ]);
+    const [plugins, knowledgeBases, workflows] = await Promise.all([
+      getPlugins(),
+      getKnowledgeBases(),
+      getWorkflows()
+    ]);
+    const pluginMap = new Map(plugins.list.map((item) => [String(item.id), item.name]));
+    const kbMap = new Map(knowledgeBases.list.map((item) => [String(item.kbId), item.name]));
+    const workflowMap = new Map(workflows.list.map((item) => [String(item.workflowId), item.name]));
+    setResourceNames({
+      plugins: p.map((item: any) => pluginMap.get(String(item.pluginId))).filter(Boolean) as string[],
+      'knowledge-bases': k.map((item: any) => kbMap.get(String(item.resourceId))).filter(Boolean) as string[],
+      workflows: w.map((item: any) => workflowMap.get(String(item.resourceId))).filter(Boolean) as string[]
+    });
+  }, [agentId]);
+
   useEffect(() => {
     void Promise.all([
       getAgent(agentId),
       getDraft(agentId),
-      getBindings(agentId, 'plugins'),
-      getBindings(agentId, 'knowledge-bases'),
-      getBindings(agentId, 'workflows'),
       getModelConfigs()
     ])
-      .then(([a, d, p, k, w, modelPage]) => {
+      .then(([a, d, modelPage]) => {
         setAgent(a);
         setDraft(d);
-        setResources({ plugins: p.length, 'knowledge-bases': k.length, workflows: w.length });
         setModels(modelPage.items ?? modelPage.list ?? []);
         form.setFieldsValue({ ...a, ...d });
-        void Promise.all([getPlugins(), getKnowledgeBases(), getWorkflows()])
-          .then(([plugins, knowledgeBases, workflows]) => {
-            const pluginMap = new Map(plugins.list.map((item) => [String(item.id), item.name]));
-            const kbMap = new Map(knowledgeBases.list.map((item) => [String(item.kbId), item.name]));
-            const workflowMap = new Map(workflows.list.map((item) => [String(item.workflowId), item.name]));
-            setResourceNames({
-              plugins: p.map((item: any) => pluginMap.get(String(item.pluginId))).filter(Boolean) as string[],
-              'knowledge-bases': k.map((item: any) => kbMap.get(String(item.resourceId))).filter(Boolean) as string[],
-              workflows: w.map((item: any) => workflowMap.get(String(item.resourceId))).filter(Boolean) as string[]
-            });
-          })
+        void loadResourceNames()
           .catch(() => message.error('资源名称加载失败，请刷新后重试'));
       })
       .catch(() => message.error('Agent 配置加载失败，请刷新后重试'))
       .finally(() => setLoading(false));
-  }, [agentId, form]);
+  }, [agentId, form, loadResourceNames]);
   const save = async (values: AgentInput & AgentDraft) => {
     setSaving(true);
     try {
@@ -121,12 +131,13 @@ export default function AgentEditPage() {
       setSaving(false);
     }
   };
-  const openResources = async (type: 'plugins' | 'knowledge-bases' | 'workflows') => {
+  /** 打开插件/工作流绑定弹窗。知识库绑定走独立的 KnowledgeBindingDrawer（带召回调参） */
+  const openResources = async (type: 'plugins' | 'workflows') => {
     const bindings = await getBindings(agentId, type);
     setSelectedResources(bindings.map((item: any) => String(type === 'plugins' ? item.pluginId : item.resourceId)));
     const options = type === 'plugins'
       ? (await getPlugins()).list ?? []
-      : type === 'workflows' ? (await getWorkflows()).list ?? [] : (await getKnowledgeBases()).list ?? [];
+      : (await getWorkflows()).list ?? [];
     setResourceOptions(options);
     setResourceType(type);
   };
@@ -135,14 +146,11 @@ export default function AgentEditPage() {
     try {
       if (resourceType === 'plugins') {
         await savePluginBindings(agentId, selectedResources.map((pluginId, sortOrder) => ({ pluginId, enabled: true, sortOrder })));
-      } else if (resourceType === 'workflows') {
-        await saveWorkflowBindings(agentId, selectedResources.map((workflowId) => ({ workflowId, enabled: true })));
       } else {
-        await saveKnowledgeBindings(agentId, selectedResources.map((knowledgeBaseId) => ({ knowledgeBaseId, enabled: true, topK: 5, scoreThreshold: 0.1 })));
+        await saveWorkflowBindings(agentId, selectedResources.map((workflowId) => ({ workflowId, enabled: true })));
       }
-      setResources((current) => ({ ...current, [resourceType]: selectedResources.length }));
       const selectedNames = resourceOptions
-        .filter((item) => selectedResources.includes('id' in item ? String(item.id) : 'workflowId' in item ? String(item.workflowId) : String(item.kbId)))
+        .filter((item) => selectedResources.includes('id' in item ? String(item.id) : String(item.workflowId)))
         .map((item) => item.name);
       setResourceNames((current) => ({ ...current, [resourceType]: selectedNames }));
       setResourceType(undefined);
@@ -206,7 +214,7 @@ export default function AgentEditPage() {
       setPreviewRunning(false);
     }
   };
-  if (loading) return <Spin />;
+  if (loading) return <LoadingState mode="page" />;
   return (
     <Layout.Content className={`agent-edit${previewOpen ? ' agent-edit-preview-open' : ''}`}>
       <Space direction="vertical" size={22} style={{ width: '100%' }}>
@@ -280,7 +288,7 @@ export default function AgentEditPage() {
                   <Typography.Text type="secondary">
                     {resourceNames['knowledge-bases'].length ? resourceNames['knowledge-bases'].join('、') : '暂未绑定'}
                   </Typography.Text>
-                  <Button type="link" onClick={() => void openResources('knowledge-bases')}>
+                  <Button type="link" onClick={() => setBindingOpen(true)}>
                     管理绑定
                   </Button>
                 </Card>
@@ -318,7 +326,7 @@ export default function AgentEditPage() {
                   style={{ height: '100%' }}
                   bodyStyle={{ display: 'flex', flexDirection: 'column', height: 'calc(100% - 57px)' }}
                 >
-                  <div style={{ flex: 1, minHeight: 320, overflowY: 'auto', padding: 12, background: '#fafafa' }}>
+                  <div style={{ flex: 1, minHeight: 320, overflowY: 'auto', padding: 12, background: token.colorFillAlter }}>
                     {previewMessages.length === 0 && <Typography.Text type="secondary">保存草稿后，在这里测试 Agent 效果</Typography.Text>}
                     {previewMessages.map((item, index) => (
                       <div key={index} style={{ marginBottom: 10, textAlign: item.role === 'user' ? 'right' : 'left' }}>
@@ -351,9 +359,19 @@ export default function AgentEditPage() {
             </Space>
           </div>
         </Form>
+
+        {/* 知识库绑定抽屉：后端 PUT /agents/{id}/knowledge-bases 是全量覆盖语义 */}
+        <KnowledgeBindingDrawer
+          agentId={agentId}
+          open={bindingOpen}
+          onClose={() => setBindingOpen(false)}
+          onSaved={() => {
+            void loadResourceNames().catch(() => message.error('资源名称刷新失败，请刷新后重试'));
+          }}
+        />
       </Space>
       <Modal
-        title={resourceType === 'plugins' ? '绑定插件' : resourceType === 'knowledge-bases' ? '绑定知识库' : '绑定工作流'}
+        title={resourceType === 'plugins' ? '绑定插件' : '绑定工作流'}
         open={Boolean(resourceType)}
         onCancel={() => setResourceType(undefined)}
         onOk={() => void saveResources()}
@@ -366,9 +384,7 @@ export default function AgentEditPage() {
           onChange={setSelectedResources}
           options={resourceOptions.map((item) => 'id' in item
             ? { value: String(item.id), label: `${item.name} · ${item.code}` }
-            : 'workflowId' in item
-              ? { value: String(item.workflowId), label: `${item.name} · ${item.code}` }
-              : { value: String(item.kbId), label: item.name })}
+            : { value: String(item.workflowId), label: `${item.name} · ${item.code}` })}
           placeholder="选择可用资源"
           style={{ width: '100%' }}
           optionFilterProp="label"
