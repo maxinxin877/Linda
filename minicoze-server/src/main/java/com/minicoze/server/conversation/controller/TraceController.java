@@ -10,7 +10,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.minicoze.server.common.Result;
 import com.minicoze.server.conversation.service.TraceService;
+import com.minicoze.server.conversation.service.TraceStatsService;
 import com.minicoze.server.conversation.vo.TraceVO;
+import com.minicoze.server.conversation.vo.WorkbenchStatsVO;
 import com.minicoze.server.knowledge.service.RetrieveTraceQueryService;
 import com.minicoze.server.knowledge.vo.RetrieveTraceVO;
 import com.minicoze.server.plugin.service.PluginInvocationQueryService;
@@ -42,15 +44,18 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 public class TraceController {
 
     private final TraceService traceService;
+    private final TraceStatsService traceStatsService;
     private final PluginInvocationQueryService pluginInvocationQueryService;
     private final RetrieveTraceQueryService retrieveTraceQueryService;
     private final WorkflowRunQueryService workflowRunQueryService;
 
     public TraceController(TraceService traceService,
+            TraceStatsService traceStatsService,
             PluginInvocationQueryService pluginInvocationQueryService,
             RetrieveTraceQueryService retrieveTraceQueryService,
             WorkflowRunQueryService workflowRunQueryService) {
         this.traceService = traceService;
+        this.traceStatsService = traceStatsService;
         this.pluginInvocationQueryService = pluginInvocationQueryService;
         this.retrieveTraceQueryService = retrieveTraceQueryService;
         this.workflowRunQueryService = workflowRunQueryService;
@@ -123,6 +128,20 @@ public class TraceController {
             @PathVariable String traceId) {
         requireOwnedTrace(traceId);
         return Result.success(workflowRunQueryService.listByTraceId(traceId));
+    }
+
+    /** GET /api/traces/stats 工作台运行统计（当前用户，按时间窗口） */
+    @Operation(summary = "运行统计",
+            description = "统计当前用户在最近 N 天内的顶层链路：总数、成功/失败/中断/进行中、"
+                    + "成功率、token 总量与均值、平均首 token、平均/中位/P95 耗时，以及按天趋势。"
+                    + "只统计顶层链路（不含工具与工作流内部子链路）。"
+                    + "成功率的分母是已结束链路（排除进行中）。")
+    @GetMapping("/stats")
+    public Result<WorkbenchStatsVO> stats(
+            @Parameter(description = "统计窗口天数，1..90，默认 7；超出范围自动夹紧")
+            @RequestParam(required = false, defaultValue = "7") int days) {
+        Long userId = CurrentUserHolder.requireUserId();
+        return Result.success(traceStatsService.stats(userId, days));
     }
 
     /**
