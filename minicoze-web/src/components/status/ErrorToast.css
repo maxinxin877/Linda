@@ -1,0 +1,18 @@
+.app-error-toast {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  z-index: 10000;
+  width: min(560px, calc(100vw - 32px));
+  transform: translateX(-50%);
+}
+
+.app-error-toast .ant-alert {
+  border-radius: 12px;
+  box-shadow: 0 12px 36px rgba(82, 45, 63, 0.2);
+}
+
+.app-error-toast .ant-alert-description {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

@@ -52,13 +52,17 @@ export function createPluginTool(
 /**
  * 测试工具执行：POST /plugins/{id}/tools/{toolId}/test
  *
- * ⚠️ 后端 PluginServiceImpl.testTool 全程不发一次 HTTP，也不查任何执行器：
- * success 恒为 true、durationMs 恒为 85，args 里含 city 才回 {city, temp:22, condition:"晴天"}，
- * 否则回 {result:"模拟执行成功"}。界面上要照实标注，别当成真执行。
+ * 真实执行：后端 PluginServiceImpl.testTool 会把 args 转发到本机 Python 执行器
+ * POST http://localhost:8000/ai/tools/{插件code__工具code}/invoke，由 Python 真的联网跑，
+ * durationMs 是实测值。注意工具名是拼出来的：库里 plugin_tool.code 存裸名（get_weather），
+ * Python 注册表的 key 是全名（weather__get_weather），拼接规则在 Java 侧。
  *
- * 但它也**不是无条件成功**：造数据之前先跑 validateArgs，缺必填照样抛 code 40000
- * （HTTP 仍是 200，因为 40000 在 ErrorCode 里映射的就是 200）。
- * 所以「模拟执行」这条路也能红，红的原因是入参没过校验，不是工具没接通。
+ * Python 侧目前只注册了 4 个内置实现：system__get_current_time、system__echo_text、
+ * weather__get_weather、search__web_search。其余工具（含自建工具）会拿到 404，
+ * 后端把它转成 success=false + error 文案，HTTP 仍是 200，所以走 result 分支不进 requestError。
+ * Python 服务没启动时同理，是执行失败而不是请求失败。
+ *
+ * 缺必填参数仍会在转发之前被 validateArgs 拦下，抛 code 40000（HTTP 仍是 200）。
  * 这是插件页唯一的工具执行入口。
  */
 export function testTool(

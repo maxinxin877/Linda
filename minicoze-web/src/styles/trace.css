@@ -1,0 +1,845 @@
+/*
+ * 链路追踪页样式。
+ *
+ * 只作用于 .trace-page 之下，用 --trace-* 变量而不是改全局 token：
+ * 外壳是粉色 + 圆角卡的统一样式，链路页需要的是一块"墨线画布"，
+ * 改全局会把整套 UI 都拖进去。
+ *
+ * 结构约定：
+ * - 层级靠缩进、字号与留白，不靠阴影/圆角差异（圆角一律 8px，跟外壳一致）；
+ * - 分隔靠 1px 实线 --trace-rule，唯一的高亮是品牌粉，且只给"当前选中"与"运行中"；
+ * - 数据（时长、token、id）用等宽 + tabular-nums，让数字能纵向对齐扫列；
+ * - 留白只用 --trace-s1..s6 这六级，避免到处是 13px/11px 这种一次性数值。
+ */
+
+.trace-page {
+  --trace-ink: #1b1f24;
+  --trace-ink-2: #4d5560;
+  --trace-ink-3: #6a7382;
+  --trace-rule: #e6e9ee;
+  --trace-rule-soft: #f2f4f7;
+  --trace-canvas: #fcfcfd;
+  --trace-bar: #78899e;
+  --trace-bar-neutral: #b0bac7;
+  --trace-success: #2e9c74;
+  --trace-failed: #d8503c;
+  --trace-running: #ed9ac6;
+  --trace-brand: #ed9ac6;
+  --trace-label-w: 244px;
+  --trace-dur-w: 84px;
+  --trace-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono',
+    monospace;
+
+  /* 四级即可覆盖这页的全部间隔：4 用于行内贴合，8 用于同一组，12 用于分组之间，24 用于分区间 */
+  --trace-s1: 4px;
+  --trace-s2: 8px;
+  --trace-s3: 12px;
+  --trace-s4: 16px;
+  --trace-s5: 24px;
+  --trace-s6: 32px;
+
+  /*
+   * 外壳给内容区留了 160px 竖向开销（64 头部 + 24 外边距 + 24 内边距 + 24 内边距 + 24 外边距），
+   * 页面正好撑满剩下的高度：短内容不会飘在上半屏，也不会多滚 48px。
+   * 数值写死是因为 .ant-layout-content 高度是 auto，子元素 height:100% 解析不出来。
+   */
+  min-height: calc(100vh - 160px);
+  padding: var(--trace-s3) var(--trace-s5) var(--trace-s5);
+  display: flex;
+  flex-direction: column;
+}
+
+/*
+ * 不再限制最大宽度：时间轴是测量面，屏幕越宽分辨率越高，
+ * 1560 的居中上限在 2K 屏上会凭空留出两侧各 384px 的空白。
+ */
+.trace-shell {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---------- 头部：一行压住全部结论 ---------- */
+
+.trace-head {
+  display: flex;
+  align-items: center;
+  gap: var(--trace-s3);
+  flex-wrap: wrap;
+  padding-bottom: var(--trace-s3);
+  border-bottom: 1px solid var(--trace-rule);
+}
+
+.trace-head__back {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 13px;
+  color: var(--trace-ink-2);
+  cursor: pointer;
+}
+
+.trace-head__back:hover {
+  color: var(--trace-brand);
+}
+
+.trace-head__id {
+  font-family: var(--trace-mono);
+  font-size: 12px;
+  color: var(--trace-ink-3);
+  letter-spacing: 0.01em;
+}
+
+.trace-head__metrics {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.trace-head__metric {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.trace-head__metric b {
+  font-family: var(--trace-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--trace-ink);
+}
+
+.trace-head__metric--hero b {
+  font-size: 21px;
+}
+
+.trace-head__metric--hero b.is-slow {
+  color: var(--trace-failed);
+}
+
+.trace-head__metric span {
+  font-size: 12px;
+  color: var(--trace-ink-3);
+}
+
+/* ---------- 一行元信息，不做成卡片 ---------- */
+
+.trace-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: var(--trace-s2) 0 var(--trace-s3);
+  border-bottom: 1px solid var(--trace-rule);
+}
+
+.trace-meta__item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  padding-right: 16px;
+}
+
+.trace-meta__item + .trace-meta__item {
+  padding-left: 16px;
+  border-left: 1px solid var(--trace-rule);
+}
+
+.trace-meta__label {
+  color: var(--trace-ink-3);
+}
+
+.trace-meta__value {
+  font-family: var(--trace-mono);
+  color: var(--trace-ink-2);
+  word-break: break-all;
+}
+
+/* ---------- 主体：画布 + 检视 ---------- */
+
+/*
+ * 主体吃掉头部与元信息行剩下的全部高度：
+ * 链路页的理想状态是"一条链路一屏看完"，短链路不该在下方留半屏白，
+ * 长链路也不该把整页顶出滚动条 —— 溢出交给画布内部滚动。
+ */
+.trace-layout {
+  display: flex;
+  align-items: stretch;
+  gap: var(--trace-s4);
+  margin-top: var(--trace-s4);
+  flex: 1;
+  min-height: 0;
+}
+
+.trace-layout__canvas {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.trace-canvas {
+  background: var(--trace-canvas);
+  border: 1px solid var(--trace-rule);
+  border-radius: 8px;
+  overflow: hidden;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.trace-canvas__axis {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  border-bottom: 1px solid var(--trace-rule);
+  font-size: 11px;
+  color: var(--trace-ink-3);
+}
+
+.trace-canvas__axis-spacer {
+  width: var(--trace-label-w);
+  flex: none;
+  padding-left: 10px;
+}
+
+.trace-canvas__axis-ticks {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  height: 100%;
+}
+
+/*
+ * 刻度用绝对定位而不是 flex 均分：flex 均分给出的是 1/5 栅格，
+ * 而网格线画在 1/4 栅格上，两者错开后标签就落不到线上。
+ * 这里改成 0 / 25 / 50 / 75 / 100% 五个点，首尾各自贴边。
+ */
+.trace-canvas__tick {
+  position: absolute;
+  top: 50%;
+  font-family: var(--trace-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.trace-canvas__axis-dur {
+  width: var(--trace-dur-w);
+  flex: none;
+  text-align: right;
+  padding-right: 10px;
+}
+
+.trace-canvas__rows {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* 行少时不要被拉伸：行高固定，空出来的部分交给下面的绘图区网格 */
+  justify-content: flex-start;
+}
+
+/*
+ * 行用完之后的剩余高度。它铺同样的 1/4 竖线，把这块空间交代成"绘图区"而不是"忘了填的白"，
+ * 顺带让轴线到底部是通的 —— 只有 3 行时那 700px 才不至于看着像样式没写完。
+ */
+.trace-canvas__plot-fill {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin-left: var(--trace-label-w);
+  margin-right: var(--trace-dur-w);
+  background-image: linear-gradient(to right, var(--trace-rule) 1px, transparent 1px);
+  background-size: 25% 100%;
+  background-repeat: repeat-x;
+}
+
+.trace-ttft-axis {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--trace-brand);
+  opacity: 0.55;
+}
+
+.trace-ttft-axis-label {
+  position: absolute;
+  bottom: var(--trace-s2);
+  transform: translateX(6px);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--trace-ink-3);
+  white-space: nowrap;
+}
+
+.trace-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--trace-rule-soft);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.trace-row:last-child {
+  border-bottom: 0;
+}
+
+.trace-row:hover {
+  background: #f7f8fa;
+}
+
+.trace-row[aria-current='true'] {
+  background: #fdf2f7;
+  /*
+   * 选中用一圈 1px 内描边，不用左侧色条：
+   * 左侧色条是列表项的通用反面模式，而整圈描边同时说清"这一行"和"它的范围"。
+   */
+  outline: 1px solid rgba(237, 154, 198, 0.75);
+  outline-offset: -1px;
+}
+
+.trace-row:focus-visible {
+  outline: 2px solid var(--trace-brand);
+  outline-offset: -2px;
+}
+
+.trace-row--conversation {
+  height: 48px;
+  background: #ffffff;
+}
+
+.trace-row--conversation:hover {
+  background: #fbfcfd;
+}
+
+.trace-row__label {
+  width: var(--trace-label-w);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 10px;
+  overflow: hidden;
+}
+
+.trace-row--node .trace-row__label {
+  opacity: 0.92;
+}
+
+.trace-row__kind {
+  flex: none;
+  font-size: 11px;
+  color: var(--trace-ink-3);
+  letter-spacing: 0.02em;
+}
+
+.trace-row__title {
+  font-size: 13px;
+  color: var(--trace-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trace-row--conversation .trace-row__title {
+  font-weight: 600;
+}
+
+.trace-row__sub {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--trace-mono);
+  font-size: 11px;
+  color: var(--trace-ink-3);
+}
+
+.trace-row__track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  /*
+   * 刻度线：一条 1/4 栅格的重复线（0/25/50/75%），加一条贴右边的线（100%）。
+   * 只用 background 而不是额外 DOM：行数可能上百，逐行插节点不划算。
+   */
+  background-image:
+    linear-gradient(to right, var(--trace-rule) 1px, transparent 1px),
+    linear-gradient(to left, var(--trace-rule) 1px, transparent 1px);
+  background-size:
+    25% 100%,
+    1px 100%;
+  background-position:
+    0 0,
+    right 0;
+  background-repeat: repeat-x, no-repeat;
+}
+
+.trace-row__duration {
+  width: var(--trace-dur-w);
+  flex: none;
+  padding-right: 10px;
+  text-align: right;
+  font-family: var(--trace-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--trace-ink-2);
+}
+
+.trace-bar {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 12px;
+  min-width: 3px;
+  border-radius: 3px;
+}
+
+.trace-row--conversation .trace-bar {
+  height: 18px;
+  border-radius: 4px;
+}
+
+.trace-bar--success {
+  background: var(--trace-bar);
+}
+
+.trace-bar--failed {
+  background: var(--trace-failed);
+}
+
+.trace-bar--running {
+  background: var(--trace-running);
+}
+
+.trace-bar--neutral {
+  background: var(--trace-bar-neutral);
+}
+
+/* 等待首 token：斜纹表示"这段时间里有活动但没有逐次记录" */
+.trace-bar--wait {
+  background-image: repeating-linear-gradient(
+    45deg,
+    #e3e9f0 0 6px,
+    #f2f6fa 6px 12px
+  );
+  border: 1px solid #dbe2ea;
+}
+
+.trace-bar--gen {
+  background: var(--trace-bar);
+}
+
+.trace-bar__label {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  white-space: nowrap;
+  color: #ffffff;
+}
+
+.trace-bar--wait .trace-bar__label {
+  color: var(--trace-ink-2);
+}
+
+.trace-ttft-mark {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--trace-brand);
+}
+
+/* ---------- 检视面板 ---------- */
+
+.trace-inspector {
+  width: 388px;
+  min-width: 0;
+  flex: none;
+  /*
+   * 面板跟着画布一起撑满高度，内容多时内部滚动。
+   * 不再用 sticky：父级已经定高，sticky 在定高容器里只会退化成普通块。
+   */
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #ffffff;
+  border: 1px solid var(--trace-rule);
+  border-radius: 8px;
+}
+
+.trace-inspector__head {
+  padding: var(--trace-s3) var(--trace-s4) var(--trace-s3);
+  border-bottom: 1px solid var(--trace-rule);
+}
+
+.trace-inspector__kind {
+  font-size: 11px;
+  color: var(--trace-ink-3);
+  margin-bottom: 3px;
+}
+
+.trace-inspector__title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--trace-ink);
+  word-break: break-word;
+  line-height: 1.35;
+}
+
+.trace-inspector__body {
+  padding: var(--trace-s3) var(--trace-s4) var(--trace-s4);
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.trace-inspector__error {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--trace-failed);
+  background: #fdf3f1;
+  color: var(--trace-failed);
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.trace-field {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.trace-field__label {
+  color: var(--trace-ink-3);
+}
+
+.trace-field__value {
+  font-family: var(--trace-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--trace-ink);
+  word-break: break-all;
+}
+
+.trace-tag-mono {
+  font-family: var(--trace-mono);
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+
+.trace-json {
+  margin-top: 12px;
+}
+
+.trace-json__head {
+  font-size: 12px;
+  color: var(--trace-ink-3);
+  margin-bottom: 6px;
+}
+
+.trace-inspector__body pre {
+  font-family: var(--trace-mono);
+  font-size: 11.5px;
+}
+
+.trace-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.trace-chip {
+  font-family: var(--trace-mono);
+  font-size: 11px;
+  color: var(--trace-ink-2);
+  padding: 2px 7px;
+  border: 1px solid var(--trace-rule);
+  border-radius: 4px;
+}
+
+/* ---------- 列表页 ---------- */
+
+.trace-table-wrap {
+  border: 1px solid var(--trace-rule);
+  border-radius: 8px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.trace-table__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-top: 1px solid var(--trace-rule);
+}
+
+.trace-strip {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--trace-s5);
+  padding: var(--trace-s2) 0 var(--trace-s4);
+  border-bottom: 1px solid var(--trace-rule);
+}
+
+.trace-strip__item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.trace-strip__value {
+  font-family: var(--trace-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--trace-ink);
+  line-height: 1.1;
+}
+
+.trace-strip__value--failed {
+  color: var(--trace-failed);
+}
+
+.trace-strip__label {
+  font-size: 12px;
+  color: var(--trace-ink-3);
+}
+
+.trace-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--trace-s2);
+  flex-wrap: wrap;
+  padding: var(--trace-s3) 0;
+}
+
+.trace-table .ant-table {
+  background: transparent;
+}
+
+.trace-table .ant-table-thead > tr > th {
+  background: transparent;
+  border-bottom: 1px solid var(--trace-rule);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--trace-ink-3);
+}
+
+.trace-table .ant-table-tbody > tr > td {
+  border-bottom: 1px solid var(--trace-rule-soft);
+  font-size: 13px;
+}
+
+/*
+ * 异常行靠整行淡底 + 状态标签被读到，不靠左侧色条。
+ * 左侧 2px 色边是"AI 生成界面"最容易被认出的标记，而且它只在第一列占位；
+ * 换成一整行的底色，反而更容易在扫视时被眼睛抓住。
+ * antd 的行底色实际由 td 承担，所以两处都写。
+ */
+.trace-table .ant-table-tbody > tr.trace-row--FAILED,
+.trace-table .ant-table-tbody > tr.trace-row--TIMEOUT {
+  background: #fff8f7;
+}
+
+.trace-table .ant-table-tbody > tr.trace-row--FAILED > td,
+.trace-table .ant-table-tbody > tr.trace-row--TIMEOUT > td {
+  background: #fff8f7;
+}
+
+.trace-table .ant-table-tbody > tr.trace-row--FAILED > td:hover,
+.trace-table .ant-table-tbody > tr.trace-row--TIMEOUT > td:hover {
+  background: #fff1ee;
+}
+
+.trace-table .ant-table-tbody > tr.trace-row--RUNNING > td {
+  background: #fdf9fb;
+}
+
+/* 行内时长条：按当页最慢值归一，异常行自己会戳出来 */
+.trace-dur {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.trace-dur__track {
+  position: relative;
+  flex: 1;
+  min-width: 40px;
+  height: 6px;
+  border-radius: 3px;
+  background: #f0f2f5;
+  overflow: hidden;
+}
+
+.trace-dur__fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 3px;
+  background: var(--trace-bar);
+}
+
+.trace-dur__fill--failed {
+  background: var(--trace-failed);
+}
+
+.trace-dur__fill--running {
+  background: var(--trace-running);
+}
+
+.trace-dur__value {
+  width: 54px;
+  text-align: right;
+  font-family: var(--trace-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--trace-ink-2);
+}
+
+.trace-input-cell {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--trace-ink);
+}
+
+.trace-count-cell {
+  display: flex;
+  gap: var(--trace-s2);
+  font-family: var(--trace-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--trace-ink-2);
+}
+
+.trace-count-cell b {
+  font-weight: 600;
+  color: var(--trace-ink);
+}
+
+.trace-empty-hint {
+  padding: var(--trace-s5) 0;
+  text-align: center;
+  color: var(--trace-ink-3);
+  font-size: 13px;
+}
+
+/*
+ * 浏览器自带的表面也算设计的一部分：选中色、滚动条都用这页的调色板，
+ * 否则一拖动检视面板就露出一条系统灰蓝滚动条，前面所有细线都白做了。
+ */
+.trace-page ::selection {
+  background: #f8d6e7;
+  color: var(--trace-ink);
+}
+
+.trace-canvas__rows::-webkit-scrollbar,
+.trace-inspector__body::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.trace-canvas__rows::-webkit-scrollbar-thumb,
+.trace-inspector__body::-webkit-scrollbar-thumb {
+  background: #d9dfe7;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 6px;
+}
+
+.trace-canvas__rows::-webkit-scrollbar-thumb:hover,
+.trace-inspector__body::-webkit-scrollbar-thumb:hover {
+  background: #c2cad5;
+  background-clip: content-box;
+}
+
+.trace-canvas__rows::-webkit-scrollbar-track,
+.trace-inspector__body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- 响应式 ---------- */
+
+/*
+ * 宽屏不需要"更大"，需要"更用得满"：取消居中上限之后，
+ * 标签列与检视面板按比例放大，免得一条 2000px 长的轴只配 244px 文字。
+ */
+@media (min-width: 1800px) {
+  .trace-page {
+    --trace-label-w: 288px;
+    --trace-dur-w: 96px;
+  }
+
+  .trace-inspector {
+    width: 432px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .trace-layout {
+    flex-direction: column;
+  }
+
+  .trace-inspector {
+    width: 100%;
+  }
+
+  /* 窄屏下画布不再吃满剩余高度，否则行少时会被拉成一大片空白 */
+  .trace-canvas__rows {
+    flex: none;
+    overflow-y: visible;
+  }
+}
+
+@media (max-width: 720px) {
+  .trace-page {
+    --trace-label-w: 150px;
+    --trace-dur-w: 64px;
+    padding: var(--trace-s3);
+  }
+
+  .trace-head__metrics {
+    margin-left: 0;
+    gap: 12px;
+    width: 100%;
+  }
+
+  .trace-row__sub {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trace-row {
+    transition: none;
+  }
+}

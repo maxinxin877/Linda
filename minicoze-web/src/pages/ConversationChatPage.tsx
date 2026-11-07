@@ -1,0 +1,1201 @@
+// minicoze-web/src/pages/ConversationChatPage.tsx
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  DownOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  PlusOutlined,
+  RobotOutlined
+} from '@ant-design/icons';
+import { Orb } from '@yogesharc/thinking-orbs';
+import { Alert, Button, Input, List, Spin, Tag } from 'antd';
+import { getAgents, type AgentItem } from '../api/agents';
+import { streamChat } from '../api/chat';
+import {
+  getConversationMessages,
+  getConversations,
+  type ConversationMessage,
+  type ConversationSummary
+} from '../api/conversations';
+import AgentPickerModal from '../components/AgentPickerModal';
+import ConversationHistory from '../components/ConversationHistory';
+import {
+  DEFAULT_MOCK_AGENT_ID,
+  MOCK_AGENTS,
+  streamMockChat,
+  type ChatMessage,
+  type ChatReference,
+  type ChatSession,
+  type ChatToolCall
+} from '../mocks/chatMock';
+import { message } from '../utils/message';
+import { ChatStreamError, type SseHandlers } from '../utils/sse';
+import '../styles/ChatPage.css';
+
+const USE_MOCK_CHAT = import.meta.env.VITE_CHAT_MODE === 'mock';
+
+const CONVERSATION_PAGE_SIZE = 20;
+const MESSAGE_PAGE_SIZE = 50;
+
+type ActiveWorkStatus = 'reasoning' | 'searching' | 'using_tool';
+type ResultState = 'active' | 'success' | 'failed' | 'stopped';
+
+// Lucide 未以包依赖形式存在于当前项目，这里仅保留需求指定的三个官方图标几何。
+const WORK_STATUS_ICONS: Record<
+  ActiveWorkStatus,
+  { paths: string[]; circles?: Array<[number, number, number]> }
+> = {
+  reasoning: {
+    paths: [
+      'M12 13h4',
+      'M12 18h6a2 2 0 0 1 2 2v1',
+      'M12 8h8',
+      'M12 9a4.17 4.17 0 0 1-3 4',
+      'M16 8V5a2 2 0 0 1 2-2',
+      'M6 18a4 4 0 0 1-2-7.465',
+      'M6.004 5.125a4 4 0 0 0-2.526 5.77',
+      'M6.294 6.294A3 3 0 1 1 12 5v13a4 4 0 1 1-7.967-.518'
+    ],
+    circles: [
+      [16, 13, 0.5],
+      [18, 3, 0.5],
+      [20, 21, 0.5],
+      [20, 8, 0.5]
+    ]
+  },
+  searching: {
+    paths: [
+      'M12 5v16',
+      'M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z'
+    ]
+  },
+  using_tool: {
+    paths: [
+      'M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z',
+      'm2 22 3-3',
+      'M7.5 13.5 10 11',
+      'M10.5 16.5 13 14',
+      'm18 3-4 4h6l-4 4'
+    ]
+  }
+};
+
+function WorkStatusIcon({ status }: { status: ActiveWorkStatus }) {
+  const icon = WORK_STATUS_ICONS[status];
+
+  return (
+    <svg
+      className={`chat-status-icon chat-status-icon--${status}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <g className="chat-status-icon__base">
+        {icon.paths.map((path) => (
+          <path key={path} d={path} />
+        ))}
+        {icon.circles?.map(([cx, cy, r]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} />)}
+      </g>
+    </svg>
+  );
+}
+
+function AnimatedStatusIcon({
+  status,
+  animated
+}: {
+  status: ActiveWorkStatus;
+  animated: boolean;
+}) {
+  const icon = WORK_STATUS_ICONS[status];
+
+  return (
+    <span className={`chat-status-icon-wrap${animated ? ' chat-status-icon-wrap--active' : ''}`}>
+      <WorkStatusIcon status={status} />
+      {animated && (
+        <svg
+          className="chat-status-icon__pulse"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          {icon.paths.map((path) => (
+            <path key={path} d={path} />
+          ))}
+        </svg>
+      )}
+    </span>
+  );
+}
+
+function isKnowledgeTool(toolName: string): boolean {
+  return toolName === 'knowledge_search' || toolName === '知识库检索';
+}
+
+function findLastKnowledgeToolIndex(toolCalls: NonNullable<ChatMessage['toolCalls']>): number {
+  for (let index = toolCalls.length - 1; index >= 0; index -= 1) {
+    if (isKnowledgeTool(toolCalls[index].toolName)) return index;
+  }
+  return -1;
+}
+
+function getKnowledgeResultCount(tool: NonNullable<ChatMessage['toolCalls']>[number]): number {
+  const output =
+    tool.output !== null && typeof tool.output === 'object'
+      ? (tool.output as Record<string, unknown>)
+      : null;
+  const chunks = Array.isArray(output?.chunks) ? output.chunks.length : 0;
+  return Math.max(tool.references?.length ?? 0, chunks);
+}
+
+function ResultCard({
+  icon,
+  title,
+  meta,
+  state,
+  children
+}: {
+  icon: 'searching' | 'using_tool';
+  title: string;
+  meta?: string;
+  state: ResultState;
+  children: ReactNode;
+}) {
+  return (
+    <details className={`chat-result-card chat-result-card--${state}`}>
+      <summary className="chat-result-card__summary">
+        <AnimatedStatusIcon status={icon} animated={state === 'active'} />
+        <span className="chat-result-card__title">{title}</span>
+        {meta && <span className="chat-result-card__meta">{meta}</span>}
+        <DownOutlined className="chat-result-card__chevron" />
+      </summary>
+      <div className="chat-result-card__body">{children}</div>
+    </details>
+  );
+}
+
+function ReferenceList({ references }: { references: ChatReference[] }) {
+  return (
+    <div className="chat-reference-list">
+      {references.map((reference, index) => (
+        <div key={`${reference.chunkId}-${index}`} className="chat-reference-item">
+          <strong>{reference.documentName ?? '未命名文档'}</strong>
+          <span>Chunk：{reference.chunkId}</span>
+          {reference.score !== null && <span>相关度：{reference.score}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function knowledgeResultState(
+  status: ChatMessage['status'],
+  toolStatus: NonNullable<ChatMessage['toolCalls']>[number]['status']
+): ResultState {
+  if (toolStatus === 'FAILED') return 'failed';
+  if (toolStatus === 'SUCCESS') return 'success';
+  if (status === 'error') return 'stopped';
+  if (status === 'completed' || status === 'stopped') return 'stopped';
+  return 'active';
+}
+
+function KnowledgeResultCard({
+  tool,
+  messageStatus
+}: {
+  tool: NonNullable<ChatMessage['toolCalls']>[number];
+  messageStatus: ChatMessage['status'];
+}) {
+  const state = knowledgeResultState(messageStatus, tool.status);
+  const count = getKnowledgeResultCount(tool);
+  const query = typeof tool.arguments.query === 'string' ? tool.arguments.query : null;
+
+  return (
+    <ResultCard
+      icon="searching"
+      title={state === 'active' ? '正在检索知识库' : '知识库检索'}
+      meta={state === 'active' ? undefined : state === 'failed' ? '检索失败' : `${count} 条结果`}
+      state={state}
+    >
+      {query && (
+        <div className="chat-result-card__row">
+          <span>检索内容</span>
+          <strong>{query}</strong>
+        </div>
+      )}
+      {tool.references && tool.references.length > 0 && (
+        <ReferenceList references={tool.references} />
+      )}
+      {tool.output !== undefined && tool.output !== null && (
+        <div className="chat-result-card__row">
+          <span>检索返回</span>
+          <pre>{formatValue(tool.output)}</pre>
+        </div>
+      )}
+      {tool.error && <div className="chat-result-card__error">{tool.error}</div>}
+    </ResultCard>
+  );
+}
+
+function ToolResultCard({
+  tool,
+  messageStatus
+}: {
+  tool: NonNullable<ChatMessage['toolCalls']>[number];
+  messageStatus: ChatMessage['status'];
+}) {
+  const state =
+    tool.status === 'FAILED'
+      ? 'failed'
+      : tool.status === 'SUCCESS'
+        ? 'success'
+        : messageStatus === 'streaming'
+          ? 'active'
+          : 'stopped';
+  const meta =
+    state === 'active'
+      ? undefined
+      : state === 'success'
+        ? '已完成'
+        : state === 'failed'
+          ? '失败'
+          : '未完成';
+
+  return (
+    <ResultCard
+      icon="using_tool"
+      title={state === 'active' ? `正在调用插件 · ${tool.toolName}` : tool.toolName || '插件调用'}
+      meta={meta}
+      state={state}
+    >
+      {Object.keys(tool.arguments).length > 0 && (
+        <div className="chat-result-card__row">
+          <span>调用参数</span>
+          <pre>{formatValue(tool.arguments)}</pre>
+        </div>
+      )}
+      {tool.output !== undefined && tool.output !== null && (
+        <div className="chat-result-card__row">
+          <span>执行结果</span>
+          <pre>{formatValue(tool.output)}</pre>
+        </div>
+      )}
+      {tool.durationMs !== undefined && (
+        <div className="chat-result-card__row">
+          <span>耗时</span>
+          <strong>{tool.durationMs}ms</strong>
+        </div>
+      )}
+      {tool.error && <div className="chat-result-card__error">{tool.error}</div>}
+    </ResultCard>
+  );
+}
+
+function AssistantOutput({ item }: { item: ChatMessage }) {
+  const streaming = item.status === 'streaming';
+  const attachedReferenceIds = new Set(
+    (item.toolCalls ?? []).flatMap((tool) =>
+      (tool.references ?? []).map((reference) => reference.chunkId)
+    )
+  );
+  const orphanReferences = (item.references ?? []).filter(
+    (reference) => !attachedReferenceIds.has(reference.chunkId)
+  );
+
+  return (
+    <div className={`chat-message__bubble chat-answer${streaming ? ' chat-answer--streaming' : ''}`}>
+      <div className="chat-answer__content">
+        <AnimatedStatusIcon status="reasoning" animated={streaming} />
+        <div className="chat-answer__text">
+          {item.content || (streaming ? '正在生成回答...' : '')}
+        </div>
+      </div>
+
+      {item.reasoning && (
+        <details className="chat-reasoning">
+          <summary>思考过程</summary>
+          <div>{item.reasoning}</div>
+        </details>
+      )}
+
+      {item.toolCalls?.map((tool) =>
+        isKnowledgeTool(tool.toolName) ? (
+          <KnowledgeResultCard
+            key={tool.toolCallId}
+            tool={tool}
+            messageStatus={item.status}
+          />
+        ) : (
+          <ToolResultCard key={tool.toolCallId} tool={tool} messageStatus={item.status} />
+        )
+      )}
+
+      {orphanReferences.length > 0 && (
+        <ResultCard
+          icon="searching"
+          title="知识库检索"
+          meta={`${orphanReferences.length} 条结果`}
+          state="success"
+        >
+          <ReferenceList references={orphanReferences} />
+        </ResultCard>
+      )}
+
+      {item.status === 'stopped' && <Tag className="chat-status">已停止生成</Tag>}
+      {item.status === 'error' && item.errorMessage && (
+        <Tag className="chat-status" color="error">
+          {item.errorMessage}
+        </Tag>
+      )}
+    </div>
+  );
+}
+
+function createMessageId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function createTraceId(): string {
+  return crypto.randomUUID().replace(/-/g, '');
+}
+
+function updateMessage(
+  messages: ChatMessage[],
+  messageId: string,
+  updater: (message: ChatMessage) => ChatMessage
+): ChatMessage[] {
+  return messages.map((message) => (message.id === messageId ? updater(message) : message));
+}
+
+function formatValue(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+function toChatMessages(messages: ConversationMessage[]): ChatMessage[] {
+  return [...messages]
+    .sort((left, right) => left.seq - right.seq)
+    .map((message) => {
+      const references = message.references?.map((reference) => ({ ...reference }));
+      const toolCalls: ChatToolCall[] | undefined = message.toolCalls?.map((tool) => ({
+        toolCallId: tool.toolCallId,
+        toolName: tool.toolName,
+        arguments: tool.arguments ?? {},
+        status: tool.status,
+        output: tool.output,
+        error: tool.error,
+        durationMs: tool.durationMs
+      }));
+      const lastKnowledgeIndex = toolCalls ? findLastKnowledgeToolIndex(toolCalls) : -1;
+
+      if (lastKnowledgeIndex >= 0 && references && references.length > 0) {
+        toolCalls![lastKnowledgeIndex] = {
+          ...toolCalls![lastKnowledgeIndex],
+          references
+        };
+      }
+
+      return {
+        id: message.id,
+        role: message.role === 'USER' ? 'user' : 'assistant',
+        content: message.content,
+        reasoning: message.reasoning ?? undefined,
+        status:
+          message.status === 'STREAMING'
+            ? 'streaming'
+            : message.status === 'ERROR'
+              ? 'error'
+              : message.status === 'STOPPED'
+                ? 'stopped'
+                : 'completed',
+        serverMessageId: message.id,
+        seq: message.seq,
+        toolCalls,
+        references,
+        errorMessage: message.errorMessage ?? undefined
+      } satisfies ChatMessage;
+    });
+}
+
+function mergeChatMessages(
+  earlierMessages: ChatMessage[],
+  currentMessages: ChatMessage[]
+): ChatMessage[] {
+  const messagesById = new Map<string, ChatMessage>();
+
+  for (const message of [...earlierMessages, ...currentMessages]) {
+    messagesById.set(message.id, message);
+  }
+
+  return [...messagesById.values()].sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0));
+}
+
+export default function ChatPage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const previewMode = searchParams.get('preview') === 'true';
+  const previewAgentId = searchParams.get('agentId');
+  const [text, setText] = useState('');
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationsPage, setConversationsPage] = useState(1);
+  const [conversationsTotal, setConversationsTotal] = useState(0);
+  const [historyLoading, setHistoryLoading] = useState(!USE_MOCK_CHAT);
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyCollapsed, setHistoryCollapsed] = useState(true);
+  const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
+  const [messagePage, setMessagePage] = useState<{
+    conversationId: string;
+    nextCursor: string | null;
+  } | null>(null);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(
+    () => sessions[0]?.id ?? null
+  );
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [agentPickerOpen, setAgentPickerOpen] = useState(false);
+  const [agents, setAgents] = useState<AgentItem[]>(() =>
+    USE_MOCK_CHAT ? [...MOCK_AGENTS] : []
+  );
+  const [agentsLoading, setAgentsLoading] = useState(!USE_MOCK_CHAT);
+  const [agentsError, setAgentsError] = useState<string | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(() =>
+    USE_MOCK_CHAT ? DEFAULT_MOCK_AGENT_ID : null
+  );
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestInFlightRef = useRef(false);
+  const activeRequestSessionRef = useRef<string | null>(null);
+  const activeAssistantRef = useRef<{ sessionId: string; messageId: string } | null>(null);
+  const historyRequestRef = useRef(0);
+  const initialHistoryRequestedRef = useRef(false);
+  const initialAgentsRequestedRef = useRef(false);
+  const activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
+  const selectedAgent = agents.find((agent) => agent.id === selectedAgentId) ?? null;
+  const selectedAgentName = activeSession?.agentName ?? selectedAgent?.name ?? null;
+
+  useEffect(() => {
+    if (previewMode && previewAgentId) {
+      setSelectedAgentId(previewAgentId);
+      setAgentPickerOpen(false);
+    }
+  }, [previewMode, previewAgentId]);
+  const messages = activeSession?.messages ?? [];
+  const selectedConversationId = activeSession?.conversationId ?? null;
+  const nextCursor =
+    messagePage?.conversationId === selectedConversationId ? messagePage.nextCursor : null;
+
+  const loadAgents = useCallback(async (): Promise<void> => {
+    if (USE_MOCK_CHAT) {
+      setAgents([...MOCK_AGENTS]);
+      setAgentsLoading(false);
+      setAgentsError(null);
+      return;
+    }
+
+    setAgentsLoading(true);
+    setAgentsError(null);
+
+    try {
+      const response = await getAgents();
+      setAgents(response.items);
+      const firstAgent = response.items[0];
+      if (firstAgent) {
+        setSelectedAgentId((current) => current ?? firstAgent.id);
+      }
+    } catch (requestError) {
+      setAgents([]);
+      setAgentsError(
+        requestError instanceof Error ? requestError.message : '智能体列表加载失败'
+      );
+    } finally {
+      setAgentsLoading(false);
+    }
+  }, []);
+
+  const loadConversations = useCallback(async (page: number, replace: boolean): Promise<void> => {
+    if (replace) setHistoryLoading(true);
+    else setHistoryLoadingMore(true);
+    if (replace) setHistoryError(null);
+
+    try {
+      const response = await getConversations({
+        page,
+        size: CONVERSATION_PAGE_SIZE
+      });
+
+      setConversations((current) => (replace ? response.list : [...current, ...response.list]));
+      setConversationsPage(response.page);
+      setConversationsTotal(response.total);
+    } catch (requestError) {
+      if (replace) {
+        setHistoryError(requestError instanceof Error ? requestError.message : '对话历史加载失败');
+      }
+    } finally {
+      if (replace) setHistoryLoading(false);
+      else setHistoryLoadingMore(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialAgentsRequestedRef.current) return;
+    initialAgentsRequestedRef.current = true;
+    void loadAgents();
+  }, [loadAgents]);
+
+  useEffect(() => {
+    if (USE_MOCK_CHAT) {
+      setHistoryLoading(false);
+      return;
+    }
+
+    if (initialHistoryRequestedRef.current) return;
+    initialHistoryRequestedRef.current = true;
+    void loadConversations(1, true);
+  }, [loadConversations]);
+
+  const updateAssistant = (
+    sessionId: string,
+    assistantMessageId: string,
+    updater: (message: ChatMessage) => ChatMessage
+  ): void => {
+    if (activeRequestSessionRef.current !== sessionId) return;
+
+    setSessions((currentSessions) =>
+      currentSessions.map((session) =>
+        session.id === sessionId
+          ? {
+              ...session,
+              messages: updateMessage(session.messages, assistantMessageId, updater)
+            }
+          : session
+      )
+    );
+  };
+
+  const finishRequest = (sessionId: string): void => {
+    if (activeRequestSessionRef.current !== sessionId) return;
+
+    requestInFlightRef.current = false;
+    activeRequestSessionRef.current = null;
+    activeAssistantRef.current = null;
+    abortControllerRef.current = null;
+    setRunning(false);
+  };
+
+  const cancelCurrentRequest = (): void => {
+    if (!requestInFlightRef.current) return;
+
+    const activeAssistant = activeAssistantRef.current;
+    abortControllerRef.current?.abort();
+
+    if (activeAssistant) {
+      updateAssistant(activeAssistant.sessionId, activeAssistant.messageId, (message) => ({
+        ...message,
+        status: 'stopped'
+      }));
+      finishRequest(activeAssistant.sessionId);
+    } else {
+      requestInFlightRef.current = false;
+      activeRequestSessionRef.current = null;
+      abortControllerRef.current = null;
+      setRunning(false);
+    }
+  };
+
+  const loadMoreConversations = (): void => {
+    if (historyLoading || historyLoadingMore || conversations.length >= conversationsTotal) return;
+    void loadConversations(conversationsPage + 1, false);
+  };
+
+  const openConversation = async (conversation: ConversationSummary): Promise<void> => {
+    if (activeSession?.conversationId === conversation.id) return;
+
+    cancelCurrentRequest();
+    const requestId = ++historyRequestRef.current;
+    setLoadingConversationId(conversation.id);
+    setError(null);
+
+    try {
+      const response = await getConversationMessages(conversation.id, {
+        limit: MESSAGE_PAGE_SIZE
+      });
+
+      if (requestId !== historyRequestRef.current) return;
+
+      const session: ChatSession = {
+        id: conversation.id,
+        conversationId: conversation.id,
+        agentId: conversation.agentId,
+        title: conversation.title,
+        messages: toChatMessages(response.list)
+      };
+
+      setSessions((currentSessions) => [
+        session,
+        ...currentSessions.filter(
+          (item) => item.id !== conversation.id && item.conversationId !== conversation.id
+        )
+      ]);
+      setActiveSessionId(conversation.id);
+      setSelectedAgentId(conversation.agentId);
+      setText('');
+      setMessagePage({
+        conversationId: conversation.id,
+        nextCursor: response.nextCursor
+      });
+      setLoadingEarlier(false);
+    } catch (requestError) {
+      if (requestId === historyRequestRef.current) {
+        setError(requestError instanceof Error ? requestError.message : '历史消息加载失败');
+      }
+    } finally {
+      if (requestId === historyRequestRef.current) {
+        setLoadingConversationId(null);
+      }
+    }
+  };
+
+  const loadEarlierMessages = async (): Promise<void> => {
+    const conversationId = activeSession?.conversationId;
+    if (!conversationId || !nextCursor || loadingEarlier) return;
+
+    setLoadingEarlier(true);
+
+    try {
+      const response = await getConversationMessages(conversationId, {
+        limit: MESSAGE_PAGE_SIZE,
+        cursor: nextCursor
+      });
+      const earlierMessages = toChatMessages(response.list);
+
+      setSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.conversationId === conversationId
+            ? {
+                ...session,
+                messages: mergeChatMessages(earlierMessages, session.messages)
+              }
+            : session
+        )
+      );
+      setMessagePage((current) =>
+        current?.conversationId === conversationId
+          ? { conversationId, nextCursor: response.nextCursor }
+          : current
+      );
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : '更早消息加载失败');
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
+
+  const resetConversation = (): void => {
+    cancelCurrentRequest();
+    historyRequestRef.current += 1;
+    setLoadingConversationId(null);
+    setLoadingEarlier(false);
+    setMessagePage(null);
+    setActiveSessionId(null);
+    setText('');
+    setError(null);
+  };
+
+  const startNewChat = (agentId: string): void => {
+    resetConversation();
+    setSelectedAgentId(agentId);
+    setAgentPickerOpen(false);
+  };
+
+  const handleNewChat = (): void => {
+    if (!selectedAgentId) return;
+    startNewChat(selectedAgentId);
+  };
+
+  const handleAgentSelected = (agent: AgentItem): void => {
+    setAgentPickerOpen(false);
+    setError(null);
+    if (agent.id === selectedAgentId) return;
+
+    const shouldStartNewChat = Boolean(activeSession?.conversationId) || messages.length > 0;
+    setSelectedAgentId(agent.id);
+
+    if (shouldStartNewChat) {
+      resetConversation();
+      message.success(`已切换至 ${agent.name}，已为你开启新对话。`);
+    }
+  };
+
+  const send = async (): Promise<void> => {
+    const content = text.trim();
+    if (
+      !content ||
+      requestInFlightRef.current ||
+      loadingConversationId ||
+      agentsLoading ||
+      agents.length === 0
+    ) {
+      return;
+    }
+
+    const agentId = activeSession?.agentId ?? selectedAgentId;
+    const agentName = activeSession?.agentName ?? selectedAgent?.name ?? null;
+
+    if (!agentId) {
+      setError('请先选择 Agent，再发送消息。');
+      return;
+    }
+
+    const baseMessages = activeSession?.messages ?? [];
+    const userMessage: ChatMessage = {
+      id: createMessageId(),
+      role: 'user',
+      content,
+      status: 'completed'
+    };
+    const assistantMessageId = createMessageId();
+    const assistantMessage: ChatMessage = {
+      id: assistantMessageId,
+      role: 'assistant',
+      content: '',
+      status: 'streaming',
+      toolCalls: [],
+      references: []
+    };
+    const nextMessages = [...baseMessages, userMessage, assistantMessage];
+    const sessionId = activeSession?.id ?? createMessageId();
+    const isNewConversation = !activeSession?.conversationId;
+
+    if (activeSession) {
+      setSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.id === activeSession.id
+            ? {
+                ...session,
+                agentId,
+                agentName: agentName ?? undefined,
+                messages: nextMessages
+              }
+            : session
+        )
+      );
+    } else {
+      const newSession: ChatSession = {
+        id: sessionId,
+        title: content.slice(0, 30),
+        agentId,
+        agentName: agentName ?? undefined,
+        messages: nextMessages
+      };
+
+      setSessions((currentSessions) => [newSession, ...currentSessions]);
+      setActiveSessionId(sessionId);
+    }
+
+    setText('');
+    setError(null);
+    setRunning(true);
+    requestInFlightRef.current = true;
+    activeRequestSessionRef.current = sessionId;
+    activeAssistantRef.current = { sessionId, messageId: assistantMessageId };
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const traceId = createTraceId();
+    let settled = false;
+
+    const handlers: SseHandlers = {
+      onStart: (data) => {
+        setSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.id === sessionId
+              ? {
+                  ...session,
+                  conversationId: data.conversationId,
+                  lastTraceId: data.traceId,
+                  userMessageId: data.userMessageId
+                }
+              : session
+          )
+        );
+
+        updateAssistant(sessionId, assistantMessageId, (message) => ({
+          ...message,
+          serverMessageId: data.assistantMessageId,
+          seq: data.assistantSeq
+        }));
+
+        if (isNewConversation && !USE_MOCK_CHAT) {
+          void loadConversations(1, true);
+        }
+      },
+
+      onToken: (data) => {
+        updateAssistant(sessionId, assistantMessageId, (message) => ({
+          ...message,
+          ...(data.reasoning
+            ? { reasoning: (message.reasoning ?? '') + data.text }
+            : { content: message.content + data.text })
+        }));
+      },
+
+      onToolCall: (data) => {
+        updateAssistant(sessionId, assistantMessageId, (message) => {
+          const toolCalls = [...(message.toolCalls ?? [])];
+          const existing = toolCalls.findIndex((tool) => tool.toolCallId === data.toolCallId);
+          const tool = {
+            toolCallId: data.toolCallId,
+            toolName: data.toolName,
+            arguments: data.arguments
+          };
+
+          if (existing === -1) toolCalls.push(tool);
+          else toolCalls[existing] = { ...toolCalls[existing], ...tool };
+
+          return { ...message, toolCalls };
+        });
+      },
+
+      onToolResult: (data) => {
+        updateAssistant(sessionId, assistantMessageId, (message) => {
+          const toolCalls = [...(message.toolCalls ?? [])];
+          const index = toolCalls.findIndex((tool) => tool.toolCallId === data.toolCallId);
+          const result = {
+            toolCallId: data.toolCallId,
+            toolName: data.toolName,
+            arguments: toolCalls[index]?.arguments ?? {},
+            status: data.status,
+            output: data.output,
+            error: data.error,
+            durationMs: data.durationMs
+          };
+
+          if (index === -1) toolCalls.push(result);
+          else toolCalls[index] = { ...toolCalls[index], ...result };
+
+          return { ...message, toolCalls };
+        });
+      },
+
+      onReference: (data) => {
+        updateAssistant(sessionId, assistantMessageId, (message) => {
+          const toolCalls = [...(message.toolCalls ?? [])];
+          const knowledgeIndex = findLastKnowledgeToolIndex(toolCalls);
+
+          if (knowledgeIndex >= 0) {
+            toolCalls[knowledgeIndex] = {
+              ...toolCalls[knowledgeIndex],
+              references: [...(toolCalls[knowledgeIndex].references ?? []), data]
+            };
+          }
+
+          return {
+            ...message,
+            toolCalls,
+            references: [...(message.references ?? []), data]
+          };
+        });
+      },
+
+      onDone: (data) => {
+        settled = true;
+        updateAssistant(sessionId, assistantMessageId, (message) => ({
+          ...message,
+          status: 'completed',
+          stats: data
+        }));
+        finishRequest(sessionId);
+      },
+
+      onError: (requestError) => {
+        settled = true;
+        updateAssistant(sessionId, assistantMessageId, (message) => ({
+          ...message,
+          status: 'error',
+          errorMessage: requestError.message
+        }));
+        setError(requestError.message);
+        finishRequest(sessionId);
+      }
+    };
+
+    try {
+      if (USE_MOCK_CHAT) {
+        await streamMockChat({
+          content,
+          conversationId: activeSession?.conversationId,
+          signal: controller.signal,
+          handlers
+        });
+      } else {
+        await streamChat(
+          {
+            content,
+            agentId,
+            ...(activeSession?.conversationId
+              ? { conversationId: activeSession.conversationId }
+              : {}),
+            isPreview: previewMode
+          },
+          handlers,
+          {
+            signal: controller.signal,
+            credentials: 'include',
+            headers: {
+              'X-Trace-Id': traceId
+            }
+          }
+        );
+      }
+    } catch (requestError) {
+      if (!(requestError instanceof Error && requestError.name === 'AbortError')) {
+        handlers.onError?.(
+          requestError instanceof Error
+            ? new ChatStreamError(requestError.message)
+            : new ChatStreamError(String(requestError))
+        );
+      }
+    } finally {
+      if (!settled && activeRequestSessionRef.current === sessionId) {
+        if (controller.signal.aborted) {
+          updateAssistant(sessionId, assistantMessageId, (message) => ({
+            ...message,
+            status: 'stopped'
+          }));
+        } else {
+          const message = 'SSE 连接已结束，但未收到 done 或 error 事件。';
+          setError(message);
+          updateAssistant(sessionId, assistantMessageId, (assistant) => ({
+            ...assistant,
+            status: 'error',
+            errorMessage: message
+          }));
+        }
+        finishRequest(sessionId);
+      }
+    }
+  };
+
+  return (
+    <div className="chat-page">
+      {!historyCollapsed && (
+        <ConversationHistory
+          conversations={conversations}
+          selectedId={selectedConversationId}
+          collapsed={false}
+          loading={historyLoading}
+          loadingMore={historyLoadingMore}
+          loadingConversationId={loadingConversationId}
+          hasMore={conversations.length < conversationsTotal}
+          error={historyError}
+          onToggle={() => setHistoryCollapsed(true)}
+          onSelect={(conversation) => void openConversation(conversation)}
+          onLoadMore={loadMoreConversations}
+          onRetry={() => void loadConversations(1, true)}
+        />
+      )}
+
+      <main className="chat-main">
+        <div className="chat-topbar">
+          <div className="chat-topbar__left">
+            <Button
+              type="text"
+              className="chat-history-toggle"
+              icon={historyCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              onClick={() => setHistoryCollapsed((current) => !current)}
+              aria-label={historyCollapsed ? '展开对话历史' : '收起对话历史'}
+              title={historyCollapsed ? '展开对话历史' : '收起对话历史'}
+            />
+
+            <Button
+              className="chat-agent-button"
+              onClick={() => setAgentPickerOpen(true)}
+              aria-label="选择智能体"
+            >
+              <RobotOutlined />
+              <span className="chat-agent-button__name">
+                {selectedAgentName || (agentsLoading ? '正在加载智能体...' : '选择智能体')}
+              </span>
+              <DownOutlined
+                className={`chat-agent-button__arrow${
+                  agentPickerOpen ? ' chat-agent-button__arrow--open' : ''
+                }`}
+              />
+            </Button>
+          </div>
+
+          <div className="chat-topbar__actions">
+            <Button
+              className="chat-trace-button"
+              onClick={() =>
+                navigate(
+                  selectedConversationId
+                    ? `/app/traces?conversationId=${selectedConversationId}`
+                    : '/app/traces'
+                )
+              }
+            >
+              查看链路
+            </Button>
+            <Button
+              type="primary"
+              className="chat-new-button"
+              icon={<PlusOutlined />}
+              onClick={handleNewChat}
+              disabled={agentsLoading || !selectedAgentId}
+            >
+              新建对话
+            </Button>
+          </div>
+        </div>
+
+        <div
+          className={`chat-messages${
+            messages.length === 0 && !loadingConversationId ? ' chat-messages--empty' : ''
+          }`}
+        >
+          {loadingConversationId ? (
+            <div className="chat-empty">
+              <Spin />
+              <span className="chat-loading-text">正在加载历史消息...</span>
+            </div>
+          ) : (
+            <>
+              {nextCursor && (
+                <Button
+                  type="text"
+                  block
+                  className="chat-load-earlier"
+                  loading={loadingEarlier}
+                  onClick={() => void loadEarlierMessages()}
+                >
+                  加载更早消息
+                </Button>
+              )}
+
+              {error && <Alert className="chat-error" type="error" showIcon message={error} />}
+
+              {messages.length === 0 ? (
+                <div className="chat-welcome">
+                  <Orb
+                    className="chat-welcome__orb"
+                    state="reasoning"
+                    size={108}
+                    label="MiniCoze 智能体"
+                  />
+                  <h1>你好，我是 MiniCoze</h1>
+                  <p>选择一个智能体，开始你的创作与探索</p>
+                  {(agentsLoading || agentsError || agents.length === 0) && (
+                    <small className="chat-welcome__availability">
+                      {agentsLoading
+                        ? '正在加载智能体...'
+                        : agentsError
+                          ? '智能体列表加载失败，请点击顶部智能体按钮重试'
+                          : '暂无可用智能体'}
+                    </small>
+                  )}
+                </div>
+              ) : (
+                <List
+                  className="chat-message-list"
+                  split={false}
+                  dataSource={messages}
+                  renderItem={(item) => (
+                    <List.Item key={item.id} className={`chat-message chat-message--${item.role}`}>
+                      <div className="chat-message__body">
+                        <div className="chat-message__role">{item.role === 'user' ? '' : 'AI'}</div>
+
+                        {item.role === 'assistant' ? (
+                          <AssistantOutput item={item} />
+                        ) : (
+                          <div className="chat-message__bubble">{item.content}</div>
+                        )}
+                      </div>
+                    </List.Item>
+                  )}
+                />
+              )}
+
+            </>
+          )}
+        </div>
+
+        <div className="chat-composer">
+          <div className="chat-composer__controls">
+            <Input.TextArea
+              className="chat-input"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              onPressEnter={(event) => {
+                if (event.shiftKey) return;
+                event.preventDefault();
+                if (
+                  !requestInFlightRef.current &&
+                  !loadingConversationId &&
+                  !agentsLoading &&
+                  agents.length > 0 &&
+                  text.trim()
+                ) {
+                  void send();
+                }
+              }}
+              autoSize={{ minRows: 3, maxRows: 5 }}
+              placeholder="输入你想咨询的内容……"
+            />
+
+            <div className="chat-composer__footer">
+              <span className="chat-composer__hint">
+                {USE_MOCK_CHAT
+                  ? 'Mock 流式模式 · 输入“模拟错误”可验证错误状态'
+                  : '真实 SSE 模式 · AI 生成的内容可能存在误差'}
+              </span>
+
+              {running ? (
+                <Button danger className="chat-stop-button" onClick={cancelCurrentRequest}>
+                  停止生成
+                </Button>
+              ) : (
+                <Button
+                  type="primary"
+                  className="chat-send-button"
+                  disabled={
+                    !text.trim() ||
+                    loadingConversationId !== null ||
+                    agentsLoading ||
+                    agents.length === 0
+                  }
+                  onClick={() => void send()}
+                >
+                  发送
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <AgentPickerModal
+        open={agentPickerOpen}
+        currentAgentId={selectedAgentId}
+        agents={agents}
+        loading={agentsLoading}
+        loadError={agentsError}
+        onCancel={() => setAgentPickerOpen(false)}
+        onConfirm={handleAgentSelected}
+        onRetry={() => void loadAgents()}
+      />
+
+    </div>
+  );
+}

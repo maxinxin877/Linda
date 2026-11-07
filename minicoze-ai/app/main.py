@@ -18,6 +18,7 @@ from fastapi import FastAPI
 
 # 1. 组长的底层基建导入
 from app.core.config import settings
+from app.core.http_pool import close_shared_client, close_shared_transport
 from app.core.logging import setup_logging
 from app.core.trace import install, install_logging_trace
 from app.agent import router as agent_router
@@ -41,7 +42,13 @@ async def lifespan(_: FastAPI):
             "Java 侧会返回 401，请确认两端配置一致",
             "X-Service-Token",
         )
-    yield
+    try:
+        yield
+    finally:
+        # 共享连接池是进程级资源，不关会在退出时刷一串 "Unclosed client session"，
+        # 把真正的关停错误淹掉。
+        await close_shared_client()
+        await close_shared_transport()
 
 
 app = FastAPI(

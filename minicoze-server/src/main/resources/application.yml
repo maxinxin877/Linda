@@ -64,8 +64,10 @@ spring:
     baseline-on-migrate: true
     baseline-version: 0
     validate-on-migrate: true
-    # 多人分支各占专属版本号，合并后必然出现「历史里已有 V1.6.4、又插入 V1.6.2」的乱序；
-    # 不开这个开关，Flyway 会以「out of order」直接拒绝启动（不是脚本写错了）。
+    # 🔴 允许补跑版本号小于「当前最新已执行版本」的脚本。
+    # 多人分支各占专属版本号（核心 D = V1.3.x、基础 A = V1.6.x），
+    # 合并后必然出现「历史里已有 V1.6.4、又插入 V1.6.2」的乱序；
+    # 不开这个开关，Flyway 会以 out of order 直接拒绝启动（不是脚本写错了）。
     out-of-order: true
     # 禁止 clean，避免误删库
     clean-disabled: true
@@ -105,6 +107,10 @@ springdoc:
     - group: auth
       display-name: 认证与用户
       packages-to-scan: com.minicoze.server.auth
+      paths-to-match: /**
+    - group: openapi
+      display-name: 开放平台（Agent 运行 / API Key）
+      packages-to-scan: com.minicoze.server.openapi
       paths-to-match: /**
     - group: knowledge
       display-name: 知识库（RAG）
@@ -188,6 +194,21 @@ minicoze:
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+
+  core-e:
+    # true = 用本地假数据；核心 E 接口路径到位后改 false 并填 base-url
+    mock: false
+    # Mock 帧间延迟（毫秒）。0 = 立即推完；想看流式效果设 30~80。
+    # ⚠️ 非 0 会切到 reactor 线程，日志里会没有 traceId，属预期
+    mock-delay-ms: 0
+
+    # 上游 E 的入口在同一个 Spring 应用里（POST /api/internal/agent/sdk-stream），
+    # 所以默认值就是本进程的端口；独立部署核心 E 时用 CORE_E_BASE_URL 覆盖。
+    # 早先默认成 8081，不设环境变量直接启动时第一次调用必然 502。
+    base-url: ${CORE_E_BASE_URL:http://127.0.0.1:8080}
+    stream-timeout-ms: 310000
+
+
   internal:
     # Java↔Python 内部通道令牌，走 HTTP 头 X-Service-Token。
     # 🔴 未配置时应用启动失败（StartupConfigValidator fail-fast）：
@@ -250,8 +271,10 @@ minicoze:
       - /auth/register
       - /auth/oauth/**
       - /auth/refresh
-      # 登出只清 Cookie，不需要身份：不在白名单时 access_token 过期后点退出会被拦成 401，
-      # 服务端那两个 httpOnly Cookie 一个都删不掉（JwtAuthenticationFilter 的注释即按此前提写的）
+      # 登出仍需留在白名单：不在白名单时 access_token 过期后点退出会被拦成 401，
+      # 服务端那两个 httpOnly Cookie 一个都删不掉（JwtAuthenticationFilter 的注释即按此前提写的）。
+      # 登出现在还会吊销服务端令牌，但那是尽力而为——从 refresh_token Cookie 认身份，
+      # 认不出（已过期 / 伪造 / 根本没有）就跳过吊销，Cookie 照清、照样返回成功。
       - /auth/logout
       - /doc.html
       - /swagger-ui.html
@@ -291,6 +314,8 @@ minicoze:
     github:
       client-id: ${GITHUB_CLIENT_ID:}
       client-secret: ${GITHUB_CLIENT_SECRET:}
+  api-key:
+    salt: ${API_KEY_SALT:minicoze-dev-only-api-key-salt-change-me}
 
 logging:
   level:

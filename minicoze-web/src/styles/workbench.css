@@ -1,0 +1,495 @@
+/*
+ * 工作台样式。
+ *
+ * 与 trace.css 同一套设计语言：细分隔线、等宽数字、失败行淡底。
+ * 两个页面看起来必须是"同一个产品"，所以色值刻意保持一致，
+ * 但不直接 import — 各自作用域内定义，避免一个页面的调整波及另一个。
+ */
+
+.wb-page {
+  --wb-ink: #1b1f24;
+  --wb-ink-2: #4d5560;
+  --wb-ink-3: #6a7382;
+  --wb-rule: #e6e9ee;
+  --wb-rule-soft: #f2f4f7;
+  --wb-bad: #d8503c;
+  --wb-brand: #ed9ac6;
+  --wb-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono',
+    monospace;
+
+  --wb-s1: 4px;
+  --wb-s2: 8px;
+  --wb-s3: 12px;
+  --wb-s4: 16px;
+  --wb-s5: 24px;
+
+  min-height: calc(100vh - 160px);
+  padding: var(--wb-s3) var(--wb-s5) var(--wb-s5);
+}
+
+.wb-shell {
+  width: 100%;
+  max-width: 1280px;
+}
+
+/* ---------- 头部 ---------- */
+
+.wb-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--wb-s4);
+  padding: var(--wb-s2) 0 var(--wb-s4);
+  border-bottom: 1px solid var(--wb-rule);
+}
+
+.wb-head__title {
+  margin: 0 0 4px;
+  font-size: 21px;
+  font-weight: 600;
+  color: var(--wb-ink);
+  line-height: 1.3;
+}
+
+.wb-head__sub {
+  font-size: 13px;
+}
+
+.wb-head__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--wb-s3);
+  flex: none;
+}
+
+/* ---------- 统计带 ---------- */
+
+.wb-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--wb-s3);
+  padding: var(--wb-s3) 0;
+  border-bottom: 1px solid var(--wb-rule);
+  font-size: 12px;
+  color: var(--wb-ink-3);
+}
+
+.wb-strip__label {
+  font-size: 13px;
+  color: var(--wb-ink-2);
+}
+
+.wb-strip__dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #c8d0da;
+}
+
+.wb-strip__item b {
+  font-family: var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--wb-ink);
+  margin-left: 2px;
+}
+
+.wb-strip__item--bad {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--wb-ink-3);
+  cursor: pointer;
+  border-bottom: 1px dashed #e0b8b2;
+}
+
+.wb-strip__item--bad b {
+  color: var(--wb-bad);
+}
+
+.wb-strip__item--bad:hover {
+  color: var(--wb-bad);
+}
+
+/* 已切到"只看失败"时，这个筛选入口要显示为激活态 */
+.wb-strip__item--on {
+  color: var(--wb-bad);
+  border-bottom-style: solid;
+  border-bottom-color: var(--wb-bad);
+}
+
+.wb-strip__more {
+  margin-left: auto;
+  padding: 0;
+  font-size: 12px;
+}
+
+/* ---------- 每日趋势 ---------- */
+
+.wb-trend {
+  padding: var(--wb-s3) 0 var(--wb-s4);
+  border-bottom: 1px solid var(--wb-rule);
+}
+
+.wb-trend__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--wb-ink-3);
+  margin-bottom: var(--wb-s2);
+}
+
+.wb-trend__peak {
+  font-family: var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-trend__bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 56px;
+}
+
+.wb-trend__bar {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.wb-trend__fill {
+  width: 100%;
+  max-width: 28px;
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: #cbd5e1;
+  transition: background-color 120ms ease;
+}
+
+.wb-trend__bar:hover .wb-trend__fill {
+  background: var(--wb-brand);
+}
+
+/* 当天有失败：条形换成失败色，不必再读右侧数字 */
+.wb-trend__fill--hint {
+  background: #e8b4ab;
+}
+
+.wb-trend__tick {
+  position: absolute;
+  bottom: -16px;
+  font-family: var(--wb-mono);
+  font-size: 10px;
+  color: var(--wb-ink-3);
+}
+
+/* ---------- 主体两栏 ---------- */
+
+.wb-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 268px;
+  gap: var(--wb-s5);
+  margin-top: var(--wb-s4);
+  align-items: start;
+}
+
+.wb-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--wb-s3);
+  padding-bottom: var(--wb-s2);
+  border-bottom: 1px solid var(--wb-rule);
+}
+
+.wb-section-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wb-ink);
+  letter-spacing: 0.01em;
+}
+
+.wb-section-head__err {
+  font-size: 12px;
+  color: var(--wb-bad);
+}
+
+.wb-section-head__reset {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  color: var(--wb-brand);
+  cursor: pointer;
+}
+
+.wb-section-head__reset:hover {
+  text-decoration: underline;
+}
+
+/*
+ * 统计带说"失败 5"而列表里全是成功时，用这一行把缺口说清楚，
+ * 而不是让用户以为数字算错了。
+ */
+.wb-activity__note {
+  padding: var(--wb-s3) var(--wb-s2);
+  font-size: 12px;
+  color: var(--wb-ink-3);
+  line-height: 1.7;
+  border-bottom: 1px solid var(--wb-rule-soft);
+}
+
+/* ---------- 活动流 ---------- */
+
+.wb-row {
+  display: flex;
+  align-items: center;
+  gap: var(--wb-s3);
+  width: 100%;
+  padding: var(--wb-s3) var(--wb-s2);
+  border: 0;
+  border-bottom: 1px solid var(--wb-rule-soft);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.wb-row:hover {
+  background: #f7f8fa;
+}
+
+.wb-row--failed {
+  background: #fff8f7;
+}
+
+.wb-row--failed:hover {
+  background: #fff1ee;
+}
+
+.wb-row:focus-visible {
+  outline: 2px solid var(--wb-brand);
+  outline-offset: -2px;
+}
+
+.wb-row__time {
+  width: 68px;
+  flex: none;
+  font-size: 12px;
+  color: var(--wb-ink-3);
+  white-space: nowrap;
+}
+
+.wb-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wb-row__title {
+  font-size: 13px;
+  color: var(--wb-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-row__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--wb-ink-3);
+}
+
+.wb-row__meta .ant-tag {
+  margin: 0;
+}
+
+.wb-row__num {
+  font-family: var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-row__sep {
+  color: #c8d0da;
+}
+
+.wb-row__err {
+  font-size: 11px;
+  color: var(--wb-bad);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-row__go {
+  flex: none;
+  color: #c8d0da;
+  font-size: 12px;
+  transition: color 120ms ease;
+}
+
+.wb-row:hover .wb-row__go {
+  color: var(--wb-brand);
+}
+
+/* ---------- 占位与空态 ---------- */
+
+.wb-placeholder {
+  padding: var(--wb-s5) 0;
+  font-size: 13px;
+  color: var(--wb-ink-3);
+}
+
+.wb-empty {
+  padding: 48px var(--wb-s4);
+  text-align: center;
+}
+
+.wb-empty__title {
+  font-size: 15px;
+  color: var(--wb-ink);
+  margin-bottom: 6px;
+}
+
+.wb-empty__desc {
+  font-size: 13px;
+  color: var(--wb-ink-3);
+  margin-bottom: var(--wb-s4);
+  line-height: 1.6;
+}
+
+/* ---------- 右栏 ---------- */
+
+.wb-side {
+  min-width: 0;
+}
+
+.wb-res {
+  padding-top: var(--wb-s1);
+}
+
+.wb-res__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--wb-s2) var(--wb-s2);
+  border: 0;
+  border-bottom: 1px solid var(--wb-rule-soft);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.wb-res__row:hover {
+  background: #f7f8fa;
+}
+
+.wb-res__row:focus-visible {
+  outline: 2px solid var(--wb-brand);
+  outline-offset: -2px;
+}
+
+.wb-res__label {
+  font-size: 13px;
+  color: var(--wb-ink-2);
+}
+
+.wb-res__value {
+  font-family: var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--wb-ink);
+}
+
+.wb-res__value--hint {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--wb-brand);
+}
+
+.wb-links {
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--wb-s1);
+}
+
+.wb-link {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--wb-s2);
+  width: 100%;
+  padding: var(--wb-s2) var(--wb-s2);
+  border: 0;
+  border-bottom: 1px solid var(--wb-rule-soft);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  color: var(--wb-ink-2);
+  transition: background-color 120ms ease;
+}
+
+.wb-link:hover {
+  background: #f7f8fa;
+  color: var(--wb-ink);
+}
+
+.wb-link:focus-visible {
+  outline: 2px solid var(--wb-brand);
+  outline-offset: -2px;
+}
+
+.wb-link__hint {
+  font-size: 11px;
+  color: var(--wb-ink-3);
+  white-space: nowrap;
+}
+
+/* ---------- 响应式 ---------- */
+
+@media (max-width: 1080px) {
+  .wb-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .wb-page {
+    padding: var(--wb-s3);
+  }
+
+  .wb-head {
+    flex-direction: column;
+  }
+
+  .wb-row__time {
+    width: 56px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-row,
+  .wb-row__go,
+  .wb-res__row,
+  .wb-link {
+    transition: none;
+  }
+}

@@ -8,9 +8,12 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "format": "prettier --write \"src/**/*.{ts,tsx,css}\""
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
+    "test:workflow": "node --experimental-strip-types scripts/verify-workflow.mjs"
   },
   "dependencies": {
+    "@xyflow/react": "12.12.0",
+    "@yogesharc/thinking-orbs": "0.1.2",
     "antd": "5.21.6",
     "axios": "1.7.7",
     "react": "18.3.1",
@@ -21,6 +24,7 @@
   },
   "devDependencies": {
     "@eslint/js": "9.13.0",
+    "@types/node": "^22.10.2",
     "@types/react": "18.3.11",
     "@types/react-dom": "18.3.1",
     "@types/styled-components": "^5.1.34",

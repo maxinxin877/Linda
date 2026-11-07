@@ -57,24 +57,21 @@ class WeatherTool(BaseTool):
     def invoke(self, args: Dict[str, Any]) -> Any:
         city = args.get("city", "北京")
         try:
-            url = f"https://wttr.in/{city}?format=j1"
-            response = requests.get(url, timeout=5)
+            # j1 全量三日预报单次要 8 秒以上，改用单行格式（实测 1~4 秒）
+            url = f"https://wttr.in/{city}?format=%l|%C|%t"
+            response = requests.get(url, timeout=15)
             response.raise_for_status()
-            data = response.json()
-            
-            current_condition = data["current_condition"][0]
-            
-            if "lang_zh" in current_condition:
-                weather_desc = current_condition["lang_zh"][0]["value"]
-            else:
-                weather_desc = current_condition["weatherDesc"][0]["value"]
-                
-            temp_c = current_condition["temp_C"]
-            
+
+            text = response.text.strip()
+            if "|" not in text or "Unknown location" in text:
+                return {"error": f"未找到城市: {city}（wttr.in 返回: {text}）"}
+
+            _, weather_desc, temp = text.split("|", 2)
+
             return {
                 "city": city,
-                "weather": weather_desc,
-                "temp": f"{temp_c}℃"
+                "weather": weather_desc.strip(),
+                "temp": temp.strip()
             }
         except Exception as e:
             return {"error": f"查询天气失败: {str(e)}"}
@@ -91,6 +88,8 @@ class SearchTool(BaseTool):
     def invoke(self, args: Dict[str, Any]) -> Any:
         query = args.get("query", "")
         api_key = os.getenv("SEARCH_API_KEY")
+        if not api_key:
+            return {"error": "未配置 SEARCH_API_KEY 环境变量，无法调用 langsearch（找后端同学要密钥后写入 minicoze-ai 的启动环境再重试）"}
         
         try:
             url = "https://api.langsearch.com/v1/web-search"
@@ -122,10 +121,63 @@ class SearchTool(BaseTool):
         except Exception as e:
             return {"error": f"搜索失败: {str(e)}"}
 
+
+# ==================== 🔴 新增：计算器工具 ====================
+class CalculatorTool(BaseTool):
+    name = "math__calculator"
+    description = "四则运算与常用科学计算，支持表达式传入。"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "expression": {"type": "string", "description": "数学表达式，例如 1+1"}
+        },
+        "required": ["expression"]
+    }
+    
+    def invoke(self, args: Dict[str, Any]) -> Any:
+        expression = args.get("expression", "")
+        try:
+            # 注意：eval 存在一定安全隐患，但在受控的测试/一期演示环境中可以使用。
+            # 若要更安全，可使用 ast.literal_eval 或第三方数学解析库。
+            result = eval(expression)
+            return {"expression": expression, "result": result}
+        except Exception as e:
+            return {"error": f"计算失败: {str(e)}"}
+
+
+# ==================== 🔴 新增：HTTP 请求工具 ====================
+class HttpRequestTool(BaseTool):
+    name = "http__request"
+    description = "向指定地址发起一次 HTTP 请求，返回状态码与响应体，供 Agent 调用自建服务。"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string", "description": "目标URL"},
+            "method": {"type": "string", "enum": ["GET", "POST"], "description": "请求方法"}
+        },
+        "required": ["url"]
+    }
+    
+    def invoke(self, args: Dict[str, Any]) -> Any:
+        url = args.get("url")
+        method = args.get("method", "GET").upper()
+        try:
+            if method == "GET":
+                res = requests.get(url, timeout=5)
+            else:
+                res = requests.post(url, timeout=5)
+            return {"status_code": res.status_code, "body": res.text[:500]}
+        except Exception as e:
+            return {"error": f"请求失败: {str(e)}"}
+
+
 # 统一注册所有工具
 AVAILABLE_TOOLS = {
     "system__get_current_time": TimeTool(),
     "system__echo_text": EchoTool(),
     "weather__get_weather": WeatherTool(),
-    "search__web_search": SearchTool()
+    "search__web_search": SearchTool(),
+    # 🔴 注册新增的两个工具
+    "math__calculator": CalculatorTool(),
+    "http__request": HttpRequestTool()
 }

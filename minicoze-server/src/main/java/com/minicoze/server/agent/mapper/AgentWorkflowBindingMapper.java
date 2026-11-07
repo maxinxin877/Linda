@@ -14,6 +14,8 @@ public interface AgentWorkflowBindingMapper extends BaseMapper<AgentWorkflowBind
             + "WHERE agent_id=#{agentId} AND enabled=TRUE "
             + "AND deleted_at IS NULL ORDER BY id")
     List<AgentWorkflowBindingEntity> selectActive(@Param("agentId") Long agentId);
+    @Select("SELECT * FROM agent_workflow_binding WHERE agent_id=#{agentId} AND deleted_at IS NULL ORDER BY id")
+    List<AgentWorkflowBindingEntity> selectAllActive(@Param("agentId") Long agentId);
 
     @Select("SELECT * FROM agent_workflow_binding "
             + "WHERE agent_id=#{agentId} AND workflow_id=#{workflowId} "

@@ -38,6 +38,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 import httpx
 
 from app.core.config import settings
+from app.core.http_pool import shared_client
 from app.errors import LLMError, LLMNotConfiguredError, LLMTimeoutError
 
 logger = logging.getLogger("minicoze-ai.client.llm")
@@ -202,18 +203,23 @@ class LlmClient:
 
         url = f"{self._base_url}/chat/completions"
 
+        # 🔴 用进程级共享客户端，不要每次 httpx.AsyncClient(...)。
+        #    每建一个客户端 = 一次全新的 TCP + TLS 握手（本机实测 60-70ms），
+        #    多轮工具调用会叠加成 100-200ms 的纯等待。共享池按 host 复用连接。
+        #    这里用 client.stream() 而不是 async with client：
+        #    客户端是别人的生命周期，关掉它会让并发中的其他对话连带失败。
+        client = shared_client()
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                async with client.stream(
-                    "POST", url, json=payload, headers=self._headers()
-                ) as response:
-                    if response.status_code >= 400:
-                        body = await response.aread()
-                        raise LLMError(
-                            f"大模型返回 HTTP {response.status_code}: {body[:300].decode('utf-8', 'replace')}"
-                        )
-                    async for delta in self._parse_sse(response):
-                        yield delta
+            async with client.stream(
+                "POST", url, json=payload, headers=self._headers()
+            ) as response:
+                if response.status_code >= 400:
+                    body = await response.aread()
+                    raise LLMError(
+                        f"大模型返回 HTTP {response.status_code}: {body[:300].decode('utf-8', 'replace')}"
+                    )
+                async for delta in self._parse_sse(response):
+                    yield delta
         except httpx.TimeoutException as exc:
             raise LLMTimeoutError(f"调用大模型超时: {exc}") from exc
         except httpx.HTTPError as exc:

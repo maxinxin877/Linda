@@ -1,0 +1,212 @@
+.workflow-list-page {
+  min-height: 100%;
+  color: #1f1f1f;
+}
+
+.workflow-list-page--standalone {
+  min-height: 100vh;
+  background: #f7f8fa;
+}
+
+.workflow-list-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 60px;
+  padding: 0 32px;
+  background: #ffffff;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.workflow-list-nav__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: #ed9ac6;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.workflow-list-nav__product {
+  color: #1f1f1f;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.workflow-list-nav__section {
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 14px;
+}
+
+.workflow-list-nav__section::before {
+  margin-right: 10px;
+  color: rgba(0, 0, 0, 0.18);
+  content: "/";
+}
+
+.workflow-list-main {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 8px 0 32px;
+}
+
+.workflow-list-page--standalone .workflow-list-main {
+  width: min(980px, calc(100% - 48px));
+  padding-top: 48px;
+}
+
+.workflow-list-heading {
+  display: flex;
+  align-items: center; /* 标题和按钮垂直居中对齐 */
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+
+.workflow-list-heading .ant-typography {
+  margin-bottom: 0; /* 去掉标题默认的底部间距 */
+  font-size: 24px;  /* 标题调小 */
+}
+
+.workflow-list-heading .ant-typography + .ant-typography {
+  max-width: 680px;
+  margin-bottom: 0;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 14px;
+}
+
+.workflow-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.workflow-card.ant-card {
+  border: 1px solid #f0f0f0;
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  overflow: hidden;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.2s ease;
+}
+
+.workflow-card.ant-card:hover {
+  border-color: #ed9ac6;
+  box-shadow: 0 8px 24px rgba(237, 154, 198, 0.16);
+  transform: translateY(-1px);
+}
+
+.workflow-card:focus-visible {
+  outline: 3px solid rgba(237, 154, 198, 0.28);
+  outline-offset: 2px;
+}
+
+.workflow-card .ant-card-body {
+  padding: 18px 20px;
+}
+
+.workflow-card__inner {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.workflow-card__icon {
+  display: inline-flex;
+  flex: 0 0 44px;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #fce8f0;
+  color: #c35c8a;
+  font-size: 22px;
+}
+
+.workflow-card__content {
+  flex: 1;
+  min-width: 0;
+}
+
+.workflow-card__content .ant-typography {
+  margin: 0;
+}
+
+.workflow-card__content .ant-typography + .ant-typography {
+  margin-top: 5px;
+  margin-bottom: 8px;
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.workflow-card__arrow {
+  flex: 0 0 auto;
+  color: rgba(0, 0, 0, 0.3);
+  font-size: 18px;
+}
+
+.workflow-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.workflow-create-form label {
+  margin-top: 4px;
+  color: rgba(0, 0, 0, 0.88);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.workflow-page-state {
+  display: flex;
+  min-height: 100vh;
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #f7f8fa;
+  color: rgba(0, 0, 0, 0.65);
+  text-align: center;
+}
+
+.workflow-page-state h1 {
+  margin: 0 0 8px;
+  color: rgba(0, 0, 0, 0.88);
+  font-size: 24px;
+}
+
+.workflow-page-state > .ant-btn {
+  margin-top: 12px;
+}
+
+@media (max-width: 680px) {
+  .workflow-list-nav {
+    padding: 0 18px;
+  }
+
+  .workflow-list-page--standalone .workflow-list-main {
+    width: calc(100% - 32px);
+    padding-top: 32px;
+  }
+
+  .workflow-list-heading {
+    flex-direction: column;
+  }
+
+  .workflow-list-heading .ant-btn {
+    width: 100%;
+  }
+
+  .workflow-card .ant-card-body {
+    padding: 16px;
+  }
+}

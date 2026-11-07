@@ -43,6 +43,7 @@ from app.agent.schema import (
 )
 from app.agent.text_guard import ToolCallMarkupFilter
 from app.client.llm import LlmClient, ToolCallDelta
+from app.core.config import settings
 from app.core.trace import current_trace_id
 from app.errors import AgentError, ErrorCode
 from app.knowledge import service as knowledge_service
@@ -129,6 +130,26 @@ class AgentRuntime:
         messages = self._build_messages()
         tools = self._build_tool_definitions()
         tool_specs = self._tool_specs()
+
+        # ---- 预检索（可选，由 extra.prefetchKnowledge 开关） ----
+        # 为什么值得单独做：让模型「先决定调检索 → 拿到结果 → 再决定要不要调第二次
+        # → 最后才答」的代价是每一轮一次完整的模型往返，实测每轮 1.2-2.0s。
+        # 用户输入的检索词在一开始就是确定的，提前检索能把 1-2 轮往返直接省掉。
+        # 默认关闭：对「你好」这类寒暄白跑一次检索是浪费，且会改变回答口吻。
+        if self._prefetch_enabled():
+            chunks, references = await self._prefetch_knowledge()
+            if chunks:
+                messages.insert(
+                    1,
+                    {
+                        "role": "system",
+                        "content": self._render_prefetched_context(chunks),
+                    },
+                )
+            # 引用事件先发出去：前端靠它把「引用」卡片挂在答案上方，
+            # 晚发会出现在答案之后，看起来像是答案的补充说明。
+            for reference in references:
+                yield RuntimeEvent(SseEventType.REFERENCE, reference)
 
         round_index = 0
         while True:
@@ -391,6 +412,103 @@ class AgentRuntime:
         if isinstance(kb_ids, (list, tuple)):
             return len(kb_ids) > 0
         return bool(extra.get("knowledgeEnabled"))
+
+    def _prefetch_enabled(self) -> bool:
+        """是否开启预检索。
+
+        两级开关，Agent 级优先：
+
+        - ``extra.prefetchKnowledge``：按 Agent 单独开。显式 ``False``
+          能压掉全局开关，便于单个 Agent 回退。
+        - ``settings.knowledge_prefetch_enabled``：服务级总闸，默认关闭。
+
+        🔴 **默认关闭**：预检索对「你好」「谢谢」这类不需要事实的问题是一次纯浪费
+        （多 50ms + 一次检索调用），而且把资料塞进 system 会让模型倾向于
+        「不管问什么都先复述资料」。这是个有权衡的开关，不能替使用者默认决定。
+        """
+        if not self._knowledge_enabled():
+            return False
+        extra = self.config.extra or {}
+        if "prefetchKnowledge" in extra:
+            return bool(extra.get("prefetchKnowledge"))
+        return bool(settings.knowledge_prefetch_enabled)
+
+    def _last_user_text(self) -> str:
+        """取本轮用户输入。预检索只用它做 query。"""
+        for msg in reversed(self.context.messages or []):
+            if (msg.role or "").upper() == "USER" and (msg.content or "").strip():
+                return msg.content.strip()
+        return ""
+
+    async def _prefetch_knowledge(self) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """在第一次模型调用之前先检索一次。
+
+        Returns:
+            ``(命中切片, 待发送的 reference 事件)``。失败一律降级为两个空列表：
+            预检索是加速手段，它挂了不该让对话失败，模型仍可自己调
+            ``knowledge_search`` 工具（工具照常下发）。
+        """
+        query = self._last_user_text()
+        if not query:
+            return [], []
+
+        extra = self.config.extra or {}
+        kb_ids = extra.get("kbIds")
+        if not isinstance(kb_ids, (list, tuple)):
+            kb_ids = None
+
+        try:
+            result = await knowledge_service.search_for_agent(
+                query=query,
+                agent_id=self.config.agent_id,
+                kb_ids=list(kb_ids) if kb_ids else None,
+                # 限制条数：预检索是为了「少一轮往返」，塞太多切片会把
+                # prompt 拉长，反而抵消掉省下的时间。
+                top_k=settings.knowledge_prefetch_top_k,
+                conversation_id=self.context.conversation_id,
+            )
+        except Exception as exc:  # noqa: BLE001 —— 预检索失败不影响主流程
+            logger.warning("[agent] 预检索失败，降级为不预置上下文 reason=%s", exc)
+            return [], []
+
+        chunks = result.get("chunks") or []
+        if not chunks:
+            return [], []
+
+        # 引用计数与「模型自己调工具」时保持同一口径，
+        # 否则链路页上「引用 N 条」和前端渲染的引用卡片会对不上。
+        self._reference_count += len(chunks)
+        references = knowledge_service.build_reference_events(chunks)
+        logger.info("[agent] 预检索命中 %d 条，已省去至少一轮模型往返 traceId=%s",
+                    len(chunks), current_trace_id() or "-")
+        return chunks, references
+
+    def _render_prefetched_context(self, chunks: List[Dict[str, Any]]) -> str:
+        """把预检索结果渲染成一条 system 消息。
+
+        🔴 明确告诉模型「这是系统预先检索的，不是用户给的」：
+        不写清楚的话，模型会把资料当成用户陈述，答起来像是在复述用户的话。
+        """
+        lines = ["以下是系统根据用户问题预先检索到的知识库内容，可直接作为事实依据："]
+        for index, chunk in enumerate(chunks, start=1):
+            content = str(chunk.get("content") or "").strip()
+            if not content:
+                continue
+            name = str(chunk.get("documentName") or "").strip()
+            score = chunk.get("score")
+            head = f"[{index}]"
+            if name:
+                head += f" {name}"
+            if isinstance(score, (int, float)):
+                head += f"（相似度 {score:.2f}）"
+            lines.append(f"{head}\n{content}")
+        if len(lines) == 1:
+            return ""
+        lines.append(
+            "若以上内容足以回答，请直接作答并标注依据；"
+            "若不足以回答，可继续调用 knowledge_search 工具检索。"
+        )
+        return "\n\n".join(lines)
 
     # ---------------- 工具执行 ----------------
 

@@ -14,6 +14,8 @@ public interface AgentKbBindingMapper extends BaseMapper<AgentKbBindingEntity> {
             + "WHERE agent_id=#{agentId} AND enabled=TRUE "
             + "AND deleted_at IS NULL ORDER BY id")
     List<AgentKbBindingEntity> selectActive(@Param("agentId") Long agentId);
+    @Select("SELECT * FROM agent_kb_binding WHERE agent_id=#{agentId} AND deleted_at IS NULL ORDER BY id")
+    List<AgentKbBindingEntity> selectAllActive(@Param("agentId") Long agentId);
 
     @Select("SELECT * FROM agent_kb_binding "
             + "WHERE agent_id=#{agentId} AND knowledge_base_id=#{kbId} "
