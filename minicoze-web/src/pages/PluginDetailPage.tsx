@@ -207,7 +207,7 @@ function PluginDetailPage() {
             action={newToolButton}
           />
         ) : (
-          <ToolTable tools={detail.tools} onTest={setTestingTool} />
+          <ToolTable tools={detail.tools} pluginCode={detail.code} onTest={setTestingTool} />
         )}
       </Card>
 

@@ -5,18 +5,18 @@ import PageLoading from '../components/PageLoading';
 import ErrorBoundary from '@/components/status/ErrorBoundary';
 import { isAuthenticated, isLoginWithinWindow } from '../utils/token';
 
-// ²¼¾Ö
+// å¸ƒå±€
 const AppLayout = lazy(() => import('../layouts/AppLayout'));
 
-// µÇÂ¼¡¢×¢²á¡¢OAuth
+// ç™»å½•ã€æ³¨å†Œã€OAuth
 const LoginPage = lazy(() => import('../pages/LoginPage'));
 const RegisterPage = lazy(() => import('../pages/RegisterPage'));
 const OAuthCallbackPage = lazy(() => import('../pages/OAuthCallbackPage'));
 
-// ¶Ô»°Ò³Ãæ£ºÍ³Ò»Ê¹ÓÃĞÂ¶Ô»°Ò³
+// å¯¹è¯é¡µé¢ï¼šç»Ÿä¸€ä½¿ç”¨æ–°å¯¹è¯é¡µ
 const ConversationChatPage = lazy(() => import('../pages/ConversationChatPage'));
 
-// ÒµÎñÒ³Ãæ
+// ä¸šåŠ¡é¡µé¢
 const HomePage = lazy(() => import('../pages/HomePage'));
 const AgentsPage = lazy(() => import('../pages/AgentsPage'));
 const AgentEditPage = lazy(() => import('../pages/AgentEditPage'));
@@ -28,9 +28,13 @@ const ChunkManagePage = lazy(() => import('../pages/ChunkManagePage'));
 const KnowledgeTestPage = lazy(() => import('../pages/KnowledgeTestPage'));
 const FileListPage = lazy(() => import('../pages/FileListPage'));
 
-// Workflow Ò³Ãæ
+// Workflow é¡µé¢
 const WorkflowListPage = lazy(() => import('../pages/WorkflowListPage'));
 const WorkflowEditorPage = lazy(() => import('../pages/WorkflowEditorPage'));
+
+// Á´Â·×·×Ù£ºÁĞ±í + ÏêÇé×êÈ¡£¨¶Ô»° / ²å¼ş / ÖªÊ¶¿â / ¹¤×÷Á÷£©
+const TraceListPage = lazy(() => import('../pages/TraceListPage'));
+const TraceDetailPage = lazy(() => import('../pages/TraceDetailPage'));
 
 const PluginPage = lazy(() => import('../pages/Plugin'));
 const PluginDetailPage = lazy(() => import('../pages/PluginDetailPage'));
@@ -40,12 +44,12 @@ const ProfilePage = lazy(() => import('../pages/ProfilePage'));
 const WelcomePage = lazy(() => import('../pages/AppWelcomePage'));
 const NotFoundPage = lazy(() => import('../pages/NoFoundPage'));
 
-// API ¹ÜÀíÓëÎÄµµ
+// API ç®¡ç†ä¸æ–‡æ¡£
 import ApiKeysPage from '@/pages/ApiKeysPage';
 import ApiDocPage from '@/pages/ApiDocPage';
 import ApiTryPage from '@/pages/ApiTryPage';
 
-// Â·ÓÉÊØÎÀ
+// è·¯ç”±å®ˆå«
 function ProtectedRoute() {
   return isAuthenticated() ? <Outlet /> : <Navigate to="/" replace />;
 }
@@ -56,12 +60,12 @@ function GuestGuard() {
     : <Outlet />;
 }
 
-// ÀÁ¼ÓÔØ°ü×°
+// æ‡’åŠ è½½åŒ…è£…
 function withSuspense(element: React.ReactNode) {
   return <Suspense fallback={<PageLoading />}>{element}</Suspense>;
 }
 
-// È«¾Ö´íÎó±ß½ç
+// å…¨å±€é”™è¯¯è¾¹ç•Œ
 const boundaryWrapper = (
   <ErrorBoundary>
     <div />
@@ -69,7 +73,7 @@ const boundaryWrapper = (
 );
 
 const router = createBrowserRouter([
-  // Ê×Ò³
+  // é¦–é¡µ
   {
     path: '/',
     errorElement: boundaryWrapper,
@@ -85,16 +89,20 @@ const router = createBrowserRouter([
     ],
   },
 
-  // µÇÂ¼ºóÒµÎñÇøÓò
+  // ç™»å½•åä¸šåŠ¡åŒºåŸŸ
   {
     path: '/app',
     element: withSuspense(<ProtectedRoute />),
     errorElement: boundaryWrapper,
     children: [
       {
+        path: 'workflow/:workflowId',
+        element: withSuspense(<WorkflowEditorPage />),
+      },
+      {
         element: withSuspense(<AppLayout />),
         children: [
-          // Ä¬ÈÏ½øÈëĞÂ¶Ô»°Ò³
+          // é»˜è®¤è¿›å…¥æ–°å¯¹è¯é¡µ
           { index: true, element: withSuspense(<ConversationChatPage />) },
           { path: 'conversation', element: withSuspense(<ConversationChatPage />) },
           { path: 'chat', element: withSuspense(<ConversationChatPage />) },
@@ -115,14 +123,15 @@ const router = createBrowserRouter([
 
           // Workflow
           { path: 'workflow', element: withSuspense(<WorkflowListPage />) },
-          { path: 'workflow/:workflowId', element: withSuspense(<WorkflowEditorPage />) },
 
           { path: 'plugin', element: withSuspense(<PluginPage />) },
           { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },
           { path: 'sdk', element: withSuspense(<SdkPage />) },
+          { path: 'traces', element: withSuspense(<TraceListPage />) },
+          { path: 'traces/:traceId', element: withSuspense(<TraceDetailPage />) },
           { path: 'settings', element: withSuspense(<SettingPage />) },
 
-          // API ¹ÜÀí
+          // API ç®¡ç†
           { path: 'keys', element: withSuspense(<ApiKeysPage />) },
           { path: 'docs', element: withSuspense(<ApiDocPage />) },
           { path: 'try', element: withSuspense(<ApiTryPage />) },
@@ -132,7 +141,7 @@ const router = createBrowserRouter([
     ],
   },
 
-  // OAuth »Øµ÷
+  // OAuth å›è°ƒ
   {
     path: '/oauth',
     element: withSuspense(<GuestGuard />),

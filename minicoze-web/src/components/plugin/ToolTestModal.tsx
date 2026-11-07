@@ -121,12 +121,15 @@ function ToolTestModal({ open, pluginId, tool, onClose }: ToolTestModalProps) {
         style={{ marginBottom: token.marginMD }}
         type="warning"
         showIcon
-        message="模拟执行：POST /plugins/{id}/tools/{toolId}/test"
+        message="真实执行：POST /plugins/{id}/tools/{toolId}/test"
         description={
           <Text>
-            后端这段不发任何下游请求、也不查执行器：success 恒为 true、耗时恒为 85ms，
-            入参含 city 才回 {'{city,temp,condition}'}，否则回「模拟执行成功」。
-            但它并非无条件成功 —— 造数据之前会先跑 validateArgs，缺必填照样报 40000。
+            后端会把入参转发给本机 Python 执行器（
+            <code>{'/ai/tools/{插件code__工具code}/invoke'}</code>
+            ），由它真的联网执行，耗时是实测值。
+            Python 服务没启动、或这个工具在 Python 侧没有实现，都会照实报错。
+            目前 Python 只实现了 4 个内置工具（当前时间、文本回显、天气、网页搜索），其余会报「没有注册」。
+            缺必填参数仍在转发之前被拦下，报 40000。
           </Text>
         }
       />

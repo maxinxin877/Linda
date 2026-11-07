@@ -62,20 +62,22 @@
 
 .workflow-list-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: center; /* 标题和按钮垂直居中对齐 */
   justify-content: space-between;
   gap: 24px;
   margin-bottom: 24px;
 }
 
 .workflow-list-heading .ant-typography {
-  margin-bottom: 8px;
+  margin-bottom: 0; /* 去掉标题默认的底部间距 */
+  font-size: 24px;  /* 标题调小 */
 }
 
 .workflow-list-heading .ant-typography + .ant-typography {
   max-width: 680px;
   margin-bottom: 0;
   color: rgba(0, 0, 0, 0.45);
+  font-size: 14px;
 }
 
 .workflow-card-list {

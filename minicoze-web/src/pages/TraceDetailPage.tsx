@@ -1,0 +1,248 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Alert, Button, Typography } from 'antd';
+
+import {
+  getTrace,
+  getTracePluginInvocations,
+  getTraceRetrievals,
+  getTraceWorkflowRuns,
+  type TraceItem,
+  type TracePluginInvocation,
+  type TraceRetrieval,
+  type TraceWorkflowRun,
+} from '../api/traces';
+import TraceStatusTag from '../components/trace/TraceStatusTag';
+import TraceWaterfall from '../components/trace/TraceWaterfall';
+import TraceInspector from '../components/trace/TraceInspector';
+import PageLoading from '../components/PageLoading';
+import { errorTextOf } from '../utils/errorType';
+import { buildTraceTimeline } from '../utils/traceSpans';
+import {
+  formatCount,
+  formatDateTime,
+  formatDuration,
+  sourceText,
+} from '../utils/traceFormat';
+import '../styles/trace.css';
+
+const { Text } = Typography;
+
+/**
+ * 链路详情：一块时间轴画布 + 一个检视面板。
+ *
+ * 为什么不用标签页：切走标签就看不到"检索发生在插件之前还是之后"，
+ * 而那正是链路追踪唯一要回答的问题。画布常驻、右侧换内容，
+ * 才能保持"看形状 → 点一行 → 看细节"的循环不被打断。
+ *
+ * 四个请求并发拉取；汇总失败才整页报错，子资源为空是正常状态。
+ */
+export default function TraceDetailPage() {
+  const { traceId = '' } = useParams();
+  const navigate = useNavigate();
+
+  const [trace, setTrace] = useState<TraceItem | null>(null);
+  const [plugins, setPlugins] = useState<TracePluginInvocation[]>([]);
+  const [retrievals, setRetrievals] = useState<TraceRetrieval[]>([]);
+  const [runs, setRuns] = useState<TraceWorkflowRun[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState('conversation');
+
+  const load = useCallback(async () => {
+    if (!traceId) return;
+    setLoading(true);
+    setError(null);
+    // silent：错误由页面内 Alert 呈现，不让四个并发请求各弹一次提示
+    const silent = { silent: true };
+    try {
+      // 先查汇总：它同时承担归属校验，40400 时下面三条一定也失败，没必要发
+      const t = await getTrace(traceId, silent);
+      setTrace(t);
+      const [p, r, w] = await Promise.all([
+        getTracePluginInvocations(traceId, silent),
+        getTraceRetrievals(traceId, silent),
+        getTraceWorkflowRuns(traceId, silent),
+      ]);
+      setPlugins(p ?? []);
+      setRetrievals(r ?? []);
+      setRuns(w ?? []);
+    } catch (e) {
+      setTrace(null);
+      setError(errorTextOf(e, '加载链路详情失败'));
+    } finally {
+      setLoading(false);
+    }
+  }, [traceId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const timeline = useMemo(
+    () =>
+      trace
+        ? buildTraceTimeline({ trace, plugins, retrievals, runs })
+        : { spans: [], totalMs: 1, ttftMs: null, callsDuringWait: 0 },
+    [trace, plugins, retrievals, runs]
+  );
+
+  // 重新加载后选中行可能已经不存在（换了链路），退回对话行，避免右侧空着
+  const selectedSpan = useMemo(
+    () => timeline.spans.find((s) => s.id === selectedId) ?? timeline.spans[0] ?? null,
+    [timeline.spans, selectedId]
+  );
+
+  if (loading) {
+    return <PageLoading />;
+  }
+
+  if (error || !trace) {
+    return (
+      <div className="trace-page">
+        <div className="trace-shell">
+          <Alert
+            type="error"
+            showIcon
+            message="链路打不开"
+            description={
+              error ?? '链路不存在，或者它不属于当前账号（后端对这两种情况统一返回 40400）。'
+            }
+            action={
+              <Button onClick={() => void load()} size="small">
+                重试
+              </Button>
+            }
+          />
+          <div style={{ marginTop: 12 }}>
+            <Button type="link" style={{ padding: 0 }} onClick={() => navigate('/app/traces')}>
+              返回链路列表
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const childSpans = timeline.spans.filter((s) => s.depth === 1);
+  const ttftShare =
+    timeline.ttftMs != null && timeline.totalMs > 0
+      ? Math.round((timeline.ttftMs / timeline.totalMs) * 100)
+      : null;
+
+  return (
+    <div className="trace-page">
+      <div className="trace-shell">
+        <div className="trace-head">
+          <button type="button" className="trace-head__back" onClick={() => navigate('/app/traces')}>
+            返回列表
+          </button>
+          <TraceStatusTag status={trace.status} />
+          <Text className="trace-head__id" copyable={{ text: trace.traceId }}>
+            {trace.traceId}
+          </Text>
+
+          <div className="trace-head__metrics">
+            <div className="trace-head__metric trace-head__metric--hero">
+              <b className={trace.durationMs != null && trace.durationMs > 5000 ? 'is-slow' : ''}>
+                {formatDuration(trace.durationMs)}
+              </b>
+              <span>总耗时</span>
+            </div>
+            <div className="trace-head__metric">
+              <b>{formatDuration(trace.firstTokenMs)}</b>
+              <span>首 token{ttftShare != null ? `（占 ${ttftShare}%）` : ''}</span>
+            </div>
+            <div className="trace-head__metric">
+              <b>{formatCount(trace.llmCallCount)}</b>
+              <span>次模型</span>
+            </div>
+            <div className="trace-head__metric">
+              <b>{formatCount(trace.toolCallCount)}</b>
+              <span>次工具</span>
+            </div>
+            <div className="trace-head__metric">
+              <b>{formatCount(trace.referenceCount)}</b>
+              <span>条引用</span>
+            </div>
+            {trace.conversationId && (
+              <Button
+                size="small"
+                onClick={() => navigate(`/app/chat/${trace.conversationId}`)}
+                style={{ marginLeft: 4 }}
+              >
+                打开会话
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="trace-meta">
+          <div className="trace-meta__item">
+            <span className="trace-meta__label">开始</span>
+            <span className="trace-meta__value">{formatDateTime(trace.startedAt)}</span>
+          </div>
+          <div className="trace-meta__item">
+            <span className="trace-meta__label">结束</span>
+            <span className="trace-meta__value">{formatDateTime(trace.finishedAt)}</span>
+          </div>
+          <div className="trace-meta__item">
+            <span className="trace-meta__label">来源</span>
+            <span className="trace-meta__value">{sourceText(trace.traceSource)}</span>
+          </div>
+          <div className="trace-meta__item">
+            <span className="trace-meta__label">模型</span>
+            <span className="trace-meta__value">{trace.modelName ?? '—'}</span>
+          </div>
+          <div className="trace-meta__item">
+            <span className="trace-meta__label">token</span>
+            <span className="trace-meta__value">
+              {formatCount(trace.totalTokens)}（入 {formatCount(trace.promptTokens)} / 出{' '}
+              {formatCount(trace.completionTokens)}）
+            </span>
+          </div>
+          <div className="trace-meta__item">
+            <span className="trace-meta__label">会话</span>
+            <span className="trace-meta__value">{trace.conversationId ?? '—'}</span>
+          </div>
+          <div className="trace-meta__item">
+            <span className="trace-meta__label">Agent</span>
+            <span className="trace-meta__value">{trace.agentId ?? '—'}</span>
+          </div>
+          <div className="trace-meta__item">
+            <span className="trace-meta__label">父链路</span>
+            <span className="trace-meta__value">{trace.parentTraceId ?? '顶层'}</span>
+          </div>
+        </div>
+
+        {trace.errorMessage && (
+          <Alert
+            type="error"
+            showIcon
+            style={{ marginTop: 14 }}
+            message={`执行失败${trace.errorCode ? `（错误码 ${trace.errorCode}）` : ''}`}
+            description={trace.errorMessage}
+          />
+        )}
+
+        <div className="trace-layout">
+          <div className="trace-layout__canvas">
+            <TraceWaterfall
+              spans={timeline.spans}
+              totalMs={timeline.totalMs}
+              ttftMs={timeline.ttftMs}
+              selectedId={selectedSpan?.id ?? 'conversation'}
+              onSelect={setSelectedId}
+            />
+            {childSpans.length === 0 && (
+              <div className="trace-empty-hint">
+                这一轮没有触发插件、知识库检索或工作流，时间都花在模型上。
+              </div>
+            )}
+          </div>
+          <TraceInspector span={selectedSpan} timeline={timeline} />
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -17,6 +17,8 @@ import {
   message
 } from 'antd';
 import { useNavigate, useParams } from 'react-router-dom';
+import { CloseOutlined } from '@ant-design/icons';
+import { streamChat } from '../api/chat';
 import {
   getAgent,
   getBindings,
@@ -47,12 +49,19 @@ export default function AgentEditPage() {
   const [draft, setDraft] = useState<AgentDraft>();
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [resources, setResources] = useState({ plugins: 0, 'knowledge-bases': 0, workflows: 0 });
+  const [resourceNames, setResourceNames] = useState({ plugins: [] as string[], 'knowledge-bases': [] as string[], workflows: [] as string[] });
   const [resourceType, setResourceType] = useState<'plugins' | 'knowledge-bases' | 'workflows'>();
   const [resourceOptions, setResourceOptions] = useState<Array<PluginOption | KnowledgeBaseOption | WorkflowOption>>([]);
   const [selectedResources, setSelectedResources] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewText, setPreviewText] = useState('');
+  const [previewMessages, setPreviewMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+  const [previewConversationId, setPreviewConversationId] = useState<string>();
+  const [previewRunning, setPreviewRunning] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [form] = Form.useForm();
   useEffect(() => {
     void Promise.all([
@@ -69,7 +78,20 @@ export default function AgentEditPage() {
         setResources({ plugins: p.length, 'knowledge-bases': k.length, workflows: w.length });
         setModels(modelPage.items ?? modelPage.list ?? []);
         form.setFieldsValue({ ...a, ...d });
+        void Promise.all([getPlugins(), getKnowledgeBases(), getWorkflows()])
+          .then(([plugins, knowledgeBases, workflows]) => {
+            const pluginMap = new Map(plugins.list.map((item) => [String(item.id), item.name]));
+            const kbMap = new Map(knowledgeBases.list.map((item) => [String(item.kbId), item.name]));
+            const workflowMap = new Map(workflows.list.map((item) => [String(item.workflowId), item.name]));
+            setResourceNames({
+              plugins: p.map((item: any) => pluginMap.get(String(item.pluginId))).filter(Boolean) as string[],
+              'knowledge-bases': k.map((item: any) => kbMap.get(String(item.resourceId))).filter(Boolean) as string[],
+              workflows: w.map((item: any) => workflowMap.get(String(item.resourceId))).filter(Boolean) as string[]
+            });
+          })
+          .catch(() => message.error('资源名称加载失败，请刷新后重试'));
       })
+      .catch(() => message.error('Agent 配置加载失败，请刷新后重试'))
       .finally(() => setLoading(false));
   }, [agentId, form]);
   const save = async (values: AgentInput & AgentDraft) => {
@@ -119,6 +141,10 @@ export default function AgentEditPage() {
         await saveKnowledgeBindings(agentId, selectedResources.map((knowledgeBaseId) => ({ knowledgeBaseId, enabled: true, topK: 5, scoreThreshold: 0.1 })));
       }
       setResources((current) => ({ ...current, [resourceType]: selectedResources.length }));
+      const selectedNames = resourceOptions
+        .filter((item) => selectedResources.includes('id' in item ? String(item.id) : 'workflowId' in item ? String(item.workflowId) : String(item.kbId)))
+        .map((item) => item.name);
+      setResourceNames((current) => ({ ...current, [resourceType]: selectedNames }));
       setResourceType(undefined);
       message.success('资源绑定已保存');
     } catch {
@@ -139,9 +165,50 @@ export default function AgentEditPage() {
       setPublishing(false);
     }
   };
+  const sendPreview = async () => {
+    const content = previewText.trim();
+    if (!content || previewRunning) return;
+    let values: AgentInput & AgentDraft;
+    try {
+      values = await form.validateFields();
+      await save(values);
+    } catch (error) {
+      if (error && typeof error === 'object' && 'errorFields' in error) return;
+      setPreviewError(error instanceof Error ? error.message : '保存草稿失败，无法预览');
+      return;
+    }
+    setPreviewText('');
+    setPreviewError(null);
+    setPreviewMessages((current) => [...current, { role: 'user', content }, { role: 'assistant', content: '' }]);
+    setPreviewRunning(true);
+    const removePendingAssistant = () => {
+      setPreviewMessages((current) => {
+        const last = current[current.length - 1];
+        return last?.role === 'assistant' && !last.content ? current.slice(0, -1) : current;
+      });
+    };
+    try {
+      await streamChat(
+        { agentId, content, isPreview: true, ...(previewConversationId ? { conversationId: previewConversationId } : {}) },
+        {
+          onStart: (data) => setPreviewConversationId(data.conversationId),
+          onToken: (data) => setPreviewMessages((current) => current.map((item, index) => index === current.length - 1 ? { ...item, content: item.content + data.text } : item)),
+          onError: (error) => {
+            removePendingAssistant();
+            setPreviewError(error.message);
+          }
+        }
+      );
+    } catch (error) {
+      removePendingAssistant();
+      setPreviewError(error instanceof Error ? error.message : '预览请求失败');
+    } finally {
+      setPreviewRunning(false);
+    }
+  };
   if (loading) return <Spin />;
   return (
-    <Layout.Content className="agent-edit">
+    <Layout.Content className={`agent-edit${previewOpen ? ' agent-edit-preview-open' : ''}`}>
       <Space direction="vertical" size={22} style={{ width: '100%' }}>
         <Space>
           <Button onClick={() => navigate('/app/agents')}>返回</Button>
@@ -149,9 +216,12 @@ export default function AgentEditPage() {
             配置 Agent
           </Typography.Title>
           {agent?.status === 'PUBLISHED' && <Tag color="green">已发布</Tag>}
+          <Button onClick={() => setPreviewOpen((current) => !current)}>
+            预览调试
+          </Button>
         </Space>
         <Form form={form} layout="vertical" onFinish={save}>
-          <Row gutter={[20, 20]}>
+          <Row className={previewOpen ? 'agent-edit-grid-preview' : undefined} gutter={[20, 20]}>
             <Col xs={24} lg={14}>
               <Card title="基础设置">
                 <Form.Item name="name" label="名称" rules={[{ required: true }]}>
@@ -174,7 +244,7 @@ export default function AgentEditPage() {
                   <Select
                     allowClear
                     placeholder="选择已启用的模型配置"
-                    options={models.map((model) => ({
+                    options={models.filter((model) => model.modelType === 'chat').map((model) => ({
                       value: model.id,
                       label: `${model.name} · ${model.modelName}`
                     }))}
@@ -208,21 +278,21 @@ export default function AgentEditPage() {
               <div className="resource-grid">
                 <Card size="small" title="知识库">
                   <Typography.Text type="secondary">
-                    已绑定 {resources['knowledge-bases']} 个
+                    {resourceNames['knowledge-bases'].length ? resourceNames['knowledge-bases'].join('、') : '暂未绑定'}
                   </Typography.Text>
                   <Button type="link" onClick={() => void openResources('knowledge-bases')}>
                     管理绑定
                   </Button>
                 </Card>
                 <Card size="small" title="插件">
-                  <Typography.Text type="secondary">已绑定 {resources.plugins} 个</Typography.Text>
+                  <Typography.Text type="secondary">{resourceNames.plugins.length ? resourceNames.plugins.join('、') : '暂未绑定'}</Typography.Text>
                   <Button type="link" onClick={() => void openResources('plugins')}>
                     管理绑定
                   </Button>
                 </Card>
                 <Card size="small" title="工作流">
                   <Typography.Text type="secondary">
-                    已绑定 {resources.workflows} 个
+                    {resourceNames.workflows.length ? resourceNames.workflows.join('、') : '暂未绑定'}
                   </Typography.Text>
                   <Button type="link" onClick={() => void openResources('workflows')}>
                     管理绑定
@@ -230,6 +300,40 @@ export default function AgentEditPage() {
                 </Card>
               </div>
             </Col>
+            {previewOpen && (
+              <Col className="agent-preview-column" xs={24} lg={7}>
+                <Card
+                  title="预览与调试"
+                  extra={(
+                    <Space size={4}>
+                      <Tag color="blue">草稿</Tag>
+                      <Button
+                        type="text"
+                        icon={<CloseOutlined />}
+                        aria-label="关闭预览与调试"
+                        onClick={() => setPreviewOpen(false)}
+                      />
+                    </Space>
+                  )}
+                  style={{ height: '100%' }}
+                  bodyStyle={{ display: 'flex', flexDirection: 'column', height: 'calc(100% - 57px)' }}
+                >
+                  <div style={{ flex: 1, minHeight: 320, overflowY: 'auto', padding: 12, background: '#fafafa' }}>
+                    {previewMessages.length === 0 && <Typography.Text type="secondary">保存草稿后，在这里测试 Agent 效果</Typography.Text>}
+                    {previewMessages.map((item, index) => (
+                      <div key={index} style={{ marginBottom: 10, textAlign: item.role === 'user' ? 'right' : 'left' }}>
+                        <Typography.Text>{item.content || (previewRunning ? '生成中...' : '')}</Typography.Text>
+                      </div>
+                    ))}
+                  </div>
+                  {previewError && <Typography.Text type="danger">{previewError}</Typography.Text>}
+                  <Space.Compact style={{ width: '100%', marginTop: 12 }}>
+                    <Input value={previewText} onChange={(event) => setPreviewText(event.target.value)} onPressEnter={() => void sendPreview()} placeholder="输入消息测试草稿" disabled={previewRunning} />
+                    <Button type="primary" onClick={() => void sendPreview()} loading={previewRunning}>发送</Button>
+                  </Space.Compact>
+                </Card>
+              </Col>
+            )}
           </Row>
           <div className="agent-edit-actions">
             <Button onClick={() => navigate('/app/agents')}>取消</Button>

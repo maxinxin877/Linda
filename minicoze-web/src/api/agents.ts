@@ -65,6 +65,7 @@ export interface ModelConfig {
   providerName?: string;
   name: string;
   modelName: string;
+  modelType?: 'chat' | 'embedding' | string;
   status: string;
 }
 export interface ModelConfigPage {
