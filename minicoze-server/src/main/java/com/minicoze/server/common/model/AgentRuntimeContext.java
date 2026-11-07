@@ -87,8 +87,17 @@ public record AgentRuntimeContext(
      *              需要它，且无法从工具名推导）；
      *              工作流 = workflow.id（run 接口按 id 查，不按 code）。
      *              两类工具都必须带，缺了 Python 直接报错不猜。
+     * @param pluginCode 插件工具的 plugin.code，仅插件填，工作流为 null。
+     *              🔴 必须下发：工具名是 {@code plugin.code__tool.code} 两段拼接，
+     *              而 Python 只能按分隔符反推 {@code tool.code}。当 plugin.code 与
+     *              tool.code 相同（内置插件 http__request / math__calculator 就是），
+     *              拼出来的名字如 {@code math__calculator__math__calculator}，
+     *              按第一个 {@code __} 切会得到 {@code calculator__math__calculator}，
+     *              核心 F 按 (plugin_id, code) 查不到该工具 → 404，且这条失败
+     *              连 plugin_invocation 都写不进去（异常早于 insert）。
+     *              下发 pluginCode 后，Python 可以精确剥掉已知前缀，不依赖命名巧合。
      */
     public record AgentTool(String name, String description, Map<String, Object> parameters,
-                             Long refId) {
+                             Long refId, String pluginCode) {
     }
 }

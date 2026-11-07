@@ -184,7 +184,7 @@ def _patch_tool_client(monkeypatch):
         def __init__(self, **kwargs):
             pass
         async def invoke(self, *, tool_name, plugin_id, agent_id, tool_call_id, args,
-                         message_id=None):
+                         message_id=None, plugin_code=None):
             if state["should_fail"]:
                 raise tool_module.ToolExecutionUnavailable("模拟工具服务不可用")
             executed.append({
@@ -196,6 +196,9 @@ def _patch_tool_client(monkeypatch):
                 "args": args,
                 # 🔴 断言用：验证 assistant message id 真的透传到工具调用请求体
                 "message_id": message_id,
+                # 🔴 断言用：plugin_code 必须由 Java 下发的 AgentTool 一路传到 invoke，
+                #    它是精确反推 tool.code 的唯一依据（内置插件 plugin/tool code 同名）
+                "plugin_code": plugin_code,
             })
             # 🔴 返回形状严格按核心 F 文档：{toolCallId, success, data, error, durationMs}
             return {
@@ -866,6 +869,39 @@ async def test_plugin_invoke_passes_plugin_id_from_ref_id(_patch_tool_client):
     assert plugin_calls, "应有一次插件调用"
     assert plugin_calls[0]["plugin_id"] == 200, \
         f"pluginId 应来自 refId，实际 {plugin_calls[0].get('plugin_id')}"
+
+
+@pytest.mark.asyncio
+async def test_plugin_invoke_passes_plugin_code(_patch_tool_client):
+    """🔴 pluginCode 必须从 AgentTool 一路传到 PluginClient.invoke。
+
+    它决定 tool.code 能否被正确反推：内置插件 http__request / math__calculator
+    的 plugin.code 与 tool.code **完全相同**，只按分隔符盲切会得到
+    ``calculator__math__calculator``，核心 F 查不到工具 → 404，
+    而且失败连 plugin_invocation 都写不进去。
+    """
+    request = build_request_with_tools([{
+        "name": "math__calculator__math__calculator",
+        "description": "计算器",
+        "parameters": {"type": "object", "properties": {}},
+        "refId": 2000000000000000005,
+        "pluginCode": "math__calculator",
+    }])
+    llm = FakeLlm([
+        [LlmDelta(tool_calls=[ToolCallDelta(
+            id="call_calc", name="math__calculator__math__calculator",
+            arguments='{"expression":"45*3"}', index=0)],
+            finish_reason="tool_calls")],
+        [LlmDelta(content="135", finish_reason="stop")],
+    ])
+
+    await collect(request, llm)
+
+    executed = _patch_tool_client["executed"]
+    plugin_calls = [e for e in executed if e["kind"] == "plugin"]
+    assert plugin_calls, "应有一次插件调用"
+    assert plugin_calls[0]["plugin_code"] == "math__calculator", \
+        f"pluginCode 应从 AgentTool 透传，实际 {plugin_calls[0].get('plugin_code')}"
 
 
 @pytest.mark.asyncio

@@ -123,7 +123,7 @@ class AgentRuntimeContextContractTest {
     @DisplayName("🔴 AgentTool 必须带 refId 字段（Python 侧靠它拿工作流 id）")
     void agentToolCarriesRefId() throws Exception {
         AgentRuntimeContext.AgentTool tool = new AgentRuntimeContext.AgentTool(
-                "__workflow__text_summary", "生成摘要", Map.of(), 1900000000000000001L);
+                "__workflow__text_summary", "生成摘要", Map.of(), 1900000000000000001L, null);
 
         String json = objectMapper.writeValueAsString(tool);
 
@@ -141,7 +141,7 @@ class AgentRuntimeContextContractTest {
         //    所以内部链路的 ID 是数字，Python 侧 pydantic 才能按 int 收到。
         ObjectMapper internalMapper = new ObjectMapper();
         AgentRuntimeContext.AgentTool tool = new AgentRuntimeContext.AgentTool(
-                "__workflow__text_summary", "生成摘要", Map.of(), 1900000000000000001L);
+                "__workflow__text_summary", "生成摘要", Map.of(), 1900000000000000001L, null);
 
         String json = internalMapper.writeValueAsString(tool);
 
@@ -150,10 +150,28 @@ class AgentRuntimeContextContractTest {
     }
 
     @Test
+    @DisplayName("🔴 AgentTool 必须带 pluginCode（Python 靠它精确剥出 tool.code）")
+    void agentToolCarriesPluginCode() throws Exception {
+        // 内置插件的 plugin.code 与 tool.code 相同，工具名是 math__calculator__math__calculator。
+        // 没有 pluginCode，Python 按第一个 __ 切会得到 calculator__math__calculator，
+        // 核心 F 按 (plugin_id, code) 查不到工具 → 404，且失败连流水都写不进去。
+        AgentRuntimeContext.AgentTool tool = new AgentRuntimeContext.AgentTool(
+                "math__calculator__math__calculator", "计算器", Map.of(),
+                2000000000000000005L, "math__calculator");
+
+        String json = objectMapper.writeValueAsString(tool);
+
+        assertTrue(json.contains("\"pluginCode\""), "缺 pluginCode 字段：" + json);
+        assertTrue(json.contains("\"math__calculator\""), "缺 pluginCode 值：" + json);
+        // Python 侧 pydantic 是 alias=pluginCode，下划线形式读不到
+        assertFalse(json.contains("plugin_code"), "不应出现下划线形式 plugin_code：" + json);
+    }
+
+    @Test
     @DisplayName("refId 为 null 时正常序列化（仅为容错，实际装配不会给 null）")
     void nullRefIdIsSafe() throws Exception {
         AgentRuntimeContext.AgentTool tool = new AgentRuntimeContext.AgentTool(
-                "weather__get_weather", "查天气", Map.of(), null);
+                "weather__get_weather", "查天气", Map.of(), null, "weather");
 
         String json = objectMapper.writeValueAsString(tool);
 
