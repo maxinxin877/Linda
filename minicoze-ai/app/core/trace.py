@@ -23,6 +23,8 @@ from typing import Any, Callable, Iterable, Mapping, MutableMapping, Optional
 
 import httpx
 
+from app.core.http_pool import shared_transport
+
 #: HTTP 头名，与 Java 侧 TraceConstants.HEADER 一致。只允许存在这一份。
 HEADER = "X-Trace-Id"
 
@@ -273,8 +275,16 @@ def traced_client(*, client_name: str = "downstream",
 
     ⚠️ 所有出站到 Java 的客户端都必须用它（或继承 :class:`TraceAsyncClient`），
     否则那条链路是黑盒。
+
+    🔴 默认复用进程级共享 transport（见 :mod:`app.core.http_pool`）：
+    调用方常常是「每次请求新建一个客户端」，不共享就等于每次重新
+    TCP + TLS 握手。显式传 ``transport=`` 时以传入为准（测试用 MockTransport）。
     """
     kwargs.setdefault("timeout", timeout if timeout is not None else 30.0)
+    # 不认环境代理，理由见 http_pool 模块说明
+    kwargs.setdefault("trust_env", False)
+    if "transport" not in kwargs:
+        kwargs["transport"] = shared_transport()
     return TraceAsyncClient(base_url=base_url, client_name=client_name, **kwargs)
 
 
