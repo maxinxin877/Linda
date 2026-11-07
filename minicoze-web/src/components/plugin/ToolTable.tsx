@@ -11,14 +11,13 @@ const { Text, Paragraph } = Typography;
 
 interface ToolTableProps {
   tools: PluginToolVO[];
-  /** 兜底声明按「插件code__工具code」查，所以要把插件 code 传进来 */
-  pluginCode: string;
   onTest: (tool: PluginToolVO) => void;
 }
 
 /** 后端给了值就以后端为准，只有 null 才用前端那份兜底。{} 是「声明了输出但没写内容」，不能被兜底盖掉 */
-function outputSchemaOf(tool: PluginToolVO, pluginCode: string): JsonSchema | null {
-  return tool.outputSchema ?? BUILTIN_OUTPUT_SCHEMAS[`${pluginCode}__${tool.code}`] ?? null;
+function outputSchemaOf(tool: PluginToolVO): JsonSchema | null {
+  // 兜底表的 key 就是 tool.code：库里这一列已经存成全名（math__calculator），不用再拼插件前缀
+  return tool.outputSchema ?? BUILTIN_OUTPUT_SCHEMAS[tool.code] ?? null;
 }
 
 /**
@@ -28,7 +27,7 @@ function outputSchemaOf(tool: PluginToolVO, pluginCode: string): JsonSchema | nu
  * SchemaDoc 内部就是一张 antd Table，套进单元格会出现嵌套横向滚动容器、
  * 继承 hover/padding、列宽跟外层 scroll.x 打架。字段表放到展开行里，那里有整行宽度。
  */
-function ToolTable({ tools, pluginCode, onTest }: ToolTableProps) {
+function ToolTable({ tools, onTest }: ToolTableProps) {
   const { token } = theme.useToken();
 
   const columns: ColumnsType<PluginToolVO> = [
@@ -70,7 +69,7 @@ function ToolTable({ tools, pluginCode, onTest }: ToolTableProps) {
       key: 'outputSchema',
       width: 280,
       render: (_, tool) => (
-        <SchemaJsonBlock schema={outputSchemaOf(tool, pluginCode)} title="输出参数" />
+        <SchemaJsonBlock schema={outputSchemaOf(tool)} title="输出参数" />
       )
     },
     {
@@ -146,7 +145,7 @@ function ToolTable({ tools, pluginCode, onTest }: ToolTableProps) {
         expandedRowRender: (tool) => (
           <div style={{ padding: token.paddingXS }}>
             <SchemaDoc schema={tool.parameters} title="输入参数字段表" />
-            <SchemaDoc schema={outputSchemaOf(tool, pluginCode)} title="输出参数字段表" />
+            <SchemaDoc schema={outputSchemaOf(tool)} title="输出参数字段表" />
             <Paragraph style={{ marginBottom: 0 }}>
               <Text type="secondary">
                 工具 ID：{tool.id} · 插件 ID：{tool.pluginId} · 执行路径：

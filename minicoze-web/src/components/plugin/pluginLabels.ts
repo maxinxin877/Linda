@@ -13,11 +13,14 @@ export const STATUS_LABEL: Record<PluginStatus, { text: string; color: string }>
 };
 
 /**
- * 内置工具的输出参数兜底声明，key 与 Python 执行器 AVAILABLE_TOOLS 的注册名一致。
+ * 内置工具的输出参数兜底声明，key 就是 plugin_tool.code，
+ * 与 Python 执行器 AVAILABLE_TOOLS 的注册名一一对应。
  *
- * 内置工具的行是靠仓库外的 seed SQL 手工灌进库的，echo_text、web_search 两行的
- * output_schema 在库里就是 NULL。后端一旦给出值就以后端为准，这份只在 null 时顶上，
- * 所以内容必须与后端的声明逐字保持一致。
+ * 库里 math__calculator、http__request 两行的 output_schema 是 NULL：
+ * V1.5.1 那条 INSERT 的列清单里根本没有 output_schema。后端把 NULL 原样返回，
+ * 详情页就只能显示成「后端未声明」。这份只在后端给 null 时顶上，后端一有值就以后端为准，
+ * 所以内容必须与 plugin_tools.py 各 invoke 的 return 逐字段保持一致；
+ * 它只影响这张表的显示，后端接口返回的仍然是 null。
  */
 export const BUILTIN_OUTPUT_SCHEMAS: Record<string, JsonSchema> = {
   system__echo_text: {
@@ -39,5 +42,23 @@ export const BUILTIN_OUTPUT_SCHEMAS: Record<string, JsonSchema> = {
       error: { type: 'string', description: '执行失败时的错误信息' }
     },
     required: ['query', 'results']
+  },
+  math__calculator: {
+    type: 'object',
+    properties: {
+      expression: { type: 'string', description: '原样回传的表达式，例如 1+1' },
+      result: { type: 'number', description: '表达式求值结果' },
+      error: { type: 'string', description: '求值失败时的错误信息，形如「计算失败: ...」' }
+    },
+    required: ['expression', 'result']
+  },
+  http__request: {
+    type: 'object',
+    properties: {
+      status_code: { type: 'integer', description: 'HTTP 响应状态码，例如 200' },
+      body: { type: 'string', description: '响应体正文，最多取前 500 个字符' },
+      error: { type: 'string', description: '请求失败时的错误信息，形如「请求失败: ...」' }
+    },
+    required: ['status_code', 'body']
   }
 };
