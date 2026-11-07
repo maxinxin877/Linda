@@ -183,8 +183,16 @@ export interface ModelEmbeddingProbe {
  *
  * ⚠️ 探活失败也是 code=0，结论在 data.reachable 里。
  * 后端会按指定维度真的发一次 embed 请求（打到真实服务商），结果可信。
+ *
+ * ⚠️ 必须显式放宽超时：默认 axios 超时 10s，而探活是一次真实的上游调用，
+ * 实测偶发 40s+（上游抽风时）。用默认 10s 会把「慢但成功」误报成
+ * ECONNABORTED，用户看到的是「探活失败」而其实只是慢。
+ * 后端已保证只打一次、不重试，单次最坏 = 连接 3s + 读 30s，故取 40s。
  */
+export const PROBE_TIMEOUT_MS = 40000;
+
 export const probeEmbeddingModel = (modelConfigId: string, dim?: number) =>
   http.get<ModelEmbeddingProbe>(`/embeddings/models/${modelConfigId}/probe`, {
     params: dim === undefined ? undefined : { dim },
+    timeout: PROBE_TIMEOUT_MS,
   });

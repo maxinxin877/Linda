@@ -44,7 +44,7 @@ public class EmbeddingProbeServiceImpl implements EmbeddingProbeService {
         if (listReachable && !models.isEmpty()) {
             ModelCatalogClient.EmbeddingModel first = models.get(0);
             try {
-                directEmbedder.embed(first.id(), first.embeddingDim(), List.of("ping"));
+                directEmbedder.embedOnce(first.id(), first.embeddingDim(), List.of("ping"));
                 embedReachable = true;
             } catch (Exception e) {
                 log.warn("[knowledge] embedding 探活：直连向量化不可达：{}", e.getMessage());
@@ -74,7 +74,7 @@ public class EmbeddingProbeServiceImpl implements EmbeddingProbeService {
                     String.valueOf(modelConfigId), model.modelName(), dim, false, e.getMessage());
         }
         try {
-            directEmbedder.embed(model.id(), useDim, List.of("ping"));
+            directEmbedder.embedOnce(model.id(), useDim, List.of("ping"));
             return new ModelEmbeddingProbeVO(
                     String.valueOf(modelConfigId), model.modelName(), useDim, true, null);
         } catch (Exception e) {

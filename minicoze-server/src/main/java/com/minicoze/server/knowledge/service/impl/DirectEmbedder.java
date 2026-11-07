@@ -112,6 +112,36 @@ public class DirectEmbedder implements Embedder {
         return credential;
     }
 
+    /**
+     * 探活专用：只打一次上游，<b>不重试</b>。
+     *
+     * <p>探活是健康检查，不是业务调用：重试（默认最多 3 次 × 读到 30s 超时）
+     * 会把一次 ping 拖到分钟级，前端必然先超时 —— 而它要的只是「通 / 不通」这一个结论。
+     * 失败直接抛出，由调用方转成 {@code reachable=false} + 原因。
+     */
+    public List<float[]> embedOnce(Long modelConfigId, int expectedDim, List<String> texts) {
+        if (modelConfigId == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "知识库未绑定 Embedding 模型，请重建知识库后再入库");
+        }
+        if (texts == null || texts.isEmpty()) {
+            return List.of();
+        }
+        EmbeddingCredentialProvider.EmbeddingCredential credential = resolveCredential(modelConfigId);
+        List<float[]> vectors = call(credential, expectedDim, texts);
+        if (vectors.size() != texts.size()) {
+            throw new BusinessException(ErrorCode.UPSTREAM_ERROR,
+                    "Embedding 返回条数与请求不一致（可能错位）");
+        }
+        for (float[] vector : vectors) {
+            if (vector.length != expectedDim) {
+                throw new BusinessException(ErrorCode.VECTOR_DIM_MISMATCH,
+                        "embedding dim mismatch: expect " + expectedDim + " got " + vector.length);
+            }
+        }
+        return vectors;
+    }
+
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
     }

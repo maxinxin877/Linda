@@ -247,7 +247,16 @@ function KnowledgePage() {
           const p = await probeEmbeddingModel(m.id, m.embeddingDim ?? undefined);
           probes[m.id] = p;
         } catch (error) {
+          // 请求本身失败（超时/断网）：不是「模型不可达」的结论，但不能当作没发生。
+          // 记一条不可达，让下拉里能看到「探活未完成」，而不是一片空白（无 tag = 让人以为没问题）。
           console.error('探活向量模型失败', m.id, error);
+          probes[m.id] = {
+            modelConfigId: m.id,
+            modelName: m.modelName,
+            dim: m.embeddingDim ?? undefined,
+            reachable: false,
+            reason: '探活请求未完成（超时或网络异常），可重试',
+          };
         }
       }
       setModelProbes(probes);
