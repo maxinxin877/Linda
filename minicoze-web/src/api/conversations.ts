@@ -61,6 +61,9 @@ export function getConversations(params: {
   return http.get<ConversationListPage>('/conversations', { params });
 }
 
+export const archiveConversation = (conversationId: string) =>
+  http.post<void>(`/conversations/${encodeURIComponent(conversationId)}/archive`);
+
 export async function getConversationMessages(
   conversationId: string,
   params: { limit: number; cursor?: string }

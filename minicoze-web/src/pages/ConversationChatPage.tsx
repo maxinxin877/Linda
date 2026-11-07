@@ -1,5 +1,12 @@
 // minicoze-web/src/pages/ConversationChatPage.tsx
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode
+} from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DownOutlined,
@@ -10,9 +17,11 @@ import {
 } from '@ant-design/icons';
 import { Orb } from '@yogesharc/thinking-orbs';
 import { Alert, Button, Input, List, Spin, Tag } from 'antd';
+import { Lexer, type Token, type Tokens } from 'marked';
 import { getAgents, type AgentItem } from '../api/agents';
 import { streamChat } from '../api/chat';
 import {
+  archiveConversation,
   getConversationMessages,
   getConversations,
   type ConversationMessage,
@@ -20,6 +29,7 @@ import {
 } from '../api/conversations';
 import AgentPickerModal from '../components/AgentPickerModal';
 import ConversationHistory from '../components/ConversationHistory';
+import { CodeBlock } from '../components/chat/CodeBlock';
 import {
   DEFAULT_MOCK_AGENT_ID,
   MOCK_AGENTS,
@@ -29,6 +39,7 @@ import {
   type ChatSession,
   type ChatToolCall
 } from '../mocks/chatMock';
+import { ConfirmDelete } from '../utils/confirm';
 import { message } from '../utils/message';
 import { ChatStreamError, type SseHandlers } from '../utils/sse';
 import '../styles/ChatPage.css';
@@ -37,6 +48,7 @@ const USE_MOCK_CHAT = import.meta.env.VITE_CHAT_MODE === 'mock';
 
 const CONVERSATION_PAGE_SIZE = 20;
 const MESSAGE_PAGE_SIZE = 50;
+const EMPTY_MESSAGES: ChatMessage[] = [];
 
 type ActiveWorkStatus = 'reasoning' | 'searching' | 'using_tool';
 type ResultState = 'active' | 'success' | 'failed' | 'stopped';
@@ -300,6 +312,203 @@ function ToolResultCard({
   );
 }
 
+function safeMarkdownHref(href: string | undefined): string | undefined {
+  const value = href?.trim();
+  if (!value) return undefined;
+  if (/^(https?:|mailto:)/i.test(value) || value.startsWith('/') || value.startsWith('#')) {
+    return value;
+  }
+  return undefined;
+}
+
+function markdownChildTokens(token: Token): Token[] {
+  return 'tokens' in token && Array.isArray(token.tokens) ? token.tokens : [];
+}
+
+function renderInlineMarkdown(tokens: Token[]): ReactNode[] {
+  return tokens.map((token, index) => {
+    const key = `inline-${index}`;
+
+    switch (token.type) {
+      case 'text':
+        return markdownChildTokens(token).length > 0 ? (
+          <span key={key}>{renderInlineMarkdown(markdownChildTokens(token))}</span>
+        ) : (
+          (token as Tokens.Text).text
+        );
+      case 'escape':
+        return (token as Tokens.Escape).text;
+      case 'strong':
+        return (
+          <strong key={key}>
+            {renderInlineMarkdown(markdownChildTokens(token as Tokens.Strong))}
+          </strong>
+        );
+      case 'em':
+        return <em key={key}>{renderInlineMarkdown(markdownChildTokens(token as Tokens.Em))}</em>;
+      case 'del':
+        return (
+          <del key={key}>{renderInlineMarkdown(markdownChildTokens(token as Tokens.Del))}</del>
+        );
+      case 'codespan':
+        return (
+          <code key={key} className="chat-markdown__inline-code">
+            {(token as Tokens.Codespan).text}
+          </code>
+        );
+      case 'br':
+        return <br key={key} />;
+      case 'link': {
+        const link = token as Tokens.Link;
+        const href = safeMarkdownHref(link.href);
+        return href ? (
+          <a key={key} href={href} target="_blank" rel="noreferrer">
+            {renderInlineMarkdown(markdownChildTokens(link))}
+          </a>
+        ) : (
+          <span key={key}>{renderInlineMarkdown(markdownChildTokens(link))}</span>
+        );
+      }
+      case 'image': {
+        const image = token as Tokens.Image;
+        const src = safeMarkdownHref(image.href);
+        return src ? (
+          <img key={key} src={src} alt={image.text} referrerPolicy="no-referrer" />
+        ) : (
+          image.text
+        );
+      }
+      case 'html':
+        return (token as Tokens.HTML).text;
+      default:
+        return markdownChildTokens(token).length > 0 ? (
+          <span key={key}>{renderInlineMarkdown(markdownChildTokens(token))}</span>
+        ) : (
+          token.raw
+        );
+    }
+  });
+}
+
+function renderMarkdownTable(token: Tokens.Table): ReactNode {
+  return (
+    <div className="chat-markdown__table-wrap">
+      <table>
+        <thead>
+          <tr>
+            {token.header.map((cell, index) => (
+              <th key={index} className={cell.align ? `is-${cell.align}` : undefined}>
+                {renderInlineMarkdown(cell.tokens)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {token.rows.map((row, rowIndex) => (
+            <tr key={rowIndex}>
+              {row.map((cell, cellIndex) => (
+                <td key={cellIndex} className={cell.align ? `is-${cell.align}` : undefined}>
+                  {renderInlineMarkdown(cell.tokens)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function renderMarkdownBlocks(tokens: Token[]): ReactNode[] {
+  return tokens.map((token, index) => {
+    const key = `block-${index}`;
+
+    switch (token.type) {
+      case 'space':
+      case 'def':
+        return null;
+      case 'code':
+        return (
+          <CodeBlock
+            key={key}
+            code={(token as Tokens.Code).text}
+            lang={(token as Tokens.Code).lang}
+          />
+        );
+      case 'heading': {
+        const heading = token as Tokens.Heading;
+        const Heading = `h${Math.min(6, Math.max(1, heading.depth))}` as
+          | 'h1'
+          | 'h2'
+          | 'h3'
+          | 'h4'
+          | 'h5'
+          | 'h6';
+        return <Heading key={key}>{renderInlineMarkdown(heading.tokens)}</Heading>;
+      }
+      case 'paragraph':
+        return (
+          <p key={key}>
+            {renderInlineMarkdown((token as Tokens.Paragraph).tokens)}
+          </p>
+        );
+      case 'blockquote':
+        return (
+          <blockquote key={key}>
+            {renderMarkdownBlocks((token as Tokens.Blockquote).tokens)}
+          </blockquote>
+        );
+      case 'list': {
+        const list = token as Tokens.List;
+        const ListTag = list.ordered ? 'ol' : 'ul';
+        return (
+          <ListTag key={key} start={list.ordered && list.start !== '' ? list.start : undefined}>
+            {list.items.map((item, itemIndex) => (
+              <li key={itemIndex} className={item.task ? 'chat-markdown__task' : undefined}>
+                {item.task && (
+                  <input type="checkbox" checked={Boolean(item.checked)} readOnly disabled />
+                )}
+                {renderMarkdownBlocks(item.tokens)}
+              </li>
+            ))}
+          </ListTag>
+        );
+      }
+      case 'table':
+        return <div key={key}>{renderMarkdownTable(token as Tokens.Table)}</div>;
+      case 'hr':
+        return <hr key={key} />;
+      case 'html':
+        return (
+          <pre key={key} className="chat-markdown__code-block">
+            <code>{(token as Tokens.HTML).text}</code>
+          </pre>
+        );
+      case 'text':
+        return markdownChildTokens(token).length > 0 ? (
+          <p key={key}>{renderInlineMarkdown(markdownChildTokens(token))}</p>
+        ) : (
+          <p key={key}>{(token as Tokens.Text).text}</p>
+        );
+      default:
+        return markdownChildTokens(token).length > 0 ? (
+          <div key={key}>{renderMarkdownBlocks(markdownChildTokens(token))}</div>
+        ) : (
+          <p key={key}>{token.raw}</p>
+        );
+    }
+  });
+}
+
+function ChatMarkdown({ content }: { content: string }) {
+  try {
+    const tokens = Lexer.lex(content, { gfm: true, breaks: true });
+    return <div className="chat-markdown">{renderMarkdownBlocks(tokens)}</div>;
+  } catch {
+    return <div className="chat-markdown">{content}</div>;
+  }
+}
+
 function AssistantOutput({ item }: { item: ChatMessage }) {
   const streaming = item.status === 'streaming';
   const attachedReferenceIds = new Set(
@@ -313,19 +522,26 @@ function AssistantOutput({ item }: { item: ChatMessage }) {
 
   return (
     <div className={`chat-message__bubble chat-answer${streaming ? ' chat-answer--streaming' : ''}`}>
-      <div className="chat-answer__content">
-        <AnimatedStatusIcon status="reasoning" animated={streaming} />
-        <div className="chat-answer__text">
-          {item.content || (streaming ? '正在生成回答...' : '')}
-        </div>
-      </div>
-
+      {/* 思考过程在气泡最上方：它是回答的来路，读者先看到「怎么想的」再读结论 */}
       {item.reasoning && (
         <details className="chat-reasoning">
           <summary>思考过程</summary>
           <div>{item.reasoning}</div>
         </details>
       )}
+
+      <div className="chat-answer__content">
+        <AnimatedStatusIcon status="reasoning" animated={streaming} />
+        <div className="chat-answer__text">
+          {item.content ? (
+            <ChatMarkdown content={item.content} />
+          ) : streaming ? (
+            '正在生成回答...'
+          ) : (
+            ''
+          )}
+        </div>
+      </div>
 
       {item.toolCalls?.map((tool) =>
         isKnowledgeTool(tool.toolName) ? (
@@ -477,8 +693,12 @@ export default function ChatPage() {
   const requestInFlightRef = useRef(false);
   const activeRequestSessionRef = useRef<string | null>(null);
   const activeAssistantRef = useRef<{ sessionId: string; messageId: string } | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollToBottomRef = useRef(false);
+  const preserveScrollRef = useRef<{ height: number; top: number } | null>(null);
+  const isNearBottomRef = useRef(true);
   const historyRequestRef = useRef(0);
-  const initialHistoryRequestedRef = useRef(false);
+  const historyListRequestRef = useRef(0);
   const initialAgentsRequestedRef = useRef(false);
   const activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
   const selectedAgent = agents.find((agent) => agent.id === selectedAgentId) ?? null;
@@ -490,10 +710,29 @@ export default function ChatPage() {
       setAgentPickerOpen(false);
     }
   }, [previewMode, previewAgentId]);
-  const messages = activeSession?.messages ?? [];
+  const currentMessages = activeSession?.messages;
+  const messages = currentMessages ?? EMPTY_MESSAGES;
   const selectedConversationId = activeSession?.conversationId ?? null;
   const nextCursor =
     messagePage?.conversationId === selectedConversationId ? messagePage.nextCursor : null;
+
+  useLayoutEffect(() => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    const preserved = preserveScrollRef.current;
+    if (preserved) {
+      preserveScrollRef.current = null;
+      container.scrollTop =
+        container.scrollHeight - preserved.height + preserved.top;
+      return;
+    }
+
+    if (scrollToBottomRef.current || isNearBottomRef.current) {
+      scrollToBottomRef.current = false;
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [activeSessionId, currentMessages]);
 
   const loadAgents = useCallback(async (): Promise<void> => {
     if (USE_MOCK_CHAT) {
@@ -507,7 +746,11 @@ export default function ChatPage() {
     setAgentsError(null);
 
     try {
-      const response = await getAgents();
+      const response = await getAgents({
+        page: 1,
+        pageSize: 100,
+        status: 'PUBLISHED'
+      });
       setAgents(response.items);
       const firstAgent = response.items[0];
       if (firstAgent) {
@@ -523,29 +766,45 @@ export default function ChatPage() {
     }
   }, []);
 
-  const loadConversations = useCallback(async (page: number, replace: boolean): Promise<void> => {
-    if (replace) setHistoryLoading(true);
-    else setHistoryLoadingMore(true);
-    if (replace) setHistoryError(null);
-
-    try {
-      const response = await getConversations({
-        page,
-        size: CONVERSATION_PAGE_SIZE
-      });
-
-      setConversations((current) => (replace ? response.list : [...current, ...response.list]));
-      setConversationsPage(response.page);
-      setConversationsTotal(response.total);
-    } catch (requestError) {
+  const loadConversations = useCallback(
+    async (page: number, replace: boolean, agentId: string): Promise<void> => {
+      const requestId = ++historyListRequestRef.current;
       if (replace) {
-        setHistoryError(requestError instanceof Error ? requestError.message : '对话历史加载失败');
+        setConversations([]);
+        setConversationsPage(1);
+        setConversationsTotal(0);
+        setHistoryLoading(true);
+        setHistoryError(null);
+      } else {
+        setHistoryLoadingMore(true);
       }
-    } finally {
-      if (replace) setHistoryLoading(false);
-      else setHistoryLoadingMore(false);
-    }
-  }, []);
+
+      try {
+        const response = await getConversations({
+          page,
+          size: CONVERSATION_PAGE_SIZE,
+          agentId
+        });
+
+        if (requestId !== historyListRequestRef.current) return;
+        setConversations((current) => (replace ? response.list : [...current, ...response.list]));
+        setConversationsPage(response.page);
+        setConversationsTotal(response.total);
+      } catch (requestError) {
+        if (requestId === historyListRequestRef.current && replace) {
+          setHistoryError(
+            requestError instanceof Error ? requestError.message : '对话历史加载失败'
+          );
+        }
+      } finally {
+        if (requestId === historyListRequestRef.current) {
+          if (replace) setHistoryLoading(false);
+          else setHistoryLoadingMore(false);
+        }
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (initialAgentsRequestedRef.current) return;
@@ -555,14 +814,25 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (USE_MOCK_CHAT) {
+      setConversations([]);
+      setConversationsTotal(0);
       setHistoryLoading(false);
       return;
     }
 
-    if (initialHistoryRequestedRef.current) return;
-    initialHistoryRequestedRef.current = true;
-    void loadConversations(1, true);
-  }, [loadConversations]);
+    if (!selectedAgentId) {
+      historyListRequestRef.current += 1;
+      setConversations([]);
+      setConversationsPage(1);
+      setConversationsTotal(0);
+      setHistoryError(null);
+      setHistoryLoading(false);
+      setHistoryLoadingMore(false);
+      return;
+    }
+
+    void loadConversations(1, true, selectedAgentId);
+  }, [loadConversations, selectedAgentId]);
 
   const updateAssistant = (
     sessionId: string,
@@ -614,8 +884,15 @@ export default function ChatPage() {
   };
 
   const loadMoreConversations = (): void => {
-    if (historyLoading || historyLoadingMore || conversations.length >= conversationsTotal) return;
-    void loadConversations(conversationsPage + 1, false);
+    if (
+      !selectedAgentId ||
+      historyLoading ||
+      historyLoadingMore ||
+      conversations.length >= conversationsTotal
+    ) {
+      return;
+    }
+    void loadConversations(conversationsPage + 1, false, selectedAgentId);
   };
 
   const openConversation = async (conversation: ConversationSummary): Promise<void> => {
@@ -641,6 +918,8 @@ export default function ChatPage() {
         messages: toChatMessages(response.list)
       };
 
+      scrollToBottomRef.current = true;
+      isNearBottomRef.current = true;
       setSessions((currentSessions) => [
         session,
         ...currentSessions.filter(
@@ -666,6 +945,30 @@ export default function ChatPage() {
     }
   };
 
+  const deleteConversation = (conversation: ConversationSummary): void => {
+    ConfirmDelete(
+      async () => {
+        try {
+          await archiveConversation(conversation.id);
+          setConversations((current) =>
+            current.filter((item) => item.id !== conversation.id)
+          );
+          setConversationsTotal((current) => Math.max(0, current - 1));
+          if (selectedConversationId === conversation.id) {
+            resetConversation();
+          }
+          message.success('已从列表移除');
+        } catch (requestError) {
+          message.error(
+            requestError instanceof Error ? requestError.message : '删除会话失败'
+          );
+        }
+      },
+      '删除会话',
+      '是否确认删除？'
+    );
+  };
+
   const loadEarlierMessages = async (): Promise<void> => {
     const conversationId = activeSession?.conversationId;
     if (!conversationId || !nextCursor || loadingEarlier) return;
@@ -678,6 +981,14 @@ export default function ChatPage() {
         cursor: nextCursor
       });
       const earlierMessages = toChatMessages(response.list);
+      const container = messagesContainerRef.current;
+
+      if (container) {
+        preserveScrollRef.current = {
+          height: container.scrollHeight,
+          top: container.scrollTop
+        };
+      }
 
       setSessions((currentSessions) =>
         currentSessions.map((session) =>
@@ -708,6 +1019,9 @@ export default function ChatPage() {
     setLoadingEarlier(false);
     setMessagePage(null);
     setActiveSessionId(null);
+    scrollToBottomRef.current = false;
+    preserveScrollRef.current = null;
+    isNearBottomRef.current = true;
     setText('');
     setError(null);
   };
@@ -729,10 +1043,11 @@ export default function ChatPage() {
     if (agent.id === selectedAgentId) return;
 
     const shouldStartNewChat = Boolean(activeSession?.conversationId) || messages.length > 0;
+    resetConversation();
+    historyListRequestRef.current += 1;
     setSelectedAgentId(agent.id);
 
     if (shouldStartNewChat) {
-      resetConversation();
       message.success(`已切换至 ${agent.name}，已为你开启新对话。`);
     }
   };
@@ -837,7 +1152,7 @@ export default function ChatPage() {
         }));
 
         if (isNewConversation && !USE_MOCK_CHAT) {
-          void loadConversations(1, true);
+          void loadConversations(1, true, agentId);
         }
       },
 
@@ -1001,8 +1316,11 @@ export default function ChatPage() {
           error={historyError}
           onToggle={() => setHistoryCollapsed(true)}
           onSelect={(conversation) => void openConversation(conversation)}
+          onDelete={deleteConversation}
           onLoadMore={loadMoreConversations}
-          onRetry={() => void loadConversations(1, true)}
+          onRetry={() => {
+            if (selectedAgentId) void loadConversations(1, true, selectedAgentId);
+          }}
         />
       )}
 
@@ -1061,9 +1379,15 @@ export default function ChatPage() {
         </div>
 
         <div
+          ref={messagesContainerRef}
           className={`chat-messages${
             messages.length === 0 && !loadingConversationId ? ' chat-messages--empty' : ''
           }`}
+          onScroll={(event) => {
+            const container = event.currentTarget;
+            isNearBottomRef.current =
+              container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+          }}
         >
           {loadingConversationId ? (
             <div className="chat-empty">
@@ -1113,13 +1437,25 @@ export default function ChatPage() {
                   dataSource={messages}
                   renderItem={(item) => (
                     <List.Item key={item.id} className={`chat-message chat-message--${item.role}`}>
+                      {item.role === 'assistant' && (
+                        <span className="chat-message__avatar" aria-hidden="true">
+                          <RobotOutlined />
+                        </span>
+                      )}
                       <div className="chat-message__body">
-                        <div className="chat-message__role">{item.role === 'user' ? '' : 'AI'}</div>
+                        <div
+                          className="chat-message__role"
+                          title={item.role === 'assistant' ? selectedAgentName || 'AI' : undefined}
+                        >
+                          {item.role === 'user' ? '' : selectedAgentName || 'AI'}
+                        </div>
 
                         {item.role === 'assistant' ? (
                           <AssistantOutput item={item} />
                         ) : (
-                          <div className="chat-message__bubble">{item.content}</div>
+                          <div className="chat-message__bubble">
+                            <ChatMarkdown content={item.content} />
+                          </div>
                         )}
                       </div>
                     </List.Item>
@@ -1155,12 +1491,6 @@ export default function ChatPage() {
             />
 
             <div className="chat-composer__footer">
-              <span className="chat-composer__hint">
-                {USE_MOCK_CHAT
-                  ? 'Mock 流式模式 · 输入“模拟错误”可验证错误状态'
-                  : '真实 SSE 模式 · AI 生成的内容可能存在误差'}
-              </span>
-
               {running ? (
                 <Button danger className="chat-stop-button" onClick={cancelCurrentRequest}>
                   停止生成

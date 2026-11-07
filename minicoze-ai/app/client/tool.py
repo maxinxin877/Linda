@@ -102,23 +102,43 @@ def split_workflow_code(tool_name: str) -> str:
     return tool_name[len(WORKFLOW_PREFIX):]
 
 
-def plugin_tool_code(tool_name: str) -> str:
+def plugin_tool_code(tool_name: str, plugin_code: Optional[str] = None) -> str:
     """从 ``${plugin.code}__${tool.code}`` 取出**工具侧认的** ``tool.code``。
 
     模型看到的工具名是带插件前缀的（保证跨插件不重名），但核心 F 的 invoke
     路径里放的是**裸 ``plugin_tool.code``**，直接把编码名发过去会命中 0 行。
 
-    🔴 按**第一个**分隔符切：约定是 ``${plugin.code}__${tool.code}``，
-    即 ``plugin.code`` 不含 ``__``、``tool.code`` 可以含。
-    切不出来（本身就是裸 code）则原样返回——兼容 Java 只下发裸 code 的场景。
+    🔴 优先按 ``plugin_code`` 精确剥离（Java 现在会下发它）。
+    为什么必须这样做：内置插件 ``http__request`` / ``math__calculator`` 的
+    plugin.code 与 tool.code **完全相同**，拼出来的名字是
+    ``math__calculator__math__calculator``。按第一个 ``__`` 盲切会得到
+    ``calculator__math__calculator``，核心 F 按 (plugin_id, code) 查不到该工具，
+    直接 404「该插件下工具不存在」——而且这条失败连 plugin_invocation 都写不进去
+    （异常早于 insert），用户只能在链路页看到一片空白。
 
-    ✅ 曾经的「code 只在插件内唯一」歧义已由路径带 ``pluginId`` 消除：
-    核心 F 按 ``(plugin_id, code)`` 定位，两个插件各有一个 ``echo`` 也不会串。
+    兼容分支（未下发 plugin_code 时）仍按第一个分隔符切：
+    约定是 ``plugin.code`` 不含 ``__``，只有老版本 Java 会走到这里。
     """
     if not tool_name:
         return tool_name
     if PLUGIN_SEPARATOR not in tool_name:
         return tool_name
+
+    if plugin_code:
+        prefix = plugin_code + PLUGIN_SEPARATOR
+        if tool_name.startswith(prefix):
+            # 剥掉已知前缀，剩下的一定是 tool.code（哪怕它自身含 __）
+            remainder = tool_name[len(prefix):]
+            if remainder:
+                return remainder
+        else:
+            # 名字与下发的 plugin_code 不匹配：说明 Java 侧拼名与 metadata 不一致，
+            # 记日志而不是静默按错误规则切——否则又会变成「查不到工具」的 404。
+            logger.warning(
+                "[tool] 工具名与 pluginCode 前缀不符，退回按分隔符切 "
+                "toolName=%s pluginCode=%s", tool_name, plugin_code,
+            )
+
     return tool_name.split(PLUGIN_SEPARATOR, 1)[1]
 
 
@@ -234,7 +254,8 @@ class PluginClient(_BaseToolClient):
     async def invoke(self, *, tool_name: str, plugin_id: int,
                      agent_id: Optional[int], tool_call_id: str,
                      args: Dict[str, Any],
-                     message_id: Optional[int] = None) -> Dict[str, Any]:
+                     message_id: Optional[int] = None,
+                     plugin_code: Optional[str] = None) -> Dict[str, Any]:
         """执行一个插件工具。
 
         Args:
@@ -267,8 +288,10 @@ class PluginClient(_BaseToolClient):
             # 且错误现场离这里很远。
             raise ToolExecutionUnavailable("agentId 为空，无法归属调用流水")
 
-        # 🔴 路径用**裸 tool.code**（核心 F 按 code 定位），不是模型看到的编码名
-        tool_code = plugin_tool_code(tool_name)
+        # 🔴 路径用**裸 tool.code**（核心 F 按 code 定位），不是模型看到的编码名。
+        #    传 plugin_code 让它精确剥前缀：内置插件的 plugin.code 与 tool.code
+        #    相同（math__calculator），盲切第一个 __ 会得到错误结果。
+        tool_code = plugin_tool_code(tool_name, plugin_code)
         if not tool_code:
             raise ToolExecutionUnavailable(f"工具名无法解析出 tool.code: {tool_name}")
 

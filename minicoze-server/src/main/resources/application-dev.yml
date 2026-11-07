@@ -34,13 +34,10 @@ spring:
   # 原始报错只在这里能看到）
   mvc:
     log-resolved-exception: true
-  # Jackson 调试期打印序列化结果，便于对齐前后端字段。
-  # ⚠️ 包含策略必须与生产 application.yml 一致（always）：
-  #    non_null 会把 null 字段整个省略，前端拿到 undefined 而不是 null，
-  #    契约在 dev 和 prod 就对不上（例如 defaultTopK=null 表示“继承全局默认”），
-  #    这类问题在生产才暴露。
-  jackson:
-    default-property-inclusion: always
+  # 这里刻意不覆盖 spring.jackson.default-property-inclusion：
+  # 主配置设成 always 是有意的（null 字段必须照常写出，前端靠它区分
+  # 「值为 null」与「字段不存在」）。曾在此处写成 non_null，
+  # 导致 dev 下所有 null 字段整个消失，知识库两条验收断言随之失败。
 
 springdoc:
   api-docs:

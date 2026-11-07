@@ -65,6 +65,9 @@ public record TraceVO(
         @Schema(description = "工具调用次数。插件与工作流都计入", example = "1")
         Integer toolCallCount,
 
+        @Schema(description = "工具失败次数。与 toolCallCount 分开统计，为 0 表示全部成功", example = "0")
+        Integer toolFailedCount,
+
         @Schema(description = "知识库引用条数", example = "0")
         Integer referenceCount,
 
@@ -104,6 +107,7 @@ public record TraceVO(
                 e.getTotalTokens(),
                 e.getLlmCallCount(),
                 e.getToolCallCount(),
+                e.getToolFailedCount(),
                 e.getReferenceCount(),
                 e.getFirstTokenMs(),
                 e.getDurationMs(),

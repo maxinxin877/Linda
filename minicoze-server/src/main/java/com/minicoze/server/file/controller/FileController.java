@@ -1,6 +1,7 @@
 package com.minicoze.server.file.controller;
 
 import com.aliyun.oss.model.OSSObject;
+import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.common.storage.OssObjectReader;
 import com.minicoze.server.file.entity.FileEntity;
@@ -11,16 +12,17 @@ import com.minicoze.server.file.service.FileService;
 import com.minicoze.server.file.vo.FilePreviewVO;
 import com.minicoze.server.file.vo.FileRawContent;
 import com.minicoze.server.file.vo.FileUploadVO;
+import com.minicoze.server.file.vo.FileVO;
+import com.minicoze.server.security.CurrentUserHolder;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/upload")
@@ -57,16 +59,28 @@ public class FileController {
     }
 
 
+    /**
+     * 文件列表。
+     *
+     * <p>改造前这里直接 {@code fileMapper.selectList(null)} 查全表，任何登录用户都能看到
+     * 所有人的文件；并且 Controller 直连 Mapper 越过了 Service 层。现在两条都修掉。
+     */
     @GetMapping("/files")
-    public Result<List<FileEntity>> getFiles() {
-        // 用 MyBatis-Plus 自带的 selectList 方法，查全表
-        List<FileEntity> list = fileMapper.selectList(null);
-        return Result.success(list);
+    public Result<List<FileVO>> getFiles() {
+        Long userId = CurrentUserHolder.requireUserId();
+        List<FileEntity> list = fileService.listVisible(userId);
+        return Result.success(list.stream().map(FileVO::of).toList());
     }
 
+    /**
+     * 删除文件。
+     *
+     * <p>改造前只删库不删 OSS，桶里会一直堆积孤儿对象（实测已验证）。
+     * 现在先删对象再删记录，并做归属校验。
+     */
     @DeleteMapping("/files/{id}")
-    public Result<FileEntity> delete(@PathVariable Long id) {
-        fileMapper.deleteById(id);
+    public Result<Void> delete(@PathVariable Long id) {
+        fileService.deleteFile(id, CurrentUserHolder.requireUserId());
         return Result.success(null);
     }
 
@@ -76,11 +90,16 @@ public class FileController {
      * <p>浏览器无法原生渲染 DOCX（OOXML zip 包），只能由后端用 POI 解析。
      * 本端点复用项目已有的 {@code DocumentTextParser}，不引新依赖。
      *
-     * <p>语义：除「文件不存在」（40400）外都返回 code=0，把「能不能预览」
+     * <p>语义：除「文件不存在或无权访问」（40400）外都返回 code=0，把「能不能预览」
      * 通过 {@code previewType} 表达（text / empty / binary），由前端在对应视图里展示。
+     *
+     * <p>归属校验：同 {@code /raw}，改造前本端点也不做 owner 隔离。
      */
     @GetMapping("/files/{id}/preview")
     public Result<FilePreviewVO> preview(@PathVariable Long id) {
+        if (fileService.findVisible(id, CurrentUserHolder.requireUserId()) == null) {
+            return Result.fail(ErrorCode.NOT_FOUND.getCode(), "文件不存在");
+        }
         return Result.success(filePreviewService.preview(id));
     }
 
@@ -100,12 +119,19 @@ public class FileController {
      *
      * <p>字节流式输出，不在内存里落一整份（大 PDF 不会把堆吃满）。
      *
-     * <p>⚠️ 不做 owner 隔离（与 {@code /files/{id}/preview} 同）。
+     * <p>归属校验：改造前本端点不做任何 owner 校验，任意登录用户只要知道 id
+     * 就能读到别人的文件 —— 比列表泄露更严重。现在先过 {@code findVisible}，
+     * 读不到就按 404 处理，不区分「不存在」与「别人的」。
      */
     @GetMapping("/files/{id}/raw")
     public void raw(@PathVariable Long id, HttpServletResponse response) throws java.io.IOException {
+        FileEntity file = fileService.findVisible(id, CurrentUserHolder.requireUserId());
+        if (file == null) {
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+
         FileRawContent content = fileRawService.raw(id);
-        FileEntity file = fileMapper.selectById(id);
 
         response.setContentType(content.getContentType());
         response.setHeader("Content-Disposition",

@@ -194,15 +194,13 @@ public class DirectEmbedder implements Embedder {
     /**
      * 拼直连地址。
      *
-     * <p>约定 baseUrl 是 OpenAI 兼容根路径，RAG 拼 {@code /embeddings}；
-     * 但对方若直接把完整端点给过来，也别拼成 {@code /embeddings/embeddings}。
+     * <p>规则已抽到 {@link com.minicoze.server.common.http.OpenAiEndpoints}：
+     * 这段逻辑原本在本类和 modelmanagement 的探活里各写一份，最终漂移成了
+     * 「探活拼出 /embeddings/embeddings 回 404，而实际向量化正常」的故障。
+     * 保留本方法作为薄委托，是为了不打散调用点。
      */
     static String embeddingsUri(String baseUrl) {
-        String base = baseUrl.trim();
-        while (base.endsWith("/")) {
-            base = base.substring(0, base.length() - 1);
-        }
-        return base.endsWith("/embeddings") ? base : base + "/embeddings";
+        return com.minicoze.server.common.http.OpenAiEndpoints.embeddingsUri(baseUrl);
     }
 
     private void sleep(long millis, Long modelConfigId) {
