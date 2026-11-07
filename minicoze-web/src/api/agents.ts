@@ -49,6 +49,43 @@ export const saveDraft = (id: string, data: Omit<AgentDraft, 'agentId' | 'draftV
   http.put<AgentDraft>(`/agents/${id}/draft`, data);
 export const getBindings = (id: string, type: 'plugins' | 'knowledge-bases' | 'workflows') =>
   http.get<unknown[]>(`/agents/${id}/${type}`);
+
+// ---------- 知识库绑定（带召回调参）----------
+
+/** 后端 ResourceBindingVO */
+export interface ResourceBinding {
+  bindId: string;
+  agentId: string;
+  /** 绑定的资源 ID（知识库场景就是 kbId） */
+  resourceId: string;
+  enabled: boolean;
+  /** 召回条数 */
+  topK?: number | null;
+  /** 相似度阈值 0~1 */
+  scoreThreshold?: number | null;
+  configJson?: Record<string, unknown> | null;
+  createdAt?: string;
+}
+
+/** PUT /agents/{id}/knowledge-bases 的单项。⚠️ 这是「全量覆盖」语义，不是增量 */
+export interface KnowledgeBindingItem {
+  knowledgeBaseId: string;
+  enabled?: boolean;
+  /** 召回条数，>= 1 */
+  topK?: number;
+  /** 相似度阈值，0~1 */
+  scoreThreshold?: number;
+}
+
+export const getKnowledgeBindings = (id: string) =>
+  http.get<ResourceBinding[]>(`/agents/${id}/knowledge-bases`);
+
+/** 全量保存：传空数组即清空全部绑定 */
+export const saveKnowledgeBindings = (id: string, items: KnowledgeBindingItem[]) =>
+  http.put<void>(`/agents/${id}/knowledge-bases`, { items });
+
+export const deleteKnowledgeBinding = (id: string, kbId: string) =>
+  http.delete<void>(`/agents/${id}/knowledge-bases/${kbId}`);
 export interface ModelConfig {
   id: string;
   providerCode: string;

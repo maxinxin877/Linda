@@ -1,5 +1,6 @@
 import { http } from '@/utils/request';
-import { Button, message, Upload } from 'antd';
+import { Button, Upload } from 'antd';
+import { message } from '@/utils/message';
 import type { UploadProps, UploadFile } from 'antd/es/upload/interface';
 import { useState } from 'react';
 import { UploadOutlined } from '@ant-design/icons';
@@ -16,27 +17,57 @@ interface FileUploaderProps {
   accept?: string;
   buttonText?: string;
   maxSizeMB?: number;
+  /**
+   * 是否由本组件弹「上传成功」。
+   * 知识库文档上传时传 false —— 用户关心的是「文档已登记」，
+   * 由调用方在登记成功后自己提示，避免先弹「上传成功」再弹「已登记」两条。
+   */
+  silentSuccess?: boolean;
 }
+
+/**
+ * 文档类文件的后端白名单（与后端 DocumentServiceImpl.ALLOWED_TYPES 对齐）。
+ * ⚠️ accept 属性只对「文件选择器」生效，拖拽进来的文件不受限制，
+ *    所以必须在 beforeUpload 里再校一次扩展名。
+ */
+const DOC_EXTENSIONS = ['pdf', 'md', 'txt', 'doc', 'docx'];
 
 function FileUploader({
   type = 'file',
   onSuccess,
   accept,
   buttonText = '点击上传',
-  maxSizeMB
+  maxSizeMB,
+  silentSuccess = false
 }: FileUploaderProps) {
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [uploading, setUploading] = useState(false);
 
-  const defaultAccept = accept || (type === 'avatar' || type === 'image' ? 'image/*' : '.pdf,.md,.doc,.docx,.txt');
+  const isDocType = type === 'file' && !accept;
+  const defaultAccept =
+    accept || (type === 'avatar' || type === 'image' ? 'image/*' : '.pdf,.md,.doc,.docx,.txt');
   const defaultMaxSizeMB = maxSizeMB || (type === 'file' ? 10 : 5);
 
   const beforeUpload = (file: File) => {
-    const fileSizeInMB = file.size / (1024 * 1024);
-    const isLtMax = fileSizeInMB < defaultMaxSizeMB;
-    if (!isLtMax) {
-      message.error(`文件大小不能超过${defaultMaxSizeMB}MB!`);
+    // 空文件：直接拦下，不浪费一次网络往返
+    if (file.size === 0) {
+      message.error('文件内容为空，请重新选择');
       return Upload.LIST_IGNORE;
+    }
+
+    const fileSizeInMB = file.size / (1024 * 1024);
+    if (fileSizeInMB >= defaultMaxSizeMB) {
+      message.error(`文件大小不能超过${defaultMaxSizeMB}MB`);
+      return Upload.LIST_IGNORE;
+    }
+
+    // 扩展名校验：accept 对拖拽无效，这里补一道
+    if (isDocType) {
+      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+      if (!DOC_EXTENSIONS.includes(ext)) {
+        message.error(`不支持的文件格式，仅支持 ${DOC_EXTENSIONS.join(' / ')}`);
+        return Upload.LIST_IGNORE;
+      }
     }
     return true;
   };
@@ -61,7 +92,9 @@ function FileUploader({
       });
 
       if (res?.fileUrl) {
-        message.success('上传成功');
+        if (!silentSuccess) {
+          message.success('上传成功');
+        }
 
         onUploadSuccess?.(res.fileUrl, file as any);
 
@@ -73,10 +106,13 @@ function FileUploader({
           }, 
           { url: res.fileUrl, name: (file as File).name } as UploadFile
         );
+        // 上传完成后清空列表：否则 maxCount=1 会挡住下一次选择，
+        // 而知识库场景需要连续上传多篇文档。
+        setFileList([]);
       }
     } catch (error) {
       console.error('上传失败', error);
-      message.error('上传失败，请检查网络或后端接口');
+      // 拦截器已经统一弹过错误提示，这里不再重复弹一条
       onError?.(error as Error);
     } finally {
       setUploading(false);

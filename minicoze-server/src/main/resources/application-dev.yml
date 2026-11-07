@@ -1,0 +1,99 @@
+# ============================================================================
+# application-dev.yml —— 本机开发/调试环境覆盖配置
+#
+# 激活方式：application.yml 里 spring.profiles.active 默认就是 dev
+#           （SPRING_PROFILES_ACTIVE 可覆盖）
+#
+# 定位：把「调试期才需要」的开关集中在这里，不污染 application.yml。
+#       application.yml 保持「生产安全的默认值」，dev 只做加法。
+#
+# ⚠️ 本文件是「调试」配置，不是「生产」配置：
+#    登录限流被放开（方便反复试密码），仅限本机使用。
+#    共享环境必须 SPRING_PROFILES_ACTIVE=prod 或用别的 profile。
+# ============================================================================
+
+logging:
+  level:
+    # 调试期把业务包打到 DEBUG，能看到 SQL、检索打分、模型调用细节
+    root: ${LOG_LEVEL:INFO}
+    com.minicoze.server: ${LOG_LEVEL:DEBUG}
+    # MyBatis-Plus 的 SQL 日志（拼装好的 SQL + 参数）
+    com.minicoze.server.knowledge: DEBUG
+    com.minicoze.server.modelmanagement: DEBUG
+    # 这两个太吵，需要时再打开
+    # org.springframework.web: DEBUG
+    # com.baomidou.mybatisplus: DEBUG
+
+spring:
+  # 调试期：Flyway 遇到「版本号低于已应用版本」的文件时会报错并挡住启动。
+  # 本机有 out-of-order 迁移时打开（application.yml 注释里记的那个坑）。
+  flyway:
+    out-of-order: ${SPRING_FLYWAY_OUT_OF_ORDER:true}
+    validate-on-migrate: ${SPRING_FLYWAY_VALIDATE_ON_MIGRATE:false}
+  # 调试期让 SQL 参数与异常栈完整打印（MyBatis 的 ExceptionConverter 会包一层，
+  # 原始报错只在这里能看到）
+  mvc:
+    log-resolved-exception: true
+  # Jackson 调试期打印序列化结果，便于对齐前后端字段
+  jackson:
+    default-property-inclusion: non_null
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+
+knife4j:
+  enable: true
+  # false = 不显示「生产环境已屏蔽」提示
+  production: false
+
+minicoze:
+  app-env: dev
+
+  security:
+    # ===== 调试期放开登录限流 =====
+    # 计数维度是「客户端 IP + 目标账号」，固定窗口。
+    # 调试期反复试密码/换账号会撞 10 次/5 分钟上限（42900），非常影响调试节奏。
+    # ⚠️ 仅限本机。共享环境必须为 true。
+    login-rate-limit:
+      enabled: ${LOGIN_RATE_LIMIT_ENABLED:false}
+      # 调试期留一个很宽松的上限：万一误把 enabled 打开，也不会立刻卡死
+      max-attempts: ${LOGIN_RATE_LIMIT_MAX_ATTEMPTS:100}
+      window-seconds: ${LOGIN_RATE_LIMIT_WINDOW_SECONDS:60}
+
+  ai:
+    # 对话链路的 Python 服务。调试期把超时压短，卡住时能快速失败而不是干等 60s
+    connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
+    read-timeout-ms: ${AI_READ_TIMEOUT:30000}
+
+  knowledge:
+    # 文档整体超时（分钟）。调试期调短：解析卡住时快速暴露，而不是等 30 分钟
+    index-timeout-minutes: ${KNOWLEDGE_INDEX_TIMEOUT_MINUTES:10}
+    uploaded-timeout-minutes: ${KNOWLEDGE_UPLOADED_TIMEOUT_MINUTES:10}
+    # 允许 fileUrl 指向回环/私网（本地起文件服务调试上传时必需）
+    file-fetch:
+      allow-private-addresses: true
+    retrieve:
+      # 检索阈值。留空 = 用 application.yml 里按真实百炼 v4 标定的 0.35。
+      # 调试时想看「低分候选」可以临时调低，例如 0.05。
+      default-min-score: ${KNOWLEDGE_RETRIEVE_DEFAULT_MIN_SCORE:0.35}
+
+  cors:
+    # 调试期允许多个本地端口（3000 主前端 / 5173 v0.2 对照分支 / 其它临时服务）
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000}
+
+  # 调试期打开临时 LLM 通道（核心 A/基础 D 的模型连接尚未完全接入时用）。
+  # 该 Bean 带 @ConditionalOnMissingBean：基础 D 的 ModelConnectionAdapter 存在时
+  # 它会自动退场，不会出现两个 ModelConnectionProvider 撞车导致启动失败。
+  dev:
+    llm:
+      enabled: ${DEV_LLM_ENABLED:false}
+      base-url: ${DEV_LLM_BASE_URL:http://localhost:8000}
+      api-key: ${DEV_LLM_API_KEY:}
+      model-name: ${DEV_LLM_MODEL_NAME:}
+      history-turns: ${DEV_LLM_HISTORY_TURNS:10}
+
+# 调试期：Flyway 遇到「版本号低于已应用版本」的文件时报错会挡住启动。
+# 本机有 out-of-order 迁移时打开（application.yml 注释里记的那个坑）。

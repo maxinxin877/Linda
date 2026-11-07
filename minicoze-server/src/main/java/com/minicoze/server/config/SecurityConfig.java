@@ -17,6 +17,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import com.minicoze.server.auth.service.UserService;
 import com.minicoze.server.security.JwtAuthenticationFilter;
 import com.minicoze.server.security.JwtTokenProvider;
+import com.minicoze.server.security.PathAwareFrameOptionsHeaderWriter;
 import com.minicoze.server.security.RestAccessDeniedHandler;
 import com.minicoze.server.security.RestAuthenticationEntryPoint;
 
@@ -52,6 +53,11 @@ public class SecurityConfig {
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
+                .headers(headers -> headers
+                        // 默认的 frameOptions writer 只写死 DENY，路径级的放开做不到；
+                        // 所以关掉它，改由自定义 writer 按路径写（SAMEORIGIN / DENY）。
+                        .frameOptions(frame -> frame.disable())
+                        .addHeaderWriter(new PathAwareFrameOptionsHeaderWriter()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
 
         if (!securityProperties.isEnabled()) {

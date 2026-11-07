@@ -16,7 +16,9 @@ import com.minicoze.server.knowledge.dto.CreateKbDTO;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
+import com.minicoze.server.knowledge.mapper.AgentKbBindingReadMapper;
 import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
+import com.minicoze.server.knowledge.mapper.KbStatsMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
@@ -51,11 +53,15 @@ class DuplicateKeyMappingTest {
     @Mock
     private KnowledgeBaseMapper knowledgeBaseMapper;
     @Mock
+    private KbStatsMapper kbStatsMapper;
+    @Mock
     private KnowledgeDocumentMapper documentMapper;
     @Mock
     private KnowledgeChunkMapper chunkMapper;
     @Mock
     private ChunkVectorMapper chunkVectorMapper;
+    @Mock
+    private AgentKbBindingReadMapper agentKbBindingReadMapper;
     @Mock
     private ModelCatalogClient modelCatalogClient;
     @Mock
@@ -100,8 +106,7 @@ class DuplicateKeyMappingTest {
         doThrow(new DuplicateKeyException("uq_kb_name_active"))
                 .when(knowledgeBaseMapper).insert(any(KnowledgeBaseEntity.class));
 
-        KnowledgeBaseServiceImpl service = new KnowledgeBaseServiceImpl(knowledgeBaseMapper,
-                modelCatalogClient, documentService, envEmbedderProvider);
+        KnowledgeBaseServiceImpl service = new KnowledgeBaseServiceImpl(knowledgeBaseMapper, kbStatsMapper, modelCatalogClient, documentService, envEmbedderProvider);
 
         assertThatThrownBy(() -> service.create(new CreateKbDTO("kb", "desc", "9")))
                 .isInstanceOf(BusinessException.class)
@@ -120,8 +125,7 @@ class DuplicateKeyMappingTest {
         doThrow(new DuplicateKeyException("uq_something_else"))
                 .when(knowledgeBaseMapper).insert(any(KnowledgeBaseEntity.class));
 
-        KnowledgeBaseServiceImpl service = new KnowledgeBaseServiceImpl(knowledgeBaseMapper,
-                modelCatalogClient, documentService, envEmbedderProvider);
+        KnowledgeBaseServiceImpl service = new KnowledgeBaseServiceImpl(knowledgeBaseMapper, kbStatsMapper, modelCatalogClient, documentService, envEmbedderProvider);
 
         assertThatThrownBy(() -> service.create(new CreateKbDTO("kb", "desc", "9")))
                 .isInstanceOf(DuplicateKeyException.class);
@@ -150,7 +154,7 @@ class DuplicateKeyMappingTest {
                 .when(documentMapper).insert(any(KnowledgeDocumentEntity.class));
 
         DocumentServiceImpl service = new DocumentServiceImpl(documentMapper, chunkMapper,
-                chunkVectorMapper, knowledgeBaseMapper, documentIndexJob, fileFetcher);
+                chunkVectorMapper, knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher);
 
         RegisterDocResultVO vo = service.register(5L,
                 new RegisterDocDTO("77", "a.pdf", "https://x/a.pdf", null));
@@ -172,7 +176,7 @@ class DuplicateKeyMappingTest {
                 .when(documentMapper).insert(any(KnowledgeDocumentEntity.class));
 
         DocumentServiceImpl service = new DocumentServiceImpl(documentMapper, chunkMapper,
-                chunkVectorMapper, knowledgeBaseMapper, documentIndexJob, fileFetcher);
+                chunkVectorMapper, knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher);
 
         assertThatThrownBy(() -> service.register(5L,
                 new RegisterDocDTO("77", "a.pdf", "https://x/a.pdf", null)))

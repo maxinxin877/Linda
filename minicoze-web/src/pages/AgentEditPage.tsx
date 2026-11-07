@@ -10,12 +10,13 @@ import {
   Row,
   Select,
   Space,
-  Spin,
   Tag,
-  Typography,
-  message
+  Typography
 } from 'antd';
 import { useNavigate, useParams } from 'react-router-dom';
+import { message } from '@/utils/message';
+import LoadingState from '@/components/status/LoadingState';
+import KnowledgeBindingDrawer from '@/components/KnowledgeBindingDrawer';
 import {
   getAgent,
   getBindings,
@@ -37,6 +38,7 @@ export default function AgentEditPage() {
   const [draft, setDraft] = useState<AgentDraft>();
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [resources, setResources] = useState({ plugins: 0, 'knowledge-bases': 0, workflows: 0 });
+  const [bindingOpen, setBindingOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -100,7 +102,7 @@ export default function AgentEditPage() {
       setPublishing(false);
     }
   };
-  if (loading) return <Spin />;
+  if (loading) return <LoadingState mode="page" />;
   return (
     <Layout.Content className="agent-edit">
       <Space direction="vertical" size={22} style={{ width: '100%' }}>
@@ -171,7 +173,7 @@ export default function AgentEditPage() {
                   <Typography.Text type="secondary">
                     已绑定 {resources['knowledge-bases']} 个
                   </Typography.Text>
-                  <Button type="link" onClick={() => message.info('知识库绑定面板待接入')}>
+                  <Button type="link" onClick={() => setBindingOpen(true)}>
                     管理绑定
                   </Button>
                 </Card>
@@ -208,6 +210,16 @@ export default function AgentEditPage() {
             </Space>
           </div>
         </Form>
+
+        {/* 知识库绑定抽屉：后端 PUT /agents/{id}/knowledge-bases 是全量覆盖语义 */}
+        <KnowledgeBindingDrawer
+          agentId={agentId}
+          open={bindingOpen}
+          onClose={() => setBindingOpen(false)}
+          onSaved={(count) =>
+            setResources((prev) => ({ ...prev, 'knowledge-bases': count }))
+          }
+        />
       </Space>
     </Layout.Content>
   );

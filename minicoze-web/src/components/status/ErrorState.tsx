@@ -14,7 +14,7 @@ interface ErrorStateProps {
 const ERROR_TEXT:Record<ErrorType,{title:string; description:string; state:'error'| '500' | '404' | '403'}> = {
     network:{title:'网络异常',description:'请检查网络连接后重试',state:'error'},
     server:{title:'服务器开小差了',description:'请稍后重试',state:'500'},
-    permission:{title:'无妨问权限',description:'请联系管理员开通权限',state:'403'},
+    permission:{title:'无访问权限',description:'请联系管理员开通权限',state:'403'},
     notfound:{title:'资源不存在',description:'该资源可能已被删除',state:'404'},
     timeout:{title:'请求超时',description:'请稍后重试',state:'error'},
     custom:{title:'出错了',description:'发生未知错误',state:'error'},

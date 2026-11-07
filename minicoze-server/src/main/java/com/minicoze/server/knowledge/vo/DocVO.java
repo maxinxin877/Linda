@@ -19,5 +19,6 @@ public record DocVO(
         @Schema(description = "解析字符数") Long parsedChars,
         @Schema(description = "切片总数") Integer totalChunks,
         @Schema(description = "切片总字符数") Long totalChars,
-        @Schema(description = "创建时间") LocalDateTime createdAt) {
+        @Schema(description = "创建时间") LocalDateTime createdAt,
+        @Schema(description = "最后更新时间（解析/切片/向量化推进时刷新）") LocalDateTime updatedAt) {
 }
