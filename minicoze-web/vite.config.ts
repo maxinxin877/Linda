@@ -23,6 +23,13 @@ export default defineConfig(({ mode }) => {
       // 固定 3000（不使用 Vite 默认 5173）；可用 WEB_PORT 覆盖
       port: Number(env.WEB_PORT) || 3000,
       strictPort: true,
+      watch: {
+        // 某些编辑器/工具写文件是"先建临时目录 → 写文件 → rename"，
+        // Vite 会去 watch 那个临时目录里的文件，在 Windows 上撞到
+        // EBUSY: resource busy or locked 直接让 dev server 整个崩掉
+        // （不是热更新失败，是进程退出）。把这类中间产物排除掉。
+        ignored: ['**/.*.tmpdir/**', '**/*.tmp', '**/*.tmpdir/**']
+      },
       proxy: {
         // 插件接口单独一条：8080 这份代码里没有 plugin 实现，插件请求要指到另一个后端进程上。
         // ⚠️ 必须写在 '/api' 之前 —— Vite 按声明顺序匹配，命中第一条就返回。
