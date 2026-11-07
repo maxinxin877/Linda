@@ -163,25 +163,40 @@ export default function ApiDocPage() {
   const [active, setActive] = useState<string>(NAV[0].id);
   const contentRef = useRef<HTMLDivElement>(null);
 
-  // 滚动跟随：哪个章节的上边缘最接近视口顶部就算当前章节
+  // 滚动跟随：哪个章节的上边缘越过滚动容器顶部，就算当前章节。
+  // 监听的是内容区自己的滚动事件 —— 整页滚动时左侧导航会跟着窗口跑，
+  // 滑到底部还会被父容器一起带走，看起来像「菜单不见了」。
   useEffect(() => {
+    const container = contentRef.current;
+    if (!container) {
+      return;
+    }
     const onScroll = () => {
       let current = NAV[0].id as string;
+      const containerTop = container.getBoundingClientRect().top;
       for (const item of NAV) {
         const el = document.getElementById(item.id);
-        if (el && el.getBoundingClientRect().top <= 120) {
+        if (el && el.getBoundingClientRect().top - containerTop <= 24) {
           current = item.id;
         }
       }
       setActive(current);
     };
     onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    container.addEventListener('scroll', onScroll, { passive: true });
+    return () => container.removeEventListener('scroll', onScroll);
   }, []);
 
   const jump = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const container = contentRef.current;
+    const el = document.getElementById(id);
+    if (!container || !el) {
+      return;
+    }
+    // 在内容区内滚动，而不是整页滚：scrollIntoView 会连带把外层窗口一起滚。
+    // 用两个 rect 的差值算相对位置，比 offsetTop 可靠（offsetParent 不确定）
+    const delta = el.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    container.scrollTo({ top: container.scrollTop + delta - 12, behavior: 'smooth' });
   };
 
   const runParams = useMemo<ParamRow[]>(
@@ -251,14 +266,23 @@ export default function ApiDocPage() {
         </Paragraph>
       </div>
 
-      <div style={{ display: 'flex', gap: token.marginXL, alignItems: 'flex-start' }}>
-        {/* 左侧导航 */}
+      {/* 文档区固定高度、内部各自滚动：左侧导航常驻，右侧正文独立滚动 */}
+      <div
+        style={{
+          display: 'flex',
+          gap: token.marginXL,
+          alignItems: 'stretch',
+          height: 'calc(100vh - 190px)',
+          minHeight: 420
+        }}
+      >
+        {/* 左侧导航（不随正文滚动） */}
         <nav
           style={{
             width: 168,
             flex: '0 0 auto',
-            position: 'sticky',
-            top: 88,
+            height: '100%',
+            overflowY: 'auto',
             borderRight: `1px solid ${token.colorBorderSecondary}`,
             paddingRight: token.paddingXS
           }}
@@ -270,8 +294,18 @@ export default function ApiDocPage() {
           ))}
         </nav>
 
-        {/* 正文 */}
-        <div ref={contentRef} style={{ flex: 1, minWidth: 0, maxWidth: 860 }}>
+        {/* 正文（自己的滚动容器） */}
+        <div
+          ref={contentRef}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            maxWidth: 860,
+            height: '100%',
+            overflowY: 'auto',
+            paddingRight: token.paddingSM
+          }}
+        >
           <Section id="quickstart" title="快速开始" icon={<RocketOutlined />}>
             <Paragraph>
               两步就能发起第一次调用：先在
