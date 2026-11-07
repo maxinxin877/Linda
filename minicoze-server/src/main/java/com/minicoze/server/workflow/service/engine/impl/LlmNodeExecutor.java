@@ -31,7 +31,7 @@ public class LlmNodeExecutor implements NodeExecutor {
     private final RestTemplate restTemplate;
     private final ModelGatewayService modelGatewayService;
 
-    @Value("${minicoze.ai.base-url:http://localhost:8000}")
+    @Value("${minicoze.ai.base-url}")
     private String aiBaseUrl;
 
     public LlmNodeExecutor(ObjectMapper objectMapper, ModelGatewayService modelGatewayService) {

@@ -17,7 +17,6 @@ import com.minicoze.server.workflow.service.engine.WorkflowEngine;
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
 import org.springframework.stereotype.Service;
-
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -36,7 +35,6 @@ public class WorkflowServiceImpl implements WorkflowService {
         this.objectMapper = objectMapper;
         this.workflowEngine = workflowEngine;
     }
-
     @Override
     public WorkflowDetailVO createWorkflow(CreateWorkflowRequestDTO request) {
         Long count = workflowMapper.selectCount(new LambdaQueryWrapper<WorkflowEntity>().eq(WorkflowEntity::getCode, request.getCode()));
@@ -54,6 +52,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         entity.setStatus("draft");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
+
         workflowMapper.insert(entity);
         return toDetailVO(entity);
     }

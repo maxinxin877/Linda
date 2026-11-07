@@ -114,7 +114,7 @@ function ToolResultView({ result, requestError, sentArgs }: ToolResultViewProps)
         {ok ? <Tag color="success">success</Tag> : <Tag color="error">failed</Tag>}
         <Text type="secondary">耗时 {result.durationMs} ms</Text>
         <Text type="secondary">{result.toolCallId}</Text>
-        <Tag bordered={false}>模拟数据</Tag>
+        <Tag bordered={false}>Python 真实执行</Tag>
       </Space>
 
       {!ok && result.error && (

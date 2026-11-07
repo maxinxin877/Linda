@@ -94,11 +94,13 @@ export interface TestToolRequest {
 
 /**
  * 工具执行结果，对应 PluginServiceImpl.testTool 返回的那个 Map。
- * 这五个字段后端 testTool 每次都写死返回：success 恒 true、durationMs 恒 85、error 恒 null，
- * 只有 data 跟着入参变。判成功仍写 `result.success === true`，别用 `if (!result.success)`。
+ * 五个字段都来自真实执行：success 由 Python 执行器给，data 是它的返回值，
+ * error 只在执行失败时有值（Python 没起、工具没注册、执行抛异常），
+ * durationMs 是 Java 侧从发起到拿到响应的实测耗时。
+ * 判成功仍写 `result.success === true`，别用 `if (!result.success)`。
  */
 export interface ToolResult {
-  /** 模拟执行固定是 tc_test_ + 时间戳 */
+  /** tc_test_ + 发起时刻的毫秒时间戳 */
   toolCallId: string;
   success: boolean;
   data: unknown;

@@ -141,10 +141,32 @@ public class AuthController {
         }
     }
 
-    /** 退出登录：清除令牌 Cookie */
-    @Operation(summary = "登出", description = "清除 access_token 与 refresh_token Cookie")
+    /** 退出登录：吊销服务端令牌，再清除令牌 Cookie */
+    @Operation(summary = "登出", description = "吊销该用户全部已签发令牌，并清除 access_token 与 refresh_token Cookie")
     @PostMapping("/logout")
-    public Result<Void> logout(HttpServletResponse response) {
+    public Result<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+        // 只清 Cookie 不构成「退出后失效」：浏览器上的凭据删掉了，被复制走的那份
+        // 在剩余有效期内照样能直接打接口。必须吊销服务端这一份。
+        //
+        // 身份用 refresh_token 认，不用 access_token：access 2 小时就过期，而
+        // 「access 已过期还点退出」恰恰是最常见的场景，认不出就没得吊销。
+        // 本端点在免鉴权白名单里（见 application.yml 注释：要求鉴权会让过期后
+        // 的退出被拦成 401，两个 httpOnly Cookie 反而一个都删不掉），所以只能
+        // 尽力识别，不能取 CurrentUserHolder。
+        String refreshToken = CookieUtil.getCookieValue(request, CookieUtil.REFRESH_TOKEN_COOKIE);
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            try {
+                Claims claims = tokenProvider.parseClaims(refreshToken);
+                if ("refresh".equals(claims.get("type"))) {
+                    userService.revokeAllTokens(Long.valueOf(claims.getSubject()));
+                }
+            } catch (JwtException | NumberFormatException ex) {
+                // 令牌已过期或签名不对：认不出是谁就跳过吊销。不能因此让退出失败——
+                // 用户要的是「我走了」，Cookie 必须清掉、必须返回成功。
+                // 签名校验不过就走不到吊销，所以这里不存在被伪造令牌踢人的风险。
+                log.debug("登出时无法从刷新令牌识别用户，仅清理 Cookie: {}", ex.getMessage());
+            }
+        }
         boolean secure = "prod".equalsIgnoreCase(appEnv);
         CookieUtil.clearCookie(response, CookieUtil.ACCESS_TOKEN_COOKIE, secure);
         CookieUtil.clearCookie(response, CookieUtil.REFRESH_TOKEN_COOKIE, secure);

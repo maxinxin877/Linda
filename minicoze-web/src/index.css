@@ -128,8 +128,54 @@ body {
   padding: 42px 28px 70px;
   background: #fafafa;
 }
+.agent-edit-preview-open {
+  max-width: 1660px;
+}
+.agent-edit-grid-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 520px;
+  align-items: stretch;
+}
+.agent-edit-grid-preview > .ant-col {
+  max-width: none;
+  width: auto;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+.agent-edit-grid-preview > .ant-col:first-child > .ant-card,
+.agent-edit-grid-preview > .agent-preview-column > .ant-card {
+  height: 100%;
+}
+.agent-edit-grid-preview > .ant-col:nth-child(2) .resource-grid {
+  flex: 1;
+  grid-template-columns: 1fr;
+}
+.agent-edit-grid-preview > .ant-col:nth-child(2) .resource-grid .ant-card {
+  flex: 1;
+}
+.agent-edit-grid-preview > .agent-preview-column {
+  grid-column: auto;
+}
 .agent-edit > .ant-space {
   display: flex;
+}
+.agent-edit form > .ant-row {
+  align-items: stretch;
+}
+.agent-edit form > .ant-row > .ant-col {
+  display: flex;
+  flex-direction: column;
+}
+.agent-edit form > .ant-row > .ant-col:first-child > .ant-card {
+  height: 100%;
+}
+.agent-edit form > .ant-row > .ant-col:nth-child(2) .resource-grid {
+  flex: 1;
+  grid-template-columns: 1fr;
+}
+.agent-edit form > .ant-row > .ant-col:nth-child(2) .resource-grid .ant-card {
+  flex: 1;
 }
 .agent-edit .ant-card {
   border: 1px solid #ededed;
@@ -225,7 +271,7 @@ body {
 }
 .resource-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 12px;
   margin-top: 16px;
 }

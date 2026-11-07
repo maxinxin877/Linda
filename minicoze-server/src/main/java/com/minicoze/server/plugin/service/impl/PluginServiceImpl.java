@@ -20,6 +20,8 @@ import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
 import com.minicoze.server.plugin.vo.ToolInvokeVO;
+import com.minicoze.server.security.TraceIdContext;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -35,6 +37,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+/**
+ * Service implementation for plugin management and operations.
+ * Handles CRUD operations for plugins and tools, as well as tool invocation.
+ */
 @Service
 public class PluginServiceImpl implements PluginService {
 
@@ -44,12 +50,18 @@ public class PluginServiceImpl implements PluginService {
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
 
-    // 🔴 1. 定义内置工具白名单（根据朱涛的文档）
+    // 🔴 读取配置中的 AI 服务地址，防止在 Docker 环境下 localhost 失效
+    @Value("${minicoze.ai.base-url}")
+    private String aiBaseUrl;
+
+    // 定义内置工具白名单（根据朱涛的文档）
     private static final List<String> BUILT_IN_TOOLS = Arrays.asList(
             "system__get_current_time",
             "system__echo_text",
             "weather__get_weather",
-            "search__web_search"
+            "search__web_search",
+            "http__request",
+            "math__calculator"
     );
 
     public PluginServiceImpl(PluginMapper pluginMapper, PluginToolMapper toolMapper,
@@ -106,7 +118,7 @@ public class PluginServiceImpl implements PluginService {
     public PluginDetailVO addTool(String pluginId, CreatePluginToolRequestDTO request) {
         PluginEntity plugin = getPluginOrThrow(pluginId);
 
-        // 🔴 2. 核心拦截：一期暂不支持自定义工具，仅支持白名单内置工具
+        // 核心拦截：一期暂不支持自定义工具，仅支持白名单内置工具
         if (!BUILT_IN_TOOLS.contains(request.getCode())) {
             throw new BusinessException(ErrorCode.PARAM_INVALID,
                     "一期系统暂不支持自定义工具，仅支持内置工具");
@@ -133,26 +145,25 @@ public class PluginServiceImpl implements PluginService {
 
     @Override
     public Map<String, Object> testTool(String pluginId, String toolId, TestToolRequestDTO request) {
+        PluginEntity plugin = getPluginOrThrow(pluginId);
         PluginToolEntity tool = requireTool(pluginId, toolId);
         validateArgs(tool, request.getArgs());
 
-        Map<String, Object> mockResult = new HashMap<>();
-        mockResult.put("toolCallId", "tc_test_" + System.currentTimeMillis());
-        mockResult.put("success", true);
+        // 🔴 采用 humei 分支的优化：不再返回 mock 假数据，走真实执行链路
+        String traceId = TraceIdContext.newTraceId();
+        String toolCallId = "tc_test_" + System.currentTimeMillis();
 
-        Map<String, Object> data = new HashMap<>();
-        JsonNode args = request.getArgs();
-        if (args != null && args.has("city")) {
-            data.put("city", args.get("city").asText());
-            data.put("temp", 22);
-            data.put("condition", "晴天");
-        } else {
-            data.put("result", "模拟执行成功");
-        }
-        mockResult.put("data", data);
-        mockResult.put("error", null);
-        mockResult.put("durationMs", 85);
-        return mockResult;
+        ToolInvokeVO vo = invokeTool(pluginId, tool.getCode(), request.getArgs(),
+                traceId, toolCallId, null);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("toolCallId", vo.toolCallId());
+        result.put("success", vo.success());
+        result.put("data", vo.data());
+        result.put("error", vo.error());
+        result.put("durationMs", vo.durationMs());
+
+        return result;
     }
 
     // ==================== 正式执行（写流水） ====================
@@ -186,10 +197,16 @@ public class PluginServiceImpl implements PluginService {
         invocation.setStartedAt(LocalDateTime.now());
         invocationMapper.insert(invocation);
 
+        String pythonUrl = null;
         try {
             validateArgs(tool, args);
 
-            String pythonUrl = "http://localhost:8000/ai/tools/" + toolCode + "/invoke";
+            String base = aiBaseUrl == null ? "" : aiBaseUrl.trim();
+            while (base.endsWith("/")) {
+                base = base.substring(0, base.length() - 1);
+            }
+            pythonUrl = base + "/ai/tools/" + toolCode + "/invoke";
+
             Map<String, Object> requestBody = new HashMap<>();
             requestBody.put("args", objectMapper.convertValue(args, Map.class));
 
@@ -226,10 +243,12 @@ public class PluginServiceImpl implements PluginService {
             long duration = System.currentTimeMillis() - startTime;
             invocation.setStatus("failed");
             invocation.setDurationMs((int) duration);
-            invocation.setErrorSummary(e.getMessage());
+            String reason = "url=" + pythonUrl + " cause=" + e.getClass().getSimpleName()
+                    + ": " + e.getMessage();
+            invocation.setErrorSummary(reason);
             invocation.setFinishedAt(LocalDateTime.now());
             invocationMapper.updateById(invocation);
-            return new ToolInvokeVO(toolCallId, false, null, "Java调Python失败: " + e.getMessage(), 0);
+            return new ToolInvokeVO(toolCallId, false, null, "Java调Python失败(" + reason + ")", 0);
         }
     }
 
@@ -252,9 +271,7 @@ public class PluginServiceImpl implements PluginService {
     @Override
     public String getToolCodeByPluginAndCode(Long pluginId, String toolCode, String fullToolCode) {
         if (pluginId == null) throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 不能为空");
-        if (toolCode == null || toolCode.isBlank()) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "tool_code 不能为空");
-        }
+        if (toolCode == null || toolCode.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "tool_code 不能为空");
 
         PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
                 .eq(PluginToolEntity::getPluginId, pluginId)
@@ -330,7 +347,6 @@ public class PluginServiceImpl implements PluginService {
             map.put("toolCode", tool.getCode());
             map.put("toolName", tool.getName());
 
-            // 防大模型空指针崩溃
             map.put("description", tool.getDescription() != null ? tool.getDescription() : "");
             map.put("parameters", toParametersMap(tool.getParameters()));
             result.add(map);
@@ -343,12 +359,11 @@ public class PluginServiceImpl implements PluginService {
      */
     private Object toParametersMap(JsonNode node) {
         if (node == null || node.isNull() || node.isMissingNode() || node.isEmpty()) {
-            return new HashMap<String, Object>(); // 返回空对象，防止大模型解析 null 崩溃
+            return new HashMap<String, Object>();
         }
         if (!node.isObject()) {
-            return new HashMap<String, Object>(); // 非对象的脏数据也按空对象兜底
+            return new HashMap<String, Object>();
         }
-        // 核心动作：利用 Jackson 把它彻底转成 Map<String, Object>
         return objectMapper.convertValue(node, new TypeReference<Map<String, Object>>() {});
     }
 

@@ -1,7 +1,15 @@
 // minicoze-web/src/pages/ConversationChatPage.tsx
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Alert, Button, Empty, Input, List, Space, Spin, Tag } from 'antd';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  DownOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  PlusOutlined,
+  RobotOutlined
+} from '@ant-design/icons';
+// Empty 是链路追踪入口那一版需要的；Space 由对方版本移除，这里不再引入
+import { Alert, Button, Input, List, Spin, Tag } from 'antd';
 import type { AgentItem } from '../api/agents';
 import { streamChat } from '../api/chat';
 import {
@@ -98,15 +106,18 @@ function mergeChatMessages(
 
 export default function ChatPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const previewMode = searchParams.get('preview') === 'true';
+  const previewAgentId = searchParams.get('agentId');
   const [text, setText] = useState('');
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationsPage, setConversationsPage] = useState(1);
   const [conversationsTotal, setConversationsTotal] = useState(0);
-  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyLoading, setHistoryLoading] = useState(!USE_MOCK_CHAT);
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
-  const [historyCollapsed, setHistoryCollapsed] = useState(false);
+  const [historyCollapsed, setHistoryCollapsed] = useState(true);
   const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
   const [messagePage, setMessagePage] = useState<{
     conversationId: string;
@@ -128,6 +139,14 @@ export default function ChatPage() {
   const historyRequestRef = useRef(0);
   const initialHistoryRequestedRef = useRef(false);
   const activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
+
+  useEffect(() => {
+    if (previewMode && previewAgentId) {
+      setSelectedAgentId(previewAgentId);
+      setSelectedAgentName(null);
+      setAgentPickerOpen(false);
+    }
+  }, [previewMode, previewAgentId]);
   const messages = activeSession?.messages ?? [];
   const selectedConversationId = activeSession?.conversationId ?? null;
   const nextCursor =
@@ -158,6 +177,11 @@ export default function ChatPage() {
   }, []);
 
   useEffect(() => {
+    if (USE_MOCK_CHAT) {
+      setHistoryLoading(false);
+      return;
+    }
+
     if (initialHistoryRequestedRef.current) return;
     initialHistoryRequestedRef.current = true;
     void loadConversations(1, true);
@@ -320,14 +344,15 @@ export default function ChatPage() {
   };
 
   const handleNewChat = (): void => {
-    resetConversation();
-    setSelectedAgentId(null);
-    setSelectedAgentName(null);
-    setAgentPickerOpen(true);
+    if (!selectedAgentId) return;
+    startNewChat(selectedAgentId, selectedAgentName ?? undefined);
   };
 
-  const handleStartNewChat = (agent: AgentItem): void => {
-    startNewChat(agent.id, agent.name);
+  const handleAgentSelected = (agent: AgentItem): void => {
+    setSelectedAgentId(agent.id);
+    setSelectedAgentName(agent.name);
+    setAgentPickerOpen(false);
+    setError(null);
   };
 
   const send = async (): Promise<void> => {
@@ -427,7 +452,7 @@ export default function ChatPage() {
           seq: data.assistantSeq
         }));
 
-        if (isNewConversation) {
+        if (isNewConversation && !USE_MOCK_CHAT) {
           void loadConversations(1, true);
         }
       },
@@ -524,7 +549,7 @@ export default function ChatPage() {
             ...(activeSession?.conversationId
               ? { conversationId: activeSession.conversationId }
               : {}),
-            isPreview: false
+            isPreview: previewMode
           },
           handlers,
           {
@@ -567,25 +592,58 @@ export default function ChatPage() {
 
   return (
     <div className="chat-page">
-      <ConversationHistory
-        conversations={conversations}
-        selectedId={selectedConversationId}
-        collapsed={historyCollapsed}
-        loading={historyLoading}
-        loadingMore={historyLoadingMore}
-        loadingConversationId={loadingConversationId}
-        hasMore={conversations.length < conversationsTotal}
-        error={historyError}
-        onToggle={() => setHistoryCollapsed((current) => !current)}
-        onSelect={(conversation) => void openConversation(conversation)}
-        onLoadMore={loadMoreConversations}
-        onRetry={() => void loadConversations(1, true)}
-      />
+      {!historyCollapsed && (
+        <ConversationHistory
+          conversations={conversations}
+          selectedId={selectedConversationId}
+          collapsed={false}
+          loading={historyLoading}
+          loadingMore={historyLoadingMore}
+          loadingConversationId={loadingConversationId}
+          hasMore={conversations.length < conversationsTotal}
+          error={historyError}
+          onToggle={() => setHistoryCollapsed(true)}
+          onSelect={(conversation) => void openConversation(conversation)}
+          onLoadMore={loadMoreConversations}
+          onRetry={() => void loadConversations(1, true)}
+        />
+      )}
 
       <main className="chat-main">
-        <div className="chat-toolbar">
-          <Button type="primary" className="chat-new-button" onClick={handleNewChat}>
-            + 新建对话
+        <div className="chat-topbar">
+          <div className="chat-topbar__left">
+            <Button
+              type="text"
+              className="chat-history-toggle"
+              icon={historyCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              onClick={() => setHistoryCollapsed((current) => !current)}
+              aria-label={historyCollapsed ? '展开对话历史' : '收起对话历史'}
+              title={historyCollapsed ? '展开对话历史' : '收起对话历史'}
+            />
+
+            <Button
+              className="chat-agent-button"
+              onClick={() => setAgentPickerOpen(true)}
+              aria-label="选择智能体"
+            >
+              <RobotOutlined />
+              <span className="chat-agent-button__name">{selectedAgentName || '选择智能体'}</span>
+              <DownOutlined
+                className={`chat-agent-button__arrow${
+                  agentPickerOpen ? ' chat-agent-button__arrow--open' : ''
+                }`}
+              />
+            </Button>
+          </div>
+
+          <Button
+            type="primary"
+            className="chat-new-button"
+            icon={<PlusOutlined />}
+            onClick={handleNewChat}
+            disabled={!selectedAgentId}
+          >
+            新建对话
           </Button>
           {/*
             链路入口。消息表本身不带 traceId（后端 MessageVO 没有这个字段，要加得动对方接口），
@@ -606,7 +664,11 @@ export default function ChatPage() {
           </Button>
         </div>
 
-        <div className="chat-messages">
+        <div
+          className={`chat-messages${
+            messages.length === 0 && !loadingConversationId ? ' chat-messages--empty' : ''
+          }`}
+        >
           {loadingConversationId ? (
             <div className="chat-empty">
               <Spin />
@@ -629,14 +691,9 @@ export default function ChatPage() {
               {error && <Alert className="chat-error" type="error" showIcon message={error} />}
 
               {messages.length === 0 ? (
-                <div className="chat-empty">
-                  <Empty
-                    description={
-                      selectedAgentId && selectedAgentName
-                        ? `与 ${selectedAgentName} 开始一段新对话`
-                        : '开始一段新对话'
-                    }
-                  />
+                <div className="chat-welcome">
+                  <h1>你好，今天有什么可以帮你？</h1>
+                  <p>选择一个智能体，开始你的对话</p>
                 </div>
               ) : (
                 <List
@@ -713,38 +770,44 @@ export default function ChatPage() {
         </div>
 
         <div className="chat-composer">
-          <Space.Compact className="chat-composer__controls">
-            <Input
+          <div className="chat-composer__controls">
+            <Input.TextArea
               className="chat-input"
               value={text}
               onChange={(event) => setText(event.target.value)}
-              onPressEnter={() => {
+              onPressEnter={(event) => {
+                if (event.shiftKey) return;
+                event.preventDefault();
                 if (!requestInFlightRef.current && !loadingConversationId && text.trim()) {
                   void send();
                 }
               }}
-              placeholder="输入消息……"
+              autoSize={{ minRows: 3, maxRows: 5 }}
+              placeholder="输入你想咨询的内容……"
             />
-            {running ? (
-              <Button danger className="chat-stop-button" onClick={cancelCurrentRequest}>
-                停止生成
-              </Button>
-            ) : (
-              <Button
-                type="primary"
-                className="chat-send-button"
-                disabled={!text.trim() || loadingConversationId !== null}
-                onClick={() => void send()}
-              >
-                发送
-              </Button>
-            )}
-          </Space.Compact>
 
-          <div className="chat-composer__hint">
-            {USE_MOCK_CHAT
-              ? 'Mock 流式模式 · 输入“模拟错误”可验证错误状态'
-              : '真实 SSE 模式 · AI 生成的内容可能存在误差'}
+            <div className="chat-composer__footer">
+              <span className="chat-composer__hint">
+                {USE_MOCK_CHAT
+                  ? 'Mock 流式模式 · 输入“模拟错误”可验证错误状态'
+                  : '真实 SSE 模式 · AI 生成的内容可能存在误差'}
+              </span>
+
+              {running ? (
+                <Button danger className="chat-stop-button" onClick={cancelCurrentRequest}>
+                  停止生成
+                </Button>
+              ) : (
+                <Button
+                  type="primary"
+                  className="chat-send-button"
+                  disabled={!text.trim() || loadingConversationId !== null}
+                  onClick={() => void send()}
+                >
+                  发送
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       </main>
@@ -753,7 +816,7 @@ export default function ChatPage() {
         open={agentPickerOpen}
         mockAgents={USE_MOCK_CHAT ? MOCK_AGENTS : undefined}
         onCancel={() => setAgentPickerOpen(false)}
-        onConfirm={handleStartNewChat}
+        onConfirm={handleAgentSelected}
       />
     </div>
   );

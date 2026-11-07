@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Card, Input, List, Modal, Popover, Space, Tag, Typography, message } from 'antd';
-import { createAgent, getAgents, type AgentItem } from '../api/agents';
+import { Button, Card, Input, List, Modal, Popover, Popconfirm, Space, Tag, Tooltip, Typography, message } from 'antd';
+import { DeleteOutlined } from '@ant-design/icons';
+import { createAgent, deleteAgent, getAgents, type AgentItem } from '../api/agents';
 
 export default function AgentsPage() {
   const [agents, setAgents] = useState<AgentItem[]>([]);
@@ -68,6 +69,11 @@ export default function AgentsPage() {
     } finally {
       setLoading(false);
     }
+  };
+  const removeAgent = async (agentId: string) => {
+    await deleteAgent(agentId);
+    message.success('Agent 已删除');
+    await load();
   };
   const resourceContent = (
     <div className="resource-picker">
@@ -174,7 +180,16 @@ export default function AgentsPage() {
                   <Typography.Text type="secondary" ellipsis>
                     {item.description || '暂无描述'}
                   </Typography.Text>
-                  <Tag color={item.status === 'PUBLISHED' ? 'green' : 'blue'}>{item.status}</Tag>
+                  <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+                    <Tag color={item.status === 'PUBLISHED' ? 'green' : 'blue'}>{item.status}</Tag>
+                    <span onClick={(event) => event.stopPropagation()}>
+                      <Popconfirm title="确定删除这个 Agent 吗？" onConfirm={() => void removeAgent(item.id)}>
+                        <Tooltip title="删除 Agent">
+                          <Button type="text" danger icon={<DeleteOutlined />} aria-label="删除 Agent" />
+                        </Tooltip>
+                      </Popconfirm>
+                    </span>
+                  </Space>
                 </Space>
               </Card>
             </List.Item>
