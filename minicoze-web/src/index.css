@@ -23,6 +23,9 @@ body {
 .agent-hero {
   text-align: center;
 }
+.agent-hero-animated {
+  animation: agent-hero-enter 0.35s ease-out both;
+}
 .agent-hero h1 {
   margin: 0 0 10px;
   font-size: clamp(30px, 4vw, 46px);
@@ -62,6 +65,34 @@ body {
   padding: 18px 2px 12px;
   font-size: 16px;
   line-height: 1.65;
+}
+.agent-create-label {
+  display: block;
+  margin: 14px 0 8px;
+  color: #666;
+  font-size: 16px;
+  font-weight: 500;
+}
+.agent-create-label span {
+  color: #e2557a;
+}
+.agent-composer > .ant-input,
+.agent-composer > .ant-input-textarea {
+  width: 100%;
+  border: 1px solid #d8d8d8;
+  border-radius: 18px;
+  padding: 12px 16px;
+  background: #fff;
+}
+.agent-composer > .ant-input:focus,
+.agent-composer > .ant-input-textarea:focus-within {
+  border-color: #ef9ac1;
+  box-shadow: 0 0 0 3px rgb(239 154 193 / 16%);
+}
+.agent-composer > .ant-input-textarea textarea {
+  padding: 0;
+  font-size: 16px;
+  line-height: 1.6;
 }
 .composer-footer {
   display: flex;
@@ -121,6 +152,18 @@ body {
 }
 .agent-recent .ant-card-body {
   min-height: 92px;
+}
+.agent-status-filter {
+  background: #fff4f8;
+  border: 1px solid #f3d5e2;
+}
+.agent-status-filter .ant-segmented-item-selected {
+  background: #ef9ac1;
+  color: #fff;
+  box-shadow: 0 2px 8px rgb(239 154 193 / 28%);
+}
+.agent-status-filter .ant-segmented-item:hover:not(.ant-segmented-item-selected) {
+  color: #d979a4;
 }
 .agent-edit {
   width: 100%;
@@ -359,6 +402,16 @@ body {
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+@keyframes agent-hero-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 @media (max-width: 600px) {
