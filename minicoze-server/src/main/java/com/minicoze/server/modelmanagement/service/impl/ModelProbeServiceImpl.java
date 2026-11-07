@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.constant.TraceConstants;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.http.OpenAiEndpoints;
 import com.minicoze.server.config.ModelProperties;
 import com.minicoze.server.modelmanagement.entity.ModelConfigEntity;
 import com.minicoze.server.modelmanagement.entity.ModelProviderEntity;
@@ -177,9 +178,13 @@ public class ModelProbeServiceImpl implements ModelProbeService {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", config.getModelName());
         body.put("input", List.of(PROBE_INPUT));
-        // 业务规则 9：必须显式传 dimensions，否则用上游默认值（会随模型版本漂移）
-        body.put("dimensions", config.getEmbeddingDim());
-        return post(baseUrl + "/embeddings", apiKey, body);
+        // 刻意不传 dimensions。
+        // 原实现按「业务规则 9」强制传，但各服务商支持度不一致：
+        // siliconflow 的 /v1/embeddings 收到 dimensions 直接返回 400（code 20015），
+        // 导致这类服务商的探活永远失败。
+        // 「维度漂移」的担忧改由 validateEmbedding 校验返回向量的实际长度来解决 ——
+        // 那是校验事实，不依赖上游听话。
+        return post(OpenAiEndpoints.embeddingsUri(baseUrl), apiKey, body);
     }
 
     private JsonNode post(String url, String apiKey, Map<String, Object> body) {
