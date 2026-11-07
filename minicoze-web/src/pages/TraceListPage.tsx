@@ -163,6 +163,11 @@ export default function TraceListPage() {
       ),
     },
     {
+      /*
+       * 输入列不设宽度，让它弹性吃满剩余空间——
+       * 但 1920 屏实测它会长到 788px，而内容普遍只有十几个字，右侧一大片空。
+       * 限制 maxWidth 之后，多出来的宽度留给"调用"列（原来 176px 挤三个数字）。
+       */
       title: '用户输入',
       dataIndex: 'inputText',
       ellipsis: true,
@@ -174,10 +179,19 @@ export default function TraceListPage() {
     },
     {
       title: '调用',
-      width: 176,
+      width: 200,
       render: (_: unknown, row) => (
         <span className="trace-count-cell">
-          <span>
+          {/* 工具失败在列表层就要能看见：toolCallCount 全失败时也是 3，
+              不标出来的话这一行和"全部成功"长得一模一样 */}
+          <span
+            className={(row.toolFailedCount ?? 0) > 0 ? 'trace-count-cell__bad' : undefined}
+            title={
+              (row.toolFailedCount ?? 0) > 0
+                ? `其中 ${row.toolFailedCount} 次失败`
+                : undefined
+            }
+          >
             工具 <b>{formatCount(row.toolCallCount)}</b>
           </span>
           <span>

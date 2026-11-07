@@ -27,9 +27,14 @@
   padding: var(--wb-s3) var(--wb-s5) var(--wb-s5);
 }
 
+/*
+ * 不再限制最大宽度：原先是 max-width:1280 且**没有居中**，
+ * 2560 宽的屏幕上右侧白白空掉 1016px（40% 视口），
+ * 1920 上也空 376px —— 这是"留白太多"最大的单一来源。
+ * 活动流本身是列表，宽屏下多出来的宽度按列分配（见 .wb-row），不会变成空缝隙。
+ */
 .wb-shell {
   width: 100%;
-  max-width: 1280px;
 }
 
 /* ---------- 头部 ---------- */
@@ -62,15 +67,26 @@
   flex: none;
 }
 
-/* ---------- 统计带 ---------- */
+/* ---------- 统计带 + 趋势（并排） ---------- */
+
+/*
+ * 统计带与趋势放同一行：它们都是"最近健不健康"的一句话结论。
+ * 上下堆叠会多出一条 113px 的横带，把主体挤到首屏之外。
+ */
+.wb-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 30%);
+  align-items: center;
+  gap: var(--wb-s5);
+  padding: var(--wb-s3) 0;
+  border-bottom: 1px solid var(--wb-rule);
+}
 
 .wb-strip {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--wb-s3);
-  padding: var(--wb-s3) 0;
-  border-bottom: 1px solid var(--wb-rule);
   font-size: 12px;
   color: var(--wb-ink-3);
 }
@@ -172,6 +188,23 @@
   border-radius: 2px 2px 0 0;
   background: #cbd5e1;
   transition: background-color 120ms ease;
+  /*
+   * 生长动画：从底部 0 长到目标高度。
+   * 用 transform: scaleY 而不是动画 height —— height 会触发逐帧 layout，
+   * 30 根柱子同时动画时每帧都要重排；scaleY 走合成层，不碰 layout。
+   * transform-origin 在底部，否则柱子会从中间向上下两头长。
+   */
+  transform-origin: bottom;
+  animation: wb-bar-grow 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes wb-bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
 }
 
 .wb-trend__bar:hover .wb-trend__fill {
@@ -195,9 +228,10 @@
 
 .wb-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 268px;
+  /* 活动流吃满剩余宽度，右栏固定 300px：资源计数是辅助信息，不该随屏幕变宽 */
+  grid-template-columns: minmax(0, 1fr) 300px;
   gap: var(--wb-s5);
-  margin-top: var(--wb-s4);
+  margin-top: var(--wb-s3);
   align-items: start;
 }
 
@@ -250,17 +284,88 @@
 /* ---------- 活动流 ---------- */
 
 .wb-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) 76px 52px 52px 52px 16px;
   align-items: center;
   gap: var(--wb-s3);
   width: 100%;
-  padding: var(--wb-s3) var(--wb-s2);
+  padding: var(--wb-s2) var(--wb-s2);
   border: 0;
   border-bottom: 1px solid var(--wb-rule-soft);
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease;
+  /*
+   * 按压反馈：鼠标按下时轻微内缩再松开。
+   * 这是"回应操作"的动效——用户点了一行，页面要承认这一下。
+   * 幅度刻意做小（0.995）：列表行不是按钮，缩得太明显会像整行在抖。
+   */
+  transition:
+    background-color 120ms ease,
+    transform 80ms ease;
+}
+
+.wb-row:active {
+  transform: scale(0.995);
+}
+
+/*
+ * 行高从 70px 收到约 44px：原先行里只有"标题 + 一行 meta"，
+ * 70px 是纯浪费，一屏（1080）连 12 条都放不下。
+ * 状态标签与标题同一行（原先各占一行），失败信息才另起一行。
+ */
+.wb-row__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wb-row__line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wb-row__line .ant-tag {
+  margin: 0;
+  flex: none;
+}
+
+/*
+ * 筛选切换时的交叉淡入：容器靠 key 重建，播一次 fade。
+ * 只做透明度、不做位移——列表整体上下滑会让人以为内容在滚动。
+ */
+.wb-activity__list {
+  animation: wb-list-fade 180ms ease-out;
+}
+
+@keyframes wb-list-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 列头：只做说明，不可点、不响应 hover */
+.wb-row--head {
+  padding-top: var(--wb-s2);
+  padding-bottom: var(--wb-s1);
+  border-bottom: 1px solid var(--wb-rule);
+  cursor: default;
+  font-size: 11px;
+  color: var(--wb-ink-3);
+}
+
+.wb-row--head:hover {
+  background: transparent;
+}
+
+.wb-row--head .wb-row__cell {
+  color: var(--wb-ink-3);
 }
 
 .wb-row:hover {
@@ -281,19 +386,9 @@
 }
 
 .wb-row__time {
-  width: 68px;
-  flex: none;
   font-size: 12px;
   color: var(--wb-ink-3);
   white-space: nowrap;
-}
-
-.wb-row__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
 }
 
 .wb-row__title {
@@ -317,13 +412,14 @@
   margin: 0;
 }
 
-.wb-row__num {
+/* 数字列：等宽 + 右对齐，让同一列的耗时/次数能纵向比较 */
+.wb-row__cell {
   font-family: var(--wb-mono);
   font-variant-numeric: tabular-nums;
-}
-
-.wb-row__sep {
-  color: #c8d0da;
+  font-size: 12px;
+  color: var(--wb-ink-2);
+  text-align: right;
+  white-space: nowrap;
 }
 
 .wb-row__err {
@@ -375,6 +471,13 @@
 
 .wb-side {
   min-width: 0;
+  /*
+   * 活动流比右栏长得多（实测 827px vs 340px）。强行给右栏塞内容只能编，
+   * 让它跟随滚动更诚实：滚到下面的活动行时右栏仍在视野里，
+   * "底部一块空白"也就不再是问题——它只出现在页面末尾。
+   */
+  position: sticky;
+  top: var(--wb-s3);
 }
 
 .wb-res {
@@ -465,9 +568,61 @@
 
 /* ---------- 响应式 ---------- */
 
+/*
+ * 窄屏下活动行退回"两行式"：六列在这个宽度里会互相挤压，
+ * 数字列只剩十几像素，读起来比看两行更累。
+ * 用 grid 重排而不是改 DOM，保证同一份结构在两端都成立。
+ */
 @media (max-width: 1080px) {
   .wb-body {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /*
+   * 窄屏改回两行式：六列在这个宽度下会互相挤压，数字列只剩十几像素。
+   * 数字不丢，改成跟在状态标签后面用 · 分隔，靠 order 把它们排到 meta 行尾。
+   */
+  .wb-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px var(--wb-s3);
+    padding: var(--wb-s3) var(--wb-s2);
+  }
+
+  .wb-row__time {
+    flex: none;
+    width: 64px;
+  }
+
+  .wb-row__main {
+    flex: 1 1 auto;
+    min-width: 0;
+    /* 让四列数字能换到标题下面一行，而不是挤在标题右侧 */
+    flex-basis: calc(100% - 64px - 32px);
+  }
+
+  .wb-row__cell {
+    flex: none;
+    text-align: left;
+    font-size: 11px;
+    color: var(--wb-ink-3);
+  }
+
+  /* 空的数字格在窄屏下不占位，免得出现连续空白 */
+  .wb-row__cell:empty {
+    display: none;
+  }
+
+  .wb-row__go {
+    flex: none;
+    align-self: center;
+    margin-left: auto;
+  }
+
+  /* 窄屏没有列，表头也就没有意义 */
+  .wb-row--head {
+    display: none;
   }
 }
 
@@ -480,16 +635,33 @@
     flex-direction: column;
   }
 
-  .wb-row__time {
-    width: 56px;
+  .wb-overview {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--wb-s3);
   }
 }
 
+/*
+ * 系统开了"减少动态效果"时，所有动效一律停掉。
+ * 不是缩短时长——对前庭功能敏感的人，任何位移与缩放都可能不适。
+ * 停掉之后页面必须仍然完整可用：柱子直接以最终高度出现，
+ * 列表直接显示，不依赖动画完成才有内容。
+ */
 @media (prefers-reduced-motion: reduce) {
   .wb-row,
   .wb-row__go,
   .wb-res__row,
-  .wb-link {
+  .wb-link,
+  .wb-trend__fill {
     transition: none;
+    animation: none;
+  }
+
+  .wb-row:active {
+    transform: none;
+  }
+
+  .wb-activity__list {
+    animation: none;
   }
 }
