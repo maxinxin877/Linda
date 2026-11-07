@@ -46,10 +46,14 @@ public class OssObjectReader {
     private static final long MAX_BYTES = 20L * 1024 * 1024;
 
     /**
-     * 基础 B 上传对象的 key 形态：{@code type/yyyyMMddHHmmss/UUID[.ext]}
-     * （见 FileServiceImpl 的 objectName 拼接）。只放行这一形态，挡住目录穿越与非上传对象。
+     * 上传对象的 key 形态（见 FileServiceImpl 的 objectName 拼接）。只放行这两种，挡住目录穿越与非上传对象。
+     *
+     * <p>两种格式并存是必须的：改造后新上传走 {@code type/yyyy/MM/dd/UUID.ext}，
+     * 而桶里已有的历史对象仍是 {@code type/yyyyMMddHHmmss/UUID.ext}。
+     * 只认新格式会让所有存量文件的预览/原文一律 500。
      */
-    private static final Pattern UPLOAD_KEY = Pattern.compile("^[^/]+/\\d{14}/[^/]+$");
+    private static final Pattern UPLOAD_KEY = Pattern.compile(
+            "^(?:[^/]+/(?:\\d{14}|\\d{4}/\\d{2}/\\d{2}))/[^/]+$");
 
     private final OSS ossClient;
     private final String bucket;
@@ -70,6 +74,40 @@ public class OssObjectReader {
         return uri != null
                 && "https".equalsIgnoreCase(uri.getScheme())
                 && ossHost.equalsIgnoreCase(uri.getHost());
+    }
+
+    /**
+     * 删除对象，失败只记日志不抛。
+     *
+     * <p>为什么吞异常：对象可能本来就不存在（历史数据重复删、上传失败的回滚），
+     * 抛出去会让用户看到「删除失败」，但其实库里该删的已经删了，
+     * 状态比吞掉更让人困惑。真正需要告警的是「桶整体不可用」，交给日志采集侧。
+     *
+     * <p>⚠️ 非本桶地址一律不碰：{@code fileUrl} 由用户上传时回传，可能是外部 URL，
+     * 拿服务端凭据去删外部地址不仅无效，还可能误删同名的本桶对象。
+     */
+    public void deleteQuietly(String fileUrl) {
+        if (!isOwnBucketUrl(fileUrl)) {
+            log.warn("[storage] 跳过一个非本桶地址的删除请求：{}", fileUrl);
+            return;
+        }
+        String key;
+        try {
+            key = objectKeyOf(fileUrl);
+        } catch (BusinessException e) {
+            // 形态非法（<invalid-key>）说明这条记录本来就不是本系统上传的，没有对象可删
+            log.warn("[storage] 跳过非上传形态的删除请求：{}", fileUrl);
+            return;
+        }
+        try {
+            ossClient.deleteObject(bucket, key);
+            log.info("[storage] 已删除 OSS 对象 bucket={} key={}", bucket, key);
+        } catch (OSSException e) {
+            log.warn("[storage] OSS 删除失败 bucket={} key={} ec={} requestId={}",
+                    bucket, key, e.getErrorCode(), e.getRequestId());
+        } catch (RuntimeException e) {
+            log.warn("[storage] OSS 删除异常 bucket={} key={} error={}", bucket, key, e.getMessage());
+        }
     }
 
     /** 直读对象字节。调用方需先经 {@link #isOwnBucketUrl} 确认是本桶地址。 */
