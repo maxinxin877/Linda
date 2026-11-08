@@ -177,14 +177,17 @@ public class DirectEmbedder implements Embedder {
                                List<String> batch) {
         JsonNode root;
         try {
-            // 🔴 必须显式传 dimensions：上游不传时用自己的默认值，而默认值会随模型版本漂移。
-            //    探活路径（ModelProbeServiceImpl）已经这么做了，这里保持一致：
-            //    库维度由建库时选定并冻结，若上游实际返回的维度与库维度不符，
-            //    下方的向量维度校验会直接报 44003 让入库失败 —— 与其默默错位不如早失败。
+            // 刻意不传 dimensions。
+            // dimensions 并非所有 OpenAI 兼容服务商都支持：siliconflow 的
+            // /v1/embeddings 收到该参数直接返回 400（code 20015），
+            // 传了等于让这类服务商整体不可用。
+            //
+            // 原本担心的「上游默认维度随版本漂移」由下方 embed() 内的向量长度校验兜住：
+            // vector.length != expectedDim 时抛 VECTOR_DIM_MISMATCH（44003），
+            // 入库直接失败而不是默默错位。校验返回事实比要求上游听话更可靠。
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", credential.modelName());
             body.put("input", batch);
-            body.put("dimensions", expectedDim);
             root = embeddingRestClient.post()
                     .uri(URI.create(embeddingsUri(credential.baseUrl())))
                     .header("Authorization", "Bearer " + credential.apiKey())
