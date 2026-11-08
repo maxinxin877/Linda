@@ -14,13 +14,24 @@
 | **P0-1** | `knowledge/config/MybatisPlusConfig.java` 与 `config/MybatisPlusConfig.java` 同名同内容，Spring 启动抛 `ConflictingBeanDefinitionException` | 删除**重复的 `config/MybatisPlusConfig.java`**，保留作者 LinFen07 移过去的 `knowledge/config/` 版本（详见 §9.3） | 已修 |
 | **P0-2** | 上游帧含空帧 / 思维链（`reasoning=true`）时，`toFrame` 返回 null 撞 Reactor 的 `map`，抛 `The mapper returned a null value` 并终止整条流。**真实上游 100% 失败** | `map` 改 `handle`，null 表示丢弃该帧；并把转换管道抽成 `toFrames()` 便于单测 | 已修 |
 | **P1-1** | 上游业务码一律压成 `50201`，40400 变成「上游故障」 | 按 `ErrorCode.fromCode()` 映射，映射不到才降级 50201 | 已修 |
-| **P1-2** | `agentId` 非数字时 `NumberFormatException` 被兜底成 `50000` | 入口先 `parseAgentId()`，非数字抛 `40000`；`/stream` 在写 SSE 头**之前**校验 | 已修 |
-| **P1-3** | OpenAPI 缺 401/404/429/502/504 响应面与 `Retry-After`；`SseEmitter` 泄漏进 schema；缺安全方案 | 补 `components.responses` 5 个 + `Retry-After` 头 + `ApiKeyAuth` 安全方案；删 `SseEmitter`；流式 200 改 `string` | 已修 |
+| **P1-2** | `agentId` 非数字时 `NumberFormatException` 被兜底成 `50000` | 入口先 `parseAgentId()`，非数字抛 `40000`；`/stream` 在写 SSE 头**之前**校验 | 已修 || **P1-3** | OpenAPI 缺 401/404/429/502/504 响应面与 `Retry-After`；`SseEmitter` 泄漏进 schema；缺安全方案 | 补 `components.responses` 5 个 + `Retry-After` 头 + `ApiKeyAuth` 安全方案；删 `SseEmitter`；流式 200 改 `string` | 已修 |
 | **P2-1** | 后端 openapi 包无单测；SDK `mvn test` 跑出 `Tests run: 0` | 新增 5 个测试类 23 条用例；SDK 新增 3 个测试类 19 条；SDK 的 surefire 升到 3.2.5（Maven 默认 2.12 认不出 JUnit5） | 已修 |
 | **P2-2** | 默认上游地址 `127.0.0.1:8081`，不设环境变量直接启动第一次调用必然 502 | 默认改 `http://127.0.0.1:8080`（上游入口在同一 Spring 应用内），独立部署用 `CORE_E_BASE_URL` 覆盖 | 已修 |
 | **P2-3** | 注释里大量 HTML 标签与仪式感前缀 | `openapi` 包清零：HTML 标签 92 → 0，emoji 前缀 54 → 0（23 个文件） | 已修（仅 openapi 包） |
 
 **P3 六条**（并发幂等、run 超时、`AgentSseFrame` 携带鉴权上下文、`schema.sql` 补 DDL、`ApiCallLogAspect` 空指针、`SseEmitter` 用 `@Hidden`）按反馈标注「不阻塞合并」未做。
+
+### 1.1 远端在我这轮之后还有一次补充
+
+`61b7f49`（zhutao-offer，11-05 23:15）比本轮修复（`f25274d`，11-05 22:15）晚一小时提交，落在同一分支上，对 `openapi` 包做了三处补充：
+
+| 补充内容 | 与本轮修复的关系 |
+|---|---|
+| 新增 `common/ApiPathDomains`，把对外开放面与网页管理面的错误口径拆开 | 在 P1-1 的基础上更细化，**取代**了原来「参数错误一律 HTTP 200」的约定 |
+| `GlobalExceptionHandler` 参数错误按域返回 400 或 200 | 同上，见 §2.4 |
+| OpenAPI 补 `400` 响应声明、修订 `info.description` | 叠加在 P1-3 补的 5 个响应之上 |
+
+**所以本轮 P1-1 / P1-3 的最终形态以 `61b7f49` 为准**，本文档已按最新实现核对过。
 
 ---
 
@@ -64,9 +75,23 @@
 |---|---|
 | 上游返回业务码 40400 | 对外 `HTTP 404 + code 40400`（P1-1 生效，未被压成 50201） |
 | 账本 `api_call_log` | `response_status=404`、`error_code=40400` 一致；`upstream_trace_id` 有值且 ≠ 对外 `trace_id` |
-| `agentId=abc` | `{"code":40000,"message":"agentId 必须是数字"}`（P1-2 生效） |
-| 51 条 messages | `{"code":40000,"message":"messages 最多 50 条（含 system）"}` |
+| `agentId=abc` | `{"code":40000,"message":"agentId 必须是数字"}`（P1-2 生效）；**HTTP 状态见下方「两套错误口径」** |
+| 51 条 messages | `{"code":40000,"message":"messages 最多 50 条（含 system）"}`；HTTP 状态同上 |
 | QPS / 日配额超限 | `HTTP 429` + `Retry-After: 5587` + `code 42900` |
+
+### 2.4 两套错误响应口径（以远端最新实现为准）
+
+`61b7f49`（zhutao-offer，11-05 23:15）在我这轮修复**之后**提交，把错误响应按鉴权域拆成两套口径，OpenAPI 规范同步更新。**最终行为以这一版为准**：
+
+| 域 | 路径 | 鉴权方式 | 参数错误 | 其它 |
+|---|---|---|---|---|
+| **对外开放面** | `/v1/agents/**`、`/v1/usage` | `Authorization: Bearer sk-xxx` | **HTTP 400** + `code 40000` | 401 / 404 / 429(+Retry-After) / 502 / 504 与 code 一致 |
+| **管理面** | `/v1/api-keys/**`、`/auth/**` | 网页登录态（httpOnly Cookie） | **HTTP 200** + `code 40000` | 4xxxx 业务码一律 HTTP 200，客户端必须以 `body.code` 判断成败 |
+
+> 这比原来「一律 HTTP 200」的约定更清晰：对外调用方可以靠 HTTP 状态快速分流，网页控制台不受影响。
+> 域边界由 `common/ApiPathDomains.isApiKeyDomain()` 统一判定，避免散落各处。
+
+**所以调 `/run`、`/stream` 时参数错误是 HTTP 400**；调 `/v1/api-keys/**` 时是 HTTP 200。两边 `body.code` 都是 `40000`。
 
 ---
 
