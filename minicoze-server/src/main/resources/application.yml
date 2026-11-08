@@ -204,6 +204,15 @@ minicoze:
     # 总开关。上线初期建议先设 false 观察打标情况，确认无误再打开。
     purge-enabled: ${CONVERSATION_PURGE_ENABLED:true}
 
+  trace:
+    # 外部 SDK/API 链路保留期（天）。只作用于 trace_source=SDK_API，
+    # 浏览器对话（WEB_UI）的链路不受影响。
+    api-retention-days: ${TRACE_API_RETENTION_DAYS:30}
+    # 清理任务 cron。默认每天 04:00，错开 knowledge(03:00) 与 conversation(03:30)，
+    # 三个清理任务串行跑，避免同时删表争锁。
+    purge-cron: ${TRACE_PURGE_CRON:0 0 4 * * ?}
+    purge-enabled: ${TRACE_PURGE_ENABLED:true}
+
   core-e:
     # true = 用本地假数据；核心 E 接口路径到位后改 false 并填 base-url
     mock: false
