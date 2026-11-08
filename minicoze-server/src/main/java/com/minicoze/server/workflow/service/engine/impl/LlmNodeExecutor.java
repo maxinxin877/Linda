@@ -46,7 +46,7 @@ public class LlmNodeExecutor implements NodeExecutor {
         // 读取超时：60 秒（大模型生成通常较慢，但绝不能无限等）
         factory.setReadTimeout(60000);
 
-        this.restTemplate = new RestTemplate();
+        this.restTemplate = new RestTemplate(factory);
 
     }
 

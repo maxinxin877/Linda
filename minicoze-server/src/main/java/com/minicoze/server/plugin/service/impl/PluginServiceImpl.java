@@ -25,6 +25,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.client.RestTemplate;
@@ -70,7 +71,10 @@ public class PluginServiceImpl implements PluginService {
         this.toolMapper = toolMapper;
         this.invocationMapper = invocationMapper;
         this.objectMapper = objectMapper;
-        this.restTemplate = new RestTemplate();
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(3000);
+        factory.setReadTimeout(10000);      // 工具调用不该等太久
+        this.restTemplate = new RestTemplate(factory);
     }
 
     // ==================== 插件管理 ====================
