@@ -138,14 +138,14 @@ public class WorkflowServiceImpl implements WorkflowService {
         } catch (BusinessException e) {
             // ✅ 业务异常（如环检测失败、缺少配置）：流水记为 failed，并且把 40000 原样抛出
             runEntity.setStatus("failed");
-            runEntity.setErrorMessage(e.getMessage());
+            runEntity.setErrorMessage(truncateMsg(e.getMessage()));
             runEntity.setEndedAt(LocalDateTime.now());
             workflowRunMapper.updateById(runEntity);
             throw e;  // 前端会收到 code: 40000
         } catch (Exception e) {
             // ✅ 系统异常（如空指针、断网）：流水记为 failed，包成 50000 抛出
             runEntity.setStatus("failed");
-            runEntity.setErrorMessage(e.getMessage());
+            runEntity.setErrorMessage(truncateMsg(e.getMessage()));
             runEntity.setEndedAt(LocalDateTime.now());
             workflowRunMapper.updateById(runEntity);
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "工作流执行失败: " + e.getMessage());
@@ -232,5 +232,15 @@ public class WorkflowServiceImpl implements WorkflowService {
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
+    }
+    /**
+     * 🔴 安全截断错误信息，防止超长文本撑爆数据库 VARCHAR 字段
+     */
+    private String truncateMsg(String msg) {
+        if (msg == null) {
+            return null;
+        }
+        // 如果超过 1000 个字符，就只截取前 1000 个
+        return msg.length() > 1000 ? msg.substring(0, 1000) : msg;
     }
 }
