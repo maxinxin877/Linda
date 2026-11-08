@@ -1,0 +1,170 @@
+/* ========================================
+   主题变量表
+
+   全站的表面色 / 文字色 / 描边都从这里取。
+   html[data-theme] 由 utils/theme.ts 写入，
+   值为 light 或 dark。
+
+   命名约定：
+   --surface-*   一层层递进的表面（从最底层 background 到最上层 raised）
+   --text-*      文字层级
+   --line-*      描边
+   --accent-*    品牌粉及其派生
+
+   深色不是把浅色反相：粉色在深底上要提亮才够对比度，
+   所以 --accent 在 dark 下整体上移一档。
+   ======================================== */
+
+:root,
+html[data-theme='light'] {
+  /* 表面 */
+  --surface-page: #f7f8fa;
+  --surface-card: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #fbfafb;
+  --surface-hover: #fce8f0;
+  --surface-subtle: #f5f6f8;
+
+  /* 文字 */
+  --text-primary: #3f3540;
+  --text-secondary: #7c6f77;
+  --text-tertiary: #92988f;
+  --text-inverse: #ffffff;
+
+  /* 描边 */
+  --line-default: #edeff3;
+  --line-strong: #f0dce6;
+  --line-subtle: #f5f6f8;
+
+  /* 品牌色 */
+  --accent: #ed9ac6;
+  --accent-hover: #e79fd8;
+  --accent-pale: #fce8f0;
+  --accent-strong: #8f3f66;
+
+  /* 语义色 */
+  --danger-text: #a13c3c;
+  --danger-surface: #fdf5f5;
+  --danger-line: #f4d3d3;
+
+  /* 阴影：深色下阴影几乎不可见，改由描边承担层次 */
+  --shadow-card: 0 2px 10px rgb(237 154 198 / 10%);
+  --shadow-float: 0 6px 22px rgb(237 154 198 / 9%);
+
+  /* 代码 / 数据块 */
+  --code-surface: #fbf9fa;
+  --code-line: #efe7ec;
+}
+
+html[data-theme='dark'] {
+  /* 表面：不是纯黑，纯黑配粉色会发脏 */
+  --surface-page: #17161a;
+  --surface-card: #1f1e23;
+  --surface-raised: #26252b;
+  --surface-sunken: #1a191e;
+  --surface-hover: #342a33;
+  --surface-subtle: #232228;
+
+  /* 文字：不用纯白，避免深底上过曝 */
+  --text-primary: #efe9ee;
+  --text-secondary: #a99fa8;
+  --text-tertiary: #8d838c;
+  --text-inverse: #1a191e;
+
+  /* 描边：深色下靠描边分层次，比浅色更必要 */
+  --line-default: #35333b;
+  --line-strong: #453540;
+  --line-subtle: #2a2930;
+
+  /* 品牌色：深底上提亮一档，保证 4.5:1 */
+  --accent: #f2a9d0;
+  --accent-hover: #f7bcdb;
+  --accent-pale: #3a2833;
+  --accent-strong: #f6c3de;
+
+  /* 语义色 */
+  --danger-text: #f0a0a0;
+  --danger-surface: #3a2325;
+  --danger-line: #5a3438;
+
+  --shadow-card: 0 2px 10px rgb(0 0 0 / 40%);
+  --shadow-float: 0 6px 22px rgb(0 0 0 / 45%);
+
+  --code-surface: #1a191e;
+  --code-line: #35333b;
+}
+
+/* ========================================
+   antd 预设色标签的深色适配
+
+   antd 的 Tag color="success|error|warning|processing" 用的是亮色底 + 亮色字，
+   在深色卡片上是整页最亮的东西，比正文还抢眼。这里统一换成
+   「深色语义底 + 提亮前景」的同构版本。
+
+   只在 html[data-theme='dark'] 下生效，浅色完全不受影响。
+   ======================================== */
+
+html[data-theme='dark'] .ant-tag.ant-tag-success {
+  border-color: transparent;
+  background: #1e3325;
+  color: #7fd39a;
+}
+
+html[data-theme='dark'] .ant-tag.ant-tag-error {
+  border-color: transparent;
+  background: #3a2325;
+  color: #f0a0a0;
+}
+
+html[data-theme='dark'] .ant-tag.ant-tag-warning {
+  border-color: transparent;
+  background: #3b3220;
+  color: #e8c47a;
+}
+
+html[data-theme='dark'] .ant-tag.ant-tag-processing {
+  border-color: transparent;
+  background: #3a2833;
+  color: #f2a9d0;
+}
+
+html[data-theme='dark'] .ant-tag.ant-tag-blue {
+  border-color: transparent;
+  background: #1f2c3d;
+  color: #8fb8e8;
+}
+
+html[data-theme='dark'] .ant-tag.ant-tag-green {
+  border-color: transparent;
+  background: #1e3325;
+  color: #7fd39a;
+}
+
+html[data-theme='dark'] .ant-tag.ant-tag-red {
+  border-color: transparent;
+  background: #3a2325;
+  color: #f0a0a0;
+}
+
+html[data-theme='dark'] .ant-tag.ant-tag-orange {
+  border-color: transparent;
+  background: #3b3220;
+  color: #e8c47a;
+}
+
+/* 默认无 color 的标签也要跟着暗面走 */
+html[data-theme='dark'] .ant-tag:not([class*='ant-tag-success']):not([class*='ant-tag-error']):not([class*='ant-tag-warning']):not([class*='ant-tag-processing']):not([class*='ant-tag-blue']):not([class*='ant-tag-green']):not([class*='ant-tag-red']):not([class*='ant-tag-orange']) {
+  border-color: var(--line-default);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+}
+
+/*
+ * 兜底：antd 的彩色 Tag 走的是内联 rgb 变量，
+ * 上面按类名匹配不到的自定义 color（如直接写 hex）也会落进这里。
+ * 用 filter 把过亮的内联背景压暗是最后手段 —— 但这里选择更稳的做法：
+ * 只要处于深色，就统一覆盖背景与边框，让它们回到暗面层次。
+ */
+html[data-theme='dark'] .ant-tag {
+  border-color: transparent;
+}

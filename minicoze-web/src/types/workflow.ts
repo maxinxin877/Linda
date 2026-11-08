@@ -27,6 +27,14 @@ export type StartNodeData = {
 
 export type LlmNodeData = {
   label?: string;
+  /**
+   * 模型配置 ID（model_config.id）。
+   *
+   * 后端 LlmNodeExecutor 用它调 ModelGatewayService 取凭据，
+   * 缺了会直接报「LLM节点未配置模型ID」。这是必填项。
+   */
+  modelConfigId?: string;
+  /** 模型名，仅用于节点展示；后端实际用的是 modelConfigId 对应的 modelName */
   model: string;
   systemPrompt: string;
   userPrompt: string;

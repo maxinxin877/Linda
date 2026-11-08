@@ -7,13 +7,13 @@
  */
 
 .wb-page {
-  --wb-ink: #1b1f24;
+  --wb-ink: var(--text-primary);
   --wb-ink-2: #4d5560;
   --wb-ink-3: #6a7382;
-  --wb-rule: #e6e9ee;
-  --wb-rule-soft: #f2f4f7;
+  --wb-rule: var(--line-default);
+  --wb-rule-soft: var(--line-subtle);
   --wb-bad: #d8503c;
-  --wb-brand: #ed9ac6;
+  --wb-brand: var(--accent);
   --wb-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono',
     monospace;
 
@@ -369,7 +369,7 @@
 }
 
 .wb-row:hover {
-  background: #f7f8fa;
+  background: var(--surface-page);
 }
 
 .wb-row--failed {
@@ -499,7 +499,7 @@
 }
 
 .wb-res__row:hover {
-  background: #f7f8fa;
+  background: var(--surface-page);
 }
 
 .wb-res__row:focus-visible {
@@ -551,7 +551,7 @@
 }
 
 .wb-link:hover {
-  background: #f7f8fa;
+  background: var(--surface-page);
   color: var(--wb-ink);
 }
 

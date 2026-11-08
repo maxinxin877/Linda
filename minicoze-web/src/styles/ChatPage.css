@@ -3,13 +3,21 @@
    ======================================== */
 
 .chat-page {
-  --chat-primary: var(--color-primary, #ed9ac6);
-  --chat-primary-hover: var(--color-primary-dark, #e79fd8);
-  --chat-primary-pale: var(--color-primary-pale, #fce8f0);
-  --chat-border: #f0dce6;
-  --chat-text: #3f3540;
-  --chat-text-secondary: #92988f;
-  --chat-shadow: 0 2px 8px rgba(237, 154, 198, 0.1);
+  /*
+   * 正文字号由设置页控制，通过 html[data-chat-font] 切换。
+   * 放在 .chat-page 上而不是 :root，是为了让「只影响对话页」这个约束成立 ——
+   * 别的页面不引用这两个变量，改了也不会跟着变。
+   */
+  --chat-body-font-size: 14px;
+  --chat-body-line-height: 1.8;
+
+  --chat-primary: var(--accent);
+  --chat-primary-hover: var(--accent-hover);
+  --chat-primary-pale: var(--accent-pale);
+  --chat-border: var(--line-strong);
+  --chat-text: var(--text-primary);
+  --chat-text-secondary: var(--text-secondary);
+  --chat-shadow: var(--shadow-card);
 
   display: flex;
   width: calc(100% + 48px);
@@ -18,7 +26,7 @@
   margin: -24px;
   overflow: hidden;
 
-  background: #f7f8fa;
+  background: var(--surface-page);
   color: var(--chat-text);
   font-family:
     Inter,
@@ -41,7 +49,7 @@
   min-width: 0;
   overflow: hidden;
   border-right: 1px solid var(--chat-border);
-  background: #ffffff;
+  background: var(--surface-card);
   transition: flex-basis 0.2s ease;
 }
 
@@ -57,7 +65,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 16px 12px 12px 16px;
-  border-bottom: 1px solid #f7ebf1;
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .conversation-history__title {
@@ -76,7 +84,7 @@
 }
 
 .conversation-history__toggle.ant-btn:hover {
-  color: #a84f7c;
+  color: var(--accent-strong);
   background: var(--chat-primary-pale);
 }
 
@@ -107,7 +115,7 @@
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
-  color: #65505d;
+  color: var(--text-primary);
 }
 
 .conversation-history__item-open {
@@ -136,7 +144,7 @@
 
 .conversation-history__item:hover .conversation-history__delete.ant-btn,
 .conversation-history__delete.ant-btn:focus-visible {
-  color: #c45472;
+  color: var(--danger-text);
   opacity: 1;
 }
 
@@ -198,7 +206,7 @@
   border-color: var(--chat-primary);
   border-radius: 9px;
   background: var(--chat-primary);
-  color: #ffffff;
+  color: var(--surface-card);
   font-size: 13px;
   font-weight: 500;
   box-shadow: var(--chat-shadow);
@@ -206,7 +214,7 @@
 }
 
 .chat-new-button.ant-btn-primary:disabled {
-  border-color: #eadde5;
+  border-color: var(--line-strong);
   background: #f2e8ee;
   color: #b7a6b0;
   box-shadow: none;
@@ -219,16 +227,16 @@
   max-width: 220px;
   height: 38px;
   padding: 0 14px;
-  border-color: #eadde5;
+  border-color: var(--line-strong);
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--surface-card);
   color: #756774;
   font-size: 13px;
 }
 
 .chat-agent-button.ant-btn:hover {
   border-color: var(--chat-primary);
-  color: #a84f7c;
+  color: var(--accent-strong);
 }
 
 .chat-agent-button__name {
@@ -256,7 +264,7 @@
 .chat-send-button.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):hover {
   border-color: var(--chat-primary-hover);
   background: var(--chat-primary-hover);
-  color: #ffffff;
+  color: var(--surface-card);
   box-shadow: 0 4px 12px rgba(237, 154, 198, 0.2);
 }
 
@@ -264,7 +272,7 @@
 .chat-send-button.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):active {
   border-color: var(--chat-primary-hover);
   background: var(--chat-primary-hover);
-  color: #ffffff;
+  color: var(--surface-card);
   box-shadow: 0 2px 6px rgba(237, 154, 198, 0.16);
   transform: translateY(1px);
 }
@@ -288,7 +296,7 @@
   min-width: 0;
   min-height: 0;
 
-  background: #f7f8fa;
+  background: var(--surface-page);
 }
 
 .chat-topbar {
@@ -322,15 +330,15 @@
   width: 38px;
   height: 38px;
   padding: 0;
-  border: 1px solid #eadde5;
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--surface-card);
   color: #8d7b86;
 }
 
 .chat-history-toggle.ant-btn:hover {
   border-color: var(--chat-primary);
-  color: #a84f7c;
+  color: var(--accent-strong);
   background: var(--chat-primary-pale);
 }
 
@@ -536,10 +544,10 @@
   width: 36px;
   height: 36px;
   margin-top: 18px;
-  border: 1px solid #f0dce6;
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
   background: var(--chat-primary-pale);
-  color: #a84f7c;
+  color: var(--accent-strong);
   font-size: 18px;
 }
 
@@ -562,13 +570,13 @@
   max-width: 100%;
   padding: 13px 16px;
 
-  border: 1px solid #f0dce6;
+  border: 1px solid var(--line-strong);
   border-radius: 4px 12px 12px 12px;
-  background: #ffffff;
+  background: var(--surface-card);
   color: #51434c;
 
-  font-size: 14px;
-  line-height: 1.8;
+  font-size: var(--chat-body-font-size, 14px);
+  line-height: var(--chat-body-line-height, 1.8);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 
@@ -595,10 +603,10 @@
 }
 
 .chat-message--user .chat-message__bubble {
-  border-color: #f3d3e3;
+  border-color: var(--line-strong);
   border-radius: 12px 4px 12px 12px;
   background: var(--chat-primary-pale);
-  color: #65505d;
+  color: var(--text-primary);
   box-shadow: none;
 }
 
@@ -702,7 +710,7 @@
 }
 
 .chat-markdown a {
-  color: #a84f7c;
+  color: var(--accent-strong);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -720,10 +728,10 @@
   max-width: 100%;
   overflow: auto;
   padding: 11px 12px;
-  border: 1px solid #eadde5;
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: #f8f5f7;
-  color: #493943;
+  color: var(--text-primary);
   line-height: 1.55;
   white-space: pre;
 }
@@ -740,7 +748,7 @@
 /*
  * 代码块（只作用于 ``` 围栏代码，不影响对话其它部分）。
  *
- * 沿用原 .chat-markdown__code-block 的底（#f8f5f7 / 圆角 8 / 边框 #eadde5），
+ * 沿用原 .chat-markdown__code-block 的底（#f8f5f7 / 圆角 8 / 边框 var(--line-strong)），
  * 只在其上叠加三件事：顶部语言+复制工具条、语法着色、横向滚动兜底。
  * 保持同一套底色是为了让代码块和它周围的正文仍是同一个视觉家族，
  * 而不是在粉色气泡里插一块突兀的深色面板。
@@ -749,7 +757,7 @@
   box-sizing: border-box;
   max-width: 100%;
   margin: 0.65em 0;
-  border: 1px solid #eadde5;
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: #f8f5f7;
   overflow: hidden;
@@ -803,7 +811,7 @@
 
 .chat-code__copy:hover {
   border-color: #e6d6df;
-  background: #ffffff;
+  background: var(--surface-card);
   color: #6f5a66;
 }
 
@@ -822,7 +830,7 @@
   margin: 0;
   padding: 10px 12px;
   overflow-x: auto;
-  color: #493943;
+  color: var(--text-primary);
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
   font-size: 12px;
   line-height: 1.65;
@@ -875,7 +883,7 @@
 .chat-markdown hr {
   margin: 0.9em 0;
   border: 0;
-  border-top: 1px solid #eadde5;
+  border-top: 1px solid var(--line-strong);
 }
 
 .chat-markdown__table-wrap {
@@ -890,7 +898,7 @@
 .chat-markdown th,
 .chat-markdown td {
   padding: 6px 9px;
-  border: 1px solid #eadde5;
+  border: 1px solid var(--line-strong);
   text-align: left;
 }
 
@@ -940,9 +948,9 @@
   width: 100%;
   margin-top: 12px;
   overflow: hidden;
-  border: 1px solid #f1dce6;
+  border: 1px solid var(--line-strong);
   border-radius: 9px;
-  background: #fffafc;
+  background: var(--surface-sunken);
 }
 
 .chat-result-card__summary {
@@ -969,7 +977,7 @@
 .chat-result-card__title {
   flex: 1;
   min-width: 0;
-  color: #65505d;
+  color: var(--text-primary);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -993,8 +1001,8 @@
 
 .chat-result-card__body {
   padding: 10px 11px;
-  border-top: 1px solid #f5e7ee;
-  background: #ffffff;
+  border-top: 1px solid var(--line-subtle);
+  background: var(--surface-card);
   color: #756774;
   font-size: 12px;
   line-height: 1.65;
@@ -1013,7 +1021,7 @@
 }
 
 .chat-result-card__row > strong {
-  color: #65505d;
+  color: var(--text-primary);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
@@ -1024,8 +1032,8 @@
   overflow: auto;
   padding: 8px;
   border-radius: 6px;
-  background: #fbf8fa;
-  color: #65505d;
+  background: var(--surface-sunken);
+  color: var(--text-primary);
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
   font-size: 11px;
   line-height: 1.55;
@@ -1045,11 +1053,11 @@
   gap: 2px;
   padding: 7px 8px;
   border-radius: 6px;
-  background: #fbf8fa;
+  background: var(--surface-sunken);
 }
 
 .chat-reference-item strong {
-  color: #65505d;
+  color: var(--text-primary);
   font-weight: 500;
 }
 
@@ -1061,7 +1069,7 @@
 
 .chat-result-card__error {
   margin-top: 9px;
-  color: #c45472;
+  color: var(--danger-text);
   overflow-wrap: anywhere;
 }
 
@@ -1070,7 +1078,7 @@
 }
 
 .chat-result-card--failed .chat-result-card__meta {
-  color: #c45472;
+  color: var(--danger-text);
 }
 
 .chat-result-card--stopped .chat-result-card__meta {
@@ -1085,7 +1093,7 @@
   padding: 10px 12px;
   border: 1px dashed #e7d8e1;
   border-radius: 8px;
-  background: #fbfafb;
+  background: var(--surface-sunken);
   color: #81727c;
   font-size: 12px;
   line-height: 1.7;
@@ -1127,9 +1135,9 @@
   width: 100%;
   overflow: hidden;
 
-  border: 1px solid #eadde5;
+  border: 1px solid var(--line-strong);
   border-radius: 18px;
-  background: #ffffff;
+  background: var(--surface-card);
 
   box-shadow: 0 6px 22px rgba(237, 154, 198, 0.09);
   transition:
@@ -1189,7 +1197,7 @@
   border: 1px solid var(--chat-primary);
   border-radius: 9px;
   background: var(--chat-primary);
-  color: #ffffff;
+  color: var(--surface-card);
 
   font-size: 13px;
   font-weight: 500;
@@ -1221,7 +1229,7 @@
   overflow: hidden;
   padding: 0;
 
-  border: 1px solid #f0dce6;
+  border: 1px solid var(--line-strong);
   border-radius: 16px;
   box-shadow: 0 18px 50px rgba(65, 42, 55, 0.16);
 }
@@ -1229,7 +1237,7 @@
 .agent-picker-modal .ant-modal-header {
   margin: 0;
   padding: 20px 24px 14px;
-  border-bottom: 1px solid #f7ebf1;
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .agent-picker-modal .ant-modal-title {
@@ -1253,7 +1261,7 @@
   gap: 8px;
   margin: 0;
   padding: 14px 24px 20px;
-  border-top: 1px solid #f7ebf1;
+  border-top: 1px solid var(--line-subtle);
 }
 
 .agent-picker-modal .ant-modal-footer .ant-btn {
@@ -1263,13 +1271,13 @@
 }
 
 .agent-picker__confirm.ant-btn-primary {
-  border-color: #ed9ac6;
-  background: #ed9ac6;
+  border-color: var(--accent);
+  background: var(--accent);
 }
 
 .agent-picker__confirm.ant-btn-primary:not(:disabled):hover {
-  border-color: #e79fd8;
-  background: #e79fd8;
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
 }
 
 .agent-picker {
@@ -1280,12 +1288,12 @@
 
 .agent-picker__search.ant-input-affix-wrapper {
   min-height: 40px;
-  border-color: #eadde5;
+  border-color: var(--line-strong);
   border-radius: 10px;
 }
 
 .agent-picker__search.ant-input-affix-wrapper:focus-within {
-  border-color: #ed9ac6;
+  border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(237, 154, 198, 0.12);
 }
 
@@ -1318,9 +1326,9 @@
   min-height: 58px;
   padding: 12px 14px;
 
-  border: 1px solid #f0dce6;
+  border: 1px solid var(--line-strong);
   border-radius: 11px;
-  background: #ffffff;
+  background: var(--surface-card);
   color: #51434c;
   font-family: inherit;
   text-align: left;
@@ -1337,13 +1345,13 @@
 }
 
 .agent-picker__item--selected {
-  border-color: #ed9ac6;
-  background: #fce8f0;
+  border-color: var(--accent);
+  background: var(--accent-pale);
   box-shadow: 0 0 0 2px rgba(237, 154, 198, 0.14);
 }
 
 .agent-picker__item:focus-visible {
-  outline: 2px solid #ed9ac6;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -1356,7 +1364,7 @@
 }
 
 .agent-picker__content strong {
-  color: #493943;
+  color: var(--text-primary);
   font-size: 14px;
   font-weight: 600;
 }
@@ -1374,15 +1382,15 @@
   flex-shrink: 0;
   width: 22px;
   height: 22px;
-  border: 1px solid #eadde5;
+  border: 1px solid var(--line-strong);
   border-radius: 50%;
-  color: #ffffff;
+  color: var(--surface-card);
   font-size: 13px;
 }
 
 .agent-picker__item--selected .agent-picker__check {
-  border-color: #ed9ac6;
-  background: #ed9ac6;
+  border-color: var(--accent);
+  background: var(--accent);
 }
 
 /* ========================================
@@ -1490,4 +1498,19 @@
     stroke-dasharray: none;
     animation: none;
   }
+}
+
+/* ---------- 正文字号偏好 ----------
+ * 设置页写入 html[data-chat-font]，这里按属性切变量。
+ * 用属性选择器而不是在 .chat-page 上加类名：html 上的属性在页面切换时不会丢，
+ * 且不需要对话页组件去读 localStorage。
+ */
+html[data-chat-font='compact'] .chat-page {
+  --chat-body-font-size: 13px;
+  --chat-body-line-height: 1.65;
+}
+
+html[data-chat-font='comfortable'] .chat-page {
+  --chat-body-font-size: 15px;
+  --chat-body-line-height: 1.9;
 }
