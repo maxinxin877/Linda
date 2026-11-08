@@ -92,3 +92,13 @@ docs/35-*.md
 
 # 前端验证脚本与截图产物（本地临时文件，不入库）
 .ui-verify/
+
+# 本机临时工作目录（截图、验证脚本、chrome profile 等，体积极大且含证书）
+tmp/
+.run/
+
+# IDEA 运行配置是个人本地环境，不入公共仓库
+.idea/
+
+# 前端依赖锁文件：本机生成，不随仓库分发（依赖版本以 package.json 为准）
+minicoze-web/pnpm-lock.yaml
