@@ -195,6 +195,15 @@ minicoze:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
 
+  conversation:
+    # 回收站保留期（天）。删除的会话在此期限内可恢复，之后由清理任务物理删除。
+    # 链路追踪（agent_trace）不受此期限影响，永久保留。
+    retention-days: ${CONVERSATION_RETENTION_DAYS:30}
+    # 清理任务 cron。默认每天 03:30，错开 knowledge 的 03:00。
+    purge-cron: ${CONVERSATION_PURGE_CRON:0 30 3 * * ?}
+    # 总开关。上线初期建议先设 false 观察打标情况，确认无误再打开。
+    purge-enabled: ${CONVERSATION_PURGE_ENABLED:true}
+
   core-e:
     # true = 用本地假数据；核心 E 接口路径到位后改 false 并填 base-url
     mock: false

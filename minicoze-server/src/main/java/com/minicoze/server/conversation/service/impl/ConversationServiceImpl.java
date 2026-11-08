@@ -8,18 +8,29 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.conversation.entity.ConversationEntity;
 import com.minicoze.server.conversation.mapper.ConversationMapper;
+import com.minicoze.server.conversation.mapper.MessageMapper;
 import com.minicoze.server.conversation.service.ConversationService;
 import com.minicoze.server.conversation.vo.ConversationListVO;
 import com.minicoze.server.conversation.vo.ConversationVO;
+import com.minicoze.server.conversation.vo.RecycleBinItemVO;
+import com.minicoze.server.conversation.vo.RecycleBinPageVO;
 
 /** {@link ConversationService} 实现。 */
 @Service
 public class ConversationServiceImpl implements ConversationService {
 
     private final ConversationMapper conversationMapper;
+    private final MessageMapper messageMapper;
 
-    public ConversationServiceImpl(ConversationMapper conversationMapper) {
+    /** 回收站保留期，与清理任务用同一个配置项，避免「列表说 30 天、实际 7 天就删」 */
+    @org.springframework.beans.factory.annotation.Value(
+            "${minicoze.conversation.retention-days:30}")
+    private int retentionDays;
+
+    public ConversationServiceImpl(ConversationMapper conversationMapper,
+                                   MessageMapper messageMapper) {
         this.conversationMapper = conversationMapper;
+        this.messageMapper = messageMapper;
     }
 
     @Override
@@ -82,13 +93,76 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
+    public boolean moveToRecycleBin(Long id, Long userId) {
+        // 先处理「已在回收站」：detail() 只查活跃行（deleted_at IS NULL），
+        // 已删除的会话在那里直接抛 40400，走不到下面的幂等分支。
+        // 重复删除必须是幂等成功——用户连点两次、或网络重试，都不该报错。
+        if (conversationMapper.selectDeletedByIdAndUser(id, userId) != null) {
+            return true;
+        }
+
+        // 再校验归属，保证「不存在 / 无权」与列表同口径返回 40400，不泄露存在性
+        detail(id, userId);
+
+        if (conversationMapper.moveToRecycleBin(id, userId, LocalDateTime.now()) > 0) {
+            return true;
+        }
+        // 极端并发下：查的时候还在，更新时已被另一请求删除。再确认一次仍按幂等处理
+        return conversationMapper.selectDeletedByIdAndUser(id, userId) != null;
+    }
+
+    @Override
+    public RecycleBinPageVO recycleBin(Long userId, Integer page, Integer size) {
+        int p = (page == null || page < 1) ? 1 : page;
+        int s = (size == null || size < 1) ? 20 : Math.min(size, 100);
+        int days = Math.max(retentionDays, 1);
+
+        long total = conversationMapper.countRecycleBin(userId);
+        if ((long) (p - 1) * s >= total) {
+            return new RecycleBinPageVO(java.util.List.of(), total, p, s, days);
+        }
+        return new RecycleBinPageVO(
+                conversationMapper.selectRecycleBin(userId, s, (long) (p - 1) * s)
+                        .stream().map(entity -> RecycleBinItemVO.of(entity, days)).toList(),
+                total, p, s, days);
+    }
+
+    @Override
     public boolean restore(Long id, Long userId) {
+        // restoreWithUser 同时清 purge_scheduled_at：进了清理候选的会话被恢复后，
+        // 若不清候选标记，下一次清理仍会把它删掉
         return conversationMapper.restoreWithUser(id, userId) > 0;
     }
 
     @Override
-    public boolean deleteHard(Long id, Long userId) {
-        return conversationMapper.deleteHard(id, userId) > 0;
+    public boolean purge(Long id) {
+        // 先删消息再删会话：反过来的话删完会话就找不到属于它的消息，消息变永久孤儿。
+        // 两步都不在同一个事务里也行——都按 id 幂等，重跑安全
+        messageMapper.deleteByConversation(id);
+        return conversationMapper.purgeById(id) > 0;
+    }
+
+    @Override
+    public int markPurgeCandidates(int retentionDays) {
+        int days = Math.max(retentionDays, 1);
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(days);
+        return conversationMapper.markPurgeCandidates(cutoff, LocalDateTime.now());
+    }
+
+    @Override
+    public int purgeReady(int bufferDays, int batchSize) {
+        int buffer = Math.max(bufferDays, 0);
+        int limit = batchSize < 1 ? 500 : batchSize;
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(buffer);
+
+        java.util.List<ConversationEntity> ready =
+                conversationMapper.selectPurgeReady(cutoff, limit);
+        int purged = 0;
+        for (ConversationEntity entity : ready) {
+            purge(entity.getId());
+            purged++;
+        }
+        return purged;
     }
 
     @Override

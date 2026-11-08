@@ -21,13 +21,14 @@ import { Lexer, type Token, type Tokens } from 'marked';
 import { getAgents, type AgentItem } from '../api/agents';
 import { streamChat } from '../api/chat';
 import {
-  archiveConversation,
+  deleteConversationToRecycleBin,
   getConversationMessages,
   getConversations,
   type ConversationMessage,
   type ConversationSummary
 } from '../api/conversations';
 import AgentPickerModal from '../components/AgentPickerModal';
+import RecycleBinDrawer from '../components/RecycleBinDrawer';
 import ConversationHistory from '../components/ConversationHistory';
 import { CodeBlock } from '../components/chat/CodeBlock';
 import {
@@ -681,6 +682,7 @@ export default function ChatPage() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
+  const [recycleBinOpen, setRecycleBinOpen] = useState(false);
   const [agents, setAgents] = useState<AgentItem[]>(() =>
     USE_MOCK_CHAT ? [...MOCK_AGENTS] : []
   );
@@ -949,7 +951,7 @@ export default function ChatPage() {
     ConfirmDelete(
       async () => {
         try {
-          await archiveConversation(conversation.id);
+          await deleteConversationToRecycleBin(conversation.id);
           setConversations((current) =>
             current.filter((item) => item.id !== conversation.id)
           );
@@ -957,7 +959,7 @@ export default function ChatPage() {
           if (selectedConversationId === conversation.id) {
             resetConversation();
           }
-          message.success('已从列表移除');
+          message.success('已移入回收站，30 天内可在回收站恢复');
         } catch (requestError) {
           message.error(
             requestError instanceof Error ? requestError.message : '删除会话失败'
@@ -965,7 +967,7 @@ export default function ChatPage() {
         }
       },
       '删除会话',
-      '是否确认删除？'
+      '删除后可在回收站恢复，是否继续？'
     );
   };
 
@@ -1356,6 +1358,12 @@ export default function ChatPage() {
           <div className="chat-topbar__actions">
             <Button
               className="chat-trace-button"
+              onClick={() => setRecycleBinOpen(true)}
+            >
+              回收站
+            </Button>
+            <Button
+              className="chat-trace-button"
               onClick={() =>
                 navigate(
                   selectedConversationId
@@ -1524,6 +1532,16 @@ export default function ChatPage() {
         onCancel={() => setAgentPickerOpen(false)}
         onConfirm={handleAgentSelected}
         onRetry={() => void loadAgents()}
+      />
+
+      <RecycleBinDrawer
+        open={recycleBinOpen}
+        onClose={() => setRecycleBinOpen(false)}
+        onRestored={() => {
+          // 恢复后刷新列表，否则用户要退出再进才看到会话回来。
+          // 按当前 Agent 筛选口径重新拉，避免把别的 Agent 的会话混进来
+          void loadConversations(1, true, selectedAgentId ?? '');
+        }}
       />
 
     </div>
