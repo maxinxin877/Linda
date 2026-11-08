@@ -28,7 +28,20 @@ export default defineConfig(({ mode }) => {
         // Vite 会去 watch 那个临时目录里的文件，在 Windows 上撞到
         // EBUSY: resource busy or locked 直接让 dev server 整个崩掉
         // （不是热更新失败，是进程退出）。把这类中间产物排除掉。
-        ignored: ['**/.*.tmpdir/**', '**/*.tmp', '**/*.tmpdir/**']
+        //
+        // JetBrains 系列用 ~RF<hex>.TMP（大写后缀，容易漏），
+        // Vim/Emacs 用 4913、.#xxx、xxx~，一并排除。
+        ignored: [
+          '**/.*.tmpdir/**',
+          '**/*.tmp',
+          '**/*.tmpdir/**',
+          '**/*.TMP',
+          '**/*~RF*',
+          '**/4913',
+          '**/.#*',
+          '**/*.swp',
+          '**/*.swx'
+        ]
       },
       proxy: {
         // 插件接口单独一条：8080 这份代码里没有 plugin 实现，插件请求要指到另一个后端进程上。
