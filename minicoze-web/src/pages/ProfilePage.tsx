@@ -1,32 +1,17 @@
 // minicoze-web/src/pages/ProfilePage.tsx
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  Avatar,
-  Button,
-  Card,
-  Descriptions,
-  Form,
-  Image,
-  Input,
-  Modal,
-  Space,
-  Typography,
-  Upload
-} from 'antd';
+import { Avatar, Button, Form, Input, Modal, Upload } from 'antd';
 import {
   UserOutlined,
   LogoutOutlined,
   LockOutlined,
-  EditOutlined,
-  SaveOutlined,
-  ArrowLeftOutlined,
-  UploadOutlined
+  CameraOutlined,
+  ArrowLeftOutlined
 } from '@ant-design/icons';
 import { useAuthStore } from '../store';
 import { message } from '../utils/message';
-
-const { Title, Text } = Typography;
+import '../styles/ProfilePage.css';
 
 /**
  * 后端 createdAt 是不带时区后缀的本地时间 ISO 串（如 2026-11-05T23:17:59.826153），
@@ -44,7 +29,22 @@ function formatDateTime(value?: string): string {
   );
 }
 
-/** 头像边长上限：圆形头像框最大也就 64px，256 足够清晰又能把 base64 压在几万字符内 */
+/**
+ * 注册天数。
+ *
+ * 这是页面上唯一一个「算出来」的信息，而且用的是真实数据（createdAt），
+ * 不是编的指标。用户看到「加入 9 天」比看到一串时间戳更有实感。
+ */
+function daysSince(value?: string): number | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const diff = Date.now() - date.getTime();
+  if (diff < 0) return null;
+  return Math.floor(diff / 86_400_000);
+}
+
+/** 头像边长上限：圆形头像框最大也就 96px，256 足够清晰又能把 base64 压在几万字符内 */
 const AVATAR_MAX_EDGE = 256;
 /** 与后端 UpdateProfileRequestDTO 的 @Size(max = 200000) 对齐 */
 const AVATAR_MAX_LENGTH = 200000;
@@ -67,17 +67,20 @@ async function toAvatarDataUrl(file: File): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.82);
 }
 
-/** base64 头像有几万字符，直接铺在表格里没法读；显示成大小摘要，复制仍然拿完整串 */
-function describeAvatar(avatar: string): string {
-  if (!avatar.startsWith('data:image/')) return avatar;
-  return `本地图片（base64，约 ${Math.round(avatar.length / 1024)} KB）`;
+/** ROLE_USER → 普通用户。后端角色名是 CODE 风格，直接展示对用户没有意义 */
+function describeRole(authorities?: string[]): string {
+  if (!authorities?.length) return '普通用户';
+  const roles = authorities
+    .map((item) => item.replace(/^ROLE_/, ''))
+    .map((code) => (code === 'ADMIN' ? '管理员' : code === 'USER' ? '普通用户' : code));
+  return roles.join('、');
 }
 
 export default function ProfilePage() {
   const navigate = useNavigate();
   const { user, logout, updateProfile, changePassword } = useAuthStore();
 
-  const [editing, setEditing] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [editForm] = Form.useForm();
   const [pwdForm] = Form.useForm();
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
@@ -98,7 +101,6 @@ export default function ProfilePage() {
         return;
       }
       editForm.setFieldValue('avatar', dataUrl);
-      message.success('头像已回填，点「保存」写入');
     } catch {
       message.error('读取图片失败，请换一张试试');
     } finally {
@@ -111,12 +113,12 @@ export default function ProfilePage() {
     navigate('/login');
   };
 
-  const startEditing = () => {
+  const openEdit = () => {
     editForm.setFieldsValue({
       nickname: user?.nickname || '',
       avatar: user?.avatar || ''
     });
-    setEditing(true);
+    setEditOpen(true);
   };
 
   const saveProfile = async (values: { nickname: string; avatar: string }) => {
@@ -127,7 +129,7 @@ export default function ProfilePage() {
         avatar: values.avatar
       });
       message.success('个人信息已更新');
-      setEditing(false);
+      setEditOpen(false);
     } catch {
       // 错误已在 request 拦截器中提示
     } finally {
@@ -150,7 +152,7 @@ export default function ProfilePage() {
       message.success('密码已修改，请重新登录');
       pwdForm.resetFields();
       setPwdModalOpen(false);
-      // 修改密码后建议重新登录
+      // 改密后旧 token 已失效，主动退出比让用户撞到 401 更清楚
       setTimeout(async () => {
         await logout();
         navigate('/login');
@@ -164,72 +166,157 @@ export default function ProfilePage() {
 
   if (!user) {
     return (
-      <Card>
-        <Title level={4}>个人中心</Title>
-        <p>未获取到用户信息，请重新登录。</p>
-        <Button type="primary" onClick={() => navigate('/login')}>
-          去登录
-        </Button>
-      </Card>
+      <div className="profile-page">
+        <div className="profile-empty">
+          <p className="profile-empty__title">没有取到账号信息</p>
+          <p className="profile-empty__hint">登录状态可能已过期，重新登录后就能看到这里。</p>
+          <Button type="primary" onClick={() => navigate('/login')}>
+            去登录
+          </Button>
+        </div>
+      </div>
     );
   }
 
+  const displayName = user.nickname || user.username || user.email;
+  const joinedDays = daysSince(user.createdAt);
+
   return (
-    <Card>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 24 }}>
-        <Avatar size={64} src={user.avatar} icon={<UserOutlined />} />
-        <div style={{ flex: 1 }}>
-          <Title level={4} style={{ margin: 0 }}>
-            {user.nickname || user.username || user.email}
-          </Title>
-          <Text type="secondary">{user.email}</Text>
-        </div>
-        <Space>
-          <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/app/home')}>
-            返回
+    <div className="profile-page">
+      <header className="profile-head">
+        <button type="button" className="profile-back" onClick={() => navigate('/app/home')}>
+          <ArrowLeftOutlined />
+          返回
+        </button>
+      </header>
+
+      <div className="profile-grid">
+        {/* 身份区：整页唯一的视觉重心 */}
+        <section className="profile-identity" aria-label="账号身份">
+          <div className="profile-avatar">
+            <Avatar size={96} src={user.avatar} icon={<UserOutlined />} />
+          </div>
+          <h1 className="profile-name" title={displayName}>
+            {displayName}
+          </h1>
+          <p className="profile-email" title={user.email}>
+            {user.email}
+          </p>
+          <span className="profile-role">{describeRole(user.authorities)}</span>
+
+          <Button
+            type="primary"
+            icon={<CameraOutlined />}
+            className="profile-edit-btn"
+            onClick={openEdit}
+          >
+            编辑资料
           </Button>
-          {!editing && (
-            <Button type="primary" icon={<EditOutlined />} onClick={startEditing}>
-              编辑资料
-            </Button>
-          )}
-        </Space>
+        </section>
+
+        <div className="profile-panels">
+          <section className="profile-panel" aria-label="账户信息">
+            <h2 className="profile-panel__title">账户信息</h2>
+            <dl className="profile-rows">
+              <div className="profile-row">
+                <dt>昵称</dt>
+                <dd>{user.nickname || '未设置'}</dd>
+              </div>
+              <div className="profile-row">
+                <dt>邮箱</dt>
+                <dd>{user.email || '—'}</dd>
+              </div>
+              <div className="profile-row">
+                <dt>用户名</dt>
+                <dd>{user.username || '—'}</dd>
+              </div>
+              <div className="profile-row">
+                <dt>角色</dt>
+                <dd>{describeRole(user.authorities)}</dd>
+              </div>
+              <div className="profile-row">
+                <dt>注册时间</dt>
+                <dd>
+                  {formatDateTime(user.createdAt)}
+                  {joinedDays !== null && (
+                    <span className="profile-row__aside">
+                      {joinedDays === 0 ? '今天加入' : `已加入 ${joinedDays} 天`}
+                    </span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <section className="profile-panel" aria-label="安全设置">
+            <h2 className="profile-panel__title">安全</h2>
+            <div className="profile-action">
+              <div className="profile-action__text">
+                <span className="profile-action__label">登录密码</span>
+                <span className="profile-action__hint">修改后需要用新密码重新登录</span>
+              </div>
+              <Button icon={<LockOutlined />} onClick={() => setPwdModalOpen(true)}>
+                修改密码
+              </Button>
+            </div>
+          </section>
+
+          {/*
+            退出登录刻意做成弱样式：它是低频且带破坏性的动作，
+            和「编辑资料」抢同样的粉色主按钮会让用户误点。
+          */}
+          <section className="profile-panel profile-panel--quiet" aria-label="退出登录">
+            <div className="profile-action">
+              <div className="profile-action__text">
+                <span className="profile-action__label">退出登录</span>
+                <span className="profile-action__hint">当前设备上的会话将立即结束</span>
+              </div>
+              <Button danger icon={<LogoutOutlined />} onClick={() => void handleLogout()}>
+                退出登录
+              </Button>
+            </div>
+          </section>
+        </div>
       </div>
 
-      {!editing ? (
-        <Descriptions bordered column={1}>
-          <Descriptions.Item label="用户名">{user.username || '—'}</Descriptions.Item>
-          <Descriptions.Item label="昵称">{user.nickname || '—'}</Descriptions.Item>
-          <Descriptions.Item label="邮箱">{user.email || '—'}</Descriptions.Item>
-          <Descriptions.Item label="头像">
-            {user.avatar ? (
-              <Space direction="vertical" size={4}>
-                <Image
-                  src={user.avatar}
-                  width={64}
-                  height={64}
-                  style={{ objectFit: 'cover', borderRadius: 4 }}
-                />
-                <Text type="secondary" copyable={{ text: user.avatar }}>
-                  {describeAvatar(user.avatar)}
-                </Text>
-              </Space>
-            ) : (
-              '—'
-            )}
-          </Descriptions.Item>
-          <Descriptions.Item label="注册时间">{formatDateTime(user.createdAt)}</Descriptions.Item>
-        </Descriptions>
-      ) : (
-        <Form
-          form={editForm}
-          layout="vertical"
-          onFinish={saveProfile}
-          initialValues={{
-            nickname: user.nickname || '',
-            avatar: user.avatar || ''
-          }}
-        >
+      <Modal
+        title="编辑资料"
+        open={editOpen}
+        onCancel={() => setEditOpen(false)}
+        onOk={() => editForm.submit()}
+        okText="保存"
+        cancelText="取消"
+        okButtonProps={{ loading }}
+        destroyOnClose
+      >
+        <Form form={editForm} layout="vertical" onFinish={saveProfile}>
+          <Form.Item label="头像">
+            <div className="profile-avatar-picker">
+              <Avatar size={64} src={avatarUrl || undefined} icon={<UserOutlined />} />
+              <div className="profile-avatar-picker__actions">
+                <Upload
+                  accept="image/*"
+                  maxCount={1}
+                  showUploadList={false}
+                  beforeUpload={(file) => {
+                    void pickAvatar(file);
+                    return false;
+                  }}
+                >
+                  <Button size="small" loading={avatarPicking}>
+                    选择本地照片
+                  </Button>
+                </Upload>
+                {avatarUrl ? (
+                  <Button size="small" type="text" onClick={() => editForm.setFieldValue('avatar', '')}>
+                    清除
+                  </Button>
+                ) : (
+                  <span className="profile-avatar-picker__hint">支持 JPG / PNG，自动裁成正方形</span>
+                )}
+              </div>
+            </div>
+          </Form.Item>
           <Form.Item
             label="昵称"
             name="nickname"
@@ -241,29 +328,6 @@ export default function ProfilePage() {
           >
             <Input placeholder="请输入昵称" />
           </Form.Item>
-          <Form.Item label="头像">
-            <Space align="center" size={12}>
-              <Avatar size={56} src={avatarUrl || undefined} icon={<UserOutlined />} />
-              <Upload
-                accept="image/*"
-                maxCount={1}
-                showUploadList={false}
-                beforeUpload={(file) => {
-                  void pickAvatar(file);
-                  return false;
-                }}
-              >
-                <Button icon={<UploadOutlined />} loading={avatarPicking}>
-                  选择本地照片
-                </Button>
-              </Upload>
-              {!!avatarUrl && (
-                <Button type="link" onClick={() => editForm.setFieldValue('avatar', '')}>
-                  清除
-                </Button>
-              )}
-            </Space>
-          </Form.Item>
           <Form.Item
             name="avatar"
             hidden
@@ -271,32 +335,8 @@ export default function ProfilePage() {
           >
             <Input />
           </Form.Item>
-          <Form.Item>
-            <Space>
-              <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={loading}>
-                保存
-              </Button>
-              <Button onClick={() => setEditing(false)}>取消</Button>
-            </Space>
-          </Form.Item>
         </Form>
-      )}
-
-      <div style={{ marginTop: 24, display: 'flex', gap: 12 }}>
-        <Button
-          icon={<LockOutlined />}
-          onClick={() => setPwdModalOpen(true)}
-        >
-          修改密码
-        </Button>
-        <Button
-          type="primary"
-          icon={<LogoutOutlined />}
-          onClick={handleLogout}
-        >
-          退出登录
-        </Button>
-      </div>
+      </Modal>
 
       <Modal
         title="修改密码"
@@ -308,16 +348,8 @@ export default function ProfilePage() {
         footer={null}
         destroyOnClose
       >
-        <Form
-          form={pwdForm}
-          layout="vertical"
-          onFinish={submitChangePassword}
-        >
-          <Form.Item
-            label="旧密码"
-            name="oldPassword"
-            rules={[{ required: true, message: '请输入旧密码' }]}
-          >
+        <Form form={pwdForm} layout="vertical" onFinish={submitChangePassword}>
+          <Form.Item label="旧密码" name="oldPassword" rules={[{ required: true, message: '请输入旧密码' }]}>
             <Input.Password placeholder="请输入旧密码" />
           </Form.Item>
           <Form.Item
@@ -354,6 +386,6 @@ export default function ProfilePage() {
           </Form.Item>
         </Form>
       </Modal>
-    </Card>
+    </div>
   );
 }
