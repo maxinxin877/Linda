@@ -83,6 +83,12 @@ public class PluginNodeExecutor implements NodeExecutor {
                     agentId
             );
 
+            // 🔴 插件执行失败（含超时）必须让节点失败，否则 run_node 会记成 success
+            if (response == null || !Boolean.TRUE.equals(response.success())) {
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR,
+                        "插件执行失败: " + (response == null ? "返回为空" : response.error()));
+            }
+
             Map<String, String> output = new HashMap<>();
             output.put("output", objectMapper.writeValueAsString(response));
             return objectMapper.writeValueAsString(output);

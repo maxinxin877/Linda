@@ -7,6 +7,8 @@ import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.entity.WorkflowRunNodeEntity;
 import com.minicoze.server.workflow.mapper.WorkflowRunNodeMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
@@ -16,6 +18,11 @@ import java.util.Map;
 
 @Component
 public class WorkflowEngine {
+
+    private static final Logger log = LoggerFactory.getLogger(WorkflowEngine.class);
+
+    /** error_message 列是 VARCHAR(1000)，落库前必须截断 */
+    private static final int ERROR_MESSAGE_MAX_LENGTH = 1000;
 
     private final NodeExecutorFactory executorFactory;
     private final ObjectMapper objectMapper;
@@ -77,10 +84,10 @@ public class WorkflowEngine {
 
             } catch (BusinessException e) {
                 // 🔴 修正：业务异常以前直接 rethrow，节点行永远停在 running（悬挂）
-                markNodeFailed(nodeEntity, startTime, e.getMessage());
+                markNodeFailed(nodeEntity, startTime, traceId, e);
                 throw e;
             } catch (Exception e) {
-                markNodeFailed(nodeEntity, startTime, e.getMessage());
+                markNodeFailed(nodeEntity, startTime, traceId, e);
                 throw new BusinessException(ErrorCode.INTERNAL_ERROR, "节点执行失败 [" + nodeId + "]: " + e.getMessage());
             }
         }
@@ -90,36 +97,60 @@ public class WorkflowEngine {
     }
 
     /**
-     * 节点失败的统一落库。
+     * 节点失败的统一处理：落库（摘要）+ 打日志（全文）。
      *
-     * <p>三件事必须一起做，少一件都会让排查变瞎：
-     * <ol>
-     *   <li>status=failed —— 消除 running 悬挂；</li>
-     *   <li>error_message 截断到 1000 —— 该列是 VARCHAR(1000)，超长会让 updateById 自己抛异常，
-     *       于是失败状态反而写不进去；</li>
-     *   <li>updateById 用 try-catch 包住 —— 落库失败也不能掩盖原始的业务异常。</li>
-     * </ol>
+     * <p>为什么要分成两处：
+     * <ul>
+     *   <li><b>数据库</b>：error_message 是 VARCHAR(1000)，只能存摘要，用于列表展示与快速定位；</li>
+     *   <li><b>日志</b>：完整 message 与堆栈，用于事后追查 —— 截断丢掉的那部分只在这里能找回。</li>
+     * </ul>
+     *
+     * <p>异常分级：
+     * <ul>
+     *   <li>BusinessException 属于「预期内的业务失败」（工具不存在、参数非法），用 WARN，
+     *       打完整 message 但不打堆栈，避免日志被无意义的栈刷屏；</li>
+     *   <li>其他异常属于「预期外的系统故障」，用 ERROR 并带堆栈。</li>
+     * </ul>
      */
-    private void markNodeFailed(WorkflowRunNodeEntity nodeEntity, long startTime, String message) {
+    private void markNodeFailed(WorkflowRunNodeEntity nodeEntity, long startTime, String traceId, Throwable error) {
+        long costMs = System.currentTimeMillis() - startTime;
+        String rawMessage = (error == null)
+                ? null
+                : (error.getMessage() != null ? error.getMessage() : error.toString());
+        String summary = truncate(rawMessage);
+
+        // ① 全文进日志：这里不截断，message 有多长就记多长
+        if (error instanceof BusinessException) {
+            log.warn("节点执行失败(业务异常) nodeId={} nodeType={} traceId={} costMs={} msgLen={} msg={}",
+                    nodeEntity.getNodeId(), nodeEntity.getNodeType(), traceId,
+                    costMs, rawMessage == null ? 0 : rawMessage.length(), rawMessage);
+        } else {
+            log.error("节点执行失败(系统异常) nodeId={} nodeType={} traceId={} costMs={} msgLen={}",
+                    nodeEntity.getNodeId(), nodeEntity.getNodeType(), traceId,
+                    costMs, rawMessage == null ? 0 : rawMessage.length(), error);
+        }
+
+        // ② 摘要落库：消除 running 悬挂；超长会让 updateById 自己失败，所以必须截断
         nodeEntity.setStatus("failed");
-        nodeEntity.setErrorMessage(truncate(message));
-        nodeEntity.setDurationMs((int) (System.currentTimeMillis() - startTime));
+        nodeEntity.setErrorMessage(summary);
+        nodeEntity.setDurationMs((int) costMs);
         nodeEntity.setEndedAt(LocalDateTime.now());
         try {
             nodeMapper.updateById(nodeEntity);
         } catch (Exception persistError) {
             // 落库失败只记日志，绝不能覆盖调用方要抛出的原始异常
-            System.err.println("节点失败状态落库失败 nodeId=" + nodeEntity.getNodeId()
-                    + " cause=" + persistError.getMessage());
+            log.error("节点失败状态落库失败 nodeId={} traceId={}", nodeEntity.getNodeId(), traceId, persistError);
         }
     }
 
-    /** error_message 列为 VARCHAR(1000)，写库前统一截断 */
+    /** error_message 列为 VARCHAR(1000)，写库前统一截断（日志侧不截断） */
     private String truncate(String message) {
         if (message == null) {
             return null;
         }
-        return message.length() <= 1000 ? message : message.substring(0, 1000);
+        return message.length() <= ERROR_MESSAGE_MAX_LENGTH
+                ? message
+                : message.substring(0, ERROR_MESSAGE_MAX_LENGTH);
     }
 
     /**
