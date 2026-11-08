@@ -63,13 +63,16 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     @Override
     public List<WorkflowVO> listWorkflows() {
-        // 🔴 核心修复：列表查询必须加上当前用户的过滤
+        // 🔴 列表查询必须加上当前用户的过滤
         Long currentUserId = CurrentUserHolder.requireUserId();
 
         List<WorkflowEntity> list = workflowMapper.selectList(
                 new LambdaQueryWrapper<WorkflowEntity>()
                         .isNull(WorkflowEntity::getDeletedAt)
-                        .eq(WorkflowEntity::getCreatedBy, currentUserId) // 只能查到自己建的
+                        // 0 = 系统内置或归属未知。V1.2.6 空迁移导致加列前的历史数据全部是 0，
+                        // 不放行的话这批工作流谁都看不到。口径与模型管理、文件模块一致。
+                        .and(w -> w.eq(WorkflowEntity::getCreatedBy, currentUserId)
+                                .or().eq(WorkflowEntity::getCreatedBy, 0L))
                         .orderByDesc(WorkflowEntity::getUpdatedAt)
         );
         return list.stream().map(this::toVO).collect(Collectors.toList());
@@ -236,9 +239,16 @@ public class WorkflowServiceImpl implements WorkflowService {
             throw new BusinessException(ErrorCode.NOT_FOUND, "工作流不存在");
         }
 
-        // 🔴 水平越权拦截
+        // 🔴 水平越权拦截。
+        // created_by = 0 放行：那是系统内置或 V1.2.6 空迁移期间产生的历史数据，
+        // 列表已经放行，这里不放行会出现「列表看得见、点进去说不存在」。
+        // 两者口径必须一致，否则用户会以为数据丢了。
         Long currentUserId = CurrentUserHolder.requireUserId();
-        if (entity.getCreatedBy() == null || !entity.getCreatedBy().equals(currentUserId)) {
+        Long owner = entity.getCreatedBy();
+        if (owner == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "工作流不存在");
+        }
+        if (!owner.equals(currentUserId) && owner != 0L) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "工作流不存在");
         }
 
