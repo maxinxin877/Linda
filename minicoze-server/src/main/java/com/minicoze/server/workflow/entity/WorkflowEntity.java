@@ -25,6 +25,10 @@ public class WorkflowEntity {
     @TableField(typeHandler = JacksonTypeHandler.class)
     private JsonNode inputSchema;
     private String status;
+
+    // 🔴 核心补全：创建人字段
+    private Long createdBy;
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private LocalDateTime deletedAt;
@@ -41,12 +45,16 @@ public class WorkflowEntity {
     public JsonNode getDefinition() { return definition; }
     public void setDefinition(JsonNode definition) { this.definition = definition; }
 
-    // 🔴 核心补全：inputSchema 的 getter/setter
     public JsonNode getInputSchema() { return inputSchema; }
     public void setInputSchema(JsonNode inputSchema) { this.inputSchema = inputSchema; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    // 🔴 核心补全：createdBy 的 getter/setter
+    public Long getCreatedBy() { return createdBy; }
+    public void setCreatedBy(Long createdBy) { this.createdBy = createdBy; }
+
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
