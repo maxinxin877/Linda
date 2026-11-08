@@ -104,9 +104,31 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    @Transactional
     public User findOrCreateOAuthUser(String provider, String oauthId, String email,
                                       String nickname, String avatar) {
+        // 注意：本方法刻意不再标 @Transactional。
+        //
+        // 原因：并发首次登录时，两个请求可能同时走到 insert，其中一个会撞
+        // uk_user_oauth_identity 唯一约束。放在事务里的话，撞约束会让整个事务进入
+        // aborted 状态，后续在同一个事务里再查库会继续报错，没机会优雅降级。
+        // 去掉事务后，insert 失败即回滚这一条语句，可以干净地重新查询并返回已存在的用户。
+        //
+        // 「查 → 没有则插」这一步的原子性由数据库唯一约束保证（V1.6.8），不靠应用层判断。
+        try {
+            return doFindOrCreateOAuthUser(provider, oauthId, email, nickname, avatar);
+        } catch (DuplicateKeyException e) {
+            // 并发下另一个请求刚插入了同一身份：重查一次直接复用，
+            // 用户看到的是正常登录，而不是一个 500。
+            User existing = userMapper.selectByOAuth(provider, oauthId);
+            if (existing != null) {
+                return existing;
+            }
+            throw e;
+        }
+    }
+
+    private User doFindOrCreateOAuthUser(String provider, String oauthId, String email,
+                                         String nickname, String avatar) {
         String normalizedEmail = normalizeAccount(email);
         User user = userMapper.selectByOAuth(provider, oauthId);
         if (user == null && normalizedEmail != null) {

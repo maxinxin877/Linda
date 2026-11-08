@@ -121,6 +121,39 @@ class UserServiceImplOAuthTest {
     }
 
     @Test
+    @DisplayName("并发首次登录撞唯一约束：复用另一请求已建好的账号，不抛 500")
+    void reusesUserCreatedByConcurrentRequest() {
+        // 模拟并发：第一次查不到 → insert 撞 uk_user_oauth_identity →
+        // 重查时能看到另一个请求刚插进去的那一行
+        User concurrentlyCreated = storedUser("并发用户", null);
+        when(userMapper.selectByOAuth("github", OAUTH_ID))
+                .thenReturn(null)                      // 第一次：没查到
+                .thenReturn(concurrentlyCreated);      // 撞约束后重查：拿到对方的
+        when(userMapper.insert(any(User.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException(
+                        "duplicate key value violates unique constraint \"uk_user_oauth_identity\""));
+
+        User result = service.findOrCreateOAuthUser("github", OAUTH_ID, EMAIL, "新用户", null);
+
+        // 关键：返回的是已存在的账号，而不是让用户看到 500
+        assertEquals(concurrentlyCreated, result);
+        assertEquals("并发用户", result.getNickname());
+    }
+
+    @Test
+    @DisplayName("撞唯一约束但重查仍为空：原样抛出，不吞异常")
+    void rethrowsWhenConflictUserStillMissing() {
+        // 约束冲突却不代表这一对 (provider, oauthId) 存在（比如撞的是别的唯一索引，如 username），
+        // 此时重查为空，必须把原异常抛出去，不能假装成功返回 null
+        when(userMapper.selectByOAuth("github", OAUTH_ID)).thenReturn(null);
+        when(userMapper.insert(any(User.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("duplicate key"));
+
+        assertThrows(org.springframework.dao.DuplicateKeyException.class,
+                () -> service.findOrCreateOAuthUser("github", OAUTH_ID, null, "新用户", null));
+    }
+
+    @Test
     @DisplayName("🔴 昵称传空白串 → 40000，绝不静默清空（报告 P3 4.4）")
     void rejectsBlankNickname() {
         when(userMapper.selectById(2L)).thenReturn(storedUser("凝", null));

@@ -112,10 +112,11 @@ export default function LoginPage() {
             </Button>
           </Form.Item>
 
-          <div style={{ marginBottom: 16, textAlign: 'right' }}>
-            <Text>
-              还没有账号？<Link to="/register">立即注册</Link>
-            </Text>
+          <div style={{ marginBottom: 16, textAlign: 'center' }}>
+            <Text type="secondary">还没有账号？</Text>
+            <Link to="/register" style={{ marginLeft: 4 }}>
+              立即注册
+            </Link>
           </div>
 
           <OAuthLoginButtons />
