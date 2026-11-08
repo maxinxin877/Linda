@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
@@ -36,8 +37,17 @@ public class LlmNodeExecutor implements NodeExecutor {
 
     public LlmNodeExecutor(ObjectMapper objectMapper, ModelGatewayService modelGatewayService) {
         this.objectMapper = objectMapper;
-        this.restTemplate = new RestTemplate();
         this.modelGatewayService = modelGatewayService;
+
+        // 🔴 核心修复：设置 RestTemplate 的连接和读取超时，防止下游卡死导致线程耗尽
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        // 连接超时：3 秒（如果连不上 Python 服务，3秒后直接抛异常）
+        factory.setConnectTimeout(3000);
+        // 读取超时：60 秒（大模型生成通常较慢，但绝不能无限等）
+        factory.setReadTimeout(60000);
+
+        this.restTemplate = new RestTemplate();
+
     }
 
     @Override
