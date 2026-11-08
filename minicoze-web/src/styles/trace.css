@@ -13,18 +13,18 @@
  */
 
 .trace-page {
-  --trace-ink: #1b1f24;
+  --trace-ink: var(--text-primary);
   --trace-ink-2: #4d5560;
   --trace-ink-3: #6a7382;
-  --trace-rule: #e6e9ee;
-  --trace-rule-soft: #f2f4f7;
-  --trace-canvas: #fcfcfd;
+  --trace-rule: var(--line-default);
+  --trace-rule-soft: var(--line-subtle);
+  --trace-canvas: var(--surface-card);
   --trace-bar: #78899e;
   --trace-bar-neutral: #b0bac7;
   --trace-success: #2e9c74;
   --trace-failed: #d8503c;
-  --trace-running: #ed9ac6;
-  --trace-brand: #ed9ac6;
+  --trace-running: var(--accent);
+  --trace-brand: var(--accent);
   --trace-label-w: 244px;
   --trace-dur-w: 84px;
   --trace-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono',
@@ -396,7 +396,7 @@
 }
 
 .trace-row:hover {
-  background: #f7f8fa;
+  background: var(--surface-page);
 }
 
 .trace-row[aria-current='true'] {
@@ -416,7 +416,7 @@
 
 .trace-row--conversation {
   height: 48px;
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .trace-row--conversation:hover {
@@ -550,7 +550,7 @@
   transform: translateY(-50%);
   font-size: 11px;
   white-space: nowrap;
-  color: #ffffff;
+  color: var(--surface-card);
 }
 
 .trace-bar--wait .trace-bar__label {
@@ -579,7 +579,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--trace-rule);
   border-radius: 8px;
 }
@@ -695,7 +695,7 @@
 .trace-table-wrap {
   border: 1px solid var(--trace-rule);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--surface-card);
   overflow: hidden;
 }
 
@@ -773,12 +773,12 @@
  */
 .trace-table .ant-table-tbody > tr.trace-row--FAILED,
 .trace-table .ant-table-tbody > tr.trace-row--TIMEOUT {
-  background: #fff8f7;
+  background: var(--danger-surface);
 }
 
 .trace-table .ant-table-tbody > tr.trace-row--FAILED > td,
 .trace-table .ant-table-tbody > tr.trace-row--TIMEOUT > td {
-  background: #fff8f7;
+  background: var(--danger-surface);
 }
 
 .trace-table .ant-table-tbody > tr.trace-row--FAILED > td:hover,
@@ -787,7 +787,7 @@
 }
 
 .trace-table .ant-table-tbody > tr.trace-row--RUNNING > td {
-  background: #fdf9fb;
+  background: var(--surface-subtle);
 }
 
 /* 行内时长条：按当页最慢值归一，异常行自己会戳出来 */

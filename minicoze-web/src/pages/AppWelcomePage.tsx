@@ -96,7 +96,7 @@ const AppFirstPage: React.FC = () => {
               Welcome to miniCoze
             </Title>
             <Paragraph
-              style={{ fontSize: 20, color: '#666', maxWidth: 750, margin: '0 auto 40px' }}
+              style={{ fontSize: 20, color: 'var(--text-secondary)', maxWidth: 750, margin: '0 auto 40px' }}
             >
               专为创造者打造的「智能体工坊」，让想象与 AI 并进，让搭建充满「乐趣」与「惊喜」
             </Paragraph>
@@ -147,7 +147,7 @@ const AppFirstPage: React.FC = () => {
               cursor: 'pointer',
             }}
           >
-            <span style={{ fontSize: 13, color: '#999', marginBottom: 8 }}>
+            <span style={{ fontSize: 13, color: 'var(--text-tertiary)', marginBottom: 8 }}>
               向下滑动探索更多
             </span>
             <span style={{ fontSize: 20, color: '#ed9ac6', animation: 'bounce 2s infinite' }}>
@@ -163,7 +163,7 @@ const AppFirstPage: React.FC = () => {
           style={{
             minHeight: '100vh',
             padding: '80px 48px',
-            background: '#fff',
+            background: 'var(--surface-card)',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',
@@ -173,7 +173,7 @@ const AppFirstPage: React.FC = () => {
             六大核心模块，一站式 AI 搭建平台
           </Title>
           <Paragraph
-            style={{ textAlign: 'center', color: '#999', marginBottom: 64, fontSize: 16 }}
+            style={{ textAlign: 'center', color: 'var(--text-tertiary)', marginBottom: 64, fontSize: 16 }}
           >
             从对话到知识库，从 Agent 到工作流，一切尽在 miniCoze
           </Paragraph>
@@ -207,7 +207,7 @@ const AppFirstPage: React.FC = () => {
         <Title level={2} style={{ color: '#e997b8e6', marginBottom: 24 }}>
           准备好开始了吗?
         </Title>           
-        <Paragraph style={{ fontSize: 18, color: '#666', marginBottom: 40 }}>
+        <Paragraph style={{ fontSize: 18, color: 'var(--text-secondary)', marginBottom: 40 }}>
           点击下方按钮，立即进入你的智能体工坊
         </Paragraph>
         <Link to={ctaLink}>
@@ -265,7 +265,7 @@ function ModuleCard({module}:{module:ModuleItem}){
       <Title level={4} style={{ marginBottom: 16 }}>
         {module.title}
       </Title>
-      <Paragraph style={{ color: '#666', marginBottom: 0 }}>
+      <Paragraph style={{ color: 'var(--text-secondary)', marginBottom: 0 }}>
         {module.desc}
       </Paragraph>
     </Card>

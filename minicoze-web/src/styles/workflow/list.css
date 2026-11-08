@@ -5,7 +5,7 @@
 
 .workflow-list-page--standalone {
   min-height: 100vh;
-  background: #f7f8fa;
+  background: var(--surface-page);
 }
 
 .workflow-list-nav {
@@ -14,8 +14,8 @@
   gap: 10px;
   height: 60px;
   padding: 0 32px;
-  background: #ffffff;
-  border-bottom: 1px solid #f0f0f0;
+  background: var(--surface-card);
+  border-bottom: 1px solid var(--line-default);
 }
 
 .workflow-list-nav__mark {
@@ -25,7 +25,7 @@
   width: 26px;
   height: 26px;
   border-radius: 8px;
-  background: #ed9ac6;
+  background: var(--accent);
   color: #ffffff;
   font-size: 13px;
   font-weight: 700;
@@ -87,7 +87,7 @@
 }
 
 .workflow-card.ant-card {
-  border: 1px solid #f0f0f0;
+  border: 1px solid var(--line-default);
   border-radius: 14px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
   overflow: hidden;
@@ -98,7 +98,7 @@
 }
 
 .workflow-card.ant-card:hover {
-  border-color: #ed9ac6;
+  border-color: var(--accent);
   box-shadow: 0 8px 24px rgba(237, 154, 198, 0.16);
   transform: translateY(-1px);
 }
@@ -126,8 +126,8 @@
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: #fce8f0;
-  color: #c35c8a;
+  background: var(--accent-pale);
+  color: var(--accent-strong);
   font-size: 22px;
 }
 
@@ -173,7 +173,7 @@
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: #f7f8fa;
+  background: var(--surface-page);
   color: rgba(0, 0, 0, 0.65);
   text-align: center;
 }

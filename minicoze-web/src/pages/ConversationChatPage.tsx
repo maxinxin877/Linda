@@ -42,6 +42,7 @@ import {
 } from '../mocks/chatMock';
 import { ConfirmDelete } from '../utils/confirm';
 import { message } from '../utils/message';
+import { readReasoningExpanded } from '../utils/theme';
 import { ChatStreamError, type SseHandlers } from '../utils/sse';
 import '../styles/ChatPage.css';
 
@@ -512,6 +513,9 @@ function ChatMarkdown({ content }: { content: string }) {
 
 function AssistantOutput({ item }: { item: ChatMessage }) {
   const streaming = item.status === 'streaming';
+  // 每次渲染读一次即可：这是「初始是否展开」的偏好，用户点了 summary 之后
+  // 由浏览器的 details 原生状态接管，不需要这里再同步
+  const reasoningExpandedDefault = readReasoningExpanded();
   const attachedReferenceIds = new Set(
     (item.toolCalls ?? []).flatMap((tool) =>
       (tool.references ?? []).map((reference) => reference.chunkId)
@@ -523,9 +527,11 @@ function AssistantOutput({ item }: { item: ChatMessage }) {
 
   return (
     <div className={`chat-message__bubble chat-answer${streaming ? ' chat-answer--streaming' : ''}`}>
-      {/* 思考过程在气泡最上方：它是回答的来路，读者先看到「怎么想的」再读结论 */}
+      {/* 思考过程在气泡最上方：它是回答的来路，读者先看到「怎么想的」再读结论。
+          默认是否展开由设置页的偏好决定（readReasoningExpanded）。
+          用 defaultOpen 而不是受控 open：用户仍可手动点开/收起，偏好只影响初始状态。 */}
       {item.reasoning && (
-        <details className="chat-reasoning">
+        <details className="chat-reasoning" open={reasoningExpandedDefault}>
           <summary>思考过程</summary>
           <div>{item.reasoning}</div>
         </details>
