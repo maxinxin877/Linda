@@ -76,13 +76,11 @@ public class WorkflowEngine {
                 currentInput = output;
 
             } catch (BusinessException e) {
+                // 🔴 修正：业务异常以前直接 rethrow，节点行永远停在 running（悬挂）
+                markNodeFailed(nodeEntity, startTime, e.getMessage());
                 throw e;
             } catch (Exception e) {
-                nodeEntity.setStatus("failed");
-                nodeEntity.setErrorMessage(e.getMessage());
-                nodeEntity.setDurationMs((int)(System.currentTimeMillis() - startTime));
-                nodeEntity.setEndedAt(LocalDateTime.now());
-                nodeMapper.updateById(nodeEntity);
+                markNodeFailed(nodeEntity, startTime, e.getMessage());
                 throw new BusinessException(ErrorCode.INTERNAL_ERROR, "节点执行失败 [" + nodeId + "]: " + e.getMessage());
             }
         }
@@ -90,6 +88,40 @@ public class WorkflowEngine {
         System.out.println("========== 工作流执行完毕 ==========");
         return parseToJsonNode(currentInput);
     }
+
+    /**
+     * 节点失败的统一落库。
+     *
+     * <p>三件事必须一起做，少一件都会让排查变瞎：
+     * <ol>
+     *   <li>status=failed —— 消除 running 悬挂；</li>
+     *   <li>error_message 截断到 1000 —— 该列是 VARCHAR(1000)，超长会让 updateById 自己抛异常，
+     *       于是失败状态反而写不进去；</li>
+     *   <li>updateById 用 try-catch 包住 —— 落库失败也不能掩盖原始的业务异常。</li>
+     * </ol>
+     */
+    private void markNodeFailed(WorkflowRunNodeEntity nodeEntity, long startTime, String message) {
+        nodeEntity.setStatus("failed");
+        nodeEntity.setErrorMessage(truncate(message));
+        nodeEntity.setDurationMs((int) (System.currentTimeMillis() - startTime));
+        nodeEntity.setEndedAt(LocalDateTime.now());
+        try {
+            nodeMapper.updateById(nodeEntity);
+        } catch (Exception persistError) {
+            // 落库失败只记日志，绝不能覆盖调用方要抛出的原始异常
+            System.err.println("节点失败状态落库失败 nodeId=" + nodeEntity.getNodeId()
+                    + " cause=" + persistError.getMessage());
+        }
+    }
+
+    /** error_message 列为 VARCHAR(1000)，写库前统一截断 */
+    private String truncate(String message) {
+        if (message == null) {
+            return null;
+        }
+        return message.length() <= 1000 ? message : message.substring(0, 1000);
+    }
+
     /**
      * 把节点输出字符串解析成 JsonNode。
      * 如果解析不了（比如是一段纯文本），就包一层 {"text": "..."}
