@@ -434,3 +434,765 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* ========================================
+   Agent 预览与调试面板
+
+   与对话页（styles/ChatPage.css）共用一套粉色 token 和气泡圆角，
+   因为用户在两处做的是同一件事：读 Agent 的回复。
+   尺寸按编辑器侧栏收敛一档：字号 13px、留白更紧。
+   ======================================== */
+
+/* ---------- 思考过程（气泡最上方） ---------- */
+
+.preview-reasoning {
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 9px;
+  padding: 8px 10px;
+  border: 1px dashed #e7d8e1;
+  border-radius: 8px;
+  background: #fbfafb;
+  color: #6f6270;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.preview-reasoning summary {
+  cursor: pointer;
+  color: #8f3f66;
+  font-weight: 600;
+}
+
+.preview-reasoning summary:focus-visible {
+  outline: 2px solid var(--preview-primary);
+  outline-offset: 2px;
+}
+
+.preview-reasoning > div {
+  margin-top: 7px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 状态图标 ---------- */
+
+.preview-status-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  color: var(--preview-primary);
+}
+
+.preview-status-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  overflow: visible;
+}
+
+.preview-status-pulse {
+  position: absolute;
+  inset: 0;
+  display: block;
+  stroke: var(--preview-primary);
+}
+
+.preview-status-pulse path {
+  stroke-width: 2.2;
+  stroke-dasharray: 5 17;
+  animation: preview-status-flow 1.8s linear infinite;
+}
+
+@keyframes preview-status-flow {
+  to {
+    stroke-dashoffset: -44;
+  }
+}
+
+/* ---------- 工具 / 知识库结果卡 ---------- */
+
+.preview-result {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 9px;
+  overflow: hidden;
+  border: 1px solid #f1dce6;
+  border-radius: 9px;
+  background: #fffafc;
+}
+
+.preview-result__summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  color: #6f6270;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  list-style: none;
+}
+
+.preview-result__summary::-webkit-details-marker {
+  display: none;
+}
+
+.preview-result__summary:focus-visible {
+  outline: 2px solid var(--preview-primary);
+  outline-offset: -2px;
+}
+
+.preview-result__title {
+  flex: 1;
+  min-width: 0;
+  color: #65505d;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.preview-result__meta {
+  flex-shrink: 0;
+  color: #8f6d80;
+  font-size: 11px;
+}
+
+.preview-result__chevron {
+  flex-shrink: 0;
+  color: #b39aa7;
+  font-size: 10px;
+  transition: transform 0.18s ease;
+}
+
+.preview-result[open] .preview-result__chevron {
+  transform: rotate(180deg);
+}
+
+.preview-result__body {
+  padding: 9px 10px;
+  border-top: 1px solid #f5e7ee;
+  background: #fff;
+  color: #6f6270;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.preview-result__row + .preview-result__row,
+.preview-reference-list + .preview-result__row {
+  margin-top: 8px;
+}
+
+.preview-result__row > span {
+  display: block;
+  margin-bottom: 3px;
+  color: #8a7280;
+  font-size: 11px;
+}
+
+.preview-result__row > strong {
+  color: #65505d;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.preview-result__row pre {
+  max-height: 220px;
+  margin: 0;
+  padding: 7px;
+  overflow: auto;
+  border-radius: 6px;
+  background: #fbf8fa;
+  color: #65505d;
+  /* 这里是真实的数据/代码，等宽体是内容需要，不是装饰 */
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.preview-result__error {
+  margin-top: 8px;
+  color: #a13c3c;
+  overflow-wrap: anywhere;
+}
+
+.preview-result--failed {
+  border-color: #f1c8d4;
+}
+
+.preview-result--failed .preview-result__meta {
+  color: #a13c3c;
+}
+
+.preview-result--stopped .preview-result__meta {
+  color: #8a7280;
+}
+
+/* ---------- 知识库引用片段 ---------- */
+
+.preview-reference-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preview-reference-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fbf8fa;
+}
+
+.preview-reference-item strong {
+  color: #65505d;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.preview-reference-item span {
+  color: #8a7280;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* 挂不上工具调用的引用，落在气泡底部单独成块 */
+.preview-orphan-refs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 9px;
+  padding: 8px 10px;
+  border: 1px solid #f1dce6;
+  border-radius: 9px;
+  background: #fffafc;
+}
+
+.preview-orphan-refs__title {
+  color: #65505d;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* ---------- 用量 ---------- */
+
+.preview-usage {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid #f7edf2;
+  color: #8a7280;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 历史消息里失败原因：跟着气泡走，不弹全局提示 */
+.agent-preview__msg-error {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border: 1px solid #f4d3d3;
+  border-radius: 7px;
+  background: #fdf5f5;
+  color: #a13c3c;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.agent-preview-column {
+  min-width: 0;
+}
+
+.agent-preview {
+  --preview-primary: var(--color-primary, #ed9ac6);
+  --preview-primary-pale: var(--color-primary-pale, #fce8f0);
+  --preview-border: #f0dce6;
+  --preview-text: #3f3540;
+  --preview-text-secondary: #7c6f77;
+  --preview-surface: #fbfafb;
+
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 420px;
+  overflow: hidden;
+  border: 1px solid var(--preview-border);
+  border-radius: 16px;
+  background: #fff;
+  color: var(--preview-text);
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+  font-size: 13px;
+  box-shadow: 0 2px 10px rgb(237 154 198 / 10%);
+}
+
+.agent-preview__head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 14px 14px 18px;
+  border-bottom: 1px solid #f7ebf1;
+}
+
+.agent-preview__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--preview-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.agent-preview__badge {
+  padding: 1px 7px;
+  border: 1px solid #ecc9db;
+  border-radius: 6px;
+  background: var(--preview-primary-pale);
+  /* 原来用 #a84f7c 落在浅粉底上只有 4.4:1，压在 4.5 门槛下，加深一档 */
+  color: #8f3f66;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.agent-preview__head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agent-preview__ghost {
+  padding: 4px 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  /* 原来是 #7c6f77 的浅色变体，实测禁用态只有 1.92:1；
+     改成与次要文字同色，禁用时靠「不可点」与 hover 缺席区分，而不是靠看不清 */
+  color: var(--preview-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.agent-preview__ghost:hover:not(:disabled) {
+  background: var(--preview-primary-pale);
+  color: #8f3f66;
+}
+
+.agent-preview__ghost:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.agent-preview__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--preview-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.agent-preview__icon:hover {
+  background: var(--preview-primary-pale);
+  color: #a84f7c;
+}
+
+/* ---------- 消息区 ---------- */
+
+.agent-preview__scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 18px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #ecd9e4 transparent;
+}
+
+.agent-preview__scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.agent-preview__scroll::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: #ecd9e4;
+}
+
+.agent-preview__msg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* 不能用 max-width:100%：助手气泡靠父级的 align-items 收缩到内容宽，
+     但用户气泡是 align-items:flex-end，父级宽度会退化成内容宽，
+     长消息就无法换行、被右边缘裁掉。让它占满一行宽，再由气泡自己限宽。 */
+  width: 100%;
+  min-width: 0;
+}
+
+.agent-preview__msg--user {
+  align-items: flex-end;
+}
+
+.agent-preview__role {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--preview-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-preview__bubble {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  padding: 10px 13px;
+
+  border: 1px solid var(--preview-border);
+  /* 与对话页同一个不对称圆角：左上是 Agent 的「嘴」 */
+  border-radius: 4px 12px 12px 12px;
+  background: #fff;
+  color: #51434c;
+
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.agent-preview__msg--user .agent-preview__bubble {
+  max-width: 88%;
+  border-color: #f3d3e3;
+  border-radius: 12px 4px 12px 12px;
+  background: var(--preview-primary-pale);
+  color: #65505d;
+}
+
+/* 气泡内的 Markdown：沿用 .chat-markdown 的排版，只把尺寸收一档 */
+.agent-preview__bubble .chat-markdown > :first-child {
+  margin-top: 0;
+}
+
+.agent-preview__bubble .chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.agent-preview__bubble .chat-markdown p {
+  margin: 0 0 9px;
+}
+
+.agent-preview__bubble .chat-markdown h1,
+.agent-preview__bubble .chat-markdown h2,
+.agent-preview__bubble .chat-markdown h3,
+.agent-preview__bubble .chat-markdown h4 {
+  margin: 14px 0 7px;
+  color: var(--preview-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.agent-preview__bubble .chat-markdown ul,
+.agent-preview__bubble .chat-markdown ol {
+  margin: 0 0 9px;
+  padding-left: 20px;
+}
+
+.agent-preview__bubble .chat-markdown li {
+  margin-bottom: 4px;
+}
+
+.agent-preview__bubble .chat-markdown blockquote {
+  margin: 0 0 9px;
+  padding: 6px 12px;
+  border-left: 2px solid var(--preview-border);
+  color: var(--preview-text-secondary);
+}
+
+.agent-preview__bubble .chat-markdown code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #f7f1f4;
+  font-family: 'JetBrains Mono', Consolas, Monaco, monospace;
+  font-size: 12px;
+}
+
+.agent-preview__bubble .chat-markdown pre.chat-code__pre {
+  margin: 0 0 9px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid #efe7ec;
+  border-radius: 8px;
+  background: #fbf9fa;
+}
+
+.agent-preview__bubble .chat-markdown pre.chat-code__pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.agent-preview__bubble .chat-markdown a {
+  color: #a84f7c;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.agent-preview__bubble .chat-markdown hr {
+  margin: 12px 0;
+  border: none;
+  border-top: 1px solid #f1e8ee;
+}
+
+/* 流式等待：三个点依次呼吸，表达「还在写」，不用静态省略号冒充进度 */
+.agent-preview__typing {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 18px;
+}
+
+.agent-preview__typing i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--preview-primary);
+  opacity: 0.35;
+  animation: agent-preview-typing 1.2s ease-in-out infinite;
+}
+
+.agent-preview__typing i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.agent-preview__typing i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+@keyframes agent-preview-typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+/* ---------- 空状态 ---------- */
+
+.agent-preview__empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 20px;
+  text-align: center;
+}
+
+.agent-preview__empty-title {
+  margin: 0;
+  color: var(--preview-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.agent-preview__empty-hint {
+  max-width: 30ch;
+  margin: 0;
+  color: var(--preview-text-secondary);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.agent-preview__empty-agent {
+  margin-top: 4px;
+  padding: 3px 10px;
+  border: 1px solid var(--preview-border);
+  border-radius: 7px;
+  background: var(--preview-surface);
+  color: #a84f7c;
+  font-size: 11px;
+}
+
+/* ---------- 错误 ---------- */
+
+.agent-preview__error {
+  padding: 9px 12px;
+  border: 1px solid #f4d3d3;
+  border-radius: 8px;
+  background: #fdf5f5;
+  color: #a13c3c;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 输入区 ---------- */
+
+.agent-preview__composer {
+  flex: 0 0 auto;
+  padding: 10px 12px 12px;
+  border-top: 1px solid #f7ebf1;
+}
+
+.agent-preview__composer-box {
+  overflow: hidden;
+  border: 1px solid #eadde5;
+  border-radius: 11px;
+  background: #fff;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.agent-preview__composer-box:focus-within {
+  border-color: var(--preview-primary);
+  box-shadow: 0 0 0 3px rgb(237 154 198 / 12%);
+}
+
+.agent-preview__input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px 2px;
+  border: none;
+  background: transparent;
+  color: var(--preview-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: none;
+  outline: none;
+}
+
+.agent-preview__input::placeholder {
+  color: #ada2a9;
+}
+
+.agent-preview__input:disabled {
+  color: #b3a8af;
+  cursor: not-allowed;
+}
+
+.agent-preview__composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 8px 12px;
+}
+
+.agent-preview__hint {
+  min-width: 0;
+  overflow: hidden;
+  /* 快捷键提示也是要读的信息，不能低于正文对比度门槛 */
+  color: var(--preview-text-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-preview__send {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--preview-primary);
+  border-radius: 8px;
+  background: var(--preview-primary);
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    transform 0.16s ease;
+}
+
+.agent-preview__send:hover:not(:disabled) {
+  background: var(--color-primary-dark, #e79fd8);
+  border-color: var(--color-primary-dark, #e79fd8);
+}
+
+.agent-preview__send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.agent-preview__send:disabled {
+  border-color: #eddde6;
+  background: #f2e8ee;
+  color: #b7a6b0;
+  cursor: not-allowed;
+}
+
+/* 键盘可达：所有自绘控件都要有可见焦点环 */
+.agent-preview__ghost:focus-visible,
+.agent-preview__icon:focus-visible,
+.agent-preview__send:focus-visible,
+.agent-preview__input:focus-visible {
+  outline: 2px solid var(--preview-primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-preview__typing i {
+    animation: none;
+    opacity: 0.6;
+  }
+
+  .agent-preview__send,
+  .agent-preview__ghost,
+  .agent-preview__icon,
+  .agent-preview__composer-box {
+    transition: none;
+  }
+}
+
+/* 窄屏下预览面板独立成块，不再需要吃掉整列高度 */
+@media (max-width: 991px) {
+  .agent-preview {
+    height: auto;
+    max-height: 70vh;
+  }
+}

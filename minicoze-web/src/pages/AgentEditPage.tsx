@@ -14,15 +14,19 @@ import {
   Select,
   Space,
   Tag,
-  Typography,
-  theme
+  Typography
 } from 'antd';
 import { useNavigate, useParams } from 'react-router-dom';
-import { CloseOutlined } from '@ant-design/icons';
 import { streamChat } from '../api/chat';
 import { message } from '@/utils/message';
 import LoadingState from '@/components/status/LoadingState';
 import KnowledgeBindingDrawer from '@/components/KnowledgeBindingDrawer';
+import AgentPreviewPanel from '@/components/chat/AgentPreviewPanel';
+import { isKnowledgeTool, type PreviewMessage } from '@/components/chat/previewTypes';
+import { toPreviewMessages } from '@/components/chat/previewHistory';
+import { getConversationMessages } from '@/api/conversations';
+import { ApiError } from '@/utils/request';
+import { readPreviewConversationId, writePreviewConversationId } from '@/utils/previewConversation';
 import {
   getAgent,
   getBindings,
@@ -45,7 +49,6 @@ import {
 } from '../api/agents';
 
 export default function AgentEditPage() {
-  const { token } = theme.useToken();
   const { agentId = '' } = useParams();
   const navigate = useNavigate();
   const [agent, setAgent] = useState<AgentItem>();
@@ -61,10 +64,19 @@ export default function AgentEditPage() {
   const [publishing, setPublishing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(true);
   const [previewText, setPreviewText] = useState('');
-  const [previewMessages, setPreviewMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+  const [previewMessages, setPreviewMessages] = useState<PreviewMessage[]>([]);
   const [previewConversationId, setPreviewConversationId] = useState<string>();
   const [previewRunning, setPreviewRunning] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  /**
+   * 是否已有可用的草稿。
+   *
+   * 预览走的是「先保存草稿、再流式调用」，没有草稿时发送必然失败。
+   * 用它把发送按钮提前禁用，比让用户点一次再看报错更直接。
+   */
+  const [previewReady, setPreviewReady] = useState(false);
+  /** 正在按本地记录的 conversationId 拉历史；期间面板显示加载态而不是空状态 */
+  const [previewRestoring, setPreviewRestoring] = useState(false);
   const [form] = Form.useForm();
   /** 拉取各类资源绑定的展示名称（知识库/插件/工作流） */
   const loadResourceNames = useCallback(async () => {
@@ -107,6 +119,8 @@ export default function AgentEditPage() {
       .then(([a, d, modelPage]) => {
         setAgent(a);
         setDraft(d);
+        // 已有草稿（含模型与提示词）才允许直接预览
+        setPreviewReady(Boolean(d && (d.modelConfigId !== undefined || d.systemPrompt !== undefined)));
         setModels(modelPage.items ?? modelPage.list ?? []);
         form.setFieldsValue({
           ...a,
@@ -122,6 +136,46 @@ export default function AgentEditPage() {
       .catch(() => message.error('Agent 配置加载失败，请刷新后重试'))
       .finally(() => setLoading(false));
   }, [agentId, form, loadResourceNames]);
+
+  /**
+   * 恢复上次的预览会话。
+   *
+   * 预览会话不出现在会话列表里（后端 is_preview=TRUE 被过滤掉），
+   * 所以这里直接用本地记住的 conversationId 去拉历史消息。
+   * 依赖 loading：放在配置加载完之后再拉，避免和首屏渲染抢顺序。
+   */
+  useEffect(() => {
+    if (loading || !agentId) return;
+    const saved = readPreviewConversationId(agentId);
+    if (!saved) return;
+
+    let cancelled = false;
+    setPreviewRestoring(true);
+    void getConversationMessages(saved, { limit: 100 })
+      .then((page) => {
+        if (cancelled) return;
+        const restored = toPreviewMessages(page.list ?? []);
+        setPreviewConversationId(saved);
+        setPreviewMessages(restored);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        // 会话被彻底删除或归属变了：本地这条 id 已经作废，清掉并退回空白，
+        // 否则每次进页面都会重复一次失败请求
+        if (error instanceof ApiError && error.code === 40400) {
+          writePreviewConversationId(agentId, undefined);
+          return;
+        }
+        message.error('预览历史加载失败，可点「清空」重新开始对话');
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewRestoring(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agentId, loading]);
+
   const save = async (values: AgentInput & AgentDraft) => {
     setSaving(true);
     try {
@@ -143,6 +197,7 @@ export default function AgentEditPage() {
       });
       setAgent(updated);
       setDraft({ ...draft, ...result });
+      setPreviewReady(true);
       form.setFieldsValue({ revision: result.revision });
       message.success('配置已保存');
     } finally {
@@ -205,31 +260,132 @@ export default function AgentEditPage() {
     }
     setPreviewText('');
     setPreviewError(null);
-    setPreviewMessages((current) => [...current, { role: 'user', content }, { role: 'assistant', content: '' }]);
+    setPreviewMessages((current) => [
+      ...current,
+      { role: 'user', content },
+      { role: 'assistant', content: '', status: 'streaming', reasoning: '', toolCalls: [], references: [] }
+    ]);
     setPreviewRunning(true);
-    const removePendingAssistant = () => {
-      setPreviewMessages((current) => {
-        const last = current[current.length - 1];
-        return last?.role === 'assistant' && !last.content ? current.slice(0, -1) : current;
-      });
+
+    /** 只改最后一条助手消息；流式期间所有事件都落在它身上 */
+    const patchLastAssistant = (updater: (message: PreviewMessage) => PreviewMessage) => {
+      setPreviewMessages((current) =>
+        current.map((item, index) => (index === current.length - 1 ? updater(item) : item))
+      );
     };
+
     try {
       await streamChat(
         { agentId, content, isPreview: true, ...(previewConversationId ? { conversationId: previewConversationId } : {}) },
         {
-          onStart: (data) => setPreviewConversationId(data.conversationId),
-          onToken: (data) => setPreviewMessages((current) => current.map((item, index) => index === current.length - 1 ? { ...item, content: item.content + data.text } : item)),
-          onError: (error) => {
-            removePendingAssistant();
-            setPreviewError(error.message);
+          // 第 1 类：会话建立。记住 conversationId，下一轮接着用；
+          // 同时写进 localStorage —— 预览会话不在会话列表里，这是离开页面后
+          // 唯一能找回来路的信息
+          onStart: (data) => {
+            setPreviewConversationId(data.conversationId);
+            writePreviewConversationId(agentId, data.conversationId);
+          },
+
+          // 第 2 类：token。reasoning 为真时进思考过程，否则进正文。
+          // 两者走同一个事件是后端的既定协议，不要合并成一段文本
+          onToken: (data) =>
+            patchLastAssistant((item) =>
+              data.reasoning
+                ? { ...item, reasoning: (item.reasoning ?? '') + data.text }
+                : { ...item, content: item.content + data.text }
+            ),
+
+          // 第 3 类：工具开始调用。先在气泡里挂一张「进行中」的卡
+          onToolCall: (data) =>
+            patchLastAssistant((item) => ({
+              ...item,
+              toolCalls: [
+                ...(item.toolCalls ?? []),
+                {
+                  toolCallId: data.toolCallId,
+                  toolName: data.toolName,
+                  arguments: data.arguments,
+                  status: 'RUNNING'
+                }
+              ]
+            })),
+
+          // 第 4 类：工具返回。按 toolCallId 回填同一张卡
+          onToolResult: (data) =>
+            patchLastAssistant((item) => ({
+              ...item,
+              toolCalls: (item.toolCalls ?? []).map((tool) =>
+                tool.toolCallId === data.toolCallId
+                  ? {
+                      ...tool,
+                      status: data.status,
+                      output: data.output,
+                      error: data.error,
+                      durationMs: data.durationMs
+                    }
+                  : tool
+              )
+            })),
+
+          // 第 5 类：知识库命中片段。
+          // reference 帧不带 toolCallId，所以挂到最近一次知识库检索上；
+          // 找不到就把它们留在消息级，由气泡底层单独展示，引用不能丢
+          onReference: (data) =>
+            patchLastAssistant((item) => {
+              const list = item.toolCalls ?? [];
+              let target = -1;
+              for (let index = list.length - 1; index >= 0; index -= 1) {
+                if (isKnowledgeTool(list[index].toolName)) {
+                  target = index;
+                  break;
+                }
+              }
+              const reference = {
+                chunkId: data.chunkId,
+                documentName: data.documentName,
+                score: data.score
+              };
+              if (target === -1) {
+                return { ...item, references: [...(item.references ?? []), reference] };
+              }
+              return {
+                ...item,
+                toolCalls: list.map((tool, index) =>
+                  index === target
+                    ? { ...tool, references: [...(tool.references ?? []), reference] }
+                    : tool
+                )
+              };
+            }),
+
+          // 第 6 类：结束。补上用量，状态转 completed
+          onDone: (data) =>
+            patchLastAssistant((item) => ({
+              ...item,
+              status: 'completed',
+              usage: { durationMs: data.durationMs, totalTokens: data.totalTokens }
+            })),
+
+          // 第 7 类：错误。气泡保留（前面可能已有部分输出），只标记失败
+          onError: (streamError) => {
+            patchLastAssistant((item) => ({ ...item, status: 'error' }));
+            setPreviewError(streamError.message);
           }
         }
       );
     } catch (error) {
-      removePendingAssistant();
+      patchLastAssistant((item) => ({ ...item, status: 'error' }));
       setPreviewError(error instanceof Error ? error.message : '预览请求失败');
     } finally {
       setPreviewRunning(false);
+      // 兜底：中断不发 done，靠流结束感知，这里把悬挂的流式状态收掉
+      setPreviewMessages((current) =>
+        current.map((item, index) =>
+          index === current.length - 1 && item.status === 'streaming'
+            ? { ...item, status: 'completed' }
+            : item
+        )
+      );
     }
   };
   if (loading) return <LoadingState mode="page" />;
@@ -331,36 +487,27 @@ export default function AgentEditPage() {
             </Col>
             {previewOpen && (
               <Col className="agent-preview-column" xs={24} lg={7}>
-                <Card
-                  title="预览与调试"
-                  extra={(
-                    <Space size={4}>
-                      <Tag color="blue">草稿</Tag>
-                      <Button
-                        type="text"
-                        icon={<CloseOutlined />}
-                        aria-label="关闭预览与调试"
-                        onClick={() => setPreviewOpen(false)}
-                      />
-                    </Space>
-                  )}
-                  style={{ height: '100%' }}
-                  bodyStyle={{ display: 'flex', flexDirection: 'column', height: 'calc(100% - 57px)' }}
-                >
-                  <div style={{ flex: 1, minHeight: 320, padding: 12, background: '#fafafa' }}>
-                    {previewMessages.length === 0 && <Typography.Text type="secondary">保存草稿后，在这里测试 Agent 效果</Typography.Text>}
-                    {previewMessages.map((item, index) => (
-                      <div key={index} style={{ marginBottom: 10, textAlign: item.role === 'user' ? 'right' : 'left' }}>
-                        <Typography.Text>{item.content || (previewRunning ? '生成中...' : '')}</Typography.Text>
-                      </div>
-                    ))}
-                  </div>
-                  {previewError && <Typography.Text type="danger">{previewError}</Typography.Text>}
-                  <Space.Compact style={{ width: '100%', marginTop: 12 }}>
-                    <Input value={previewText} onChange={(event) => setPreviewText(event.target.value)} onPressEnter={() => void sendPreview()} placeholder="输入消息测试草稿" disabled={previewRunning} />
-                    <Button type="primary" onClick={() => void sendPreview()} loading={previewRunning}>发送</Button>
-                  </Space.Compact>
-                </Card>
+                <AgentPreviewPanel
+                  agentName={agent?.name}
+                  messages={previewMessages}
+                  input={previewText}
+                  running={previewRunning}
+                  restoring={previewRestoring}
+                  error={previewError}
+                  saved={previewReady}
+                  onInputChange={setPreviewText}
+                  onSend={() => void sendPreview()}
+                  onReset={() => {
+                    // 「清空」= 开始一段新的预览会话：先丢掉旧 id，
+                    // 否则下次进页面又会把刚清掉的历史拉回来。
+                    // 旧会话在后端保留（不出现在列表里，也不占用户视野），不需要删。
+                    writePreviewConversationId(agentId, undefined);
+                    setPreviewMessages([]);
+                    setPreviewConversationId(undefined);
+                    setPreviewError(null);
+                  }}
+                  onClose={() => setPreviewOpen(false)}
+                />
               </Col>
             )}
           </Row>
