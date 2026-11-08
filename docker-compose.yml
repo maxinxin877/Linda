@@ -110,7 +110,19 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       # ---- 回调 Java 所需配置 ----
       # Java 服务地址：不含 context-path，路径由代码内 java_url() 统一拼接
-      JAVA_BASE_URL: ${JAVA_BASE_URL:-http://minicoze-server:8080}
+      #
+      # 默认值必须是「解析得到」的地址。历史上默认 minicoze-server（compose 服务名），
+      # 但本机后端是宿主机直接跑的 Java 进程，minicoze-net 里根本没有这个容器名，
+      # 于是插件/工作流回调全部 DNS 失败：
+      #   [Errno -5] No address associated with hostname
+      #   [Errno -2] Name or service not known
+      # 表现是工具调用 3-4 秒后报「插件执行请求失败」，很像是工具坏了。
+      #
+      # 默认改走 host.docker.internal（见下方 extra_hosts），两种部署都能用：
+      #   - 本机：后端在宿主机 → 经 host.docker.internal 回到宿主机 8080
+      #   - 全 compose：显式设置 JAVA_BASE_URL=http://minicoze-server:8080 覆盖即可
+      # 注意别换成网关 IP（172.18.0.1）：实测宿主机后端未监听该网卡，会 Connection refused。
+      JAVA_BASE_URL: ${JAVA_BASE_URL:-http://host.docker.internal:8080}
       JAVA_CONTEXT_PATH: ${JAVA_CONTEXT_PATH:-/api}
       # 内部通道令牌，与 minicoze-server 的 AGENT_INTERNAL_TOKEN 同一个变量。
       # Python 侧只负责发送；校验在 Java 侧 InternalAuthFilter。
@@ -127,6 +139,10 @@ services:
       KNOWLEDGE_PREFETCH_ENABLED: ${KNOWLEDGE_PREFETCH_ENABLED:-false}
       # 预检索注入上下文的最大切片数：塞太多会把 prompt 拉长，抵消省下的时间。
       KNOWLEDGE_PREFETCH_TOP_K: ${KNOWLEDGE_PREFETCH_TOP_K:-3}
+      # ---- 内置搜索工具（search__web_search）----
+      # 调 langsearch，认它自己的 Bearer 令牌；填模型 Key 会 401。
+      # 不配时工具返回 error 结果给模型降级，不会中断整轮对话。
+      SEARCH_API_KEY: ${SEARCH_API_KEY:-}
       # ---- 日志文件（与 Java 侧 FILE appender 对齐）----
       # 落盘而非只依赖 stdout：容器重建后 stdout 里的历史日志就没了，
       # 而跨服务排障要靠 traceId 串起两侧日志。
@@ -147,6 +163,11 @@ services:
       - ailogs:/app/logs
     networks:
       - minicoze-net
+    # 让容器能回调宿主机上的服务（本机后端是宿主机直跑的 Java 进程，不在 compose 里）。
+    # host-gateway 由 Docker 自动映射到宿主机可达地址；不写这条，
+    # host.docker.internal 在纯 Linux 上解析不出来（Docker Desktop 自带，Linux 没有）。
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/ai/health',timeout=3)"]
