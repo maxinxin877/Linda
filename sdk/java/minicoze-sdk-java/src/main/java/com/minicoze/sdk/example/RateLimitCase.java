@@ -20,6 +20,8 @@ public class RateLimitCase {
     private static final String AGENT_ID = System.getenv().getOrDefault("MINICOZE_AGENT_ID", "123");
 
     public static void main(String[] args) {
+        // 中文 Windows 控制台默认 GBK，示例输出会乱码；统一按 UTF-8 输出
+        System.setOut(new java.io.PrintStream(System.out, true, java.nio.charset.StandardCharsets.UTF_8));
         if (API_KEY == null || API_KEY.isBlank()) {
             System.err.println("请先设置环境变量 MINICOZE_API_KEY=sk-xxxx"
                     + "（IDEA: Run → Edit Configurations → Environment variables）");

@@ -44,6 +44,21 @@ Thumbs.db
 # curl 测试导出的 cookie jar（内含有效 JWT token，禁止入库）
 mcz-ck.txt
 
+# 本地联调产物：curl 抓取、响应快照、登录返回体等，一律不入库。
+# ⚠️ 这一组规则容易被后续合并覆盖掉，丢失后 cookies.txt 会变成「未跟踪」状态，
+#    一次 git add -A 就会把有效 JWT 提交进仓库，所以每次合并后都要复查一遍。
+*.txt
+!requirements.txt
+cookies*.txt
+body.json
+login*.json
+reg*.json
+key.json
+bad*.json
+resp*.json
+run_*.txt
+out_*.txt
+
 # 文档处理过程中产生的临时抓取目录
 .tmp_fedoc/
 
