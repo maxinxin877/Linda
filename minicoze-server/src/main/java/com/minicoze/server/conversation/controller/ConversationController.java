@@ -15,6 +15,7 @@ import com.minicoze.server.conversation.dto.RenameConversationDTO;
 import com.minicoze.server.conversation.service.ConversationService;
 import com.minicoze.server.conversation.vo.ConversationListVO;
 import com.minicoze.server.conversation.vo.ConversationVO;
+import com.minicoze.server.conversation.vo.RecycleBinPageVO;
 import com.minicoze.server.security.CurrentUserHolder;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -95,9 +96,14 @@ public class ConversationController {
         return Result.success(null);
     }
 
-    /** POST /api/conversations/{id}/restore 恢复 */
-    @Operation(summary = "恢复已归档会话",
-            description = "把归档的会话还原到列表。会话不存在或无权时返回 40400。")
+    /**
+     * POST /api/conversations/{id}/restore 恢复。
+     *
+     * 恢复会一并清掉 purge_scheduled_at：已经进了清理候选的会话被救回来后，
+     * 不清候选标记的话下一次清理仍会把它删掉。
+     */
+    @Operation(summary = "恢复已删除会话",
+            description = "把回收站里的会话还原到列表。会话不存在或无权时返回 40400。")
     @PostMapping("/{id}/restore")
     public Result<Void> restore(
             @Parameter(description = "会话 id", required = true) @PathVariable Long id) {
@@ -110,17 +116,35 @@ public class ConversationController {
         return Result.success(null);
     }
 
-    /** DELETE /api/conversations/{id} 彻底删除（物理删，不可逆） */
-    @Operation(summary = "彻底删除会话（不可逆）",
-            description = "物理删除，无法恢复。只想从列表里移除请用「归档」。")
+    /** GET /api/conversations/recycle-bin 回收站列表 */
+    @Operation(summary = "回收站列表（分页）",
+            description = "返回当前用户已删除、仍在保留期内的会话，按删除时间倒序。"
+                    + "已过保留期并进入清理候选的会话不会出现在这里。")
+    @GetMapping("/recycle-bin")
+    public Result<RecycleBinPageVO> recycleBin(
+            @Parameter(description = "页码，从 1 开始")
+            @RequestParam(required = false) Integer page,
+            @Parameter(description = "每页条数")
+            @RequestParam(required = false) Integer size) {
+        Long userId = CurrentUserHolder.requireUserId();
+        return Result.success(conversationService.recycleBin(userId, page, size));
+    }
+
+    /**
+     * DELETE /api/conversations/{id} 移入回收站。
+     *
+     * 语义已从「物理删除」改为「移入回收站」：保留期内可恢复，到期由清理任务删除。
+     * 之所以不再提供物理删除入口 —— 会话一删就恢复不了，而链路追踪需要这段上下文，
+     * 用户的误操作也需要一条退路。真正的物理删除只由 ConversationPurgeJob 内部调用。
+     */
+    @Operation(summary = "删除会话（移入回收站）",
+            description = "删除后进入回收站，保留期内可恢复。到期由后台任务物理清理。"
+                    + "重复删除是幂等的。")
     @DeleteMapping("/{id}")
-    public Result<Void> deleteHard(
+    public Result<Void> delete(
             @Parameter(description = "会话 id", required = true) @PathVariable Long id) {
         Long userId = CurrentUserHolder.requireUserId();
-        if (!conversationService.deleteHard(id, userId)) {
-            throw new com.minicoze.server.common.exception.BusinessException(
-                    com.minicoze.server.common.ErrorCode.NOT_FOUND);
-        }
+        conversationService.moveToRecycleBin(id, userId);
         return Result.success(null);
     }
 }

@@ -44,6 +44,12 @@ public class ConversationEntity {
     /** 软删标记；null = 活跃 */
     private LocalDateTime deletedAt;
 
+    /** 执行删除的用户 id，回收站展示与审计用 */
+    private Long deletedBy;
+
+    /** 判定到期、进入清理候选的时间；null = 未进入候选。满缓冲期后才真正删除 */
+    private LocalDateTime purgeScheduledAt;
+
     public Long getId() {
         return id;
     }
@@ -114,6 +120,22 @@ public class ConversationEntity {
 
     public void setDeletedAt(LocalDateTime deletedAt) {
         this.deletedAt = deletedAt;
+    }
+
+    public Long getDeletedBy() {
+        return deletedBy;
+    }
+
+    public void setDeletedBy(Long deletedBy) {
+        this.deletedBy = deletedBy;
+    }
+
+    public LocalDateTime getPurgeScheduledAt() {
+        return purgeScheduledAt;
+    }
+
+    public void setPurgeScheduledAt(LocalDateTime purgeScheduledAt) {
+        this.purgeScheduledAt = purgeScheduledAt;
     }
 
     /** 是否处于预览态；null 按false 处理 */

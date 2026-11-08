@@ -124,8 +124,34 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
     @Update("UPDATE conversation SET deleted_at = #{now} WHERE id = #{id} AND deleted_at IS NULL")
     int softDelete(@Param("id") Long id, @Param("now") java.time.LocalDateTime now);
 
-    /** 恢复。必须带 user_id 防越权 */
-    @Update("UPDATE conversation SET deleted_at = NULL WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NOT NULL")
+    /**
+     * 移入回收站：写删除时间与删除人。
+     *
+     * 与 {@link #softDelete} 的差别是带 user_id —— 回收站是可恢复的操作，
+     * 归属校验必须写在 SQL 里，不能只靠上层先查一次（查完到删之间有时间窗）。
+     *
+     * 只对「未删除」的行生效：已删除的重复调用返回 0，由上层当作幂等成功处理。
+     */
+    @Update("""
+            UPDATE conversation
+            SET deleted_at = #{now}, deleted_by = #{userId}
+            WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NULL
+            """)
+    int moveToRecycleBin(@Param("id") Long id,
+                         @Param("userId") Long userId,
+                         @Param("now") java.time.LocalDateTime now);
+
+    /**
+     * 恢复。必须带 user_id 防越权。
+     *
+     * 同时清空 purge_scheduled_at：已经进了清理候选的会话一旦被恢复，
+     * 候选标记必须一起撤掉，否则它会在下一次清理时被删掉。
+     */
+    @Update("""
+            UPDATE conversation
+            SET deleted_at = NULL, deleted_by = NULL, purge_scheduled_at = NULL
+            WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NOT NULL
+            """)
     int restoreWithUser(@Param("id") Long id, @Param("userId") Long userId);
 
     /** 重命名。带 user_id 防越权 */
@@ -135,7 +161,84 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
                @Param("title") String title,
                @Param("now") java.time.LocalDateTime now);
 
-    /** 物理删除，不可逆。仅用于「彻底删除」 */
-    @Delete("DELETE FROM conversation WHERE id = #{id} AND user_id = #{userId}")
-    int deleteHard(@Param("id") Long id, @Param("userId") Long userId);
+    /**
+     * 回收站列表：只查已删除、未进入清理候选的会话。
+     *
+     * 为什么排除 purge_scheduled_at 非空的：那些已经过了保留期正在等物理删除，
+     * 再让用户「恢复」会和清理任务抢同一行，恢复回来后又被删掉，体验更糟。
+     */
+    @Select("""
+            SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
+                   last_trace_id, deleted_at, deleted_by, purge_scheduled_at
+            FROM conversation
+            WHERE user_id = #{userId}
+              AND deleted_at IS NOT NULL
+              AND purge_scheduled_at IS NULL
+            ORDER BY deleted_at DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<ConversationEntity> selectRecycleBin(@Param("userId") Long userId,
+                                              @Param("limit") int limit,
+                                              @Param("offset") long offset);
+
+    /** 回收站总数。条件必须与 {@link #selectRecycleBin} 逐条一致，否则分页页数会漂 */
+    @Select("""
+            SELECT COUNT(*) FROM conversation
+            WHERE user_id = #{userId}
+              AND deleted_at IS NOT NULL
+              AND purge_scheduled_at IS NULL
+            """)
+    long countRecycleBin(@Param("userId") Long userId);
+
+    /**
+     * 查一条「已在回收站」的会话，用于把重复删除判定为幂等成功。
+     *
+     * 不能复用 {@link #selectActiveByIdAndUser}：那个带 {@code deleted_at IS NULL}，
+     * 已删除的行永远查不到。
+     */
+    @Select("""
+            SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
+                   last_trace_id, deleted_at, deleted_by, purge_scheduled_at
+            FROM conversation
+            WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NOT NULL
+            """)
+    ConversationEntity selectDeletedByIdAndUser(@Param("id") Long id, @Param("userId") Long userId);
+
+    /**
+     * 两段式清理第一段：给到期会话打候选标记。
+     *
+     * 只打标不删除，满缓冲期后才真删。缓冲期的意义：cron 配错、保留期算错、
+     * 误判数据，都还有人工介入的窗口。会话一旦物理删除无法恢复。
+     */
+    @Update("""
+            UPDATE conversation
+            SET purge_scheduled_at = #{now}
+            WHERE deleted_at IS NOT NULL
+              AND deleted_at < #{cutoff}
+              AND purge_scheduled_at IS NULL
+            """)
+    int markPurgeCandidates(@Param("cutoff") java.time.LocalDateTime cutoff,
+                            @Param("now") java.time.LocalDateTime now);
+
+    /** 两段式清理第二段：取出已等满缓冲期的候选会话，按标记时间排序，limit 控批量 */
+    @Select("""
+            SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
+                   last_trace_id, deleted_at, deleted_by, purge_scheduled_at
+            FROM conversation
+            WHERE purge_scheduled_at IS NOT NULL
+              AND purge_scheduled_at < #{cutoff}
+            ORDER BY purge_scheduled_at
+            LIMIT #{limit}
+            """)
+    List<ConversationEntity> selectPurgeReady(@Param("cutoff") java.time.LocalDateTime cutoff,
+                                              @Param("limit") int limit);
+
+    /**
+     * 物理删除。只应由清理任务调用，且必须按 id 单条删。
+     *
+     * 刻意不提供「按条件批量删」：那种写法条件一旦写错就是整表清空，
+     * 而这张表删了恢复不了。
+     */
+    @Delete("DELETE FROM conversation WHERE id = #{id}")
+    int purgeById(@Param("id") Long id);
 }

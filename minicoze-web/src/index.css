@@ -704,6 +704,119 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* ========================================
+   会话回收站
+   ======================================== */
+
+.recycle-bin__hint {
+  margin: 0 0 14px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #fbfafb;
+  color: #7c6f77;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.recycle-bin__loading {
+  display: flex;
+  justify-content: center;
+  padding: 48px 0;
+}
+
+.recycle-bin__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recycle-bin__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #edeff3;
+  border-radius: 10px;
+  background: #fff;
+  transition: border-color 0.16s ease;
+}
+
+.recycle-bin__item:hover {
+  border-color: #f0dce6;
+}
+
+.recycle-bin__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.recycle-bin__title {
+  overflow: hidden;
+  color: #3f3540;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recycle-bin__meta {
+  color: #7c6f77;
+  font-size: 11px;
+}
+
+/* 已到期的用红色，让用户看出「这条再不恢复就没了」 */
+.recycle-bin__meta--expired {
+  color: #a13c3c;
+}
+
+.recycle-bin__restore {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid #f0dce6;
+  border-radius: 7px;
+  background: #fff;
+  color: #8f3f66;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.recycle-bin__restore:hover:not(:disabled) {
+  background: var(--color-primary-pale, #fce8f0);
+  border-color: var(--color-primary, #ed9ac6);
+}
+
+.recycle-bin__restore:disabled {
+  border-color: #edeff3;
+  background: #fafafa;
+  color: #b7a6b0;
+  cursor: not-allowed;
+}
+
+.recycle-bin__restore:focus-visible {
+  outline: 2px solid var(--color-primary, #ed9ac6);
+  outline-offset: 2px;
+}
+
+.recycle-bin__foot {
+  margin: 18px 0 0;
+  color: #8a7280;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 .agent-preview-column {
   min-width: 0;
 }

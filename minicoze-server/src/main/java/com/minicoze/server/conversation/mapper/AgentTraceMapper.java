@@ -39,6 +39,15 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                                             @Param("userId") Long userId);
 
     /**
+     * 统计某会话关联的链路条数。
+     *
+     * 目前只有清理任务用：删除会话前记一笔「当时有多少次调用」进审计表。
+     * 链路本身不随会话删除，这里只做留档。
+     */
+    @Select("SELECT COUNT(*) FROM agent_trace WHERE conversation_id = #{conversationId}")
+    long countByConversation(@Param("conversationId") Long conversationId);
+
+    /**
      * 对外链路列表。归属条件同样写进 SQL。
      *
      * 三个筛选占位符都必须显式 CAST：JDBC 占位符不带类型，PG 报

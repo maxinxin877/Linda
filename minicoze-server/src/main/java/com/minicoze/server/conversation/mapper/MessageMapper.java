@@ -2,6 +2,7 @@ package com.minicoze.server.conversation.mapper;
 
 import java.util.List;
 
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -177,4 +178,17 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
             """)
     int fillAbortedContent(@Param("traceId") String traceId,
                            @Param("content") String content);
+
+    /**
+     * 清理会话时删除其消息。只由清理任务调用。
+     *
+     * 为什么按 conversation_id 而不是先查 id 列表再逐条删：
+     * 一个会话可能有几百条消息，逐条删会发出几百次往返。
+     * 而这里的条件只有一个 id，写错了最多删掉一个会话的消息，
+     * 不存在「条件漏写导致全表清空」的风险（对比：DELETE FROM message WHERE 1=1）。
+     *
+     * @return 删除条数，写入清理审计
+     */
+    @Delete("DELETE FROM message WHERE conversation_id = #{conversationId}")
+    int deleteByConversation(@Param("conversationId") Long conversationId);
 }

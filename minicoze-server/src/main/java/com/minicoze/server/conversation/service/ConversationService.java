@@ -2,6 +2,7 @@ package com.minicoze.server.conversation.service;
 
 import com.minicoze.server.conversation.entity.ConversationEntity;
 import com.minicoze.server.conversation.vo.ConversationListVO;
+import com.minicoze.server.conversation.vo.RecycleBinPageVO;
 
 /**
  * 会话增删改查 + 软删。
@@ -32,11 +33,37 @@ public interface ConversationService {
     /** 归档（软删，写 deleted_at）。幂等 */
     boolean archive(Long id, Long userId);
 
-    /** 恢复（清空 deleted_at）。幂等 */
+    /**
+     * 移入回收站：写 deleted_at 与 deleted_by，保留期内可恢复。
+     *
+     * 与 {@link #archive} 的区别：这里同时记录删除人，且归属校验写进 SQL。
+     * 前端「删除会话」应走这个方法。
+     *
+     * 幂等：会话已在回收站时返回 true，不重复写时间戳。
+     */
+    boolean moveToRecycleBin(Long id, Long userId);
+
+    /** 回收站列表（已删除、未进入清理候选）。按删除时间倒序 */
+    RecycleBinPageVO recycleBin(Long userId, Integer page, Integer size);
+
+    /** 恢复（清空 deleted_at 与 purge_scheduled_at）。幂等 */
     boolean restore(Long id, Long userId);
 
-    /** 彻底删除（物理删，不可逆） */
-    boolean deleteHard(Long id, Long userId);
+    /**
+     * 物理删除会话及其消息。**只供清理任务调用**，不对外暴露。
+     *
+     * agent_trace 刻意不删：链路是观测数据，价值独立于会话是否存在，
+     * 保留它才能事后回答「这个用户那段时间调用了什么」。
+     *
+     * @return 是否命中
+     */
+    boolean purge(Long id);
+
+    /** 两段式清理第一段：给删除时间超过保留期的会话打候选标记，返回打标条数 */
+    int markPurgeCandidates(int retentionDays);
+
+    /** 两段式清理第二段：删除已等满缓冲期的候选会话，返回删除条数 */
+    int purgeReady(int bufferDays, int batchSize);
 
     /**
      * 对话结束后刷新：更新时间 + 最近链路 id。

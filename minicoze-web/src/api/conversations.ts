@@ -64,6 +64,35 @@ export function getConversations(params: {
 export const archiveConversation = (conversationId: string) =>
   http.post<void>(`/conversations/${encodeURIComponent(conversationId)}/archive`);
 
+/** 移入回收站。保留期内可用 restoreConversation 恢复 */
+export const deleteConversationToRecycleBin = (conversationId: string) =>
+  http.delete<void>(`/conversations/${encodeURIComponent(conversationId)}`);
+
+export const restoreConversation = (conversationId: string) =>
+  http.post<void>(`/conversations/${encodeURIComponent(conversationId)}/restore`);
+
+export interface RecycleBinItem {
+  id: string;
+  agentId: string;
+  title: string | null;
+  deletedAt: string;
+  deletedBy: string | null;
+  /** 剩余可恢复天数；0 表示已到期，下次清理会删除 */
+  remainingDays: number;
+}
+
+export interface RecycleBinPage {
+  list: RecycleBinItem[];
+  total: number;
+  page: number;
+  size: number;
+  /** 保留期天数，用于「删除后 N 天内可恢复」文案 */
+  retentionDays: number;
+}
+
+export const getRecycleBin = (params: { page: number; size: number }) =>
+  http.get<RecycleBinPage>('/conversations/recycle-bin', { params });
+
 export async function getConversationMessages(
   conversationId: string,
   params: { limit: number; cursor?: string }
