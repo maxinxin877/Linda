@@ -83,6 +83,14 @@ public class LlmNodeExecutor implements NodeExecutor {
             requestBody.put("history", new ArrayList<>());
             requestBody.put("system_prompt", systemPrompt);
             requestBody.put("model", cred.modelName());
+            // 🔴 凭据随请求下发，不再让 Python 用自己环境变量里的第二把 key。
+            //    之前只传 modelName，Python 用自己的 DEEPSEEK_API_KEY 去调：
+            //    模型管理里改 key 对工作流不生效，且 base_url 可能与模型配置指向
+            //    不同服务商（实测模型配置是 api.deepseek.com，Python 默认是
+            //    阿里云 dashscope），key 会被打到错误地址上。
+            //    凭据只在内存里拼进请求体，不落库、不打日志。
+            requestBody.put("base_url", cred.baseUrl());
+            requestBody.put("api_key", cred.apiKey());
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);

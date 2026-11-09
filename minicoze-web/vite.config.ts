@@ -9,6 +9,14 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
 
   return {
+    /*
+     * 构建时间注入。
+     * 设置页用它显示「当前打开的是不是最新一版」，联调时很需要。
+     * 开发态也注入（值是启动时刻），这样本地看设置页不会显示空。
+     */
+    define: {
+      __BUILD_TIME__: JSON.stringify(new Date().toLocaleString('zh-CN', { hour12: false }))
+    },
     plugins: [
       react(),
       svgr(), 

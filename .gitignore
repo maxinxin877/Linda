@@ -44,6 +44,21 @@ Thumbs.db
 # curl 测试导出的 cookie jar（内含有效 JWT token，禁止入库）
 mcz-ck.txt
 
+# 本地联调产物：curl 抓取、响应快照、登录返回体等，一律不入库。
+# ⚠️ 这一组规则容易被后续合并覆盖掉，丢失后 cookies.txt 会变成「未跟踪」状态，
+#    一次 git add -A 就会把有效 JWT 提交进仓库，所以每次合并后都要复查一遍。
+*.txt
+!requirements.txt
+cookies*.txt
+body.json
+login*.json
+reg*.json
+key.json
+bad*.json
+resp*.json
+run_*.txt
+out_*.txt
+
 # 文档处理过程中产生的临时抓取目录
 .tmp_fedoc/
 
@@ -77,3 +92,13 @@ docs/35-*.md
 
 # 前端验证脚本与截图产物（本地临时文件，不入库）
 .ui-verify/
+
+# 本机临时工作目录（截图、验证脚本、chrome profile 等，体积极大且含证书）
+tmp/
+.run/
+
+# IDEA 运行配置是个人本地环境，不入公共仓库
+.idea/
+
+# 前端依赖锁文件：本机生成，不随仓库分发（依赖版本以 package.json 为准）
+minicoze-web/pnpm-lock.yaml

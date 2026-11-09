@@ -3,6 +3,10 @@
 > 适用对象：不写 Java 的调用方（Python / Node / Postman）、联调时的核心 E / 基础 C、以及自查用。
 > Java 调用方请直接看 [`sdk/java/minicoze-sdk-java/README.md`](../sdk/java/minicoze-sdk-java/README.md)。
 > 本文命令全部在 Windows PowerShell 5.1 + 本机 dev 环境实测通过。
+>
+> **关于 `psql`**：下文示例直接调用 `psql`，前提是它已在 `PATH` 中（PostgreSQL 官方安装包会自动加）。
+> 若你的 `psql` 不在 `PATH`，把命令里的 `psql` 换成完整路径，例如
+> `& 'C:\Program Files\PostgreSQL\16\bin\psql.exe'`（路径按本机实际安装位置调整）。
 
 ---
 
@@ -216,7 +220,7 @@ for ($i = 1; $i -le 30; $i++) {
 ### 5.4 日配额用尽
 
 ```text
-$env:PGPASSWORD='minicoze'; & 'D:\anz\pg16\pgsql\bin\psql.exe' -h localhost -p 5432 -U minicoze -d minicoze -c "UPDATE api_key SET daily_limit = 1 WHERE status='active';"
+$env:PGPASSWORD='minicoze'; & psql -h localhost -p 5432 -U minicoze -d minicoze -c "UPDATE api_key SET daily_limit = 1 WHERE status='active';"
 Start-Sleep -Seconds 2
 curl.exe -s -o r.txt -X POST http://localhost:8080/api/v1/agents/100/run -H "Authorization: Bearer $k" -H "Content-Type: application/json" --data-binary "@body.json"
 [IO.File]::ReadAllText("$PWD\r.txt")
@@ -227,7 +231,7 @@ curl.exe -s -o r.txt -X POST http://localhost:8080/api/v1/agents/100/run -H "Aut
 测完改回来：
 
 ```text
-& 'D:\anz\pg16\pgsql\bin\psql.exe' -h localhost -p 5432 -U minicoze -d minicoze -c "UPDATE api_key SET daily_limit = 1000, qps_limit = 10 WHERE status='active';"
+& psql -h localhost -p 5432 -U minicoze -d minicoze -c "UPDATE api_key SET daily_limit = 1000, qps_limit = 10 WHERE status='active';"
 ```
 
 ### 错误码速查
@@ -251,13 +255,13 @@ curl.exe -s -o r.txt -X POST http://localhost:8080/api/v1/agents/100/run -H "Aut
 ### 6.1 今天的成功率分布
 
 ```text
-$env:PGPASSWORD='minicoze'; & 'D:\anz\pg16\pgsql\bin\psql.exe' -h localhost -p 5432 -U minicoze -d minicoze -P pager=off -A -F ' | ' -c "SELECT COALESCE(error_code,'(OK)') AS ec, count(*) FROM api_call_log WHERE created_at > current_date GROUP BY 1 ORDER BY 1;"
+$env:PGPASSWORD='minicoze'; & psql -h localhost -p 5432 -U minicoze -d minicoze -P pager=off -A -F ' | ' -c "SELECT COALESCE(error_code,'(OK)') AS ec, count(*) FROM api_call_log WHERE created_at > current_date GROUP BY 1 ORDER BY 1;"
 ```
 
 ### 6.2 限流拒绝不占配额
 
 ```text
-& 'D:\anz\pg16\pgsql\bin\psql.exe' -h localhost -p 5432 -U minicoze -d minicoze -P pager=off -A -F ' | ' -c "SELECT count(*) AS 计入配额 FROM api_call_log WHERE created_at > current_date AND (error_code IS NULL OR error_code <> '42900');"
+& psql -h localhost -p 5432 -U minicoze -d minicoze -P pager=off -A -F ' | ' -c "SELECT count(*) AS 计入配额 FROM api_call_log WHERE created_at > current_date AND (error_code IS NULL OR error_code <> '42900');"
 ```
 
 期望该数字 **不包含** `42900` 的行，且与上一步 `(OK)` 的数量一致。
@@ -265,7 +269,7 @@ $env:PGPASSWORD='minicoze'; & 'D:\anz\pg16\pgsql\bin\psql.exe' -h localhost -p 5
 ### 6.3 按秒统计，验证 QPS 真的生效
 
 ```text
-& 'D:\anz\pg16\pgsql\bin\psql.exe' -h localhost -p 5432 -U minicoze -d minicoze -P pager=off -A -F ' | ' -c "SELECT to_char(created_at,'HH24:MI:SS') AS 秒, count(*) AS 成功数 FROM api_call_log WHERE created_at > now() - interval '10 minutes' AND (error_code IS NULL OR error_code <> '42900') GROUP BY 1 ORDER BY 1;"
+& psql -h localhost -p 5432 -U minicoze -d minicoze -P pager=off -A -F ' | ' -c "SELECT to_char(created_at,'HH24:MI:SS') AS 秒, count(*) AS 成功数 FROM api_call_log WHERE created_at > now() - interval '10 minutes' AND (error_code IS NULL OR error_code <> '42900') GROUP BY 1 ORDER BY 1;"
 ```
 
 任意一行的成功数 **不应超过 `qps_limit`**。

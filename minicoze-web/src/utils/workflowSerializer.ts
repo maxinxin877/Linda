@@ -209,6 +209,18 @@ function normalizeNodeData(
     case "llm":
       return {
         ...value,
+        /*
+         * modelConfigId 必须显式透传。
+         * 后端 LlmNodeExecutor 缺它直接报错，而这里如果只做白名单式重建，
+         * 字段会在「保存 → 重新打开」的往返里悄悄丢掉 —— 表现就是
+         * 明明选过模型，运行仍然报「未配置模型ID」。
+         */
+        modelConfigId:
+          readOptionalString(
+            value.modelConfigId,
+            "modelConfigId",
+            `${context}.data`,
+          ) ?? undefined,
         model:
           readOptionalString(value.model, "model", `${context}.data`) ?? "",
         systemPrompt:

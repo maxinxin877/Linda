@@ -1,0 +1,413 @@
+/* ========================================
+   个人中心
+
+   沿用项目粉色体系，但这里是 Operate 界面：
+   用户来确认「我是谁」和「我能改什么」，不是来被说服的。
+   所以视觉重心只放在左侧身份区一处，右侧信息区保持安静，
+   所有力气控制在排版与对齐上，不加装饰。
+   ======================================== */
+
+.profile-page {
+  /*
+   * 这组局部变量必须引用全局主题变量，不能写死颜色。
+   * 之前写死 #3f3540 / #7c6f77，深色模式下它们仍是深色，
+   * 叠在深色卡片上等于「深字配深底」，账户信息整块几乎看不见。
+   */
+  --profile-primary: var(--accent);
+  --profile-primary-pale: var(--accent-pale);
+  --profile-border: var(--line-strong);
+  --profile-hairline: var(--line-default);
+  --profile-text: var(--text-primary);
+  --profile-text-secondary: var(--text-secondary);
+  --profile-surface: var(--surface-sunken);
+
+  box-sizing: border-box;
+  max-width: 1080px;
+  margin: 0 auto;
+  /*
+   * 顶部对齐，不垂直居中。
+   *
+   * 试过 min-height + justify-content: center：1600×1000 下确实填满了下半屏，
+   * 但副作用更大 —— 内容高度超出后被居中推到上边界外，直接出现滚动条，
+   * 而「返回」按钮和左栏顶部会被裁掉。内容量固定不等于可以用居中糊弄，
+   * 顶部对齐 + 明确的上边距才是可预期的。
+   */
+  padding: 8px 0 48px;
+  color: var(--profile-text);
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+}
+
+/* ---------- 顶部返回 ---------- */
+
+.profile-head {
+  margin-bottom: 20px;
+}
+
+.profile-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--profile-border);
+  border-radius: 9px;
+  background: var(--surface-card);
+  color: var(--profile-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    background 0.16s ease;
+}
+
+.profile-back:hover {
+  border-color: var(--profile-primary);
+  background: var(--profile-primary-pale);
+  color: var(--accent-strong);
+}
+
+.profile-back:focus-visible {
+  outline: 2px solid var(--profile-primary);
+  outline-offset: 2px;
+}
+
+/* ---------- 两栏主体 ---------- */
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+/* ---------- 身份区：全页唯一的重音 ---------- */
+
+.profile-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 32px 24px 26px;
+  border: 1px solid var(--profile-border);
+  border-radius: 16px;
+  background: var(--surface-card);
+  text-align: center;
+}
+
+/*
+ * 头像外圈用一层淡粉描边环而不是投影：
+ * 投影会和卡片本身的阴影叠成两层深度，这里只需要一个柔和的边界。
+ */
+.profile-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: var(--profile-primary-pale);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.profile-avatar .ant-avatar {
+  background: #f6dbe8;
+  color: var(--accent-strong);
+  font-size: 40px;
+}
+
+.profile-name {
+  max-width: 100%;
+  margin: 18px 0 0;
+  overflow: hidden;
+  color: var(--profile-text);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-email {
+  max-width: 100%;
+  margin: 6px 0 0;
+  overflow: hidden;
+  color: var(--profile-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-role {
+  margin-top: 14px;
+  padding: 3px 11px;
+  border: 1px solid #ecc9db;
+  border-radius: 7px;
+  background: var(--profile-primary-pale);
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.profile-edit-btn.ant-btn {
+  height: 36px;
+  margin-top: 24px;
+  padding-inline: 20px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+/* ---------- 右侧面板 ---------- */
+
+.profile-panels {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.profile-panel {
+  padding: 20px 24px;
+  border: 1px solid var(--profile-hairline);
+  border-radius: 16px;
+  background: var(--surface-card);
+}
+
+/* 退出登录那块刻意不给边框，视觉上退到最后一层 */
+.profile-panel--quiet {
+  border-color: transparent;
+  background: var(--profile-surface);
+}
+
+.profile-panel__title {
+  margin: 0 0 14px;
+  color: var(--profile-text);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/*
+ * 标签-值两列。
+ * 标签固定 88px，值是剩余空间——不再像原来那样对半开，
+ * 因为「昵称」这类标签根本不需要半行宽，对半分只会让值那一侧大片空白。
+ */
+.profile-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.profile-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 16px;
+  align-items: baseline;
+  padding: 11px 0;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.profile-row:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.profile-row dt {
+  color: var(--profile-text-secondary);
+  font-size: 13px;
+}
+
+.profile-row dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--profile-text);
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* 「已加入 N 天」是补充说明，压低一档，不抢值本身的注意力 */
+.profile-row__aside {
+  color: var(--profile-text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* ---------- 操作行 ---------- */
+
+.profile-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.profile-action__text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.profile-action__label {
+  color: var(--profile-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.profile-action__hint {
+  color: var(--profile-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ---------- 空状态 ---------- */
+
+.profile-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 360px;
+  padding: 40px 24px;
+  text-align: center;
+}
+
+.profile-empty__title {
+  margin: 0;
+  color: var(--profile-text);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.profile-empty__hint {
+  max-width: 32ch;
+  margin: 0;
+  color: var(--profile-text-secondary);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* ---------- 编辑弹窗里的头像选择 ---------- */
+
+.profile-avatar-picker {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.profile-avatar-picker__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.profile-avatar-picker__hint {
+  color: var(--profile-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ---------- 响应式 ---------- */
+
+/*
+ * 900 以下单列。
+ *
+ * 注意：这里不处理侧边栏。430px 视口下内容区只剩 135px，
+ * 是因为 AppLayout 的固定侧边栏（240px）不参与收缩 —— 那是全站行为，
+ * 单改这一个页面会在别处造成不一致，所以本页只保证内容不被压坏。
+ */
+@media (max-width: 900px) {
+  .profile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 单列时身份区横向排列，省掉一整屏空白 */
+  .profile-identity {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 4px 16px;
+    padding: 20px;
+    text-align: left;
+  }
+
+  .profile-avatar {
+    width: 72px;
+    height: 72px;
+    flex: 0 0 auto;
+  }
+
+  .profile-avatar .ant-avatar {
+    width: 64px !important;
+    height: 64px !important;
+    font-size: 28px;
+    line-height: 64px !important;
+  }
+
+  .profile-name {
+    margin-top: 0;
+    font-size: 20px;
+    flex: 1 1 auto;
+  }
+
+  .profile-email {
+    flex-basis: 100%;
+    margin-top: 0;
+  }
+
+  .profile-role {
+    margin-top: 0;
+  }
+
+  .profile-edit-btn.ant-btn {
+    margin-top: 8px;
+  }
+}
+
+/* 窄屏：标签与值上下排，避免两列各占一半后都放不下内容 */
+@media (max-width: 640px) {
+  .profile-page {
+    padding: 8px 4px 40px;
+  }
+
+  .profile-panel {
+    padding: 16px;
+  }
+
+  .profile-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .profile-action {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  /* 邮箱在窄屏允许换行，不要用省略号藏掉后半段 */
+  .profile-email {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-back {
+    transition: none;
+  }
+}
