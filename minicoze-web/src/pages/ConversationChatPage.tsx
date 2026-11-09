@@ -579,6 +579,22 @@ function AssistantOutput({ item }: { item: ChatMessage }) {
           {item.errorMessage}
         </Tag>
       )}
+      {/* 输出被 max_tokens 截断。推理模型会把思考也算进预算，截断时正文可能
+          一个字都没有——不给提示的话用户只看到一个空气泡，会以为页面坏了。 */}
+      {item.status === 'completed' && item.stats?.truncated && (
+        <Tag className="chat-status" color="warning">
+          {item.stats.emptyBody
+            ? '模型思考超出输出上限，未产出正文。请简化问题或更换模型'
+            : '回答已达输出上限，内容可能不完整'}
+        </Tag>
+      )}
+      {item.status === 'completed' &&
+        item.stats?.emptyBody &&
+        !item.stats?.truncated && (
+          <Tag className="chat-status" color="warning">
+            模型未返回任何内容，请重试或更换模型
+          </Tag>
+        )}
     </div>
   );
 }

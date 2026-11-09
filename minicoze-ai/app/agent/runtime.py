@@ -235,9 +235,25 @@ class AgentRuntime:
                 if degraded:
                     logger.info("[runtime] 工具轮数触顶(%d)，已降级为直接回答",
                                 self.tool_call_limit)
+
+                # 推理模型的思考过程与正文共用 max_tokens 预算。长思考会把预算
+                # 吃干净，finish_reason 变成 length 而正文一个 token 都没输出，
+                # 用户侧表现为「页面一片空白、也没有任何报错」。
+                # 这里必须显式标记出来，否则前端只能靠「内容为空」去猜。
+                truncated = effective_reason == "length"
+                empty_body = not assistant_text.strip()
+                if truncated:
+                    logger.warning(
+                        "[runtime] 模型输出被 max_tokens 截断 traceId=%s "
+                        "completionTokens=%s reasoningTokens=%s 正文为空=%s",
+                        self.context.trace_id, self._completion_tokens,
+                        self._reasoning_tokens, empty_body)
+
                 yield RuntimeEvent(SseEventType.DONE, self._build_done_payload(
                     finish_reason=effective_reason,
                     degraded=degraded,
+                    truncated=truncated,
+                    empty_body=empty_body,
                 ))
                 return
 
@@ -817,7 +833,9 @@ class AgentRuntime:
         if isinstance(details, dict):
             self._reasoning_tokens += int(details.get("reasoning_tokens") or 0)
 
-    def _build_done_payload(self, *, finish_reason: str, degraded: bool) -> Dict[str, Any]:
+    def _build_done_payload(self, *, finish_reason: str, degraded: bool,
+                            truncated: bool = False,
+                            empty_body: bool = False) -> Dict[str, Any]:
         """构造 done 事件载荷。
 
         🔴 **字段名必须与 Java 侧 :meth:`AgentRunSummary.from` 对齐**：
@@ -860,4 +878,10 @@ class AgentRuntime:
             "finishReason": finish_reason,
             # degraded=true 表示工具轮数触顶后降级为直接回答，前端可据此提示
             "degraded": degraded,
+            # 本次输出是否被 max_tokens 截断（finish_reason=length）。
+            # 推理模型常把预算全花在思考上，截断时正文可能为空。
+            "truncated": truncated,
+            # 正文是否为空。为 true 时前端不该只显示一个空气泡，
+            # 必须给出可操作的提示（换模型 / 简化问题 / 调大上限）。
+            "emptyBody": empty_body,
         }

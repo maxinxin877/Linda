@@ -353,7 +353,9 @@ export async function streamMockChat({
       toolCallCount: reply.withTool ? 1 : 0,
       referenceCount: reply.withTool ? 1 : 0,
       finishReason: 'stop',
-      degraded: false
+      degraded: false,
+      truncated: false,
+      emptyBody: false
     },
     handlers
   );

@@ -1157,3 +1157,65 @@ async def test_reasoning_frames_do_not_pollute_answer_text():
     assert answer_text == "正式答案"
     assert reasoning_text == "思考过程不应该出现在答案里"
     assert "思考过程" not in answer_text
+
+
+@pytest.mark.asyncio
+async def test_length_finish_with_empty_body_is_flagged():
+    """推理模型把 max_tokens 全花在思考上时：正文为空且必须被显式标记。
+
+    背景（2026-11-09 实测）：deepseek-flash 是推理模型，思考过程
+    (reasoning_content) 与正文共用同一个 max_tokens 预算。长思考会把预算吃光，
+    finish_reason 变成 length，正文一个 token 都没输出。
+
+    修复前：done 帧只有 finishReason="length"，状态记 SUCCEEDED，
+            前端渲染一个空气泡，用户看到「页面一片空白且没有任何报错」。
+    修复后：done 帧带 truncated / emptyBody 两个标记，前端据此给可操作提示。
+    """
+    llm = FakeLlm([[
+        # 只有思考，没有正文
+        LlmDelta(reasoning="先分析题意，再拆解成若干步骤……这需要很长的推理"),
+        LlmDelta(finish_reason="length",
+                 usage={"prompt_tokens": 20, "completion_tokens": 1024,
+                        "total_tokens": 1044,
+                        "completion_tokens_details": {"reasoning_tokens": 1024}}),
+    ]])
+    events = await collect(build_request(), llm)
+
+    done = events[-1]["data"]
+    assert done["finishReason"] == "length"
+    assert done["truncated"] is True, "被 max_tokens 截断必须标记 truncated"
+    assert done["emptyBody"] is True, "正文为空必须标记 emptyBody，否则前端只能空气泡"
+    # 思考 token 要如实记账，否则排查时看不出「钱花在思考上」
+    assert done["reasoningTokens"] == 1024
+
+
+@pytest.mark.asyncio
+async def test_length_finish_with_partial_body_is_flagged_but_not_empty():
+    """截断但已有部分正文：标记 truncated，但不能说成「完全没内容」。"""
+    llm = FakeLlm([[
+        LlmDelta(content="这是回答的前半段"),
+        LlmDelta(finish_reason="length",
+                 usage={"prompt_tokens": 10, "completion_tokens": 512,
+                        "total_tokens": 522}),
+    ]])
+    events = await collect(build_request(), llm)
+
+    done = events[-1]["data"]
+    assert done["truncated"] is True
+    assert done["emptyBody"] is False, "有正文时不该报「未产出正文」"
+
+
+@pytest.mark.asyncio
+async def test_normal_stop_is_not_marked_truncated():
+    """对照用例：正常结束不能被误标成截断（防止修复过度，把正常回答也报警）。"""
+    llm = FakeLlm([[
+        LlmDelta(content="完整回答"),
+        LlmDelta(finish_reason="stop",
+                 usage={"prompt_tokens": 10, "completion_tokens": 8, "total_tokens": 18}),
+    ]])
+    events = await collect(build_request(), llm)
+
+    done = events[-1]["data"]
+    assert done["finishReason"] == "stop"
+    assert done["truncated"] is False
+    assert done["emptyBody"] is False

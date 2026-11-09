@@ -58,6 +58,13 @@ export interface SseDoneData {
   referenceCount: number;
   finishReason: string;
   degraded: boolean;
+  /**
+   * 输出是否被 max_tokens 截断（finish_reason=length）。
+   * 推理模型会把思考也算进预算，截断时正文可能一个字都没有。
+   */
+  truncated: boolean;
+  /** 正文是否为空。为 true 时不能只渲染一个空气泡，必须给提示。 */
+  emptyBody: boolean;
 }
 
 export interface SseEnvelope<T = unknown> {
@@ -210,7 +217,11 @@ function parseDone(data: Record<string, unknown>): SseDoneData {
     toolCallCount: requireNumber(data.toolCallCount, 'done.toolCallCount'),
     referenceCount: requireNumber(data.referenceCount, 'done.referenceCount'),
     finishReason: requireString(data.finishReason, 'done.finishReason')!,
-    degraded: data.degraded === true
+    degraded: data.degraded === true,
+    // 宽容解析：老版本 Python 不下发这两个字段，缺失时按 false 处理，
+    // 不能让「升级前端、后端没跟着升」的窗口期直接抛错。
+    truncated: data.truncated === true,
+    emptyBody: data.emptyBody === true
   };
 }
 
