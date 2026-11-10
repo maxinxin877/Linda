@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import WorkflowOutputFields from "./WorkflowOutputFields";
 import type { WorkflowNode as WorkflowNodeType } from "../../types/workflow";
+import { getModelConfigs, type ModelConfig } from "../../api/agents";
 
 type NodeConfigPanelProps = {
   node: WorkflowNodeType;
@@ -8,12 +10,47 @@ type NodeConfigPanelProps = {
   onClose: () => void;
 };
 
+let chatModelCache: ModelConfig[] | null = null;
+
+function useChatModels() {
+  const [models, setModels] = useState<ModelConfig[]>(chatModelCache ?? []);
+  const [loading, setLoading] = useState(chatModelCache === null);
+
+  useEffect(() => {
+    if (chatModelCache) return;
+    let cancelled = false;
+    getModelConfigs()
+      .then((page) => {
+        const chatOnly = (page.items ?? page.list ?? []).filter(
+          (item) => item.modelType === "chat"
+        );
+        chatModelCache = chatOnly;
+        if (!cancelled) setModels(chatOnly);
+      })
+      .catch(() => {
+        if (!cancelled) setModels([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return { models, loading };
+}
+
 export default function NodeConfigPanel({
   node,
   title,
   onUpdate,
   onClose,
 }: NodeConfigPanelProps) {
+  const { models, loading } = useChatModels();
+  const selectedModelId =
+    "modelConfigId" in node.data ? (node.data.modelConfigId ?? "") : "";
+
   return (
     <aside className="node-drawer">
       <div className="node-drawer__header">
@@ -36,15 +73,34 @@ export default function NodeConfigPanel({
       <div className="node-drawer__content">
         {node.type === "llm" && (
           <>
-            <label>模型</label>
-            <input
-              type="text"
-              value={node.data.model ?? ""}
-              placeholder="请输入模型名称"
-              onChange={(event) =>
-                onUpdate(node.id, "model", event.target.value)
-              }
-            />
+            <label>模型配置</label>
+            <select
+              value={selectedModelId}
+              disabled={loading}
+              onChange={(event) => {
+                const modelConfigId = event.target.value || undefined;
+                const selectedModel = models.find((item) => item.id === modelConfigId);
+                onUpdate(node.id, "modelConfigId", modelConfigId);
+                onUpdate(node.id, "model", selectedModel?.modelName ?? "");
+              }}
+            >
+              <option value="">{loading ? "正在加载模型…" : "请选择模型配置"}</option>
+              {models.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} · {item.modelName}
+                </option>
+              ))}
+            </select>
+            {!loading && models.length === 0 && (
+              <p className="node-drawer__hint">
+                暂无可用对话模型，请先在「模型管理」中创建并启用模型配置。
+              </p>
+            )}
+            {!loading && models.length > 0 && !selectedModelId && (
+              <p className="node-drawer__hint node-drawer__hint--warn">
+                当前节点未绑定模型配置，运行前请选择模型。
+              </p>
+            )}
 
             <label>System Prompt</label>
             <textarea

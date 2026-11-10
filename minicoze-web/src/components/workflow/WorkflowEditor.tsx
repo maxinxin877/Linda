@@ -309,7 +309,7 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
         inputs: []
       },
       llm: {
-        model: 'deepseek-v4-pro',
+        model: '',
         systemPrompt: '',
         userPrompt: '',
         outputs: [

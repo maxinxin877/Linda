@@ -40,6 +40,7 @@ const backendExample = `{
         "type": "llm",
         "position": { "x": 350, "y": 200 },
         "data": {
+          "modelConfigId": "1900000000000002001",
           "model": "deepseek-v4-pro",
           "systemPrompt": "你是一个天气助手",
           "userPrompt": "{{start_node.city}}的天气如何？请简短回答。",
@@ -105,6 +106,8 @@ assert.equal(
   exported.nodes[1].data.userPrompt,
   "{{start_node.city}}的天气如何？请简短回答。",
 );
+assert.equal(exported.nodes[1].data.modelConfigId, "1900000000000002001");
+assert.equal(exported.nodes[1].data.model, "deepseek-v4-pro");
 assert.equal(exported.nodes[2].data.inputs[0].value, "{{start_node.city}}");
 assert.equal(exported.nodes[3].data.outputs[0].value, "{{plugin_node.output}}");
 
@@ -121,6 +124,7 @@ const legacyDefinition = normalizeWorkflowDefinition({
           ...node,
           data: {
             ...node.data,
+            modelConfigId: undefined,
             inputs: [{ name: "legacy_input", value: "{{start_node.city}}" }],
           },
         }
@@ -131,6 +135,34 @@ const legacyDefinition = normalizeWorkflowDefinition({
 assert.deepEqual(legacyDefinition.nodes[1].data.inputs, [
   { name: "legacy_input", value: "{{start_node.city}}" },
 ]);
+assert.equal(legacyDefinition.nodes[1].data.modelConfigId, undefined);
+assert.equal(legacyDefinition.nodes[1].data.model, "deepseek-v4-pro");
+
+const changedModelNodes = runtimeNodes.map((node) =>
+  node.type === "llm"
+    ? {
+        ...node,
+        data: {
+          ...node.data,
+          modelConfigId: "1900000000000002999",
+          model: "deepseek-chat",
+        },
+      }
+    : node,
+);
+const changedModelDefinition = serializeWorkflowDefinition(
+  changedModelNodes,
+  imported.edges,
+);
+
+assert.equal(
+  normalizeWorkflowDefinition(changedModelDefinition).nodes[1].data.modelConfigId,
+  "1900000000000002999",
+);
+assert.equal(
+  normalizeWorkflowDefinition(changedModelDefinition).nodes[1].data.model,
+  "deepseek-chat",
+);
 
 const defaultDefinition = createDefaultWorkflowDefinition();
 
@@ -145,6 +177,8 @@ assert.deepEqual(
     ["node_2", "node_3"],
   ],
 );
+assert.equal(defaultDefinition.nodes[1].data.modelConfigId, undefined);
+assert.equal(defaultDefinition.nodes[1].data.model, "");
 assert.deepEqual(
   serializeWorkflowDefinition(defaultDefinition.nodes, defaultDefinition.edges),
   defaultDefinition,

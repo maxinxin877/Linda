@@ -46,7 +46,7 @@ export function createDefaultWorkflowDefinition(): WorkflowDefinition {
         type: "llm",
         position: { x: 350, y: 200 },
         data: {
-          model: "deepseek-v4-pro",
+          model: "",
           systemPrompt: "你是一个工作流助手",
           userPrompt: "{{node_1.input}}",
           outputs: [{ name: "output", type: "string" }],
@@ -209,6 +209,15 @@ function normalizeNodeData(
     case "llm":
       return {
         ...value,
+        ...(value.modelConfigId === undefined
+          ? {}
+          : {
+              modelConfigId: readString(
+                value.modelConfigId,
+                "modelConfigId",
+                `${context}.data`,
+              ),
+            }),
         model:
           readOptionalString(value.model, "model", `${context}.data`) ?? "",
         systemPrompt:

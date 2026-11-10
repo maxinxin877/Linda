@@ -655,6 +655,21 @@
   font-weight: 600;
 }
 
+.node-drawer__hint {
+  margin: -2px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f7f2f5;
+  color: #81727c;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.node-drawer__hint--warn {
+  background: #fff1f4;
+  color: #c45472;
+}
+
 /* 配置抽屉下拉框 */
 .node-drawer select,
 .start-input-item select {

@@ -27,6 +27,9 @@ export type StartNodeData = {
 
 export type LlmNodeData = {
   label?: string;
+  /** 模型配置 ID；后端执行 LlmNodeExecutor 时使用该字段。 */
+  modelConfigId?: string;
+  /** 模型名称，仅用于节点展示，不能代替 modelConfigId。 */
   model: string;
   systemPrompt: string;
   userPrompt: string;
