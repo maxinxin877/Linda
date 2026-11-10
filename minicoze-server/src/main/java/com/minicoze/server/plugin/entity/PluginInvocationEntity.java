@@ -4,8 +4,8 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.minicoze.server.common.mybatis.JsonNodeTypeHandler;
 import java.time.LocalDateTime;
 
 
@@ -23,10 +23,10 @@ public class PluginInvocationEntity {
     private String toolCode;
     private String status;
 
-    @TableField(typeHandler = JacksonTypeHandler.class)
+    @TableField(typeHandler = JsonNodeTypeHandler.class)
     private JsonNode argsSummary;
 
-    @TableField(typeHandler = JacksonTypeHandler.class)
+    @TableField(typeHandler = JsonNodeTypeHandler.class)
     private JsonNode outputSummary;
 
     private String errorSummary;
