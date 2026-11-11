@@ -20,7 +20,7 @@ public class WorkflowServiceTest {
     @BeforeEach
     public void setUp() {
         objectMapper = new ObjectMapper();
-        workflowService = new WorkflowServiceImpl(null, null, objectMapper, null);
+        workflowService = new WorkflowServiceImpl(null, null, null, objectMapper, null);
     }
 
     @Test

@@ -71,7 +71,7 @@ public class WorkflowEngine {
                     currentNode.setData(objectMapper.readTree(resolvedDataStr));
                 }
 
-                String output = executor.execute(currentNode, currentInput, traceId);
+                String output = executor.execute(currentNode, currentInput, traceId, agentId);
 
                 nodeEntity.setOutput(objectMapper.valueToTree(output));
                 nodeEntity.setStatus("success");

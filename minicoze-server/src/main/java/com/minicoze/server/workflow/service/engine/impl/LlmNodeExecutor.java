@@ -51,7 +51,7 @@ public class LlmNodeExecutor implements NodeExecutor {
     }
 
     @Override
-    public String execute(CanvasGraphDTO.Node node, String inputData, String traceId) {
+    public String execute(CanvasGraphDTO.Node node, String inputData, String traceId, String agentId) {
         try {
             String prompt = "";
             String systemPrompt = "";
