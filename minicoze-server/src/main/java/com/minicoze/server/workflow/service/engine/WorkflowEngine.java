@@ -12,10 +12,27 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+/**
+ * 工作流执行引擎：按拓扑序逐个执行节点，条件分支未命中的子图记为 skipped。
+ *
+ * <p>数据流：每个节点拿「上一个实际执行节点的输出」当输入（线性），
+ * 变量引用 {@code {{nodeId.field}}} 则可以从上下文里取任意已执行节点的输出。
+ *
+ * <p>条件节点是例外：它只做路由，<b>不推进</b>当前输入 —— 否则下游节点会拿到
+ * {@code {"branch":"true"}} 这种没有业务含义的数据当输入。
+ *
+ * <p>跳过语义：条件节点执行后，把「未命中出口」下游、且不在「命中出口」下游的节点
+ * 全部记为 skipped，并从后续拓扑排序中摘掉。v2 约定每条分支各自走到自己的 end，
+ * 因此不做跨分支汇聚的数据合并；将来引入汇聚节点时需要在这里扩展。
+ */
 @Component
 public class WorkflowEngine {
 
@@ -23,6 +40,9 @@ public class WorkflowEngine {
 
     /** error_message 列是 VARCHAR(1000)，落库前必须截断 */
     private static final int ERROR_MESSAGE_MAX_LENGTH = 1000;
+
+    private static final String TYPE_CONDITION = "condition";
+    private static final String STATUS_SKIPPED = "skipped";
 
     private final NodeExecutorFactory executorFactory;
     private final ObjectMapper objectMapper;
@@ -35,29 +55,41 @@ public class WorkflowEngine {
     }
 
     public JsonNode runWorkflow(CanvasGraphDTO graph, JsonNode initialInput, String traceId, Long runId, String agentId) {
-        List<String> executionOrder = DagParser.getExecutionOrder(graph);
+        // 图级校验只做一次：单起点 + 无环。分支裁剪后的子图不再适用「单起点」规则，
+        // 所以绝不能把这两条塞进下面的循环里。
+        DagParser.assertSingleStart(graph);
+        DagParser.getExecutionOrder(graph);
+
         Map<String, String> context = new HashMap<>();
+        Set<String> executed = new LinkedHashSet<>();
+        Set<String> skipped = new LinkedHashSet<>();
+
         String currentInput = initialInput != null ? initialInput.toString() : "{}";
 
-        if (!executionOrder.isEmpty()) {
-            context.put(executionOrder.get(0), currentInput);
-        }
+        while (true) {
+            List<String> order = DagParser.getExecutionOrder(graph, skipped);
 
-        System.out.println("========== 工作流开始执行 ==========");
-        System.out.println("执行顺序: " + executionOrder);
+            String nextNodeId = null;
+            for (String id : order) {
+                if (!executed.contains(id)) {
+                    nextNodeId = id;
+                    break;
+                }
+            }
+            if (nextNodeId == null) {
+                break;
+            }
 
-        for (String nodeId : executionOrder) {
-            CanvasGraphDTO.Node currentNode = findNodeById(graph, nodeId);
+            CanvasGraphDTO.Node currentNode = findNodeById(graph, nextNodeId);
             NodeExecutor executor = executorFactory.getExecutor(currentNode.getType());
 
-            System.out.println("正在执行节点: [" + currentNode.getType() + "] " + nodeId);
+            log.info("工作流节点开始执行 nodeId={} nodeType={} traceId={}", nextNodeId, currentNode.getType(), traceId);
 
             WorkflowRunNodeEntity nodeEntity = new WorkflowRunNodeEntity();
             nodeEntity.setRunId(runId);
-            nodeEntity.setNodeId(nodeId);
+            nodeEntity.setNodeId(nextNodeId);
             nodeEntity.setNodeType(currentNode.getType());
             nodeEntity.setInput(objectMapper.valueToTree(currentInput));
-
             nodeEntity.setStatus("running");
             nodeEntity.setStartedAt(LocalDateTime.now());
             nodeMapper.insert(nodeEntity);
@@ -75,25 +107,137 @@ public class WorkflowEngine {
 
                 nodeEntity.setOutput(objectMapper.valueToTree(output));
                 nodeEntity.setStatus("success");
-                nodeEntity.setDurationMs((int)(System.currentTimeMillis() - startTime));
+                nodeEntity.setDurationMs((int) (System.currentTimeMillis() - startTime));
                 nodeEntity.setEndedAt(LocalDateTime.now());
                 nodeMapper.updateById(nodeEntity);
 
-                context.put(nodeId, output);
-                currentInput = output;
+                context.put(nextNodeId, output);
+                executed.add(nextNodeId);
+
+                if (TYPE_CONDITION.equals(currentNode.getType())) {
+                    markSkippedBranch(graph, nextNodeId, output, executed, skipped);
+                } else {
+                    currentInput = output;
+                }
 
             } catch (BusinessException e) {
-                // 🔴 修正：业务异常以前直接 rethrow，节点行永远停在 running（悬挂）
+                // 业务异常以前直接 rethrow，节点行永远停在 running（悬挂）
                 markNodeFailed(nodeEntity, startTime, traceId, e);
+                writeSkippedRows(runId, graph, skipped, executed);
                 throw e;
             } catch (Exception e) {
                 markNodeFailed(nodeEntity, startTime, traceId, e);
-                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "节点执行失败 [" + nodeId + "]: " + e.getMessage());
+                writeSkippedRows(runId, graph, skipped, executed);
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "节点执行失败 [" + nextNodeId + "]: " + e.getMessage());
             }
         }
 
-        System.out.println("========== 工作流执行完毕 ==========");
+        // 分支未命中的节点补一行 skipped：前端按行渲染状态，不用自己算「哪些节点没出现」
+        writeSkippedRows(runId, graph, skipped, executed);
+
+        log.info("工作流执行完毕 runId={} executed={} skipped={}", runId, executed, skipped);
         return parseToJsonNode(currentInput);
+    }
+
+    /**
+     * 记录条件分支的跳过集合。
+     *
+     * <p>规则：跑到「未命中出口」下游、且不在「命中出口」下游的节点，全部跳过。
+     * 减去命中侧是为了兼容「两条分支后来汇合到同一节点」的画法 —— v2 虽然约定每条分支
+     * 各自接 end，但用户很可能这么做，不能让汇合点被误跳。
+     */
+    private void markSkippedBranch(CanvasGraphDTO graph, String conditionNodeId, String output,
+                                   Set<String> executed, Set<String> skipped) {
+        String takenPort = parseBranch(output);
+        if (takenPort == null) {
+            log.warn("条件节点未输出 branch，无法裁剪分支 conditionNodeId={}", conditionNodeId);
+            return;
+        }
+        String otherPort = "true".equals(takenPort) ? "false" : "true";
+
+        Set<String> takenSide = downstreamOf(graph, conditionNodeId, takenPort);
+        Set<String> otherSide = downstreamOf(graph, conditionNodeId, otherPort);
+
+        int added = 0;
+        for (String nodeId : otherSide) {
+            if (executed.contains(nodeId) || takenSide.contains(nodeId)) {
+                continue;
+            }
+            if (skipped.add(nodeId)) {
+                added++;
+            }
+        }
+        log.info("条件分支裁剪 conditionNodeId={} takenPort={} skippedNodes={} (新增 {})",
+                conditionNodeId, takenPort, skipped, added);
+    }
+
+    /** 从条件节点的指定出口出发，收集所有可达下游节点（含间接） */
+    private Set<String> downstreamOf(CanvasGraphDTO graph, String conditionNodeId, String port) {
+        Set<String> visited = new LinkedHashSet<>();
+        Deque<String> stack = new ArrayDeque<>();
+        List<CanvasGraphDTO.Edge> edges = graph.getEdges() == null ? List.of() : graph.getEdges();
+
+        for (CanvasGraphDTO.Edge edge : edges) {
+            if (conditionNodeId.equals(edge.getSource()) && port.equals(edge.getSourceHandle())) {
+                stack.push(edge.getTarget());
+            }
+        }
+        while (!stack.isEmpty()) {
+            String nodeId = stack.pop();
+            if (!visited.add(nodeId)) {
+                continue;
+            }
+            for (CanvasGraphDTO.Edge edge : edges) {
+                if (nodeId.equals(edge.getSource())) {
+                    stack.push(edge.getTarget());
+                }
+            }
+        }
+        return visited;
+    }
+
+    private String parseBranch(String output) {
+        if (output == null || output.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(output);
+            JsonNode branch = node == null ? null : node.get("branch");
+            if (branch == null || branch.isNull()) {
+                return null;
+            }
+            String value = branch.asText();
+            return "true".equals(value) || "false".equals(value) ? value : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 为跳过集合里的节点补记录；已执行的不补，持久化失败只告警不影响主流程 */
+    private void writeSkippedRows(Long runId, CanvasGraphDTO graph, Set<String> skipped, Set<String> executed) {
+        if (skipped == null || skipped.isEmpty()) {
+            return;
+        }
+        for (String nodeId : skipped) {
+            if (executed.contains(nodeId)) {
+                continue;
+            }
+            try {
+                CanvasGraphDTO.Node node = findNodeById(graph, nodeId);
+                WorkflowRunNodeEntity entity = new WorkflowRunNodeEntity();
+                entity.setRunId(runId);
+                entity.setNodeId(nodeId);
+                entity.setNodeType(node.getType());
+                entity.setStatus(STATUS_SKIPPED);
+                entity.setDurationMs(0);
+                LocalDateTime now = LocalDateTime.now();
+                entity.setStartedAt(now);
+                entity.setEndedAt(now);
+                nodeMapper.insert(entity);
+            } catch (Exception e) {
+                log.warn("跳过节点落库失败 runId={} nodeId={}", runId, nodeId, e);
+            }
+        }
     }
 
     /**
@@ -101,16 +245,13 @@ public class WorkflowEngine {
      *
      * <p>为什么要分成两处：
      * <ul>
-     *   <li><b>数据库</b>：error_message 是 VARCHAR(1000)，只能存摘要，用于列表展示与快速定位；</li>
-     *   <li><b>日志</b>：完整 message 与堆栈，用于事后追查 —— 截断丢掉的那部分只在这里能找回。</li>
+     *   <li>数据库：error_message 是 VARCHAR(1000)，只能存摘要，用于列表展示与快速定位；</li>
+     *   <li>日志：完整 message 与堆栈，用于事后追查 —— 截断丢掉的那部分只在这里能找回。</li>
      * </ul>
      *
-     * <p>异常分级：
-     * <ul>
-     *   <li>BusinessException 属于「预期内的业务失败」（工具不存在、参数非法），用 WARN，
-     *       打完整 message 但不打堆栈，避免日志被无意义的栈刷屏；</li>
-     *   <li>其他异常属于「预期外的系统故障」，用 ERROR 并带堆栈。</li>
-     * </ul>
+     * <p>异常分级：业务异常属于「预期内的业务失败」（工具不存在、参数非法），用 WARN，
+     * 打完整 message 但不打堆栈，避免日志被无意义的栈刷屏；
+     * 其他异常属于「预期外的系统故障」，用 ERROR 并带堆栈。
      */
     private void markNodeFailed(WorkflowRunNodeEntity nodeEntity, long startTime, String traceId, Throwable error) {
         long costMs = System.currentTimeMillis() - startTime;
@@ -119,7 +260,6 @@ public class WorkflowEngine {
                 : (error.getMessage() != null ? error.getMessage() : error.toString());
         String summary = truncate(rawMessage);
 
-        // ① 全文进日志：这里不截断，message 有多长就记多长
         if (error instanceof BusinessException) {
             log.warn("节点执行失败(业务异常) nodeId={} nodeType={} traceId={} costMs={} msgLen={} msg={}",
                     nodeEntity.getNodeId(), nodeEntity.getNodeType(), traceId,
@@ -130,7 +270,6 @@ public class WorkflowEngine {
                     costMs, rawMessage == null ? 0 : rawMessage.length(), error);
         }
 
-        // ② 摘要落库：消除 running 悬挂；超长会让 updateById 自己失败，所以必须截断
         nodeEntity.setStatus("failed");
         nodeEntity.setErrorMessage(summary);
         nodeEntity.setDurationMs((int) costMs);
@@ -164,15 +303,15 @@ public class WorkflowEngine {
         try {
             JsonNode node = objectMapper.readTree(output);
             if (node != null && node.isObject()) {
-                // 🌟 核心修复：遍历对象的字段，如果发现某个字段的值是 JSON 字符串，自动再解析一次！
+                // 遍历对象的字段，如果发现某个字段的值是 JSON 字符串，自动再解析一次
                 com.fasterxml.jackson.databind.node.ObjectNode objNode = (com.fasterxml.jackson.databind.node.ObjectNode) node;
                 objNode.fields().forEachRemaining(entry -> {
                     String val = entry.getValue().asText();
                     if (val != null && val.trim().startsWith("{") && val.trim().endsWith("}")) {
                         try {
-                            // 尝试把转义的字符串重新解析成 JSON 对象
                             objNode.set(entry.getKey(), objectMapper.readTree(val));
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                        }
                     }
                 });
                 return objNode;
@@ -190,6 +329,9 @@ public class WorkflowEngine {
     }
 
     private CanvasGraphDTO.Node findNodeById(CanvasGraphDTO graph, String id) {
-        return graph.getNodes().stream().filter(n -> n.getId().equals(id)).findFirst().orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "节点不存在: " + id));
+        return graph.getNodes().stream()
+                .filter(n -> n.getId().equals(id))
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "节点不存在: " + id));
     }
 }

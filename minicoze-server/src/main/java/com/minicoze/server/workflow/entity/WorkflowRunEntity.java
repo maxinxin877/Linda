@@ -30,6 +30,12 @@ public class WorkflowRunEntity {
     private LocalDateTime startedAt;
     private LocalDateTime endedAt;
 
+    /** 本次运行所有模型调用的 token 汇总；没有模型调用时为 null（区分 0 与「没调模型」） */
+    private Integer promptTokens;
+    private Integer completionTokens;
+    private Integer totalTokens;
+    private Integer modelCalls;
+
     // ===== getter / setter =====
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -55,4 +61,13 @@ public class WorkflowRunEntity {
     public void setStartedAt(LocalDateTime startedAt) { this.startedAt = startedAt; }
     public LocalDateTime getEndedAt() { return endedAt; }
     public void setEndedAt(LocalDateTime endedAt) { this.endedAt = endedAt; }
+
+    public Integer getPromptTokens() { return promptTokens; }
+    public void setPromptTokens(Integer promptTokens) { this.promptTokens = promptTokens; }
+    public Integer getCompletionTokens() { return completionTokens; }
+    public void setCompletionTokens(Integer completionTokens) { this.completionTokens = completionTokens; }
+    public Integer getTotalTokens() { return totalTokens; }
+    public void setTotalTokens(Integer totalTokens) { this.totalTokens = totalTokens; }
+    public Integer getModelCalls() { return modelCalls; }
+    public void setModelCalls(Integer modelCalls) { this.modelCalls = modelCalls; }
 }
