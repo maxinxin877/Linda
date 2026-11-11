@@ -11,8 +11,10 @@ import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
 import com.minicoze.server.workflow.entity.WorkflowEntity;
 import com.minicoze.server.workflow.entity.WorkflowRunEntity;
+import com.minicoze.server.workflow.entity.WorkflowRunNodeEntity;
 import com.minicoze.server.workflow.mapper.WorkflowMapper;
 import com.minicoze.server.workflow.mapper.WorkflowRunMapper;
+import com.minicoze.server.workflow.mapper.WorkflowRunNodeMapper;
 import com.minicoze.server.workflow.service.WorkflowService;
 import com.minicoze.server.workflow.service.engine.VariableResolver;
 import com.minicoze.server.workflow.service.engine.WorkflowEngine;
@@ -28,12 +30,15 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     private final WorkflowMapper workflowMapper;
     private final WorkflowRunMapper workflowRunMapper;
+    private final WorkflowRunNodeMapper workflowRunNodeMapper;
     private final ObjectMapper objectMapper;
     private final WorkflowEngine workflowEngine;
 
-    public WorkflowServiceImpl(WorkflowMapper workflowMapper, WorkflowRunMapper workflowRunMapper, ObjectMapper objectMapper, WorkflowEngine workflowEngine) {
+    public WorkflowServiceImpl(WorkflowMapper workflowMapper, WorkflowRunMapper workflowRunMapper,
+            WorkflowRunNodeMapper workflowRunNodeMapper, ObjectMapper objectMapper, WorkflowEngine workflowEngine) {
         this.workflowMapper = workflowMapper;
         this.workflowRunMapper = workflowRunMapper;
+        this.workflowRunNodeMapper = workflowRunNodeMapper;
         this.objectMapper = objectMapper;
         this.workflowEngine = workflowEngine;
     }
@@ -153,6 +158,9 @@ public class WorkflowServiceImpl implements WorkflowService {
             data.put("runId", runEntity.getId());
             data.put("success", true);
             data.put("result", result != null ? result : objectMapper.createObjectNode());
+            // 节点明细随运行结果一起返回：前端 RunResultPanel 早就在解析 nodeResults，
+            // 一期只返 {runId,success,result}，那段「节点执行详情」从来没渲染过。
+            data.put("nodeResults", loadNodeResults(runEntity.getId()));
             return data;
         } catch (BusinessException e) {
             runEntity.setStatus("failed");
@@ -211,6 +219,36 @@ public class WorkflowServiceImpl implements WorkflowService {
         map.put("description", w.getDescription() != null ? w.getDescription() : "");
         map.put("inputSchema", w.getInputSchema());
         return map;
+    }
+
+    /**
+     * 把本次运行的节点流水组装成前端可直接渲染的数组。
+     *
+     * <p>字段名与前端 {@code summarizeWorkflowRunResult} 对齐（它认 nodeResults /
+     * nodeExecutions / executions 三个候选，取第一个命中）；输入输出保留 JsonNode，
+     * 让前端拿到结构化对象而不是转义过的字符串。
+     */
+    private List<Map<String, Object>> loadNodeResults(Long runId) {
+        List<WorkflowRunNodeEntity> nodes = workflowRunNodeMapper.selectList(
+                new LambdaQueryWrapper<WorkflowRunNodeEntity>()
+                        .eq(WorkflowRunNodeEntity::getRunId, runId)
+                        .orderByAsc(WorkflowRunNodeEntity::getId));
+
+        List<Map<String, Object>> results = new ArrayList<>(nodes.size());
+        for (WorkflowRunNodeEntity node : nodes) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("nodeId", node.getNodeId());
+            item.put("nodeType", node.getNodeType());
+            item.put("status", node.getStatus());
+            item.put("durationMs", node.getDurationMs());
+            item.put("input", node.getInput());
+            item.put("output", node.getOutput());
+            item.put("errorMessage", node.getErrorMessage());
+            item.put("startedAt", node.getStartedAt());
+            item.put("endedAt", node.getEndedAt());
+            results.add(item);
+        }
+        return results;
     }
 
     /**
