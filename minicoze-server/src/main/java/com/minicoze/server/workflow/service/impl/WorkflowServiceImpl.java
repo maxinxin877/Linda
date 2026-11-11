@@ -3,6 +3,8 @@ package com.minicoze.server.workflow.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.security.CurrentUserHolder;
@@ -56,7 +58,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         entity.setName(request.getName());
         entity.setDescription(request.getDescription());
         entity.setDefinition(request.getDefinition());
-        entity.setInputSchema(request.getInputSchema());
+        entity.setInputSchema(resolveInputSchema(request.getInputSchema(), request.getDefinition()));
         entity.setStatus("draft");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
@@ -100,7 +102,12 @@ public class WorkflowServiceImpl implements WorkflowService {
         if (request.getName() != null) entity.setName(request.getName());
         if (request.getDescription() != null) entity.setDescription(request.getDescription());
         if (request.getDefinition() != null) entity.setDefinition(request.getDefinition());
-        if (request.getInputSchema() != null) entity.setInputSchema(request.getInputSchema());
+        if (request.getInputSchema() != null) {
+            entity.setInputSchema(request.getInputSchema());
+        } else if (request.getDefinition() != null) {
+            // 画布变了就重算入参说明：它是 start.inputs 的派生值，不允许出现两份互相漂移的定义
+            entity.setInputSchema(deriveInputSchema(request.getDefinition()));
+        }
         if (request.getStatus() != null) {
             entity.setStatus(request.getStatus());
         }
@@ -249,6 +256,91 @@ public class WorkflowServiceImpl implements WorkflowService {
             results.add(item);
         }
         return results;
+    }
+
+    /**
+     * 入参说明（inputSchema）优先取请求里显式传的；没传就由画布派生。
+     *
+     * <p>为什么要派生：这份 schema 是给核心 E 装配工具用的（它读 inputSchema 生成
+     * tool.parameters）。让人手写第二份，必然与 start 节点的 inputs 漂移 ——
+     * 一期的实际状态就是 input_schema 列永远是 null，模型只能无参调用（见 docs/42）。
+     */
+    private JsonNode resolveInputSchema(JsonNode explicitSchema, JsonNode definition) {
+        if (explicitSchema != null) {
+            return explicitSchema;
+        }
+        return definition == null ? null : deriveInputSchema(definition);
+    }
+
+    /**
+     * 从 start 节点的 inputs 生成 JSON Schema。
+     *
+     * <p>type 映射把 file 归到 string：工作流运行入参目前不接受文件二进制，
+     * 给 string 至少不会让模型以为要传一个对象。
+     * 没有 start 节点 / 没有 inputs 时返回空 properties，与核心 E 的空 schema 口径一致。
+     */
+    private JsonNode deriveInputSchema(JsonNode definition) {
+        ObjectNode schema = objectMapper.createObjectNode();
+        schema.put("type", "object");
+        ObjectNode properties = schema.putObject("properties");
+        ArrayNode required = objectMapper.createArrayNode();
+
+        JsonNode nodes = definition.get("nodes");
+        if (nodes != null && nodes.isArray()) {
+            for (JsonNode node : nodes) {
+                if (!"start".equals(readText(node, "type"))) {
+                    continue;
+                }
+                JsonNode inputs = node.path("data").path("inputs");
+                if (!inputs.isArray()) {
+                    continue;
+                }
+                for (JsonNode field : inputs) {
+                    String name = readText(field, "name");
+                    if (name == null) {
+                        continue;
+                    }
+                    ObjectNode property = properties.putObject(name);
+                    property.put("type", jsonSchemaType(readText(field, "type")));
+                    String description = readText(field, "description");
+                    if (description != null) {
+                        property.put("description", description);
+                    }
+                    if (field.path("required").asBoolean(false)) {
+                        required.add(name);
+                    }
+                }
+            }
+        }
+
+        if (!required.isEmpty()) {
+            schema.set("required", required);
+        }
+        return schema;
+    }
+
+    /** 画布里的 type 是用户可读类型；JSON Schema 只认标准的那几个 */
+    private static String jsonSchemaType(String workflowType) {
+        if ("number".equals(workflowType)) {
+            return "number";
+        }
+        if ("boolean".equals(workflowType)) {
+            return "boolean";
+        }
+        // string / file / 未知类型一律按字符串
+        return "string";
+    }
+
+    private static String readText(JsonNode node, String field) {
+        if (node == null) {
+            return null;
+        }
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        String text = value.asText();
+        return (text == null || text.isBlank()) ? null : text.trim();
     }
 
     /**
