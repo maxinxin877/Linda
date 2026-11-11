@@ -14,6 +14,7 @@ import com.minicoze.server.workflow.entity.WorkflowRunEntity;
 import com.minicoze.server.workflow.mapper.WorkflowMapper;
 import com.minicoze.server.workflow.mapper.WorkflowRunMapper;
 import com.minicoze.server.workflow.service.WorkflowService;
+import com.minicoze.server.workflow.service.engine.VariableResolver;
 import com.minicoze.server.workflow.service.engine.WorkflowEngine;
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
@@ -43,6 +44,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         if (count > 0) throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT, "工作流 code 已存在");
 
         validateInputSchema(request.getInputSchema());
+        validateDefinitionReferences(request.getDefinition());
 
         WorkflowEntity entity = new WorkflowEntity();
         entity.setCode(request.getCode());
@@ -86,6 +88,7 @@ public class WorkflowServiceImpl implements WorkflowService {
     @Override
     public WorkflowDetailVO updateWorkflow(String workflowId, UpdateWorkflowRequestDTO request) {
         validateInputSchema(request.getInputSchema());
+        validateDefinitionReferences(request.getDefinition());
 
         // 🔴 调用了 getEntityOrThrow，里面会自动校验越权
         WorkflowEntity entity = getEntityOrThrow(workflowId);
@@ -208,6 +211,43 @@ public class WorkflowServiceImpl implements WorkflowService {
         map.put("description", w.getDescription() != null ? w.getDescription() : "");
         map.put("inputSchema", w.getInputSchema());
         return map;
+    }
+
+    /**
+     * 保存时校验画布里的变量引用是否都指向真实存在的节点。
+     *
+     * <p>等到运行时才报「节点尚未执行」已经太晚：用户保存的那一刻就写了一个不存在的 id，
+     * 应该当场拒绝并指出是哪个节点引用了谁。只校验「被引用的节点是否存在」，
+     * 不校验拓扑顺序 —— 引用后置节点同样跑不通，但那是运行时语义，先不在这里拦。
+     */
+    private void validateDefinitionReferences(JsonNode definition) {
+        if (definition == null || !definition.isObject()) {
+            return;
+        }
+        JsonNode nodes = definition.get("nodes");
+        if (nodes == null || !nodes.isArray() || nodes.isEmpty()) {
+            return;
+        }
+
+        Set<String> nodeIds = new LinkedHashSet<>();
+        for (JsonNode node : nodes) {
+            if (node.hasNonNull("id")) {
+                nodeIds.add(node.get("id").asText());
+            }
+        }
+
+        for (JsonNode node : nodes) {
+            JsonNode data = node.get("data");
+            if (data == null || data.isNull()) {
+                continue;
+            }
+            Set<String> unknown = VariableResolver.findUnknownNodes(data.toString(), nodeIds);
+            if (!unknown.isEmpty()) {
+                String nodeId = node.hasNonNull("id") ? node.get("id").asText() : "(无 id)";
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "节点 [" + nodeId + "] 引用了画布上不存在的节点: " + String.join("、", unknown));
+            }
+        }
     }
 
     /**
