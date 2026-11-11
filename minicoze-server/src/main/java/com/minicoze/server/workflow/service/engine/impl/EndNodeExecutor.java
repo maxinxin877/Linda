@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 public class EndNodeExecutor implements NodeExecutor {
 
     @Override
-    public String execute(CanvasGraphDTO.Node node, String inputData, String traceId) {
+    public String execute(CanvasGraphDTO.Node node, String inputData, String traceId, String agentId) {
         return inputData;
     }
 
