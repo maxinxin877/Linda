@@ -55,14 +55,23 @@ public class PluginServiceImpl implements PluginService {
     @Value("${minicoze.ai.base-url}")
     private String aiBaseUrl;
 
-    // 定义内置工具白名单（根据朱涛的文档）
+    /**
+     * 内置工具白名单，比对的是 {@code plugin_tool.code}（裸 tool.code）。
+     *
+     * 此前这里混着写：前 4 项是 system__get_current_time 这种「看着像完整工具名、
+     * 实际是 tool.code 恰好长这样」的值，后 2 项是裸 code。V1.5.6 统一了
+     * tool.code 命名（去掉自带的 ${plugin.code}__ 前缀），这里必须同步，
+     * 否则新增内置工具会被判成非内置而拒绝（报「一期系统暂不支持自定义工具」）。
+     *
+     * 拼接规则见 docs/46：模型看到的完整工具名 = {@code plugin.code + "__" + tool.code}。
+     */
     private static final List<String> BUILT_IN_TOOLS = Arrays.asList(
-            "system__get_current_time",
-            "system__echo_text",
-            "weather__get_weather",
-            "search__web_search",
-            "http_request",
-            "math_calculator"
+            "get_current_time",
+            "echo_text",
+            "get_weather",
+            "web_search",
+            "request",
+            "calculator"
     );
 
     public PluginServiceImpl(PluginMapper pluginMapper, PluginToolMapper toolMapper,

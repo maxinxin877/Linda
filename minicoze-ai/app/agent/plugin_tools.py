@@ -124,7 +124,10 @@ class SearchTool(BaseTool):
 
 # ==================== 🔴 新增：计算器工具 ====================
 class CalculatorTool(BaseTool):
-    name = "math__calculator"
+    # 模型看到的完整工具名 = ${plugin.code}__${tool.code} = math_calculator__calculator。
+    # 原来写成 math__calculator，与 plugin.code 拼起来会变成
+    # math_calculator__math__calculator（同一个词重复），见 docs/46。
+    name = "math_calculator__calculator"
     description = "四则运算与常用科学计算，支持表达式传入。"
     parameters = {
         "type": "object",
@@ -147,7 +150,8 @@ class CalculatorTool(BaseTool):
 
 # ==================== 🔴 新增：HTTP 请求工具 ====================
 class HttpRequestTool(BaseTool):
-    name = "http__request"
+    # 同 CalculatorTool：完整工具名 = http_request__request
+    name = "http_request__request"
     description = "向指定地址发起一次 HTTP 请求，返回状态码与响应体，供 Agent 调用自建服务。"
     parameters = {
         "type": "object",
@@ -171,13 +175,27 @@ class HttpRequestTool(BaseTool):
             return {"error": f"请求失败: {str(e)}"}
 
 
-# 统一注册所有工具
-AVAILABLE_TOOLS = {
+# 统一注册所有工具。
+#
+# 🔴 键必须与「Java 下发的完整工具名」${plugin.code}__${tool.code} 逐字一致：
+#    chat_routes 组装 function schema 时用这个完整名。
+#
+# 🔴 同时注册一份**裸 tool.code** 别名：plugin_routes 的
+#    POST /ai/tools/{tool_code}/invoke 收的是裸 code（Java 侧
+#    PluginServiceImpl 拼的路径是 /ai/tools/{toolCode}/invoke），
+#    与完整名不是同一个键。只留完整名会让核心 F 的调用 404。
+#    两条路径指向同一个工具实例，不会出现两份状态。
+_BASE_TOOLS = {
     "system__get_current_time": TimeTool(),
     "system__echo_text": EchoTool(),
     "weather__get_weather": WeatherTool(),
     "search__web_search": SearchTool(),
-    # 🔴 注册新增的两个工具
-    "math__calculator": CalculatorTool(),
-    "http__request": HttpRequestTool()
+    "math_calculator__calculator": CalculatorTool(),
+    "http_request__request": HttpRequestTool(),
+}
+
+AVAILABLE_TOOLS = {
+    **_BASE_TOOLS,
+    # 裸 tool.code 别名，供 /ai/tools/{tool_code}/invoke 使用
+    **{full_name.split("__", 1)[1]: tool for full_name, tool in _BASE_TOOLS.items()},
 }
