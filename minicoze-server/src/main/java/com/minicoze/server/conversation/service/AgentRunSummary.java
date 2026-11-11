@@ -9,6 +9,11 @@ import java.util.Map;
  * 由各自模块的表负责，不在本表重复存。
  *
  * @param tokenUsage token 明细（JSON 字符串，直接存 message.token_usage）
+ * @param reasoningTokens 思考 token 数（推理模型）。
+ *        与 completionTokens 分开记，因为推理模型把思考也算进输出预算，
+ *        「正文没出来但 completionTokens 满了」只有拆开才看得懂。
+ * @param finishReason 结束原因：stop / length / tool_limit 等。
+ *        length 表示被 max_tokens 截断，链路页据此提示「内容不完整」。
  */
 public record AgentRunSummary(
         String modelName,
@@ -22,11 +27,23 @@ public record AgentRunSummary(
         Integer llmCallCount,
         Integer toolCallCount,
         Integer toolFailedCount,
-        Integer referenceCount) {
+        Integer referenceCount,
+        Integer reasoningTokens,
+        String finishReason) {
 
     /** 空汇总（异常路径下用） */
     public static AgentRunSummary empty() {
-        return new AgentRunSummary(null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0);
+        return new AgentRunSummary(null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, null);
+    }
+
+    /**
+     * 是否因输出上限被截断。
+     *
+     * 单独给个判定方法而不是让各处写 equals("length")：拼写错了不报错，
+     * 只会让「被截断却显示正常」悄悄回来。
+     */
+    public boolean truncated() {
+        return "length".equalsIgnoreCase(finishReason);
     }
 
     /** 从 done 帧载荷提取；缺字段一律按 0/null 处理，不抛异常 */
@@ -49,7 +66,9 @@ public record AgentRunSummary(
                 // 工具失败次数：与 toolCallCount 分开，否则「调用 3 次全失败」
                 // 与「调用 3 次全成功」在链路上无法区分
                 integer(done.get("toolFailedCount")),
-                integer(done.get("referenceCount")));
+                integer(done.get("referenceCount")),
+                integer(done.get("reasoningTokens")),
+                str(done.get("finishReason")));
     }
 
     private static String str(Object v) {

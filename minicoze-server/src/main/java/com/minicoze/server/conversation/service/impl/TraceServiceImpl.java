@@ -69,10 +69,29 @@ public class TraceServiceImpl implements TraceService {
                           Integer firstTokenMs, Integer durationMs,
                           Long modelId, String modelName,
                           String errorCode, String errorMessage) {
+        // 没带思考/结束原因的老调用方：reasoning 记 0、finish_reason 留 null
+        //（null 表示「未知」，填 stop 会把老数据伪装成「正常且未截断」）
+        return finish(traceId, status, promptTokens, completionTokens, totalTokens,
+                llmCallCount, toolCallCount, toolFailedCount, referenceCount,
+                firstTokenMs, durationMs,
+                modelId, modelName, errorCode, errorMessage,
+                0, null);
+    }
+
+    @Override
+    public boolean finish(String traceId, String status,
+                          Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                          Integer llmCallCount, Integer toolCallCount, Integer toolFailedCount,
+                          Integer referenceCount,
+                          Integer firstTokenMs, Integer durationMs,
+                          Long modelId, String modelName,
+                          String errorCode, String errorMessage,
+                          Integer reasoningTokens, String finishReason) {
         return agentTraceMapper.finish(traceId, status, promptTokens, completionTokens, totalTokens,
                 llmCallCount, toolCallCount, toolFailedCount, referenceCount,
                 firstTokenMs, durationMs,
                 modelId, modelName, errorCode, errorMessage,
+                reasoningTokens, finishReason,
                 LocalDateTime.now()) > 0;
     }
 

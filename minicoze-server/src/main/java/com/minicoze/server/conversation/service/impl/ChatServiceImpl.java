@@ -227,7 +227,10 @@ public class ChatServiceImpl implements ChatService {
                 s.promptTokens(), s.completionTokens(), s.totalTokens(),
                 s.llmCallCount(), s.toolCallCount(), s.toolFailedCount(), s.referenceCount(),
                 s.ttftMs(), s.durationMs(),
-                s.modelId(), s.modelName(), null, null);
+                s.modelId(), s.modelName(), null, null,
+                // 思考 token 与结束原因：链路页据此识别「被 max_tokens 截断」，
+                // 否则一轮正文为空但 status=SUCCEEDED 的记录无从解释
+                s.reasoningTokens(), s.finishReason());
 
         conversationService.touch(prep.conversationId(), prep.traceId());
     }

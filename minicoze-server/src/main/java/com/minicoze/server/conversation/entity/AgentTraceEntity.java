@@ -62,6 +62,16 @@ public class AgentTraceEntity {
      */
     private Integer toolFailedCount;
     private Integer referenceCount;
+    /**
+     * 思考 token 数（推理模型）。与 completionTokens 分开记：
+     * 推理模型把思考算进输出预算，合并后就分不清「正文被打断」还是「预算被思考吃光」。
+     */
+    private Integer reasoningTokens;
+    /**
+     * 结束原因：stop / length / tool_limit 等。
+     * length 表示被 max_tokens 截断；NULL 表示历史数据没有该信息。
+     */
+    private String finishReason;
 
     /** 首字耗时（毫秒） */
     private Integer firstTokenMs;
@@ -206,6 +216,22 @@ public class AgentTraceEntity {
 
     public void setToolFailedCount(Integer toolFailedCount) {
         this.toolFailedCount = toolFailedCount;
+    }
+
+    public Integer getReasoningTokens() {
+        return reasoningTokens;
+    }
+
+    public void setReasoningTokens(Integer reasoningTokens) {
+        this.reasoningTokens = reasoningTokens;
+    }
+
+    public String getFinishReason() {
+        return finishReason;
+    }
+
+    public void setFinishReason(String finishReason) {
+        this.finishReason = finishReason;
     }
 
     public Integer getReferenceCount() {

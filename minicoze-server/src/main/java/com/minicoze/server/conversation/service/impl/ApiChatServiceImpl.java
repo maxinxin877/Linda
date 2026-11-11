@@ -165,7 +165,9 @@ public class ApiChatServiceImpl implements ApiChatService {
                 s.promptTokens(), s.completionTokens(), s.totalTokens(),
                 s.llmCallCount(), s.toolCallCount(), s.toolFailedCount(), s.referenceCount(),
                 s.ttftMs(), s.durationMs(),
-                s.modelId(), s.modelName(), null, null);
+                s.modelId(), s.modelName(), null, null,
+                // 与网页对话同口径：外部 SDK 调用一样要能看出「这轮被截断了」
+                s.reasoningTokens(), s.finishReason());
         if (!won) {
             // 已被中断 / 超时回调抢先写过，不覆盖
             log.info("[api-chat] 链路已是终态，放弃写 SUCCEEDED traceId={}", prep.traceId());

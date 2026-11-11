@@ -155,8 +155,26 @@ public class ChatController {
             if (outcome.claim()) {
                 log.warn("[chat] SSE 连接异常，补写终态 traceId={} reason={}",
                         prep.traceId(), ex.toString());
-                safeFail(prep, ErrorCode.UPSTREAM_ERROR.getCode(), "SSE 连接异常：" + ex.getMessage());
-                cancelledByClient(prep);
+                // 🔴 和 stop() 同一口径：先落终态，再断流。
+                //
+                // SSE 上的异常绝大多数是「客户端走了」（浏览器关页、刷新、切网络），
+                // 底层的 "你的主机中的软件中止了一个已建立的连接" 就是 Windows 的
+                // WSAECONNABORTED，不是服务端故障。此前这里直接 safeFail，
+                // 把一次用户断线记成 FAILED + 50201，链路页与统计都跟着失真，
+                // 排查时还会把人引去查 Python 服务（那边其实返回的是 200）。
+                //
+                // abort() 带 WHERE status='RUNNING'，天然幂等：若 stop() 已经先落过
+                // ABORTED，这里返回 false，此时才退回 safeFail 兜底（那种情况下确实
+                // 不是用户断线）。
+                boolean aborted = chatService.abort(prep.traceId(), prep.conversationId(),
+                        prep.userId());
+                if (aborted) {
+                    cancelledByClient(prep);
+                } else {
+                    safeFail(prep, ErrorCode.UPSTREAM_ERROR.getCode(),
+                            "SSE 连接异常：" + ex.getMessage());
+                    cancelledByClient(prep);
+                }
             }
         });
         emitter.onTimeout(() -> {

@@ -397,10 +397,12 @@ class ApiChatServiceImplTest {
         stubAgent(infoWithOwner(OWNER_ID));
         ApiChatPrepare prep = service.begin(req(msg("user", "hi")), TRACE_ID, OWNER_ID);
         when(traceService.finish(any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
+                any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
 
         AgentRunSummary summary = new AgentRunSummary(
-                "deepseek-chat", 3L, "{}", 1200, 300, 10, 20, 30, 1, 0, 0, 0);
+                "deepseek-chat", 3L, "{}", 1200, 300, 10, 20, 30, 1, 0, 0, 0,
+                // 思考 token 与结束原因：P1 新增，落库后链路页才能看出是否被截断
+                40, "stop");
         service.finish(prep, "回答", summary);
 
         verify(traceService).finish(
@@ -419,7 +421,10 @@ class ApiChatServiceImplTest {
                 org.mockito.ArgumentMatchers.eq(3L),
                 org.mockito.ArgumentMatchers.eq("deepseek-chat"),
                 org.mockito.ArgumentMatchers.isNull(),
-                org.mockito.ArgumentMatchers.isNull());
+                org.mockito.ArgumentMatchers.isNull(),
+                // P1 新增：思考 token 与结束原因必须透传到链路表
+                org.mockito.ArgumentMatchers.eq(40),
+                org.mockito.ArgumentMatchers.eq("stop"));
     }
 
     @Test

@@ -166,6 +166,8 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                 model_name = COALESCE(#{modelName}, model_name),
                 error_code = #{errorCode},
                 error_message = #{errorMessage},
+                reasoning_tokens = COALESCE(#{reasoningTokens}, reasoning_tokens),
+                finish_reason = COALESCE(#{finishReason}, finish_reason),
                 finished_at = #{finishedAt},
                 updated_at = #{finishedAt}
             WHERE trace_id = #{traceId} AND status = 'RUNNING'
@@ -185,6 +187,8 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                @Param("modelName") String modelName,
                @Param("errorCode") String errorCode,
                @Param("errorMessage") String errorMessage,
+               @Param("reasoningTokens") Integer reasoningTokens,
+               @Param("finishReason") String finishReason,
                @Param("finishedAt") LocalDateTime finishedAt);
 
     /**
