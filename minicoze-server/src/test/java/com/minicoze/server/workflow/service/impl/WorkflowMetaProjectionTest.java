@@ -50,7 +50,7 @@ class WorkflowMetaProjectionTest {
         WorkflowMapper mapper = mock(WorkflowMapper.class);
         when(mapper.selectList(any())).thenReturn(List.of(entities));
         // 只测元数据投影，运行链路（engine / runMapper）用不到，传 null
-        return new WorkflowServiceImpl(mapper, null, null, MAPPER, null);
+        return new WorkflowServiceImpl(mapper, null, null, MAPPER, null, null);
     }
 
     @Test

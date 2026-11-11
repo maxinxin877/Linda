@@ -22,7 +22,12 @@ import com.minicoze.server.workflow.service.engine.VariableResolver;
 import com.minicoze.server.workflow.service.engine.WorkflowEngine;
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import com.minicoze.server.config.WorkflowExecutorConfig;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -30,19 +35,24 @@ import java.util.stream.Collectors;
 @Service
 public class WorkflowServiceImpl implements WorkflowService {
 
+    private static final Logger log = LoggerFactory.getLogger(WorkflowServiceImpl.class);
+
     private final WorkflowMapper workflowMapper;
     private final WorkflowRunMapper workflowRunMapper;
     private final WorkflowRunNodeMapper workflowRunNodeMapper;
     private final ObjectMapper objectMapper;
     private final WorkflowEngine workflowEngine;
+    private final ThreadPoolTaskExecutor workflowExecutor;
 
     public WorkflowServiceImpl(WorkflowMapper workflowMapper, WorkflowRunMapper workflowRunMapper,
-            WorkflowRunNodeMapper workflowRunNodeMapper, ObjectMapper objectMapper, WorkflowEngine workflowEngine) {
+            WorkflowRunNodeMapper workflowRunNodeMapper, ObjectMapper objectMapper, WorkflowEngine workflowEngine,
+            @Qualifier(WorkflowExecutorConfig.WORKFLOW_EXECUTOR) ThreadPoolTaskExecutor workflowExecutor) {
         this.workflowMapper = workflowMapper;
         this.workflowRunMapper = workflowRunMapper;
         this.workflowRunNodeMapper = workflowRunNodeMapper;
         this.objectMapper = objectMapper;
         this.workflowEngine = workflowEngine;
+        this.workflowExecutor = workflowExecutor;
     }
 
     @Override
@@ -133,15 +143,106 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     @Override
     public Map<String,Object> runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId) {
-        // 🔴 调用了 getEntityOrThrow，里面会自动校验越权
         WorkflowEntity workflow = getEntityOrThrow(workflowId);
-        CanvasGraphDTO graph;
+        CanvasGraphDTO graph = parseGraph(workflow);
+        WorkflowRunEntity runEntity = createRun(workflow, inputParams, traceId, toolCallId);
+
         try {
-            graph = objectMapper.treeToValue(workflow.getDefinition(), CanvasGraphDTO.class);
+            JsonNode result = workflowEngine.runWorkflow(graph, inputParams, traceId, runEntity.getId(), agentId);
+            finishRun(runEntity, "success", result, null);
+            Map<String, Object> data = buildRunData(runEntity, result, graph);
+            data.put("success", true);
+            return data;
+        } catch (BusinessException e) {
+            // 失败也要把统计带回去：前端要展示失败节点、耗时与已产生的 token，
+            // 只给一句 message 等于让人抓瞎。业务码仍走 errorCode，HTTP 语义不变。
+            finishRun(runEntity, "failed", null, e.getMessage());
+            Map<String, Object> data = buildRunData(runEntity, null, graph);
+            data.put("success", false);
+            data.put("errorCode", e.getCode());
+            data.put("errorMessage", truncateMsg(e.getMessage()));
+            return data;
+        } catch (Exception e) {
+            finishRun(runEntity, "failed", null, e.getMessage());
+            Map<String, Object> data = buildRunData(runEntity, null, graph);
+            data.put("success", false);
+            data.put("errorCode", ErrorCode.INTERNAL_ERROR.getCode());
+            data.put("errorMessage", "工作流执行失败: " + truncateMsg(e.getMessage()));
+            return data;
+        }
+    }
+
+    /**
+     * 异步运行：请求线程只做「鉴权 + 解析画布 + 建运行记录」，执行丢给工作流专用线程池。
+     *
+     * <p>为什么鉴权必须在请求线程做完：{@code CurrentUserHolder} 是 ThreadLocal，
+     * 线程池里拿不到当前用户，异步线程再去做归属校验必然失败（或更糟：拿不到就放行）。
+     * 所以先取实体、验归属，再把纯执行交给后台。
+     *
+     * <p>返回的 {@code runId} 用于前端轮询 {@code GET /api/workflow-runs/{runId}}。
+     */
+    @Override
+    public Map<String,Object> startWorkflowRunAsync(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId) {
+        WorkflowEntity workflow = getEntityOrThrow(workflowId);
+        CanvasGraphDTO graph = parseGraph(workflow);
+        WorkflowRunEntity runEntity = createRun(workflow, inputParams, traceId, toolCallId);
+        final Long runId = runEntity.getId();
+
+        try {
+            workflowExecutor.execute(() -> {
+                try {
+                    JsonNode result = workflowEngine.runWorkflow(graph, inputParams, traceId, runId, agentId);
+                    finishRun(runEntity, "success", result, null);
+                } catch (Exception e) {
+                    // 后台线程没有人接异常，必须自己收尾，否则运行记录永远停在 running
+                    log.error("异步工作流执行失败 runId={}", runId, e);
+                    finishRun(runEntity, "failed", null, e.getMessage());
+                }
+            });
+        } catch (Exception e) {
+            finishRun(runEntity, "failed", null, "任务提交失败: " + e.getMessage());
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "工作流任务提交失败");
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("runId", runId);
+        data.put("status", "running");
+        data.put("async", true);
+        return data;
+    }
+
+    /** 按 runId 查运行快照，供前端轮询节点状态（不做实时推送，1 秒一次足够） */
+    @Override
+    public Map<String,Object> getRunDetail(String runId) {
+        Long id;
+        try {
+            id = Long.valueOf(runId);
+        } catch (NumberFormatException e) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "运行记录不存在");
+        }
+        WorkflowRunEntity runEntity = workflowRunMapper.selectById(id);
+        if (runEntity == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "运行记录不存在");
+        }
+        // 归属校验：走工作流详情那条口径（不存在/越权都是 404，不暴露存在性）
+        WorkflowEntity workflow = getEntityOrThrow(String.valueOf(runEntity.getWorkflowId()));
+        CanvasGraphDTO graph = parseGraph(workflow);
+        Map<String, Object> data = buildRunData(runEntity, runEntity.getOutput(), graph);
+        data.put("success", "success".equals(runEntity.getStatus()));
+        return data;
+    }
+
+    // ==================== 运行记录的公共组装 ====================
+
+    private CanvasGraphDTO parseGraph(WorkflowEntity workflow) {
+        try {
+            return objectMapper.treeToValue(workflow.getDefinition(), CanvasGraphDTO.class);
         } catch (Exception e) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "画布 JSON 格式错误");
         }
+    }
 
+    private WorkflowRunEntity createRun(WorkflowEntity workflow, JsonNode inputParams, String traceId, String toolCallId) {
         WorkflowRunEntity runEntity = new WorkflowRunEntity();
         runEntity.setWorkflowId(workflow.getId());
         runEntity.setTraceId(traceId);
@@ -150,40 +251,137 @@ public class WorkflowServiceImpl implements WorkflowService {
         runEntity.setStatus("running");
         runEntity.setStartedAt(LocalDateTime.now());
         workflowRunMapper.insert(runEntity);
+        return runEntity;
+    }
 
-        try {
-            JsonNode result = workflowEngine.runWorkflow(graph, inputParams, traceId, runEntity.getId(), agentId);
-
-            runEntity.setStatus("success");
-            if (result != null) {
-                runEntity.setOutput(result);
-            }
-            runEntity.setEndedAt(LocalDateTime.now());
-            workflowRunMapper.updateById(runEntity);
-
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("runId", runEntity.getId());
-            data.put("success", true);
-            data.put("result", result != null ? result : objectMapper.createObjectNode());
-            // 节点明细随运行结果一起返回：前端 RunResultPanel 早就在解析 nodeResults，
-            // 一期只返 {runId,success,result}，那段「节点执行详情」从来没渲染过。
-            data.put("nodeResults", loadNodeResults(runEntity.getId()));
-            return data;
-        } catch (BusinessException e) {
-            runEntity.setStatus("failed");
-            // 🔴 安全截断
-            runEntity.setErrorMessage(truncateMsg(e.getMessage()));
-            runEntity.setEndedAt(LocalDateTime.now());
-            workflowRunMapper.updateById(runEntity);
-            throw e;
-        } catch (Exception e) {
-            runEntity.setStatus("failed");
-            // 🔴 安全截断
-            runEntity.setErrorMessage(truncateMsg(e.getMessage()));
-            runEntity.setEndedAt(LocalDateTime.now());
-            workflowRunMapper.updateById(runEntity);
-            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "工作流执行失败: " + truncateMsg(e.getMessage()));
+    private void finishRun(WorkflowRunEntity runEntity, String status, JsonNode result, String errorMessage) {
+        runEntity.setStatus(status);
+        if (result != null) {
+            runEntity.setOutput(result);
         }
+        if (errorMessage != null) {
+            runEntity.setErrorMessage(truncateMsg(errorMessage));
+        }
+        runEntity.setEndedAt(LocalDateTime.now());
+        try {
+            workflowRunMapper.updateById(runEntity);
+        } catch (Exception e) {
+            // 收尾失败不能盖掉原始错误：日志留痕，调用方继续按原状态返回
+            log.error("运行记录收尾失败 runId={}", runEntity.getId(), e);
+        }
+    }
+
+    /**
+     * 组装一次运行的对外快照：状态、总耗时、token 汇总、节点明细。
+     *
+     * <p>{@code from}（节点入边来源）取自<b>当前</b>画布定义 —— 运行记录里没有存画布快照。
+     * 一期不做版本，工作流被改动后回看旧运行，连线关系可能与当时不同；这是已知取舍，
+     * 等 v2.1 做「运行快照」时再补。
+     */
+    private Map<String, Object> buildRunData(WorkflowRunEntity runEntity, JsonNode result, CanvasGraphDTO graph) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("runId", runEntity.getId());
+        data.put("status", runEntity.getStatus());
+        data.put("durationMs", elapsedMs(runEntity));
+        if (result != null) {
+            data.put("result", result);
+        }
+
+        List<WorkflowRunNodeEntity> nodes = loadRunNodes(runEntity.getId());
+        Map<String, Object> usage = aggregateUsage(nodes);
+        data.put("usage", usage);
+        data.put("nodeResults", toNodeResults(nodes, graph));
+        data.put("failedNodeId", failedNodeId(nodes));
+        return data;
+    }
+
+    private List<WorkflowRunNodeEntity> loadRunNodes(Long runId) {
+        return workflowRunNodeMapper.selectList(
+                new LambdaQueryWrapper<WorkflowRunNodeEntity>()
+                        .eq(WorkflowRunNodeEntity::getRunId, runId)
+                        .orderByAsc(WorkflowRunNodeEntity::getId));
+    }
+
+    /** 总耗时：库里只存起止时间，现算；未结束（异步执行中）返回 null，前端据此显示"进行中" */
+    private Integer elapsedMs(WorkflowRunEntity runEntity) {
+        if (runEntity.getStartedAt() == null || runEntity.getEndedAt() == null) {
+            return null;
+        }
+        long ms = java.time.Duration.between(runEntity.getStartedAt(), runEntity.getEndedAt()).toMillis();
+        return ms < 0 ? null : (int) ms;
+    }
+
+    /**
+     * 汇总 token：LLM 节点把 usage 写进自己的 output（promptTokens/completionTokens/...），
+     * 这里按节点流水累加。没有模型调用时 modelCalls=0、token 全 0，前端按 0 展示即可。
+     */
+    private Map<String, Object> aggregateUsage(List<WorkflowRunNodeEntity> nodes) {
+        int prompt = 0;
+        int completion = 0;
+        int total = 0;
+        int calls = 0;
+        for (WorkflowRunNodeEntity node : nodes) {
+            JsonNode output = node.getOutput();
+            if (output == null || !output.isObject()) {
+                continue;
+            }
+            if (output.hasNonNull("promptTokens")) {
+                prompt += output.get("promptTokens").asInt();
+                completion += output.path("completionTokens").asInt();
+                total += output.path("totalTokens").asInt();
+                calls += Math.max(1, output.path("modelCalls").asInt());
+            }
+        }
+        Map<String, Object> usage = new LinkedHashMap<>();
+        usage.put("promptTokens", prompt);
+        usage.put("completionTokens", completion);
+        usage.put("totalTokens", total);
+        usage.put("modelCalls", calls);
+        return usage;
+    }
+
+    private List<Map<String, Object>> toNodeResults(List<WorkflowRunNodeEntity> nodes, CanvasGraphDTO graph) {
+        List<Map<String, Object>> results = new ArrayList<>(nodes.size());
+        int seq = 0;
+        for (WorkflowRunNodeEntity node : nodes) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("seq", ++seq);
+            item.put("nodeId", node.getNodeId());
+            item.put("nodeType", node.getNodeType());
+            item.put("status", node.getStatus());
+            item.put("durationMs", node.getDurationMs());
+            item.put("input", node.getInput());
+            item.put("output", node.getOutput());
+            item.put("errorMessage", node.getErrorMessage());
+            item.put("startedAt", node.getStartedAt());
+            item.put("endedAt", node.getEndedAt());
+            item.put("from", inboundSources(graph, node.getNodeId()));
+            results.add(item);
+        }
+        return results;
+    }
+
+    /** 某个节点的入边来源节点 id（前端用来判断"哪条连线该亮"） */
+    private List<String> inboundSources(CanvasGraphDTO graph, String nodeId) {
+        List<String> sources = new ArrayList<>();
+        if (graph == null || graph.getEdges() == null || nodeId == null) {
+            return sources;
+        }
+        for (CanvasGraphDTO.Edge edge : graph.getEdges()) {
+            if (nodeId.equals(edge.getTarget()) && !sources.contains(edge.getSource())) {
+                sources.add(edge.getSource());
+            }
+        }
+        return sources;
+    }
+
+    private String failedNodeId(List<WorkflowRunNodeEntity> nodes) {
+        for (WorkflowRunNodeEntity node : nodes) {
+            if ("failed".equals(node.getStatus())) {
+                return node.getNodeId();
+            }
+        }
+        return null;
     }
 
     // ==================== 【核心E Agent调度内部调用】 ====================
