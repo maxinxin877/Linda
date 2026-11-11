@@ -1219,3 +1219,44 @@ async def test_normal_stop_is_not_marked_truncated():
     assert done["finishReason"] == "stop"
     assert done["truncated"] is False
     assert done["emptyBody"] is False
+
+@pytest.mark.asyncio
+async def test_tiny_max_tokens_is_raised_to_protect_body():
+    """推理模型的思考与正文共用预算：配置过小时必须抬到最小预算。
+
+    背景（2026-11-09 实测）：某个 Agent 的 agent_version.max_tokens 被配成 1024，
+    而 deepseek-flash 是推理模型，长推理会把 1024 全花在 reasoning_content 上，
+    finish_reason 变成 length、正文零输出，页面一片空白且系统记 SUCCEEDED。
+    """
+    llm = FakeLlm([[LlmDelta(content="ok", finish_reason="stop")]])
+    req = build_request()
+    req.context.agent_config.max_tokens = 128
+
+    await collect(req, llm)
+
+    # 实际下发给模型的预算必须被抬起
+    assert llm.calls[0]["max_tokens"] == runtime_module.MIN_OUTPUT_BUDGET
+
+
+@pytest.mark.asyncio
+async def test_normal_max_tokens_is_not_changed():
+    """对照：预算足够时不得改动用户配置（防止修复过度）。"""
+    llm = FakeLlm([[LlmDelta(content="ok", finish_reason="stop")]])
+    req = build_request()
+    req.context.agent_config.max_tokens = 8192
+
+    await collect(req, llm)
+
+    assert llm.calls[0]["max_tokens"] == 8192
+
+
+@pytest.mark.asyncio
+async def test_unset_max_tokens_stays_unset():
+    """未配置 max_tokens 时继续沿用上游默认值，不擅自指定。"""
+    llm = FakeLlm([[LlmDelta(content="ok", finish_reason="stop")]])
+    req = build_request()
+    req.context.agent_config.max_tokens = None
+
+    await collect(req, llm)
+
+    assert llm.calls[0]["max_tokens"] is None

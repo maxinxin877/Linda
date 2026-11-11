@@ -56,6 +56,17 @@ __all__ = ["AgentRuntime", "RuntimeEvent", "KNOWLEDGE_TOOL_NAME"]
 #: 不由 Java 传入 —— Java 传入的 tools 只有插件与工作流两类。
 KNOWLEDGE_TOOL_NAME = "knowledge_search"
 
+#: 思考与正文共用一个 max_tokens 预算时，给正文留的最小额度。
+#:
+#: 推理模型（deepseek-flash 等）会先输出 reasoning_content 再输出 content，
+#: 两者**共用同一个 max_tokens**。实测 Agent 把 max_tokens 配成 1024 时，
+#: 长推理会把预算整段吃光，finish_reason 变成 length 而正文一个 token 都没有，
+#: 用户侧表现为「页面一片空白且没有任何报错」，5 次复现里 ttft 全等于 duration。
+#:
+#: 这里不是替用户改配置，而是拒绝一个必然产出空回答的组合：
+#: 预算低于此值时抬到该值，并打 WARNING 让配置方知道。
+MIN_OUTPUT_BUDGET = 512
+
 
 class RuntimeEvent:
     """运行时产出的一帧事件。
@@ -91,6 +102,11 @@ class AgentRuntime:
             base_url=self.config.base_url,
             api_key=self.config.api_key,
         )
+        # 推理模型把思考也算进 max_tokens，配置过小的预算会被思考整段吃光，
+        # 正文一个 token 都不剩（实测 1024 时 5 次里 ttft 全等于 duration）。
+        # 这里挡住这种必然产出空回答的组合，而不是替用户静默改配置——
+        # 抬升要给日志，让配置方能发现 Agent 的 max_tokens 设小了。
+        self._effective_max_tokens = self._guard_max_tokens()
         # 本轮统计，done 事件要用
         self._llm_call_count = 0
         self._tool_call_count = 0
@@ -107,6 +123,27 @@ class AgentRuntime:
         self._ttft_ms: Optional[int] = None
 
     # ---------------- 对外入口 ----------------
+
+    def _guard_max_tokens(self) -> Optional[int]:
+        """给正文留一个不可压缩的最小预算。
+
+        推理模型的 reasoning_content 与 content 共用 max_tokens。配置小于
+        MIN_OUTPUT_BUDGET 时，长推理会把预算吃光，finish_reason 变成 length，
+        正文为空——用户只看到空白页面，且系统仍记 SUCCEEDED。
+
+        只抬不降：配置本来就够大的不受影响；未配置（None）也返回 None，
+        继续沿用上游默认值，不擅自改变既有行为。
+        """
+        configured = self.config.max_tokens
+        if configured is None or configured >= MIN_OUTPUT_BUDGET:
+            return configured
+        logger.warning(
+            "[runtime] max_tokens=%s 小于最小预算 %s，推理模型的思考会吃光预算"
+            "导致正文为空；本次按 %s 调用 traceId=%s",
+            configured, MIN_OUTPUT_BUDGET, MIN_OUTPUT_BUDGET,
+            getattr(self.context, "trace_id", None),
+        )
+        return MIN_OUTPUT_BUDGET
 
     async def run(self) -> AsyncIterator[RuntimeEvent]:
         """执行一轮对话，产出事件流。
@@ -180,7 +217,7 @@ class AgentRuntime:
                 tools=allow_tools or None,
                 temperature=self.config.temperature,
                 top_p=self.config.top_p,
-                max_tokens=self.config.max_tokens,
+                max_tokens=self._effective_max_tokens,
             ):
                 if delta.content:
                     if self._ttft_ms is None:
