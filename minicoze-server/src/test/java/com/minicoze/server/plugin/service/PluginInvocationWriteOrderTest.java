@@ -124,17 +124,26 @@ class PluginInvocationWriteOrderTest {
     }
 
     @Test
-    @DisplayName("内置插件白名单使用新的 plugin.code")
-    void builtInWhitelistUsesRenamedCodes() {
-        // 通过反射读常量，确认改名已同步（漏改会导致内置工具被判非内置）
+    @DisplayName("内置工具白名单与 plugin_tool.code 的真实取值一致")
+    void builtInWhitelistMatchesRealToolCodes() {
+        // BUILT_IN_TOOLS 是用来校验「要写入 plugin_tool.code 的值」的，
+        // 所以它必须逐字等于真实数据里的 tool.code，不能写 plugin.code。
+        //
+        // 原断言写的是 http_request / math_calculator（单下划线），
+        // 而那两条是 plugin.code 的值；真实 tool.code 是
+        // http__request / math__calculator（双下划线）。
+        // 按原断言改白名单，会让真正的内置工具被判成"非内置自定义工具"而拒绝创建。
         try {
             var field = PluginServiceImpl.class.getDeclaredField("BUILT_IN_TOOLS");
             field.setAccessible(true);
             @SuppressWarnings("unchecked")
             List<String> whitelist = (List<String>) field.get(null);
 
-            assertThat(whitelist).contains("http_request", "math_calculator");
-            assertThat(whitelist).doesNotContain("http__request", "math__calculator");
+            assertThat(whitelist)
+                    .as("白名单必须与 plugin_tool.code 的真实取值逐字一致")
+                    .contains("http__request", "math__calculator",
+                            "system__get_current_time", "system__echo_text",
+                            "weather__get_weather", "search__web_search");
         } catch (ReflectiveOperationException e) {
             throw new AssertionError("读取 BUILT_IN_TOOLS 失败", e);
         }

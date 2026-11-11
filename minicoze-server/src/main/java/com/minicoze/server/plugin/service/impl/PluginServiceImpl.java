@@ -58,20 +58,20 @@ public class PluginServiceImpl implements PluginService {
     /**
      * 内置工具白名单，比对的是 {@code plugin_tool.code}（裸 tool.code）。
      *
-     * 此前这里混着写：前 4 项是 system__get_current_time 这种「看着像完整工具名、
-     * 实际是 tool.code 恰好长这样」的值，后 2 项是裸 code。V1.5.6 统一了
-     * tool.code 命名（去掉自带的 ${plugin.code}__ 前缀），这里必须同步，
-     * 否则新增内置工具会被判成非内置而拒绝（报「一期系统暂不支持自定义工具」）。
+     * 命名约定（与核心 F 对齐）：plugin.code 不含双下划线，tool.code 保持原样。
+     * 内置插件的 tool.code 就是 http__request / math__calculator，自身带下划线是允许的，
+     * 所以这里必须写双下划线版本 —— 写成 plugin.code 的值会让真正的内置工具
+     * 被判成「非内置自定义工具」而拒绝创建。
      *
-     * 拼接规则见 docs/46：模型看到的完整工具名 = {@code plugin.code + "__" + tool.code}。
+     * 见 PluginInvocationWriteOrderTest#builtInWhitelistMatchesRealToolCodes。
      */
     private static final List<String> BUILT_IN_TOOLS = Arrays.asList(
-            "get_current_time",
-            "echo_text",
-            "get_weather",
-            "web_search",
-            "request",
-            "calculator"
+            "system__get_current_time",
+            "system__echo_text",
+            "weather__get_weather",
+            "search__web_search",
+            "http__request",
+            "math__calculator"
     );
 
     public PluginServiceImpl(PluginMapper pluginMapper, PluginToolMapper toolMapper,
