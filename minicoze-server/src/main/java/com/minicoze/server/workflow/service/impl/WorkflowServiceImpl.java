@@ -263,6 +263,15 @@ public class WorkflowServiceImpl implements WorkflowService {
             runEntity.setErrorMessage(truncateMsg(errorMessage));
         }
         runEntity.setEndedAt(LocalDateTime.now());
+
+        // token 汇总要落库：它是「这次运行花了多少」的长期记录，不能只在响应里算一次；
+        // 失败也写 —— 已经消耗掉的额度不会因为失败而退回。
+        Map<String, Object> usage = aggregateUsage(loadRunNodes(runEntity.getId()));
+        runEntity.setPromptTokens((Integer) usage.get("promptTokens"));
+        runEntity.setCompletionTokens((Integer) usage.get("completionTokens"));
+        runEntity.setTotalTokens((Integer) usage.get("totalTokens"));
+        runEntity.setModelCalls((Integer) usage.get("modelCalls"));
+
         try {
             workflowRunMapper.updateById(runEntity);
         } catch (Exception e) {
@@ -322,6 +331,16 @@ public class WorkflowServiceImpl implements WorkflowService {
         int calls = 0;
         for (WorkflowRunNodeEntity node : nodes) {
             JsonNode output = node.getOutput();
+            // 节点输出在库里可能是「被序列化两次的字符串」：执行器返回的就是 String，
+            // JacksonTypeHandler 再把它当字符串写进 json 列。不解开这一层，永远是 TextNode，
+            // 统计恒为 0 —— 实测踩过（total_tokens 一直是 null）。
+            if (output != null && output.isTextual()) {
+                try {
+                    output = objectMapper.readTree(output.asText());
+                } catch (Exception ignored) {
+                    continue;
+                }
+            }
             if (output == null || !output.isObject()) {
                 continue;
             }
