@@ -6,6 +6,7 @@ import EmptyState from '@/components/status/EmptyState';
 import ErrorState from '@/components/status/ErrorState';
 import { confirmDelete } from '@/components/status/confirmDelete';
 import { modelApi } from '@/api/model';
+import ProviderLogo from '@/components/ProviderLogo';
 import type { ModelProvider } from '@/types/model';
 import ProviderFormModal from './ProviderFormModal';
 
@@ -24,7 +25,7 @@ function formatTime(value?: string | null): string {
 }
 
 /**
- * 服务商列表：内置 4 家只读，自定义服务商可维护。
+ * 服务商列表：内置 5 家只读（DeepSeek / Kimi / 通义千问 / 硅基流动 / 火山引擎），自定义服务商可维护。
  *
  * <p>出参不含任何密钥字段；内置服务商由系统维护（后端 44008）。
  */
@@ -75,7 +76,10 @@ export default function ProvidersTab({ providers, loading, failed, reloadProvide
       width: 220,
       render: (name: string, record) => (
         <Space direction="vertical" size={0}>
-          <Typography.Text strong>{name}</Typography.Text>
+          <Space size={8}>
+            <ProviderLogo code={record.code} size={20} />
+            <Typography.Text strong>{name}</Typography.Text>
+          </Space>
           {record.description ? (
             <Tooltip title={record.description}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -185,7 +189,7 @@ export default function ProvidersTab({ providers, loading, failed, reloadProvide
           ) : (
             <EmptyState
               type="list"
-              description="还没有服务商；系统已内置 DeepSeek / Kimi / 通义千问 / 硅基流动"
+              description="还没有服务商；系统已内置 DeepSeek / Kimi / 通义千问 / 硅基流动 / 火山引擎"
               action={<Button onClick={openCreate}>新建服务商</Button>}
             />
           )

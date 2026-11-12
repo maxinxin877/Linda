@@ -42,7 +42,8 @@ public record ModelConfigUpdateDTO(
 
         @Schema(description = "不可修改（删除后重建）；传入不同值返回 40000",
                 example = "chat")
-        @Pattern(regexp = "^$|^(chat|embedding)$", message = "modelType 只能是 chat 或 embedding")
+        @Pattern(regexp = "^$|^(chat|embedding|vision|video)$",
+                message = "modelType 只能是 chat、embedding、vision 或 video")
         String modelType,
 
         @Schema(description = "不可修改（删除后重建）；传入不同值返回 40000",

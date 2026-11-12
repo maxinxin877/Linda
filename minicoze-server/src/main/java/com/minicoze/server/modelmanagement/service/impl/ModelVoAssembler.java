@@ -31,7 +31,13 @@ final class ModelVoAssembler {
             "kimi", List.of("moonshot-v1-8k"),
             "qwen", List.of("qwen-plus", "text-embedding-v4"),
             // embedding 建议统一 text-embedding-v4（接口文档原写 BAAI/bge-m3，已按 Q5 更正）
-            "siliconflow", List.of("text-embedding-v4"));
+            "siliconflow", List.of("text-embedding-v4"),
+            // 火山方舟的模型标识形如「模型名-版本日期」，随接入点/版本变化，这里只给示例，
+            // 实际以控制台「在线推理」页显示的 Model ID 为准
+            "volcengine", List.of(
+                    "doubao-seed-1-6-250615",
+                    "doubao-seedance-1-0-pro-250528",
+                    "doubao-embedding-large-text-250515"));
 
     private ModelVoAssembler() {
     }

@@ -51,6 +51,7 @@ public class ModelProbeServiceImpl implements ModelProbeService {
     private static final Logger log = LoggerFactory.getLogger(ModelProbeServiceImpl.class);
 
     private static final String TYPE_EMBEDDING = "embedding";
+    private static final String TYPE_VIDEO = "video";
     private static final String PROBE_INPUT = "ping";
 
     private static final String REASON_OK = "OK";
@@ -64,6 +65,8 @@ public class ModelProbeServiceImpl implements ModelProbeService {
     private static final String REASON_TIMEOUT = "TIMEOUT";
     private static final String REASON_UNREACHABLE = "UNREACHABLE";
     private static final String REASON_KEY_UNREADABLE = "KEY_UNREADABLE";
+    /** 该类型没有可用的同步探活端点（目前只有 video）：结论是"不支持"，不是"连不上" */
+    private static final String REASON_UNSUPPORTED = "UNSUPPORTED";
 
     private final ModelConfigMapper modelConfigMapper;
     private final ModelProviderMapper modelProviderMapper;
@@ -116,6 +119,13 @@ public class ModelProbeServiceImpl implements ModelProbeService {
                 && (config.getEmbeddingDim() == null || config.getEmbeddingDim() <= 0)) {
             return build(config, provider, false, REASON_BAD_RESPONSE,
                     "模型未配置向量维度，无法探活", 0L, null);
+        }
+        // 视频生成走异步任务接口（火山方舟 /contents/generations/tasks：先提交任务再轮询），
+        // 没有可用的同步探活端点。这里直接给结论，既比让前端看到 404 清楚，
+        // 也避免把视频模型 ID 打到 /chat/completions 上白烧一次配额。
+        if (TYPE_VIDEO.equals(config.getModelType())) {
+            return build(config, provider, false, REASON_UNSUPPORTED,
+                    "视频生成走异步任务接口，暂不支持一键探活", 0L, null);
         }
 
         String apiKey;
