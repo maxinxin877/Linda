@@ -35,6 +35,12 @@ import logging
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
+from app.agent.events import RuntimeEvent as RuntimeEventBase
+from app.agent.messages import (
+    assistant_tool_call_message,
+    merge_tool_calls,
+    tool_result_message,
+)
 from app.agent.schema import (
     AgentConfig,
     AgentRunRequest,
@@ -42,6 +48,7 @@ from app.agent.schema import (
     SseEventType,
 )
 from app.agent.text_guard import ToolCallMarkupFilter
+from app.agent.tools import KNOWLEDGE_TOOL_NAME, ToolExecutor
 from app.client.llm import LlmClient, ToolCallDelta
 from app.core.config import settings
 from app.core.trace import current_trace_id
@@ -68,21 +75,9 @@ KNOWLEDGE_TOOL_NAME = "knowledge_search"
 MIN_OUTPUT_BUDGET = 512
 
 
-class RuntimeEvent:
-    """运行时产出的一帧事件。
-
-    刻意用一个轻量类而不是 pydantic 模型：这是**内部**流转结构，
-    转成对外契约（``{type,data}``）由 router 负责。
-    """
-
-    __slots__ = ("type", "data")
-
-    def __init__(self, type_: str, data: Optional[Dict[str, Any]] = None) -> None:
-        self.type = type_
-        self.data = data or {}
-
-    def __repr__(self) -> str:  # pragma: no cover - 调试用
-        return f"RuntimeEvent(type={self.type!r}, data={self.data!r})"
+# RuntimeEvent 的实现在 app/agent/events.py。这里只做**别名导出**，
+# 不重新定义（含不继承）：否则 isinstance 判定与类型相等性都会分叉。
+RuntimeEvent = RuntimeEventBase
 
 
 class AgentRuntime:
@@ -260,18 +255,25 @@ class AgentRuntime:
             #    返回了（模型异常 / 上游 mock / 被注入的指令），继续执行就等于
             #    「工具轮数上限失效」——无限循环，服务被打满。
             if degraded or not tool_calls:
-                if degraded and tool_calls:
-                    logger.warning("[runtime] 工具轮数触顶(%d)后模型仍请求工具，"
-                                   "已忽略并直接收尾", self.tool_call_limit)
-                    # 🔴 finishReason 不能沿用模型的 "tool_calls"：
-                    #    那会让前端以为「工具调用中断」，实际是我们主动收尾的。
-                    #    用 "tool_limit" 明示「因工具轮数触顶而结束」。
+                # 🔴 降级必然要反映进 finishReason，不能只在「模型还想调工具」时才标。
+                #
+                #    此前只有 degraded and tool_calls 分支写 tool_limit；若模型在触顶那轮
+                #    自己就收手了（很常见：被禁用工具后直接作答），会落到 else 里取
+                #    "stop" —— 本轮实际是被我们限制掉的，链路页却显示「正常结束」，
+                #    与真正一轮说完完全看不出区别。degraded 只在 done 帧临时可见，
+                #    Java 侧 AgentRunSummary 并不落库它，所以这个信息全靠 finishReason 承载。
+                if degraded:
+                    logger.info("[runtime] 工具轮数触顶(%d)，已降级为直接回答 traceId=%s "
+                                "模型仍请求工具=%s",
+                                self.tool_call_limit, self.context.trace_id, bool(tool_calls))
+                    if tool_calls:
+                        logger.warning("[runtime] 工具轮数触顶(%d)后模型仍请求工具，"
+                                       "已忽略并直接收尾", self.tool_call_limit)
+                    # 沿用模型的 "tool_calls" 会让前端以为「工具调用中断」；
+                    # 用 "tool_limit" 明示「因工具轮数触顶而结束」。
                     effective_reason = "tool_limit"
                 else:
                     effective_reason = finish_reason or "stop"
-                if degraded:
-                    logger.info("[runtime] 工具轮数触顶(%d)，已降级为直接回答",
-                                self.tool_call_limit)
 
                 # 推理模型的思考过程与正文共用 max_tokens 预算。长思考会把预算
                 # 吃干净，finish_reason 变成 length 而正文一个 token 都没输出，
@@ -296,19 +298,26 @@ class AgentRuntime:
 
             # 有工具调用 → 回灌助手消息 + 执行工具
             messages.append(self._assistant_tool_call_message(tool_calls, assistant_text))
+            executor = self._tool_executor()
             for call in tool_calls:
                 output = None
                 # 🔴 toolCallId 必须回传给 Java：plugin_invocation.tool_call_id 与
                 #    workflow_run.tool_call_id 都是 NOT NULL，且用于配对 SSE 事件
                 call_id = call.id or f"call_{call.index}"
-                async for event in self._execute_tool(call, tool_specs, call_id):
+                async for event in executor.execute(call, tool_specs, call_id):
                     if event.type == SseEventType.TOOL_RESULT:
                         output = event.data.get("output")
                     yield event
+                # 计数在 runtime 侧累加：它属于「这一轮对话」的统计，
+                # 而 ToolExecutor 只负责「这一次调用成不成」
+                self._tool_call_count += 1
+                if executor.tool_failed:
+                    self._tool_failed_count += 1
                 # 工具结果回灌，让模型基于结果继续。
                 # 🔴 失败时 output 为 None —— 回灌一条明确的失败说明，
                 #    模型才知道「工具没跑成」而不是「工具返回了空」。
                 messages.append(self._tool_result_message(call, output))
+            self._reference_count += executor.reference_count
 
     # ---------------- 上下文组装 ----------------
 
@@ -566,291 +575,40 @@ class AgentRuntime:
         )
         return "\n\n".join(lines)
 
-    # ---------------- 工具执行 ----------------
+    # ---------------- 工具执行（实现见 app/agent/tools.py）----------------
 
-    async def _execute_tool(self, call: ToolCallDelta,
-                             tool_specs: Dict[str, AgentTool],
-                             call_id: str) -> AsyncIterator[RuntimeEvent]:
-        """执行一次工具调用，产出 tool_call / tool_result / reference 事件。"""
-        tool_name = call.name or ""
-        arguments = call.parsed_arguments()
+    def _tool_executor(self) -> "ToolExecutor":
+        """按需构造工具执行器。
 
-        yield RuntimeEvent(SseEventType.TOOL_CALL, {
-            "toolCallId": call_id,
-            "toolName": tool_name,
-            "arguments": arguments,
-        })
-
-        started = time.monotonic()
-        try:
-            if tool_name == KNOWLEDGE_TOOL_NAME:
-                output, references = await self._run_knowledge_tool(arguments)
-                self._reference_count += len(references)
-            else:
-                output = await self._run_external_tool(tool_name, arguments, tool_specs, call_id)
-                references = []
-        except Exception as exc:  # noqa: BLE001 —— 工具失败不中断整轮
-            logger.warning("[runtime] 工具执行失败 toolName=%s reason=%s", tool_name, exc)
-            self._tool_call_count += 1
-            # 🔴 单独记失败次数：toolCallCount 记的是「调用了几次」，
-            #    全失败时它也 > 0，只看这个数无法判断这轮是否健康。
-            #    没有这个计数，链路上会显示「成功 + 有工具调用」，
-            #    而实际上工具一个都没跑成 —— 用户排查时会以为是工具没被调用。
-            self._tool_failed_count += 1
-            yield RuntimeEvent(SseEventType.TOOL_RESULT, {
-                "toolCallId": call_id,
-                "toolName": tool_name,
-                "status": "FAILED",
-                "output": None,
-                "error": str(exc),
-                "durationMs": int((time.monotonic() - started) * 1000),
-            })
-            return
-
-        self._tool_call_count += 1
-        duration_ms = int((time.monotonic() - started) * 1000)
-
-        # 🔴 顺序：先 tool_result，再 reference。
-        #    前端靠这个顺序把「引用」挂在刚结束的那次工具调用下。
-        yield RuntimeEvent(SseEventType.TOOL_RESULT, {
-            "toolCallId": call_id,
-            "toolName": tool_name,
-            "status": "SUCCESS",
-            "output": output,
-            "error": None,
-            "durationMs": duration_ms,
-        })
-        for reference in references:
-            yield RuntimeEvent(SseEventType.REFERENCE, reference)
-
-    async def _run_knowledge_tool(self, arguments: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
-        """执行知识库检索工具。
-
-        检索失败**不抛异常**（:func:`knowledge_service.search_for_agent` 内部已降级），
-        返回空结果 + 不可用标记，模型会知道自己没检索到内容。
+        刻意不放进 ``__init__``：它只在本轮真的要调工具时才需要，
+        而绝大多数轮次（纯回答）根本不碰。构造是纯对象分配，没有 IO。
         """
-        query = str(arguments.get("query") or "").strip()
-        if not query:
-            raise ValueError("query 不能为空")
-
-        top_k = arguments.get("topK")
-        # 🔴 extra.kbIds 是核心 A 装配时带下来的绑定库列表；
-        #    传了就走「显式指定库」，没传只给 agentId → 对端按绑定表自动取该 Agent 全部 enabled 库
-        #    （RAG 文档 §2.12：kbIds 与 agentId 二选一，空数组等同不传）
-        extra = self.config.extra or {}
-        kb_ids = extra.get("kbIds")
-        if not isinstance(kb_ids, (list, tuple)):
-            kb_ids = None
-
-        result = await knowledge_service.search_for_agent(
-            query=query,
+        return ToolExecutor(
+            config=self.config,
+            context=self.context,
+            # agentId 取 config 而非 context：工具调用的归属是「哪个 Agent」，
+            # 那是装配时写进 agent_config 的；context 上没有这个字段。
             agent_id=self.config.agent_id,
-            kb_ids=list(kb_ids) if kb_ids else None,
-            top_k=int(top_k) if isinstance(top_k, (int, float)) else None,
-            # 🔴 透传会话 ID 供 retrieve_trace 对账（RAG 文档 §2.12 双通道）
-            conversation_id=self.context.conversation_id,
         )
 
-        chunks = result.get("chunks") or []
-        references = knowledge_service.build_reference_events(chunks)
-        if not result.get("available"):
-            return {"chunks": [], "available": False, "message": "知识库检索不可用"}, []
-        return {"chunks": chunks, "available": True}, references
-
-    async def _run_external_tool(self, tool_name: str, arguments: Dict[str, Any],
-                                 tool_specs: Dict[str, AgentTool],
-                                 tool_call_id: str) -> Any:
-        """执行外部工具（插件 / 工作流）—— 回调 Java。
-
-        🔴 未知工具名直接报错：说明 Java 传来的 tools 与模型的调用不匹配，
-        静默返回空会让模型拿到一个「成功但没结果」的假象，比报错更容易误导。
-
-        🔴 **按工具名前缀选 client**（2026-10-20 审计 B3 定案）：
-        插件与工作流是核心 F / 核心 C 各自定义的独立接口，入参与返回结构
-        都不同（工作流多一个 ``runId``），不能混流到一个通用工具入口。
-        """
-        if tool_name not in tool_specs:
-            raise ValueError(f"未注册的工具: {tool_name}")
-
-        from app.client.tool import (
-            PluginClient,
-            ToolExecutionUnavailable,
-            WorkflowClient,
-            is_workflow_tool,
-        )
-
-        agent_id = self.config.agent_id
-
-        if is_workflow_tool(tool_name):
-            # 工作流：__workflow__${workflow.code}
-            client = WorkflowClient()
-            # 🔴 workflowId = workflow.id，由 Java 组装工具时通过 refId 传下来
-            #    （Python 不查库；工具名后缀只是 code，不是 id）
-            workflow_id = self._workflow_id_of(tool_name, tool_specs, arguments)
-            try:
-                # 🔴 不传 agentId：核心 C 的 workflow_run 表没有 agent_id 列，
-                #    传过去也落不了库。「哪个 Agent 跑的」靠 trace_id 反查 agent_trace。
-                data = await client.run(
-                    workflow_id=workflow_id,
-                    tool_call_id=tool_call_id,
-                    input_params=arguments,
-                    message_id=self._tool_message_id(),
-                )
-            except ToolExecutionUnavailable as exc:
-                raise RuntimeError(str(exc)) from exc
-            finally:
-                await client.aclose()
-            # 工作流结果在 result 字段里（与插件的 data 字段刻意不同）
-            return data.get("result") if data.get("success") else {
-                "error": (data.get("result") or {}).get("error") or "工作流执行失败"
-            }
-
-        # 插件：${plugin.code}__${tool.code}
-        # 🔴 pluginId = plugin.id，由 Java 组装工具时通过 refId 传下来
-        #    （Python 不查库；工具名里只有 code，没有 id）
-        plugin_id = self._ref_id_of(tool_name, tool_specs, what="插件")
-        # 🔴 pluginCode 同样由 Java 下发（本回合新增）。工具名是两段拼接，
-        #    没有前缀就无法在 plugin.code == tool.code 时正确反推 tool.code，
-        #    内置的 http__request / math__calculator 正好踩中这个坑。
-        spec = tool_specs.get(tool_name)
-        plugin_code = getattr(spec, "plugin_code", None) if spec else None
-        client = PluginClient()
-        try:
-            data = await client.invoke(
-                tool_name=tool_name,
-                plugin_id=plugin_id,
-                agent_id=agent_id,
-                tool_call_id=tool_call_id,
-                args=arguments,
-                # 与工作流同源：让核心 F 把 message_id 落进 plugin_invocation
-                message_id=self._tool_message_id(),
-                plugin_code=plugin_code,
-            )
-        except ToolExecutionUnavailable as exc:
-            raise RuntimeError(str(exc)) from exc
-        finally:
-            # ⚠️ 必须关闭：httpx.AsyncClient 持有连接池，不关会漏连接
-            await client.aclose()
-
-        # success=false 是「工具跑了但失败」，结果体里带 error，回灌给模型
-        if not data.get("success"):
-            return {"error": data.get("error") or "工具执行失败"}
-        return data.get("data")
-
-    def _workflow_id_of(self, tool_name: str, tool_specs: Dict[str, AgentTool],
-                        arguments: Dict[str, Any]) -> int:
-        """取工作流业务主键（核心 C 的 ``workflowId``）。"""
-        return self._ref_id_of(tool_name, tool_specs, what="工作流")
-
-    def _ref_id_of(self, tool_name: str, tool_specs: Dict[str, AgentTool],
-                   *, what: str) -> int:
-        """取工具指向的业务主键（插件 → plugin.id，工作流 → workflow.id）。
-
-        🔴 **唯一来源是 Java 传入的 ``refId``**：两边的接口要的都是雪花主键
-        （``plugin.id`` / ``workflow.id``），而工具名里只有 ``code``——
-        code 不是 id，把工具名当 id 发过去对面必然查不到。
-
-        🔴 **不从模型入参里取**：那是让模型生成雪花 ID，模型只会瞎编一个数字，
-        比查不到更糟（错的对象被执行）。
-        """
-        spec = tool_specs.get(tool_name)
-        ref_id = getattr(spec, "ref_id", None) if spec else None
-        if not ref_id:
-            raise ValueError(
-                f"{what}工具缺少 refId: {tool_name}。"
-                f"Java 侧组装 tools 时必须带上{'插件 id' if what == '插件' else '工作流 id'}。")
-        return int(ref_id)
-
-    def _tool_message_id(self) -> Optional[int]:
-        """本轮 user 消息 id，用于工具调用回填流水。
-
-        来源：Java 在 ``AgentRuntimeContext.userMessageId`` 里下发。
-        Python 只**透传**，不解释、不落库——``plugin_invocation`` /
-        ``workflow_run`` 都是 Java 侧的表，写它们不是本进程的职责。
-
-        🔴 是 **user** 不是 assistant：工具流水要回答的是「用户问了什么导致这次
-        调用」，锚在 user 消息上才对得上对话记录；assistant 占位消息 id 只在
-        Java 进程内用于流末 UPDATE 和 start 帧下发，出进程没有意义。
-
-        🔴 不是 ``conversation_id``：一次会话有多轮、多条消息，历史回放要定位到
-        具体那一轮，用会话 id 指不准。
-        """
-        return self.context.user_message_id
-
-    # ---------------- 消息回灌 ----------------
+    # ---------------- 消息回灌（实现见 app/agent/messages.py）----------------
 
     @staticmethod
     def _merge_tool_calls(existing: List[ToolCallDelta],
                            incoming: List[ToolCallDelta]) -> List[ToolCallDelta]:
-        """按 index 归并流式到达的工具调用分片。
-
-        🔴 **必须按 index 归并**：流式下同一次调用的 id/name/arguments
-        分多帧到达，每帧只带一部分。按 index 归并才不会把不同调用的分片混在一起。
-        """
-        merged: Dict[int, ToolCallDelta] = {call.index: call for call in existing}
-        for call in incoming:
-            current = merged.get(call.index)
-            if current is None:
-                merged[call.index] = ToolCallDelta(
-                    id=call.id,
-                    name=call.name,
-                    arguments=call.arguments,
-                    index=call.index,
-                )
-                continue
-            if call.id:
-                current.id = call.id
-            if call.name:
-                current.name += call.name
-            if call.arguments:
-                current.arguments += call.arguments
-        return [merged[key] for key in sorted(merged)]
+        """按 index 归并流式工具调用分片。"""
+        return merge_tool_calls(existing, incoming)
 
     @staticmethod
     def _assistant_tool_call_message(tool_calls: List[ToolCallDelta],
                                       text: str) -> Dict[str, Any]:
-        """构造「助手请求调用工具」的消息，用于回灌。"""
-        return {
-            "role": "assistant",
-            "content": text or None,
-            "tool_calls": [
-                {
-                    "id": call.id or f"call_{call.index}",
-                    "type": "function",
-                    "function": {
-                        "name": call.name,
-                        "arguments": call.arguments or "{}",
-                    },
-                }
-                for call in tool_calls
-            ],
-        }
+        """构造「助手请求调用工具」的回灌消息。"""
+        return assistant_tool_call_message(tool_calls, text)
 
     @staticmethod
     def _tool_result_message(call: ToolCallDelta, output: Any) -> Dict[str, Any]:
-        """构造「工具执行结果」的消息，用于回灌。
-
-        ⚠️ ``content`` 必须是字符串：OpenAI 兼容接口在 tool 消息里
-        只接受字符串或 content 数组，给 dict 会被拒。
-
-        🔴 ``output`` 为 None 表示工具执行失败（事件里已带 error），
-        这里必须回灌一句明确的失败说明 —— 回灌空字符串会让模型以为
-        「工具成功执行但没有返回内容」，从而编造一个答案。
-        """
-        if output is None:
-            content = json.dumps({"error": "工具执行失败，未返回结果"}, ensure_ascii=False)
-        elif isinstance(output, str):
-            content = output
-        else:
-            content = json.dumps(output, ensure_ascii=False)
-        return {
-            "role": "tool",
-            "tool_call_id": call.id or f"call_{call.index}",
-            "name": call.name,
-            "content": content,
-        }
-
-    # ---------------- 统计与 done ----------------
+        """构造「工具执行结果」的回灌消息。"""
+        return tool_result_message(call, output)
 
     def _accumulate_usage(self, usage: Optional[Dict[str, Any]]) -> None:
         """累加 token 用量。

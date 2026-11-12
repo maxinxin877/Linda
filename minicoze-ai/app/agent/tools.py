@@ -1,0 +1,268 @@
+"""工具执行器：把一次工具调用变成 SSE 事件。
+
+从 ``runtime.py`` 拆出来（原文件 934 行，一个类里塞了模型循环、工具执行、
+消息回灌、统计收尾四件事）。本模块只负责「执行一次工具调用并产出事件」，
+不关心 ReAct 循环怎么转。
+
+———— 两条硬约束（搬过来时原样保留）————
+1. 🔴 **工具失败不中断整轮**：失败信息作为 tool_result 回灌给模型，
+   让模型自己决定是换参数重试还是直接回答。
+2. 🔴 **reference 事件必须在 tool_result 之后发**：前端靠这个顺序
+   把引用挂在刚结束的那次工具调用下。
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
+
+from app.agent.events import RuntimeEvent
+from app.agent.schema import AgentConfig, AgentRuntimeContext, AgentTool, SseEventType
+from app.client.llm import ToolCallDelta
+from app.knowledge import service as knowledge_service
+
+logger = logging.getLogger("minicoze-ai.agent.tools")
+
+#: 知识库检索工具名。🔴 这是 Python 侧的**内置**工具（检索实现是回调核心 B），
+#: 不由 Java 传入 —— Java 传入的 tools 只有插件与工作流两类。
+KNOWLEDGE_TOOL_NAME = "knowledge_search"
+
+
+class ToolExecutor:
+    """执行工具调用。
+
+    刻意不持有 AgentRuntime 引用：依赖收窄成 ``config`` / ``context`` /
+    ``agent_id`` 三项 + 一个取 message_id 的回调。这样它能在测试里被单独构造，
+    不必先造一个完整的 AgentRuntime（含 LLM 客户端、计时器等无关状态）。
+    """
+
+    def __init__(
+        self,
+        *,
+        config: AgentConfig,
+        context: AgentRuntimeContext,
+        agent_id: Optional[int],
+    ) -> None:
+        self.config = config
+        self.context = context
+        self.agent_id = agent_id
+        # 由调用方累加，因为计数属于「这一轮对话」的统计，不属于工具本身
+        self.reference_count = 0
+        self.tool_failed = False
+
+    async def execute(
+        self,
+        call: ToolCallDelta,
+        tool_specs: Dict[str, AgentTool],
+        call_id: str,
+    ) -> AsyncIterator[Any]:
+        """执行一次工具调用，产出 tool_call / tool_result / reference 事件。
+
+        返回值里会设置 ``tool_failed``，供调用方累计 ``toolFailedCount``。
+        """
+        tool_name = call.name or ""
+        arguments = call.parsed_arguments()
+        self.tool_failed = False
+
+        yield RuntimeEvent(SseEventType.TOOL_CALL, {
+            "toolCallId": call_id,
+            "toolName": tool_name,
+            "arguments": arguments,
+        })
+
+        started = time.monotonic()
+        try:
+            if tool_name == KNOWLEDGE_TOOL_NAME:
+                output, references = await self._run_knowledge_tool(arguments)
+                self.reference_count += len(references)
+            else:
+                output = await self._run_external_tool(
+                    tool_name, arguments, tool_specs, call_id)
+                references = []
+        except Exception as exc:  # noqa: BLE001 —— 工具失败不中断整轮
+            logger.warning("[runtime] 工具执行失败 toolName=%s reason=%s", tool_name, exc)
+            self.tool_failed = True
+            yield RuntimeEvent(SseEventType.TOOL_RESULT, {
+                "toolCallId": call_id,
+                "toolName": tool_name,
+                "status": "FAILED",
+                "output": None,
+                "error": str(exc),
+                "durationMs": int((time.monotonic() - started) * 1000),
+            })
+            return
+
+        duration_ms = int((time.monotonic() - started) * 1000)
+
+        # 「工具跑了但业务失败」（Java 侧返回 success=false）与「工具没跑起来」
+        # 对用户是同一件事：这次调用没拿到结果。此前只在异常分支计失败，
+        # 业务失败会带着 {"error": ...} 的 output 却记成 SUCCESS，
+        # 于是链路页显示「这轮工具全部成功」，而实际上一个都没成。
+        failed = isinstance(output, dict) and bool(output.get("error"))
+        if failed:
+            self.tool_failed = True
+            logger.warning("[runtime] 工具业务失败 toolName=%s error=%s",
+                           tool_name, output.get("error"))
+
+        # 🔴 顺序：先 tool_result，再 reference。
+        #    前端靠这个顺序把「引用」挂在刚结束的那次工具调用下。
+        yield RuntimeEvent(SseEventType.TOOL_RESULT, {
+            "toolCallId": call_id,
+            "toolName": tool_name,
+            "status": "FAILED" if failed else "SUCCESS",
+            "output": output,
+            "error": (output.get("error") if failed else None),
+            "durationMs": duration_ms,
+        })
+        for reference in references:
+            yield RuntimeEvent(SseEventType.REFERENCE, reference)
+
+    async def _run_knowledge_tool(
+        self, arguments: Dict[str, Any]
+    ) -> Tuple[Any, List[Dict[str, Any]]]:
+        """执行知识库检索工具。
+
+        检索失败**不抛异常**（:func:`knowledge_service.search_for_agent` 内部已降级），
+        返回空结果 + 不可用标记，模型会知道自己没检索到内容。
+        """
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            raise ValueError("query 不能为空")
+
+        top_k = arguments.get("topK")
+        # 🔴 extra.kbIds 是核心 A 装配时带下来的绑定库列表；
+        #    传了就走「显式指定库」，没传只给 agentId → 对端按绑定表自动取该 Agent
+        #    全部 enabled 库（RAG 文档 §2.12：kbIds 与 agentId 二选一，空数组等同不传）
+        extra = self.config.extra or {}
+        kb_ids = extra.get("kbIds")
+        if not isinstance(kb_ids, (list, tuple)):
+            kb_ids = None
+
+        result = await knowledge_service.search_for_agent(
+            query=query,
+            agent_id=self.config.agent_id,
+            kb_ids=list(kb_ids) if kb_ids else None,
+            top_k=int(top_k) if isinstance(top_k, (int, float)) else None,
+            # 🔴 透传会话 ID 供 retrieve_trace 对账（RAG 文档 §2.12 双通道）
+            conversation_id=self.context.conversation_id,
+        )
+
+        chunks = result.get("chunks") or []
+        references = knowledge_service.build_reference_events(chunks)
+        if not result.get("available"):
+            return {"chunks": [], "available": False, "message": "知识库检索不可用"}, []
+        return {"chunks": chunks, "available": True}, references
+
+    async def _run_external_tool(self, tool_name: str, arguments: Dict[str, Any],
+                                 tool_specs: Dict[str, AgentTool],
+                                 tool_call_id: str) -> Any:
+        """执行外部工具（插件 / 工作流）—— 回调 Java。
+
+        🔴 未知工具名直接报错：说明 Java 传来的 tools 与模型的调用不匹配，
+        静默返回空会让模型拿到一个「成功但没结果」的假象，比报错更容易误导。
+
+        🔴 **按工具名前缀选 client**（2026-10-20 审计 B3 定案）：
+        插件与工作流是核心 F / 核心 C 各自定义的独立接口，入参与返回结构
+        都不同（工作流多一个 ``runId``），不能混流到一个通用工具入口。
+        """
+        if tool_name not in tool_specs:
+            raise ValueError(f"未注册的工具: {tool_name}")
+
+        from app.client.tool import (
+            PluginClient,
+            ToolExecutionUnavailable,
+            WorkflowClient,
+            is_workflow_tool,
+        )
+
+        if is_workflow_tool(tool_name):
+            # 工作流：__workflow__${workflow.code}
+            client = WorkflowClient()
+            # 🔴 workflowId = workflow.id，由 Java 组装工具时通过 refId 传下来
+            #    （Python 不查库；工具名后缀只是 code，不是 id）
+            workflow_id = self._ref_id_of(tool_name, tool_specs, what="工作流")
+            try:
+                # 🔴 不传 agentId：核心 C 的 workflow_run 表没有 agent_id 列，
+                #    传过去也落不了库。「哪个 Agent 跑的」靠 trace_id 反查 agent_trace。
+                data = await client.run(
+                    workflow_id=workflow_id,
+                    tool_call_id=tool_call_id,
+                    input_params=arguments,
+                    message_id=self._tool_message_id(),
+                )
+            except ToolExecutionUnavailable as exc:
+                raise RuntimeError(str(exc)) from exc
+            finally:
+                await client.aclose()
+            # 工作流结果在 result 字段里（与插件的 data 字段刻意不同）
+            return data.get("result") if data.get("success") else {
+                "error": (data.get("result") or {}).get("error") or "工作流执行失败"
+            }
+
+        # 插件：${plugin.code}__${tool.code}
+        # 🔴 pluginId = plugin.id，由 Java 组装工具时通过 refId 传下来
+        #    （Python 不查库；工具名里只有 code，没有 id）
+        plugin_id = self._ref_id_of(tool_name, tool_specs, what="插件")
+        # 🔴 pluginCode 同样由 Java 下发。工具名是两段拼接，
+        #    没有前缀就无法在 plugin.code == tool.code 时正确反推 tool.code，
+        #    内置的 http__request / math__calculator 正好踩中这个坑。
+        spec = tool_specs.get(tool_name)
+        plugin_code = getattr(spec, "plugin_code", None) if spec else None
+        client = PluginClient()
+        try:
+            data = await client.invoke(
+                tool_name=tool_name,
+                plugin_id=plugin_id,
+                agent_id=self.agent_id,
+                tool_call_id=tool_call_id,
+                args=arguments,
+                # 与工作流同源：让核心 F 把 message_id 落进 plugin_invocation
+                message_id=self._tool_message_id(),
+                plugin_code=plugin_code,
+            )
+        except ToolExecutionUnavailable as exc:
+            raise RuntimeError(str(exc)) from exc
+        finally:
+            # ⚠️ 必须关闭：httpx.AsyncClient 持有连接池，不关会漏连接
+            await client.aclose()
+
+        # success=false 是「工具跑了但失败」，结果体里带 error，回灌给模型
+        if not data.get("success"):
+            return {"error": data.get("error") or "工具执行失败"}
+        return data.get("data")
+
+    def _ref_id_of(self, tool_name: str, tool_specs: Dict[str, AgentTool],
+                   *, what: str) -> int:
+        """取工具指向的业务主键（插件 → plugin.id，工作流 → workflow.id）。
+
+        🔴 **唯一来源是 Java 传入的 ``refId``**：两边的接口要的都是雪花主键
+        （``plugin.id`` / ``workflow.id``），而工具名里只有 ``code``——
+        code 不是 id，把工具名当 id 发过去对面必然查不到。
+
+        🔴 **不从模型入参里取**：那是让模型生成雪花 ID，模型只会瞎编一个数字，
+        比查不到更糟（错的对象被执行）。
+        """
+        spec = tool_specs.get(tool_name)
+        ref_id = getattr(spec, "ref_id", None) if spec else None
+        if not ref_id:
+            raise ValueError(
+                f"{what}工具缺少 refId: {tool_name}。"
+                f"Java 侧组装 tools 时必须带上{'插件 id' if what == '插件' else '工作流 id'}。")
+        return int(ref_id)
+
+    def _tool_message_id(self) -> Optional[int]:
+        """本轮 user 消息 id，用于工具调用回填流水。
+
+        来源：Java 在 ``AgentRuntimeContext.userMessageId`` 里下发。
+        Python 只**透传**，不解释、不落库——``plugin_invocation`` /
+        ``workflow_run`` 都是 Java 侧的表，写它们不是本进程的职责。
+
+        🔴 是 **user** 不是 assistant：工具流水要回答的是「用户问了什么导致这次
+        调用」，锚在 user 消息上才对得上对话记录；assistant 占位消息 id 只在
+        Java 进程内用于流末 UPDATE 和 start 帧下发，出进程没有意义。
+
+        🔴 不是 ``conversation_id``：一次会话有多轮、多条消息，历史回放要定位到
+        具体那一轮，用会话 id 指不准。
+        """
+        return self.context.user_message_id
