@@ -523,7 +523,7 @@ async def test_knowledge_tool_only_exposed_when_bound():
 
 @pytest.mark.asyncio
 async def test_empty_messages_yields_param_error_frame():
-    """messages 为空：必须产出 error 帧（40001），而不是让流裸奔中断。
+    """messages 为空：必须产出 error 帧（40000），而不是让流裸奔中断。
 
     🔴 Java 侧靠 error 帧收尾落库。若这里抛异常断流，
     Java 只看到「流断了」，链路会永远停在 RUNNING。
@@ -539,7 +539,9 @@ async def test_empty_messages_yields_param_error_frame():
 
     assert len(events) == 1
     assert events[0]["type"] == SseEventType.ERROR
-    assert events[0]["data"]["code"] == 40001
+    # 40000 是 Java 侧 PARAM_INVALID 的值。此处曾是 40001，与 Java 不符——
+    # 该错误值被这条断言固化了很久，靠 tests/test_error_code_contract.py 才查出来。
+    assert events[0]["data"]["code"] == 40000
     assert "messages" in events[0]["data"]["message"]
 
 
