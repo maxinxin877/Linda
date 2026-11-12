@@ -934,6 +934,16 @@
   display: flex;
   align-items: flex-start;
   gap: 9px;
+  /* 工具调用卡片现在排在正文**上方**（见 ConversationChatPage 的渲染顺序），
+     而 .chat-result-card 只有 margin-top、没有 margin-bottom，
+     正文会紧贴卡片底边。这里补一段上间距。
+     下面用 :first-child 归零：气泡里没有任何前置内容（无思考、无工具）时，
+     正文就是第一个子元素，此时不该多出一段空白。 */
+  margin-top: 12px;
+}
+
+.chat-answer__content:first-child {
+  margin-top: 0;
 }
 
 .chat-answer__text {
@@ -1113,6 +1123,70 @@
 
 .chat-status {
   margin-top: 9px;
+}
+
+/*
+  气泡底部的链路统计行（模型 / token / 耗时）。
+
+  刻意做得比正文更弱：它是诊断信息，不是回答的一部分，
+  抢视觉焦点会让用户误以为要读它。用更小字号 + 次级文字色。
+  但同时保证「可选中复制」——用户常要把数字贴到别处核对。
+*/
+.chat-answer__usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(0, 0, 0, 0.06);
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(0, 0, 0, 0.45);
+  user-select: text;
+}
+
+.chat-answer__usage-note {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.04);
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.chat-answer__usage-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.chat-answer__usage-label {
+  color: rgba(0, 0, 0, 0.35);
+}
+
+.chat-answer__usage-value {
+  font-variant-numeric: tabular-nums;
+  color: rgba(0, 0, 0, 0.65);
+}
+
+/* 深色主题下上面那套 rgba(0,0,0,x) 会几乎看不见，需要单独覆盖 */
+html[data-theme='dark'] .chat-answer__usage {
+  border-top-color: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.45);
+}
+
+html[data-theme='dark'] .chat-answer__usage-note {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.45);
+}
+
+html[data-theme='dark'] .chat-answer__usage-label {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+html[data-theme='dark'] .chat-answer__usage-value {
+  color: rgba(255, 255, 255, 0.65);
 }
 
 /* ========================================
@@ -1513,4 +1587,31 @@ html[data-chat-font='compact'] .chat-page {
 html[data-chat-font='comfortable'] .chat-page {
   --chat-body-font-size: 15px;
   --chat-body-line-height: 1.9;
+}
+/* 上下文压缩分隔标记
+
+   长对话的早期内容会被压成摘要送进模型。不给提示的话，用户会以为模型看过
+   全文，回答不符预期时也无从判断原因。样式刻意低调（细线 + 次级文字），
+   它是元信息，不该抢走消息本身的注意力。 */
+.chat-compression-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0 16px;
+  padding: 0 4px;
+  user-select: none;
+}
+
+.chat-compression-divider__line {
+  flex: 1;
+  height: 1px;
+  background: var(--chat-border);
+}
+
+.chat-compression-divider__text {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--chat-text-secondary);
+  white-space: nowrap;
 }

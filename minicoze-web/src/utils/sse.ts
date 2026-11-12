@@ -45,6 +45,15 @@ export interface SseReferenceData {
   chunkId: string;
   documentName: string | null;
   score: number | null;
+  /**
+   * 产出这批引用的工具调用 id。预检索（模型尚未调用工具）时不带。
+   *
+   * 此前没有这个字段，前端只能靠「挂到最后一个知识库工具」猜归属——
+   * 只要历史里有多条引用就会挂错卡片。
+   */
+  toolCallId?: string;
+  /** `tool` = 工具调用产生，`prefetch` = 系统预检索产生 */
+  source?: 'tool' | 'prefetch';
 }
 
 export interface SseDoneData {
@@ -185,11 +194,21 @@ function parseToolResult(data: Record<string, unknown>): SseToolResultData {
 }
 
 function parseReference(data: Record<string, unknown>): SseReferenceData {
-  return {
+  const parsed: SseReferenceData = {
     chunkId: requireString(data.chunkId, 'reference.chunkId')!,
     documentName: requireString(data.documentName, 'reference.documentName', true),
     score: data.score === null ? null : requireNumber(data.score, 'reference.score')
   };
+
+  // 归属字段是可选的（老版本 Python 不下发），缺失时不写进对象，
+  // 让前端走「按最后一个知识库工具」的老兜底逻辑
+  if (typeof data.toolCallId === 'string' && data.toolCallId) {
+    parsed.toolCallId = data.toolCallId;
+  }
+  if (data.source === 'tool' || data.source === 'prefetch') {
+    parsed.source = data.source;
+  }
+  return parsed;
 }
 
 function parseDone(data: Record<string, unknown>): SseDoneData {

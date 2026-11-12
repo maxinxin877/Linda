@@ -1,5 +1,6 @@
 // minicoze-web/src/pages/ConversationChatPage.tsx
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -37,6 +38,7 @@ import {
   MOCK_AGENTS,
   streamMockChat,
   type ChatMessage,
+  type ChatMessageUsage,
   type ChatReference,
   type ChatSession,
   type ChatToolCall
@@ -45,6 +47,7 @@ import { ConfirmDelete } from '../utils/confirm';
 import { message } from '../utils/message';
 import { readReasoningExpanded } from '../utils/theme';
 import { ChatStreamError, type SseHandlers } from '../utils/sse';
+import { formatCount } from '../utils/traceFormat';
 import '../styles/ChatPage.css';
 
 const USE_MOCK_CHAT = import.meta.env.VITE_CHAT_MODE === 'mock';
@@ -582,6 +585,40 @@ const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMess
         </details>
       )}
 
+      {/*
+        工具调用卡片紧跟在思考过程之后、正文之前。
+
+        之前它排在正文下方，问题和答案之间于是隔着一堆过程卡片，
+        用户要先读完正文才看得到「模型调了什么工具」——
+        而这个信息恰恰是判断答案可信度的依据，应该在读答案前就能看到。
+
+        顺序现在是：思考 → 工具（含引用）→ 正文，与真实推理顺序一致。
+      */}
+      {item.toolCalls?.map((tool) =>
+        isKnowledgeTool(tool.toolName) ? (
+          <KnowledgeResultCard
+            key={tool.toolCallId}
+            tool={tool}
+            messageStatus={item.status}
+          />
+        ) : (
+          <ToolResultCard key={tool.toolCallId} tool={tool} messageStatus={item.status} />
+        )
+      )}
+
+      {/* 孤立引用（没有挂在任何工具卡片上的检索结果）与工具卡片同属过程信息，
+          一起留在正文之上，不要夹在正文和状态标签之间。 */}
+      {orphanReferences.length > 0 && (
+        <ResultCard
+          icon="searching"
+          title="知识库检索"
+          meta={`${orphanReferences.length} 条结果`}
+          state="success"
+        >
+          <ReferenceList references={orphanReferences} />
+        </ResultCard>
+      )}
+
       <div className="chat-answer__content">
         <AnimatedStatusIcon status="reasoning" animated={streaming} />
         <div className="chat-answer__text">
@@ -595,28 +632,7 @@ const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMess
         </div>
       </div>
 
-      {item.toolCalls?.map((tool) =>
-        isKnowledgeTool(tool.toolName) ? (
-          <KnowledgeResultCard
-            key={tool.toolCallId}
-            tool={tool}
-            messageStatus={item.status}
-          />
-        ) : (
-          <ToolResultCard key={tool.toolCallId} tool={tool} messageStatus={item.status} />
-        )
-      )}
-
-      {orphanReferences.length > 0 && (
-        <ResultCard
-          icon="searching"
-          title="知识库检索"
-          meta={`${orphanReferences.length} 条结果`}
-          state="success"
-        >
-          <ReferenceList references={orphanReferences} />
-        </ResultCard>
-      )}
+      <AnswerUsageLine usage={item.usage} />
 
       {item.status === 'stopped' && <Tag className="chat-status">已停止生成</Tag>}
       {item.status === 'error' && item.errorMessage && (
@@ -640,9 +656,101 @@ const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMess
             模型未返回任何内容，请重试或更换模型
           </Tag>
         )}
+      {/*
+        工具调用轮数触顶（finish_reason = tool_limit）。
+
+        这是与 max_tokens 截断**完全不同**的另一种中断：模型把预算花在了
+        多轮检索上，达到轮数上限后被强制收尾开始写正文，往往只写了一半。
+
+        此前完全不提示，用户看到的就是「回答突然断了」，会以为页面坏了。
+        文案要说清原因 + 给出可操作的出路，而不只是「不完整」。
+      */}
+      {item.status === 'completed' &&
+        item.stats?.finishReason === 'tool_limit' &&
+        !item.stats?.truncated && (
+          <Tag className="chat-status" color="warning">
+            工具调用已达上限，回答可能不完整。可换个更具体的问法，或让 Agent 分次作答
+          </Tag>
+        )}
     </div>
   );
 });
+
+/**
+ * 回答气泡底部的链路统计行（模型 / token / 耗时）。
+ *
+ * 需求来源：用户要能在对话页直接看到「这一轮到底花了多少 token」，
+ * 而不是每次都点「查看链路」跳出去查。
+ *
+ * 几个刻意的取舍：
+ * - 全为 0 或缺失时整行不渲染。user 消息、老数据、失败轮都没有统计，
+ *   渲染成一片 0 比不显示更误导。
+ * - 明确标「累计」：promptTokens 是 llm_call_count 次调用的和，
+ *   工具轮次多时会远大于单次数值。不标清楚，用户会以为配置没生效。
+ * - 思考 token 为 0 时不显示，避免非推理模型上一片噪音。
+ */
+const AnswerUsageLine = memo(({ usage }: { usage?: ChatMessageUsage }) => {
+  if (!usage) return null;
+
+  const hasToken =
+    (usage.totalTokens ?? 0) > 0 ||
+    (usage.promptTokens ?? 0) > 0 ||
+    (usage.completionTokens ?? 0) > 0;
+  if (!hasToken) return null;
+
+  const parts: Array<{ key: string; label: string; value: string }> = [];
+  if (usage.model) parts.push({ key: 'model', label: '模型', value: usage.model });
+  if ((usage.promptTokens ?? 0) > 0) {
+    parts.push({ key: 'prompt', label: '输入', value: formatCount(usage.promptTokens) });
+  }
+  if ((usage.completionTokens ?? 0) > 0) {
+    parts.push({ key: 'completion', label: '输出', value: formatCount(usage.completionTokens) });
+  }
+  if ((usage.reasoningTokens ?? 0) > 0) {
+    parts.push({ key: 'reasoning', label: '思考', value: formatCount(usage.reasoningTokens) });
+  }
+  if ((usage.totalTokens ?? 0) > 0) {
+    parts.push({ key: 'total', label: '合计', value: formatCount(usage.totalTokens) });
+  }
+  if ((usage.latencyMs ?? 0) > 0) {
+    parts.push({ key: 'latency', label: '耗时', value: `${((usage.latencyMs ?? 0) / 1000).toFixed(1)}s` });
+  }
+
+  if (parts.length === 0) return null;
+
+  return (
+    <div className="chat-answer__usage" aria-label="本轮链路统计">
+      <span className="chat-answer__usage-note">多轮累计</span>
+      {parts.map((part) => (
+        <span key={part.key} className="chat-answer__usage-item">
+          <span className="chat-answer__usage-label">{part.label}</span>
+          <span className="chat-answer__usage-value">{part.value}</span>
+        </span>
+      ))}
+    </div>
+  );
+});
+
+/**
+ * 「此前内容已压缩」分隔标记。
+ *
+ * 长对话的早期内容会被压成摘要送进模型，用户需要知道「我前面说的话并没有
+ * 全部按原文给模型」。不给这个提示的话，用户会以为模型看过全文，
+ * 而它其实只看到了一段摘要——回答不符合预期时也无从判断原因。
+ *
+ * 不落库成 message：那会占用 seq、干扰轮数计算，也会被当成真实消息渲染。
+ */
+function CompressionDivider({ turns }: { turns: number }) {
+  return (
+    <div className="chat-compression-divider" role="separator" aria-label="上下文压缩标记">
+      <span className="chat-compression-divider__line" />
+      <span className="chat-compression-divider__text">
+        此前 {turns} 轮对话已压缩为摘要
+      </span>
+      <span className="chat-compression-divider__line" />
+    </div>
+  );
+}
 
 function createMessageId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -688,6 +796,27 @@ function toChatMessages(messages: ConversationMessage[]): ChatMessage[] {
         };
       }
 
+      /*
+        历史会话的统计行数据来源。
+        tokenUsage 可能整体为 null（user 消息、或后端历史版本没透出该字段），
+        此时 usage 里全是 undefined，渲染层据此整行不显示。
+        finishReason 历史接口没有，留空——不能瞎填 'stop'，那会让 UI 错误地
+        声称「正常结束」，而用户恰恰是因为怀疑截断才去翻历史。
+      */
+      const usage: ChatMessageUsage | undefined =
+        message.role === 'USER'
+          ? undefined
+          : {
+              model: message.model ?? null,
+              promptTokens: message.tokenUsage?.promptTokens ?? null,
+              completionTokens: message.tokenUsage?.completionTokens ?? null,
+              reasoningTokens: message.tokenUsage?.reasoningTokens ?? null,
+              totalTokens: message.tokenUsage?.totalTokens ?? null,
+              latencyMs: message.latencyMs ?? null,
+              ttftMs: message.ttftMs ?? null,
+              finishReason: null
+            };
+
       return {
         id: message.id,
         role: message.role === 'USER' ? 'user' : 'assistant',
@@ -705,6 +834,7 @@ function toChatMessages(messages: ConversationMessage[]): ChatMessage[] {
         seq: message.seq,
         toolCalls,
         references,
+        usage,
         errorMessage: message.errorMessage ?? undefined
       } satisfies ChatMessage;
     });
@@ -741,6 +871,8 @@ export default function ChatPage() {
   const [messagePage, setMessagePage] = useState<{
     conversationId: string;
     nextCursor: string | null;
+    /** 上下文已压缩到的 seq；null 表示从未压缩 */
+    summaryUntilSeq: number | null;
   } | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
@@ -806,6 +938,11 @@ export default function ChatPage() {
   const selectedConversationId = activeSession?.conversationId ?? null;
   const nextCursor =
     messagePage?.conversationId === selectedConversationId ? messagePage.nextCursor : null;
+  // 只在当前会话匹配时才用它的摘要边界，避免切换会话瞬间显示上一个会话的标记
+  const summaryUntilSeq =
+    messagePage?.conversationId === selectedConversationId
+      ? messagePage.summaryUntilSeq
+      : null;
 
   useLayoutEffect(() => {
     const container = messagesContainerRef.current;
@@ -1022,7 +1159,8 @@ export default function ChatPage() {
       setText('');
       setMessagePage({
         conversationId: conversation.id,
-        nextCursor: response.nextCursor
+        nextCursor: response.nextCursor,
+        summaryUntilSeq: response.summaryUntilSeq
       });
       setLoadingEarlier(false);
     } catch (requestError) {
@@ -1093,7 +1231,12 @@ export default function ChatPage() {
       );
       setMessagePage((current) =>
         current?.conversationId === conversationId
-          ? { conversationId, nextCursor: response.nextCursor }
+          ? {
+              conversationId,
+              nextCursor: response.nextCursor,
+              // 翻更早的页时摘要边界可能已变化（期间发生过压缩），以最新响应为准
+              summaryUntilSeq: response.summaryUntilSeq ?? current.summaryUntilSeq
+            }
           : current
       );
     } catch (requestError) {
@@ -1297,13 +1440,37 @@ export default function ChatPage() {
       onReference: (data) => {
         updateAssistant(sessionId, assistantMessageId, (message) => {
           const toolCalls = [...(message.toolCalls ?? [])];
-          const knowledgeIndex = findLastKnowledgeToolIndex(toolCalls);
 
-          if (knowledgeIndex >= 0) {
-            toolCalls[knowledgeIndex] = {
-              ...toolCalls[knowledgeIndex],
-              references: [...(toolCalls[knowledgeIndex].references ?? []), data]
+          /*
+            优先按 toolCallId 精确匹配。
+
+            此前只能靠 findLastKnowledgeToolIndex 找「最后一个知识库工具」，
+            那是**按顺序猜归属**：只要历史里有多条引用（或将来工具并行执行），
+            引用就会挂到错误的工具卡片下面，而且没有任何报错。
+
+            现在 Python 会给每条引用打上产出它的 toolCallId；
+            prefetch 来源（模型还没调工具）不带 id，也不该往任何工具卡片上挂，
+            直接进 message.references 由「孤立引用」区块统一渲染。
+          */
+          const targetIndex = data.toolCallId
+            ? toolCalls.findIndex((tool) => tool.toolCallId === data.toolCallId)
+            : -1;
+
+          if (targetIndex >= 0) {
+            toolCalls[targetIndex] = {
+              ...toolCalls[targetIndex],
+              references: [...(toolCalls[targetIndex].references ?? []), data]
             };
+          } else if (!data.toolCallId && data.source !== 'prefetch') {
+            // 老版本 Python 不下发归属字段：退回到按最后一个知识库工具挂载，
+            // 保持兼容（能跑，但多引用场景可能挂错——已由新版字段解决）
+            const legacyIndex = findLastKnowledgeToolIndex(toolCalls);
+            if (legacyIndex >= 0) {
+              toolCalls[legacyIndex] = {
+                ...toolCalls[legacyIndex],
+                references: [...(toolCalls[legacyIndex].references ?? []), data]
+              };
+            }
           }
 
           return {
@@ -1319,7 +1486,23 @@ export default function ChatPage() {
         updateAssistant(sessionId, assistantMessageId, (message) => ({
           ...message,
           status: 'completed',
-          stats: data
+          stats: data,
+          /*
+            usage 与 stats 同时写：stats 是 done 帧原样（含 truncated/degraded 等），
+            usage 是「气泡底部那一行」的统一形状。
+            历史会话走 toChatMessages 得到同形状的 usage，
+            这样渲染统计行时不必再区分「新对话 / 历史」两套数据源。
+          */
+          usage: {
+            model: data.model,
+            promptTokens: data.promptTokens,
+            completionTokens: data.completionTokens,
+            reasoningTokens: data.reasoningTokens,
+            totalTokens: data.totalTokens,
+            latencyMs: data.durationMs,
+            ttftMs: data.ttftMs,
+            finishReason: data.finishReason
+          }
         }));
         finishRequest(sessionId);
       },
@@ -1544,29 +1727,40 @@ export default function ChatPage() {
                   split={false}
                   dataSource={messages}
                   renderItem={(item) => (
-                    <List.Item key={item.id} className={`chat-message chat-message--${item.role}`}>
-                      {item.role === 'assistant' && (
-                        <span className="chat-message__avatar" aria-hidden="true">
-                          <RobotOutlined />
-                        </span>
+                    /*
+                      分隔标记必须包在 List.Item **外面**：List.Item 内部是
+                      flex 布局（头像 + 消息体），塞进去会变成同一行的第三个元素，
+                      布局直接坏掉。用 Fragment 让它作为独立的一块排在上方。
+                      用 seq 判断而不是数组下标——跨页翻更早消息时下标不稳定。
+                    */
+                    <Fragment key={item.id}>
+                      {summaryUntilSeq !== null && item.seq === summaryUntilSeq && (
+                        <CompressionDivider turns={Math.ceil(item.seq / 2)} />
                       )}
-                      <div className="chat-message__body">
-                        <div
-                          className="chat-message__role"
-                          title={item.role === 'assistant' ? selectedAgentName || 'AI' : undefined}
-                        >
-                          {item.role === 'user' ? '' : selectedAgentName || 'AI'}
-                        </div>
-
-                        {item.role === 'assistant' ? (
-                          <AssistantOutput item={item} />
-                        ) : (
-                          <div className="chat-message__bubble">
-                            <ChatMarkdown content={item.content} />
-                          </div>
+                      <List.Item className={`chat-message chat-message--${item.role}`}>
+                        {item.role === 'assistant' && (
+                          <span className="chat-message__avatar" aria-hidden="true">
+                            <RobotOutlined />
+                          </span>
                         )}
-                      </div>
-                    </List.Item>
+                        <div className="chat-message__body">
+                          <div
+                            className="chat-message__role"
+                            title={item.role === 'assistant' ? selectedAgentName || 'AI' : undefined}
+                          >
+                            {item.role === 'user' ? '' : selectedAgentName || 'AI'}
+                          </div>
+
+                          {item.role === 'assistant' ? (
+                            <AssistantOutput item={item} />
+                          ) : (
+                            <div className="chat-message__bubble">
+                              <ChatMarkdown content={item.content} />
+                            </div>
+                          )}
+                        </div>
+                      </List.Item>
+                    </Fragment>
                   )}
                 />
               )}

@@ -24,6 +24,27 @@ export interface ChatToolCall {
   references?: ChatReference[];
 }
 
+/**
+ * 气泡底部常驻显示的链路统计。
+ *
+ * 两个来源必须统一成这一个形状：
+ * - 新对话：来自 done 帧（stats，SseDoneData）
+ * - 历史会话：来自 GET /conversations/{id}/messages 的 tokenUsage 等字段
+ *
+ * 不直接复用 SseDoneData 是因为历史接口给不出 finishReason/degraded 这些字段，
+ * 硬塞进去会造出一堆「假装存在」的值；渲染时也就分不清「真的 stop」和「不知道」。
+ */
+export type ChatMessageUsage = {
+  model?: string | null;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  reasoningTokens?: number | null;
+  totalTokens?: number | null;
+  latencyMs?: number | null;
+  ttftMs?: number | null;
+  finishReason?: string | null;
+};
+
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -35,6 +56,7 @@ export type ChatMessage = {
   toolCalls?: ChatToolCall[];
   references?: ChatReference[];
   stats?: SseDoneData;
+  usage?: ChatMessageUsage;
   errorMessage?: string;
 };
 
