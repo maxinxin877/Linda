@@ -56,7 +56,7 @@ public class WorkflowAdapter implements WorkflowPort {
 
     @Override
     public List<WorkflowMeta> listAvailable(List<Long> workflowIds) {
-        // 🔴 空必须直接返回，不能退化成查全量
+        // 空必须直接返回，不能退化成查全量
         if (workflowIds == null || workflowIds.isEmpty()) {
             return List.of();
         }
@@ -75,7 +75,7 @@ public class WorkflowAdapter implements WorkflowPort {
                 continue;
             }
 
-            // 🔴 不再判断 status：核心 C 的 getWorkflowsByIds 已在 SQL 层过滤
+            // 不再判断 status：核心 C 的 getWorkflowsByIds 已在 SQL 层过滤
             //    eq(status,"active").isNull(deletedAt)，返回的都是可用工作流。
             //    这里再判一次就是重复校验 + 把对方的业务规则抄一份（见类注释）。
 
@@ -86,7 +86,7 @@ public class WorkflowAdapter implements WorkflowPort {
                     code,
                     name,
                     description,
-                    // 🔴 这里刻意接 toParameters 而不是直接写 EMPTY_PARAMETERS：
+                    // 这里刻意接 toParameters 而不是直接写 EMPTY_PARAMETERS：
                     //    核心 C 目前不返回 inputSchema，raw.get 得 null → 走空 schema 分支，
                     //    行为与写死 EMPTY_PARAMETERS 完全一致；但等核心 C 补上该字段
                     //    （Q3/Q-D）时，这里无需再改代码即可自动生效。

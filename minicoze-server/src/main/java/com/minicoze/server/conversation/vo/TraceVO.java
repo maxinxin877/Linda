@@ -34,7 +34,7 @@ public record TraceVO(
         String parentTraceId,
 
         @Schema(description = "链路来源：WEB_UI（浏览器对话）/ SDK_API（外部 SDK）。"
-                + "🔴 取值见 TraceSource 常量类，不要按「WEB / API」猜——"
+                + "取值见 TraceSource 常量类，不要按「WEB / API」猜——"
                 + "此前文档写的就是 WEB/API/SUB，与实际写入值不符，按它做数据对账会查出 0 行",
                 allowableValues = {"WEB_UI", "SDK_API"}, example = "WEB_UI")
         String traceSource,

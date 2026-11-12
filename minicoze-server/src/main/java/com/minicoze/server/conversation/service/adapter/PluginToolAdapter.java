@@ -63,7 +63,7 @@ public class PluginToolAdapter implements PluginToolPort {
 
     @Override
     public List<PluginToolMeta> listAvailableTools(List<Long> pluginIds) {
-        // 🔴 空必须直接返回，不能退化成查全量——否则没绑插件的 Agent 会拿到全公司工具
+        // 空必须直接返回，不能退化成查全量——否则没绑插件的 Agent 会拿到全公司工具
         if (pluginIds == null || pluginIds.isEmpty()) {
             return List.of();
         }
@@ -132,12 +132,12 @@ public class PluginToolAdapter implements PluginToolPort {
             return EMPTY_PARAMETERS;
         }
 
-        // ✅ 正常路径：核心 F 已转好
+        // 正常路径：核心 F 已转好
         if (raw instanceof Map<?, ?> map) {
             return map.isEmpty() ? EMPTY_PARAMETERS : convert(map);
         }
 
-        // ⚠️ 兜底：核心 F 回退、或将来有人绕过 Service 自己拼 map 时仍可能给 JsonNode。
+        // 兜底：核心 F 回退、或将来有人绕过 Service 自己拼 map 时仍可能给 JsonNode。
         //    几行代码换「不炸整条对话」，值得留；但**不再做 String 二次解析**——
         //    parameters 的语义是 JSON 对象，出现字符串说明上游契约已被破坏，
         //    静默解析成 schema 反而掩盖问题。
@@ -155,7 +155,7 @@ public class PluginToolAdapter implements PluginToolPort {
             return EMPTY_PARAMETERS;
         }
 
-        // 🔴 契约破坏：记 warn 而不是静默兜底，让问题在日志里可见
+        // 契约破坏：记 warn 而不是静默兜底，让问题在日志里可见
         log.warn("[plugin-adapter] parameters 类型非预期 {}，按空 schema 处理"
                 + "（核心 F 应返回 Map）", raw.getClass().getName());
         return EMPTY_PARAMETERS;
