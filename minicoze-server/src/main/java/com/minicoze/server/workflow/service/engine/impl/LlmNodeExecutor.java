@@ -113,8 +113,14 @@ public class LlmNodeExecutor implements NodeExecutor {
             String reply = (String) response.get("reply");
             log.info("🤖 大模型返回: {}", reply);
 
-            Map<String, String> output = new HashMap<>();
+            // token 用量随节点输出一起返回：服务层按节点流水汇总到 workflow_run 的统计列。
+            // Python 侧没返回（旧容器）时给 0，不阻断节点执行。
+            Map<String, Object> output = new HashMap<>();
             output.put("output", reply);
+            output.put("promptTokens", asInt(response.get("prompt_tokens")));
+            output.put("completionTokens", asInt(response.get("completion_tokens")));
+            output.put("totalTokens", asInt(response.get("total_tokens")));
+            output.put("modelCalls", asInt(response.get("model_calls")));
             return objectMapper.writeValueAsString(output);
 
         } catch (BusinessException e) {
@@ -128,5 +134,20 @@ public class LlmNodeExecutor implements NodeExecutor {
     @Override
     public String getType() {
         return "llm";
+    }
+
+    /** 宽松取整：Python 返回可能是 Integer / Long / null，缺省按 0 处理 */
+    private static int asInt(Object value) {
+        if (value == null) {
+            return 0;
+        }
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 }
