@@ -1,6 +1,5 @@
-package com.minicoze.server.conversation.controller;
+package com.minicoze.server.conversation.stream;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,36 +20,22 @@ import org.junit.jupiter.api.Test;
  *
  * 7 类事件是冻结契约，思维链不新增第 8 类事件，
  * 靠 token 帧上的 {@code reasoning} 标记位区分。
+ *
+ * 2026-11-12 重构：判定逻辑从两个控制器收敛到 {@link ChatStreamRunner}。
  */
-class ChatControllerReasoningTest {
+class ChatStreamRunnerReasoningTest {
 
     /**
      * 调用被测的私有方法。
      *
-     * {@code isReasoning} 是 private：它是 Controller 内部的纯判定逻辑，
-     * 不值得为测试放宽可见性（改成 protected/package-private 反而扩大了 API 面）。
-     * 反射调用在这里是权衡后的选择。
-     *
-     * 实例也走反射拿：{@code ChatController} 的构造器要 6 个依赖，
-     * 造一个全是 null 的实例不现实（虽然本方法不碰依赖），
-     * 用 {@code Unsafe} 之外的干净办法是反射调无参构造 —— 但它没有无参构造。
-     * 所以直接用构造器反射传 null，方法本身不依赖任何字段。
+     * {@code isReasoning} 是 private：纯判定逻辑不值为了测试放宽可见性。
+     * 执行器依赖全传 null —— 该方法不触碰任何字段。
      */
     private boolean isReasoning(Map<String, Object> data) throws Exception {
-        Method m = ChatController.class.getDeclaredMethod("isReasoning", Map.class);
+        Method m = ChatStreamRunner.class.getDeclaredMethod("isReasoning", Map.class);
         m.setAccessible(true);
-        Class<?>[] paramTypes = m.getParameterTypes();
-        assertEquals(1, paramTypes.length);
-        Object controller = newChatController();
-        return (Boolean) m.invoke(controller, data);
-    }
-
-    /** 造一个 ChatController 实例（依赖全 null，方法本身不碰它们） */
-    private Object newChatController() throws Exception {
-        java.lang.reflect.Constructor<?> ctor = ChatController.class.getDeclaredConstructors()[0];
-        ctor.setAccessible(true);
-        Object[] args = new Object[ctor.getParameterCount()];
-        return ctor.newInstance(args);
+        ChatStreamRunner runner = new ChatStreamRunner(null, null, null);
+        return (Boolean) m.invoke(runner, data);
     }
 
     @Test

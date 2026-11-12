@@ -201,6 +201,20 @@ public class ApiChatServiceImpl implements ApiChatService {
         }
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public boolean abort(ApiChatPrepare prep) {
+        // 与浏览器链路同理：调用方断连不是服务端故障，落 ABORTED 而非 FAILED。
+        // 这条链路不落 message 表，所以不需要像 ChatServiceImpl 那样收尾 assistant 消息。
+        boolean won = traceService.abort(prep.traceId(), prep.userId());
+        if (won) {
+            log.info("[api-chat] 链路已中断（调用方断连）traceId={}", prep.traceId());
+        } else {
+            log.info("[api-chat] 链路已终态，中断无效 traceId={}", prep.traceId());
+        }
+        return won;
+    }
+
     /**
      * 归一化结果。
      *

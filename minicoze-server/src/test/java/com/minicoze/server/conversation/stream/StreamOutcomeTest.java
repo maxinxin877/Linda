@@ -1,5 +1,6 @@
-package com.minicoze.server.conversation.controller;
+package com.minicoze.server.conversation.stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -80,5 +81,38 @@ class StreamOutcomeTest {
 
         assertTrue(first.claim(), "第一条流抢占成功");
         assertTrue(second.claim(), "第二条流必须也能抢占成功——两条流是独立的");
+    }
+
+    @Test
+    @DisplayName("正文快照：默认空串，写入后可读")
+    void partialTextSnapshot() {
+        // 守的是「超时/关闭回调能抢救已产出正文」这条修复：
+        // 此前回调线程只能传空串，一条生成几千字后超时的回答被落成空内容。
+        StreamOutcome outcome = new StreamOutcome();
+
+        assertEquals("", outcome.partialText(), "默认必须是空串而不是 null——调用方会直接落库");
+
+        outcome.updatePartialText("已经生成的半段回答");
+        assertEquals("已经生成的半段回答", outcome.partialText());
+    }
+
+    @Test
+    @DisplayName("正文快照：回调线程能读到流线程写的最新值")
+    void partialTextVisibleAcrossThreads() throws Exception {
+        // 真实场景：流线程持续 append，onTimeout 在 servlet 异步回调线程上读。
+        // 用 AtomicReference 保证可见性，这里验证跨线程确实读得到最新值。
+        StreamOutcome outcome = new StreamOutcome();
+        CountDownLatch written = new CountDownLatch(1);
+
+        Thread streamThread = new Thread(() -> {
+            outcome.updatePartialText("跨线程写入的正文");
+            written.countDown();
+        });
+        streamThread.start();
+
+        assertTrue(written.await(10, TimeUnit.SECONDS), "流线程未在 10s 内完成写入");
+        streamThread.join();
+
+        assertEquals("跨线程写入的正文", outcome.partialText(), "回调线程必须能读到流线程写入的快照");
     }
 }

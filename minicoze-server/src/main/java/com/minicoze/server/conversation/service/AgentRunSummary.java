@@ -14,6 +14,10 @@ import java.util.Map;
  *        「正文没出来但 completionTokens 满了」只有拆开才看得懂。
  * @param finishReason 结束原因：stop / length / tool_limit 等。
  *        length 表示被 max_tokens 截断，链路页据此提示「内容不完整」。
+ * @param emptyBody 本轮正文是否为空（Python 侧的 emptyBody）。
+ *        推理模型把思考也算进输出预算，思考吃满时正文一个 token 都没有，
+ *        表现为用户看到一个空气泡。仅凭 finishReason=length 判断不出来：
+ *        截断但已有部分正文时同样成立，两者给用户的提示完全不同。
  */
 public record AgentRunSummary(
         String modelName,
@@ -29,11 +33,12 @@ public record AgentRunSummary(
         Integer toolFailedCount,
         Integer referenceCount,
         Integer reasoningTokens,
-        String finishReason) {
+        String finishReason,
+        boolean emptyBody) {
 
     /** 空汇总（异常路径下用） */
     public static AgentRunSummary empty() {
-        return new AgentRunSummary(null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, null);
+        return new AgentRunSummary(null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, null, false);
     }
 
     /**
@@ -68,11 +73,29 @@ public record AgentRunSummary(
                 integer(done.get("toolFailedCount")),
                 integer(done.get("referenceCount")),
                 integer(done.get("reasoningTokens")),
-                str(done.get("finishReason")));
+                str(done.get("finishReason")),
+                // Python 侧显式标记「正文为空」。不能用 finishReason=length 代替：
+                // 截断但已产出部分正文时同样成立，两种情形给用户的提示不同。
+                bool(done.get("emptyBody")));
     }
 
     private static String str(Object v) {
         return v == null ? null : String.valueOf(v);
+    }
+
+    /**
+     * 宽松取布尔：Python 可能给 true/false，也可能给字符串 "true"。
+     * 缺失或无法识别一律按 false —— 老版本 Python 不下发该字段时，
+     * 不能因此把正常回答误标成「空正文」。
+     */
+    private static boolean bool(Object v) {
+        if (v == null) {
+            return false;
+        }
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        return Boolean.parseBoolean(String.valueOf(v));
     }
 
     private static Long lng(Object v) {

@@ -402,7 +402,9 @@ class ApiChatServiceImplTest {
         AgentRunSummary summary = new AgentRunSummary(
                 "deepseek-chat", 3L, "{}", 1200, 300, 10, 20, 30, 1, 0, 0, 0,
                 // 思考 token 与结束原因：P1 新增，落库后链路页才能看出是否被截断
-                40, "stop");
+                40, "stop",
+                // 空正文标记：只有 finishReason=length 时才有意义，本用例正常结束
+                false);
         service.finish(prep, "回答", summary);
 
         verify(traceService).finish(

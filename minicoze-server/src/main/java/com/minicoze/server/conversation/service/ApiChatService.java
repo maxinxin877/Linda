@@ -42,4 +42,18 @@ public interface ApiChatService {
 
     /** 铁律③：终态超时单事务。写 TIMEOUT 而非 FAILED，否则排障时与模型报错无法区分。 */
     void timeout(ApiChatPrepare prep);
+
+    /**
+     * 中断：把仍在 RUNNING 的链路落成 ABORTED。
+     *
+     * <p>为什么要与浏览器链路对齐：调用方断连（关连接、超时、进程退出）是**正常现象**，
+     * 不是服务端故障。此前这条链路在 onError 里直接写 FAILED + 50201，
+     * 于是同一个「客户端走了」在两张表里得到两种状态，失败率统计永远不可比。
+     *
+     * <p>返回 false 表示链路已不是 RUNNING（多半是 stop 或流线程先收尾），
+     * 此时调用方应退回 fail 兜底 —— 那种情况下确实不是单纯的客户端断连。
+     *
+     * @return true = 本次成功把 RUNNING 改成 ABORTED
+     */
+    boolean abort(ApiChatPrepare prep);
 }
