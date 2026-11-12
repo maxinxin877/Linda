@@ -83,6 +83,15 @@ e2e-cert.pem
 # 脚本如确需共享，请单独放到 docs/ 或用 Gist，不要整目录提交
 perf/
 
+# Agent 调试中途产物（临时 SQL/脚本、抓包原文、启动日志、验证截图），不入库
+_*.sql
+_*.py
+_*.json
+_*.txt
+_*.err
+_*.log
+browser-screenshots/
+
 # 审计/联调过程文档（docs/28-35）按团队约定保留本地，不入库
 docs/28-*.md
 docs/29-*.md
