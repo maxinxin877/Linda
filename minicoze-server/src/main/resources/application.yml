@@ -51,8 +51,9 @@ spring:
       maximum-pool-size: ${DB_POOL_MAX:20}
       minimum-idle: ${DB_POOL_MIN_IDLE:10}
   # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本号}__{描述}.sql
-  # ⚠️ 版本号由团队「一人一个专属版本号」分配（V1.0~V1.9），禁止占用他人版本号，
-  #    对照表见 docs/08-后端包结构与命名规范.md §6.1。
+  # ⚠️ 版本号由团队按模块分配，禁止占用他人版本号：
+  #    一期 V1.0~V1.9（已冻结），二期涉及表/字段变更一律用 V2 开头（V2.0.x~V2.9.x 按模块）。
+  #    对照表与幂等要求见 docs/08-后端包结构与命名规范.md §6.1 / §6.1.2。
   flyway:
     # 纯前端联调（无库）可置 FLYWAY_ENABLED=false；生产必须 true
     enabled: ${FLYWAY_ENABLED:true}
@@ -60,7 +61,8 @@ spring:
     # 已有表但无迁移历史时按版本 0 基线。
     # ⚠️ 因基线脚本本身是 V0，V0 不大于 baseline-version，会被判定为「已由基线覆盖」而跳过。
     # 这正是期望行为：V0 仅是打通迁移链路的占位脚本（SELECT 1），跳过无副作用。
-    # 真正的业务脚本用团队分配的专属版本号（V1.0 ~ V1.9），且须遵守团队数据库强制规范。
+    # 真正的业务脚本用团队分配的模块号段（一期 V1.0~V1.9 已冻结，二期用 V2.x），
+    # 且须遵守团队数据库强制规范。二期号段见 docs/08 §6.1.2。
     baseline-on-migrate: true
     baseline-version: 0
     validate-on-migrate: true
