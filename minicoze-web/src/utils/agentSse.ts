@@ -1,13 +1,19 @@
 // minicoze-web/src/utils/agentSse.ts
 // 核心 D（/v1/agents/**）专用 SSE 解析。
 //
-// 为什么不能复用 utils/sse.ts：两者协议不同，强行复用会静默丢帧。
+// 为什么不能直接复用 utils/sse.ts：两者**协议**不同，强行复用会静默丢帧。
 //   ① 事件名：D 发 start / token / tool_call / tool_result / reference / done / error，
 //      不是 sse.ts 假设的 message / done / error
 //   ② 载荷：D 的 data 是扁平对象（token 帧就是 {"delta":"你"}），
 //      不是 sse.ts 假设的双层信封 {code,message,data}
 //   ③ 失败形态：401/429/502 返回 JSON；40000（参数错误）甚至是 HTTP 200 + JSON，
 //      只看 response.ok 会把它当成一条正常的空流
+//
+// 但字节层（分帧 / 解码 / 取消）没有协议差异，统一走 utils/sseCore。
+// 此前两边各写一份，agentSse 少了 `\r\n\r\n` 边界，遇到 CRLF 分帧的
+// 中间层（网关、代理）会把相邻两帧粘成一帧、只认第一帧的事件名。
+
+import { consumeSseStream, type SseRawFrame } from './sseCore';
 
 export interface AgentSseFrame {
   event: string;
@@ -33,34 +39,19 @@ export interface AgentSseHandlers {
   onError?: (detail: AgentErrorDetail) => void;
 }
 
-/** 解析单个事件块；注释帧（心跳 `:heartbeat`）返回 null */
-function parseFrame(raw: string): AgentSseFrame | null {
-  let event = 'message';
-  const dataLines: string[] = [];
-
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line || line.startsWith(':')) continue;
-    const index = line.indexOf(':');
-    const field = index === -1 ? line : line.slice(0, index);
-    const value = index === -1 ? '' : line.slice(index + 1).replace(/^ /, '');
-    if (field === 'event') event = value;
-    else if (field === 'data') dataLines.push(value);
-  }
-
-  if (dataLines.length === 0) return null;
-
-  const text = dataLines.join('\n');
+/** 原始帧 → 扁平载荷；不是合法 JSON 时退化为 { raw: 原文 } */
+function toAgentFrame(frame: SseRawFrame): AgentSseFrame {
   let data: Record<string, unknown>;
   try {
-    const parsed: unknown = JSON.parse(text);
+    const parsed: unknown = JSON.parse(frame.data);
     data =
       parsed !== null && typeof parsed === 'object'
         ? (parsed as Record<string, unknown>)
         : { value: parsed };
   } catch {
-    data = { raw: text };
+    data = { raw: frame.data };
   }
-  return { event, data };
+  return { event: frame.event, data };
 }
 
 /** 非 SSE 响应体 → 统一的错误详情（D 侧错误体是 {code,message,traceId}） */
@@ -128,33 +119,16 @@ export async function postAgentSSE(
       return;
     }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      let boundary = buffer.indexOf('\n\n');
-      while (boundary !== -1) {
-        const frame = parseFrame(buffer.slice(0, boundary));
-        if (frame) {
-          onFrame?.(frame);
-          if (frame.event === 'done') onDone?.(frame);
-        }
-        buffer = buffer.slice(boundary + 2);
-        boundary = buffer.indexOf('\n\n');
+    await consumeSseStream(response.body, {
+      onFrame: (raw) => {
+        const frame = toAgentFrame(raw);
+        onFrame?.(frame);
+        if (frame.event === 'done') onDone?.(frame);
+        // 不提前终结：D 侧流控由服务端决定，收到 done 后仍需读尽残留字节，
+        // 让内核走正常的 cancel 收尾，避免连接悬挂。
+        return false;
       }
-    }
-
-    // 流结束时处理残留帧
-    const tail = parseFrame(buffer);
-    if (tail) {
-      onFrame?.(tail);
-      if (tail.event === 'done') onDone?.(tail);
-    }
+    });
   } catch (error) {
     onError?.({
       httpStatus: 0,
