@@ -138,8 +138,33 @@ def test_tool_executor_does_not_require_full_runtime():
         agent_id=1001,
     )
 
-    assert executor.reference_count == 0
-    assert executor.tool_failed is False
+    assert executor.agent_id == 1001
+
+
+def test_tool_executor_is_stateless():
+    """🔴 执行器必须无状态 —— 这是工具并行执行的前提。
+
+    此前有 reference_count / tool_failed 两个实例属性，在串行下没问题，
+    但并行时两个协程会互相覆盖（A 失败置 True，B 开始执行又置 False，
+    失败就丢了）。结果改为随 TOOL_RESULT 事件产出，实例不再持有可变状态。
+
+    这条用例守的就是「不许把结果塞回实例属性」。
+    """
+    from app.agent.schema import AgentConfig, AgentRuntimeContext
+    from app.agent.tools import ToolExecutor
+
+    executor = ToolExecutor(
+        config=AgentConfig(agent_id=1001),
+        context=AgentRuntimeContext(),
+        agent_id=1001,
+    )
+
+    mutable = {k: v for k, v in vars(executor).items() if not k.startswith("__")}
+    # 只允许构造时注入的三个只读依赖
+    assert set(mutable.keys()) == {"config", "context", "agent_id"}, (
+        f"执行器上出现了意料外的状态: {set(mutable.keys())}。"
+        "并行执行时这些状态会互相覆盖，请改为随事件产出。"
+    )
 
 
 def test_tool_executor_ref_id_missing_raises_with_actionable_message():

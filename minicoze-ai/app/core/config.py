@@ -57,6 +57,23 @@ class Settings(BaseSettings):
     # 反而把首 token 拖慢 —— 省下的轮数又被更长的 prompt 吃回去。
     knowledge_prefetch_top_k: int = 3
 
+    # ---- 工具并行执行 ----
+    # 模型可以在同一轮返回多个 tool_calls。并发执行能把工具耗时从「累加」
+    # 变成「取最大」（实测 6 个工具串行 12.8s，并行约 4.5s）。
+    #
+    # 两个配套限制都不可省：
+    #
+    # max_concurrency：防一次把下游打满。真正的瓶颈不是本地连接池
+    #   （httpx max_connections=100），而是 Java 收到请求后会**同步转发**
+    #   到外部 HTTP 服务（connect 3s / read 10s）。
+    #   取 4 是折中：实测同轮多工具只占 11% 的对话，没必要冒更大风险。
+    #   若生产观察到 plugin_invocation 失败率 > 1%，应下调。
+    tool_max_concurrency: int = 4
+
+    # tool_timeout_seconds：单个工具的执行上限。asyncio.gather 默认等最慢的，
+    # 没有超时就是一个卡死拖垮整批。取 30s：Java 侧 readTimeout 是 10s，留 3 倍余量。
+    tool_timeout_seconds: float = 30.0
+
     # ---- 工具执行回调 ----
     # 插件（核心 F）与工作流（核心 C）的执行器在 Java 侧，两个独立接口：
     #   插件 POST /tools/{toolName}/invoke → app/client/tool.py PluginClient

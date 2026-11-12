@@ -17,6 +17,7 @@ import logging
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
+from app.agent.context import prepare_chunks
 from app.agent.events import RuntimeEvent
 from app.agent.schema import AgentConfig, AgentRuntimeContext, AgentTool, SseEventType
 from app.client.llm import ToolCallDelta
@@ -47,9 +48,15 @@ class ToolExecutor:
         self.config = config
         self.context = context
         self.agent_id = agent_id
-        # 由调用方累加，因为计数属于「这一轮对话」的统计，不属于工具本身
-        self.reference_count = 0
-        self.tool_failed = False
+        # 🔴 刻意**不再**持有 reference_count / tool_failed 这类「本次调用的结果」。
+        #
+        # 此前它们是实例属性：execute() 开始时置位、结束时可读。
+        # 单线程串行时没问题，但一旦并行执行多个工具，两个协程会互相覆盖
+        # （A 失败置 True，B 成功的开头又把它置 False，失败就丢了）。
+        # 改为把结果随事件一起产出（见 ToolOutcome），实例保持无状态，
+        # 并发安全由「不可变」而非「加锁」保证。
+        #
+        # config / context / agent_id 三个字段在整个执行期内只读，并发安全。
 
     async def execute(
         self,
@@ -59,11 +66,11 @@ class ToolExecutor:
     ) -> AsyncIterator[Any]:
         """执行一次工具调用，产出 tool_call / tool_result / reference 事件。
 
-        返回值里会设置 ``tool_failed``，供调用方累计 ``toolFailedCount``。
+        结果（是否失败、产生几条引用）随 TOOL_RESULT 事件的载荷一起产出，
+        不再写实例属性 —— 见 __init__ 的注释。
         """
         tool_name = call.name or ""
         arguments = call.parsed_arguments()
-        self.tool_failed = False
 
         yield RuntimeEvent(SseEventType.TOOL_CALL, {
             "toolCallId": call_id,
@@ -74,15 +81,13 @@ class ToolExecutor:
         started = time.monotonic()
         try:
             if tool_name == KNOWLEDGE_TOOL_NAME:
-                output, references = await self._run_knowledge_tool(arguments)
-                self.reference_count += len(references)
+                output, references = await self._run_knowledge_tool(arguments, call_id)
             else:
                 output = await self._run_external_tool(
                     tool_name, arguments, tool_specs, call_id)
                 references = []
         except Exception as exc:  # noqa: BLE001 —— 工具失败不中断整轮
             logger.warning("[runtime] 工具执行失败 toolName=%s reason=%s", tool_name, exc)
-            self.tool_failed = True
             yield RuntimeEvent(SseEventType.TOOL_RESULT, {
                 "toolCallId": call_id,
                 "toolName": tool_name,
@@ -101,12 +106,13 @@ class ToolExecutor:
         # 于是链路页显示「这轮工具全部成功」，而实际上一个都没成。
         failed = isinstance(output, dict) and bool(output.get("error"))
         if failed:
-            self.tool_failed = True
             logger.warning("[runtime] 工具业务失败 toolName=%s error=%s",
                            tool_name, output.get("error"))
 
         # 🔴 顺序：先 tool_result，再 reference。
         #    前端靠这个顺序把「引用」挂在刚结束的那次工具调用下。
+        #    status 同时承载了「这次调用成不成」，调用方按 status 累计失败数，
+        #    不再依赖实例属性（那在并行下会互相覆盖）。
         yield RuntimeEvent(SseEventType.TOOL_RESULT, {
             "toolCallId": call_id,
             "toolName": tool_name,
@@ -119,12 +125,15 @@ class ToolExecutor:
             yield RuntimeEvent(SseEventType.REFERENCE, reference)
 
     async def _run_knowledge_tool(
-        self, arguments: Dict[str, Any]
+        self, arguments: Dict[str, Any], call_id: str
     ) -> Tuple[Any, List[Dict[str, Any]]]:
         """执行知识库检索工具。
 
         检索失败**不抛异常**（:func:`knowledge_service.search_for_agent` 内部已降级），
         返回空结果 + 不可用标记，模型会知道自己没检索到内容。
+
+        ``call_id`` 只用于给产出的引用打上归属（``reference.toolCallId``），
+        不参与检索本身。
         """
         query = str(arguments.get("query") or "").strip()
         if not query:
@@ -149,10 +158,30 @@ class ToolExecutor:
         )
 
         chunks = result.get("chunks") or []
-        references = knowledge_service.build_reference_events(chunks)
+
+        # 🔴 去重 + 预算截断。topK 是**模型自己在工具参数里指定的**，
+        #    它可以要 30 条——实测出现过 34 条引用吃掉 16593 promptTokens。
+        #    不在这里兜住，一次工具调用就能把上下文撑到下一轮必超长。
+        chunks, dropped = prepare_chunks(chunks)
+        if dropped:
+            logger.info("[runtime] 知识库工具结果裁剪 保留=%d 丢弃=%d",
+                        len(chunks), dropped)
+
+        # 带上 tool_call_id：这批引用是**这次工具调用**产生的。
+        # 不带的话前端只能按「最后一个知识库工具」猜归属，多引用场景必挂错卡片。
+        references = knowledge_service.build_reference_events(
+            chunks, tool_call_id=call_id, source="tool")
         if not result.get("available"):
             return {"chunks": [], "available": False, "message": "知识库检索不可用"}, []
-        return {"chunks": chunks, "available": True}, references
+        payload: Dict[str, Any] = {"chunks": chunks, "available": True}
+        if dropped:
+            # 必须告诉模型「还有内容因长度限制没给你」，否则它会以为自己
+            # 已经看到全部检索结果，给出过度自信的错误答案。
+            payload["message"] = (
+                f"另有 {dropped} 条检索结果因上下文长度限制未展示；"
+                "如需更多可缩小检索范围后再查。"
+            )
+        return payload, references
 
     async def _run_external_tool(self, tool_name: str, arguments: Dict[str, Any],
                                  tool_specs: Dict[str, AgentTool],

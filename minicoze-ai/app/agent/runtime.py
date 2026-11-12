@@ -30,11 +30,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
+from app.agent.context import prepare_chunks
 from app.agent.events import RuntimeEvent as RuntimeEventBase
 from app.agent.messages import (
     assistant_tool_call_message,
@@ -73,6 +75,21 @@ KNOWLEDGE_TOOL_NAME = "knowledge_search"
 #: 这里不是替用户改配置，而是拒绝一个必然产出空回答的组合：
 #: 预算低于此值时抬到该值，并打 WARNING 让配置方知道。
 MIN_OUTPUT_BUDGET = 512
+
+#: 降级轮（工具轮数触顶后强制写正文）的正文最小预算。
+#:
+#: 🔴 为什么不能沿用配置的 max_tokens：
+#: 普通轮里模型可能把预算花在工具调用上（思考 + tool_calls 分片），
+#: 实际用于正文的很少；但降级轮要**一次性把完整回答写完**，
+#: 两者性质完全不同，共用一个额度必然导致「写了半截就断」。
+#:
+#: 实测（2026-11-12，trace f7cd356f...）：某 Agent 配 max_tokens=1024，
+#: 3 轮工具后进入降级轮，正文写到 1102 字符就断了 —— 用户看到的是
+#: 「第二点刚写一个条目就没了」，且没有任何提示。
+#:
+#: 取 4096：约合 2700 中文字，足够一份结构化综述；同时不至于失控。
+#: 只抬不降 —— 配置本来更大的（如 8192）不受影响。
+DEGRADED_MIN_OUTPUT_BUDGET = 4096
 
 
 # RuntimeEvent 的实现在 app/agent/events.py。这里只做**别名导出**，
@@ -193,6 +210,18 @@ class AgentRuntime:
             allow_tools = tools if round_index <= self.tool_call_limit else []
             degraded = round_index > self.tool_call_limit
 
+            # 🔴 降级轮要一次写完整个回答，不能沿用普通轮的额度。
+            #
+            # 普通轮里模型可能把预算花在工具调用上，实际用于正文的很少；
+            # 而降级轮必须把完整答案写出来 —— 共用额度就会「写半截就断」。
+            # 实测：max_tokens=1024 的 Agent，降级轮正文写到 1102 字符就没了，
+            # 用户看到的是「第二点刚起头就断」，且前端没有任何提示。
+            #
+            # 只抬不降：配置本来就够大（如 8192）的不受影响。
+            effective_max_tokens = self._effective_max_tokens
+            if degraded and effective_max_tokens is not None:
+                effective_max_tokens = max(effective_max_tokens, DEGRADED_MIN_OUTPUT_BUDGET)
+
             assistant_text_parts: List[str] = []
             tool_calls: List[ToolCallDelta] = []
             finish_reason: Optional[str] = None
@@ -212,7 +241,7 @@ class AgentRuntime:
                 tools=allow_tools or None,
                 temperature=self.config.temperature,
                 top_p=self.config.top_p,
-                max_tokens=self._effective_max_tokens,
+                max_tokens=effective_max_tokens,
             ):
                 if delta.content:
                     if self._ttft_ms is None:
@@ -299,25 +328,99 @@ class AgentRuntime:
             # 有工具调用 → 回灌助手消息 + 执行工具
             messages.append(self._assistant_tool_call_message(tool_calls, assistant_text))
             executor = self._tool_executor()
-            for call in tool_calls:
+
+            # 🔴 并发**执行**、串行**发事件**。
+            #
+            # 模型可以在同一轮返回多个 tool_calls（实测出现过一次 6 个，
+            # 串行跑掉 12.8 秒）。并行执行能把工具耗时从「累加」变成「取最大」。
+            #
+            # 但事件必须按 tool_calls 的原始顺序发：
+            #   - 前端按 tool_result 之后紧跟 reference 来挂载引用卡片
+            #   - 异步生成器本身也不能并发 yield
+            # 所以先并发跑完、各自收集事件，再按序吐出。
+            #
+            # 并发受 settings.tool_max_concurrency 限制：一次性打下游没好处，
+            # 真正的瓶颈是 Java 之后的外部 HTTP 服务。
+            per_call_events = await self._run_tools_with_limit(executor, tool_calls, tool_specs)
+
+            for call, events in zip(tool_calls, per_call_events):
                 output = None
-                # 🔴 toolCallId 必须回传给 Java：plugin_invocation.tool_call_id 与
-                #    workflow_run.tool_call_id 都是 NOT NULL，且用于配对 SSE 事件
-                call_id = call.id or f"call_{call.index}"
-                async for event in executor.execute(call, tool_specs, call_id):
+                for event in events:
                     if event.type == SseEventType.TOOL_RESULT:
                         output = event.data.get("output")
+                        # 计数从事件载荷里读，不依赖实例属性（并行下会互相覆盖）
+                        self._tool_call_count += 1
+                        if event.data.get("status") == "FAILED":
+                            self._tool_failed_count += 1
+                    elif event.type == SseEventType.REFERENCE:
+                        self._reference_count += 1
                     yield event
-                # 计数在 runtime 侧累加：它属于「这一轮对话」的统计，
-                # 而 ToolExecutor 只负责「这一次调用成不成」
-                self._tool_call_count += 1
-                if executor.tool_failed:
-                    self._tool_failed_count += 1
                 # 工具结果回灌，让模型基于结果继续。
                 # 🔴 失败时 output 为 None —— 回灌一条明确的失败说明，
                 #    模型才知道「工具没跑成」而不是「工具返回了空」。
                 messages.append(self._tool_result_message(call, output))
-            self._reference_count += executor.reference_count
+
+    async def _run_tools_with_limit(self, executor: "ToolExecutor",
+                                    tool_calls: List[ToolCallDelta],
+                                    tool_specs: Dict[str, AgentTool]) -> List[List[RuntimeEvent]]:
+        """并发执行本轮的多个工具调用，受并发上限与单工具超时约束。
+
+        返回顺序与 ``tool_calls`` 严格一致（``gather`` 保证结果顺序与入参顺序相同），
+        调用方据此串行发事件，保住前端「tool_result 紧跟 reference」的假设。
+
+        🔴 单个工具超时只把**它自己**标记为失败，不影响同批其它工具。
+        工具失败本就不该中断整轮对话（既有硬约束），超时是失败的一种。
+        """
+        semaphore = asyncio.Semaphore(max(1, settings.tool_max_concurrency))
+
+        async def run_one(call: ToolCallDelta, call_id: str) -> List[RuntimeEvent]:
+            async with semaphore:
+                try:
+                    return await asyncio.wait_for(
+                        self._collect_tool_events(executor, call, tool_specs, call_id),
+                        timeout=settings.tool_timeout_seconds,
+                    )
+                except asyncio.TimeoutError:
+                    # 超时：产出与「执行失败」同构的事件，让调用方与前端
+                    # 走同一条失败路径，不必为超时特判
+                    logger.warning(
+                        "[runtime] 工具执行超时(%ss) toolName=%s callId=%s traceId=%s",
+                        settings.tool_timeout_seconds, call.name, call_id,
+                        current_trace_id() or "-")
+                    return [
+                        RuntimeEvent(SseEventType.TOOL_CALL, {
+                            "toolCallId": call_id,
+                            "toolName": call.name or "",
+                            "arguments": call.parsed_arguments(),
+                        }),
+                        RuntimeEvent(SseEventType.TOOL_RESULT, {
+                            "toolCallId": call_id,
+                            "toolName": call.name or "",
+                            "status": "FAILED",
+                            "output": None,
+                            "error": f"工具执行超时（超过 {settings.tool_timeout_seconds}s）",
+                            "durationMs": int(settings.tool_timeout_seconds * 1000),
+                        }),
+                    ]
+
+        return await asyncio.gather(*[
+            run_one(call, call.id or f"call_{call.index}")
+            for call in tool_calls
+        ])
+
+    async def _collect_tool_events(self, executor: "ToolExecutor", call: ToolCallDelta,
+                                   tool_specs: Dict[str, AgentTool],
+                                   call_id: str) -> List[RuntimeEvent]:
+        """执行一次工具调用，把产出的事件收集成列表。
+
+        抽成独立方法是因为：``execute()`` 是异步生成器，不能直接丢进
+        ``asyncio.gather``（gather 要的是协程，不是生成器）。
+
+        单个调用内部的异常已被 ``execute()`` 兜住（转成 FAILED 事件），
+        这里不需要再 try —— 但真若漏网也会被 gather 传播出来，
+        由外层 catch 处理，不会静默吞掉。
+        """
+        return [event async for event in executor.execute(call, tool_specs, call_id)]
 
     # ---------------- 上下文组装 ----------------
 
@@ -540,10 +643,20 @@ class AgentRuntime:
         if not chunks:
             return [], []
 
+        # 🔴 去重 + 预算截断：模型可以通过 topK 要大把切片（实测出现过 34 条、
+        #    吃掉 16593 promptTokens），这里必须兜住，否则一次提问就把上下文撑爆。
+        chunks, dropped = prepare_chunks(chunks)
+        if dropped:
+            logger.info("[agent] 预检索裁剪后保留 %d 条，丢弃 %d 条 traceId=%s",
+                        len(chunks), dropped, current_trace_id() or "-")
+
         # 引用计数与「模型自己调工具」时保持同一口径，
         # 否则链路页上「引用 N 条」和前端渲染的引用卡片会对不上。
         self._reference_count += len(chunks)
-        references = knowledge_service.build_reference_events(chunks)
+        # source="prefetch" 且不带 toolCallId：这批引用是系统预检索产生的，
+        # 模型此时还没发起任何工具调用。前端据此在「没有对应工具卡片」时
+        # 单独渲染引用区块，而不是挂到某个不相干的工具下面。
+        references = knowledge_service.build_reference_events(chunks, source="prefetch")
         logger.info("[agent] 预检索命中 %d 条，已省去至少一轮模型往返 traceId=%s",
                     len(chunks), current_trace_id() or "-")
         return chunks, references
