@@ -1,5 +1,6 @@
 // minicoze-web/src/pages/ConversationChatPage.tsx
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -502,16 +503,60 @@ function renderMarkdownBlocks(tokens: Token[]): ReactNode[] {
   });
 }
 
-function ChatMarkdown({ content }: { content: string }) {
+/*
+  每个 content 字符串只 Lexer.lex 一次。
+
+  流式输出时 content 每来一个 token 就变一次，Lexer.lex 是 O(全文长度)，
+  整轮下来是 O(n²)。但只要 history 里的消息内容不变，就没必要重新切词——
+  缓存后流式期间只有「正在追写的那一条」真正付出 lex 成本，历史消息零成本。
+
+  用模块级 Map 而不是 useMemo：useMemo 挂在组件实例上，配合 memo 后历史
+  消息根本不会重渲染，useMemo 也就不会被读到；模块级缓存对「切回历史会话」
+  同样有效。容量设上限是因为长会话可能积累成千上万条不同 content 快照。
+*/
+const markdownTokenCache = new Map<string, Token[]>();
+const MARKDOWN_CACHE_LIMIT = 300;
+
+function lexMarkdownCached(content: string): Token[] {
+  const cached = markdownTokenCache.get(content);
+  if (cached) {
+    // 命中即刷新 LRU：Map 保持插入序，删掉再塞回去等于移到队尾。
+    markdownTokenCache.delete(content);
+    markdownTokenCache.set(content, cached);
+    return cached;
+  }
+
+  const tokens = Lexer.lex(content, { gfm: true, breaks: true });
+
+  markdownTokenCache.set(content, tokens);
+  if (markdownTokenCache.size > MARKDOWN_CACHE_LIMIT) {
+    const oldest = markdownTokenCache.keys().next();
+    if (!oldest.done) markdownTokenCache.delete(oldest.value);
+  }
+  return tokens;
+}
+
+/*
+  memo：content 不变就不重渲染。
+
+  流式输出时父组件每来一个 token 存一次 state，历史消息的 item 对象引用不变，
+  但内联 renderItem 会让它们全部走一遍调和。加了 memo 后，历史消息的
+  React 子树整体被跳过，只有正在追写的那一条重新渲染。
+*/
+const ChatMarkdown = memo(function ChatMarkdown({ content }: { content: string }) {
   try {
-    const tokens = Lexer.lex(content, { gfm: true, breaks: true });
+    const tokens = lexMarkdownCached(content);
     return <div className="chat-markdown">{renderMarkdownBlocks(tokens)}</div>;
   } catch {
     return <div className="chat-markdown">{content}</div>;
   }
-}
+});
 
-function AssistantOutput({ item }: { item: ChatMessage }) {
+/*
+  memo + 默认浅比较即可：updateMessage 只对目标消息返回新对象，
+  其余消息保持原引用，所以历史气泡会被整棵跳过。
+*/
+const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMessage }) {
   const streaming = item.status === 'streaming';
   // 每次渲染读一次即可：这是「初始是否展开」的偏好，用户点了 summary 之后
   // 由浏览器的 details 原生状态接管，不需要这里再同步
@@ -597,7 +642,7 @@ function AssistantOutput({ item }: { item: ChatMessage }) {
         )}
     </div>
   );
-}
+});
 
 function createMessageId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -734,6 +779,28 @@ export default function ChatPage() {
       setAgentPickerOpen(false);
     }
   }, [previewMode, previewAgentId]);
+
+  /*
+    卸载时中止进行中的流。
+
+    为什么必须有：abort() 此前只在「发送新消息」和「点停止」时调用，
+    而用户切换页面 / 切 Agent / 关标签页时组件直接卸载，流却继续跑到自然结束。
+    实测（fetch 桩，50 帧的慢流）：不 abort 会读满 50 帧，有 abort 7 帧就停。
+    真机后果是模型继续烧 token，且后端 streamExecutor（size=32、队列 0）
+    线程被白占——占满后新请求直接 42900。
+
+    🔴 刻意不复用 cancelCurrentRequest()：它内部会 setState（把消息标成 stopped、
+    setRunning(false)），在卸载后的清理里调用会触发「更新已卸载组件」的告警，
+    而且这些状态已经没人看了。这里只做纯中止。
+  */
+  useEffect(
+    () => () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    },
+    []
+  );
+
   const currentMessages = activeSession?.messages;
   const messages = currentMessages ?? EMPTY_MESSAGES;
   const selectedConversationId = activeSession?.conversationId ?? null;
@@ -1259,12 +1326,17 @@ export default function ChatPage() {
 
       onError: (requestError) => {
         settled = true;
+        // 错误只挂在出错的那条回答气泡上（Item 的 status=error 分支会渲染）。
+        //
+        // 此前这里还额外 setError 一次，导致同一条信息出现两遍：
+        // 顶部一条 Alert + 气泡内一个红 Tag。而 Alert 在消息区顶部，
+        // 用户流式滚到底部时根本看不到它，反而是气泡内的提示更就位。
+        // 顶部 Alert 因此已从渲染中移除，错误只保留在气泡里。
         updateAssistant(sessionId, assistantMessageId, (message) => ({
           ...message,
           status: 'error',
           errorMessage: requestError.message
         }));
-        setError(requestError.message);
         finishRequest(sessionId);
       }
     };
@@ -1313,8 +1385,8 @@ export default function ChatPage() {
             status: 'stopped'
           }));
         } else {
+          // 与 onError 同一口径：错误只挂在气泡上，不再同时弹顶部 Alert。
           const message = 'SSE 连接已结束，但未收到 done 或 error 事件。';
-          setError(message);
           updateAssistant(sessionId, assistantMessageId, (assistant) => ({
             ...assistant,
             status: 'error',
@@ -1438,6 +1510,12 @@ export default function ChatPage() {
                 </Button>
               )}
 
+              {/*
+                顶部 Alert 只承载「非消息级」错误：历史加载失败、未选 Agent 等。
+                单轮对话失败刻意不在这里重复展示 —— 错误已经挂在对应气泡上
+                （Item 的 status=error 分支），且气泡就在用户视线内；
+                而这条 Alert 在消息区顶部，流式滚到底部时用户根本看不见。
+              */}
               {error && <Alert className="chat-error" type="error" showIcon message={error} />}
 
               {messages.length === 0 ? (
