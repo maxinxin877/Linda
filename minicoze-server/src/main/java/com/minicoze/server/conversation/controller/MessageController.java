@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.minicoze.server.common.Result;
+import com.minicoze.server.conversation.mapper.ConversationMapper;
 import com.minicoze.server.conversation.service.ConversationService;
 import com.minicoze.server.conversation.service.MessageService;
 import com.minicoze.server.conversation.vo.MessagePageVO;
@@ -28,10 +29,13 @@ public class MessageController {
 
     private final MessageService messageService;
     private final ConversationService conversationService;
+    private final ConversationMapper conversationMapper;
 
-    public MessageController(MessageService messageService, ConversationService conversationService) {
+    public MessageController(MessageService messageService, ConversationService conversationService,
+                             ConversationMapper conversationMapper) {
         this.messageService = messageService;
         this.conversationService = conversationService;
+        this.conversationMapper = conversationMapper;
     }
 
     /**
@@ -41,7 +45,8 @@ public class MessageController {
      */
     @Operation(summary = "历史消息分页（游标）",
             description = "按 seq 倒序返回，一次拉一屏。响应里的 nextCursor 传给下一页的 cursor，"
-                    + "为 null 表示已到底。会话不存在或不属于当前用户返回 40400。")
+                    + "为 null 表示已到底。会话不存在或不属于当前用户返回 40400。"
+                    + "summaryUntilSeq 非 null 时，前端应在对应位置渲染「此前内容已压缩」标记。")
     @GetMapping("/{id}/messages")
     public Result<MessagePageVO> page(
             @Parameter(description = "会话 id", required = true) @PathVariable Long id,
@@ -54,6 +59,21 @@ public class MessageController {
         conversationService.requireActive(id, userId);
 
         int size = (limit == null || limit < 1) ? 50 : Math.min(limit, 200);
-        return Result.success(messageService.pageByConversation(id, cursor, size));
+        MessagePageVO page = messageService.pageByConversation(id, cursor, size);
+
+        // 摘要边界：查询失败不能影响历史消息本身可读，
+        // 退化为「没有压缩标记」比整页 500 好得多
+        Integer summaryUntilSeq = null;
+        try {
+            ConversationMapper.ConversationSummary summary = conversationMapper.selectSummary(id);
+            if (summary != null) {
+                summaryUntilSeq = summary.summaryUntilSeq();
+            }
+        } catch (Exception ignored) {
+            // 标记只是展示层增强，取不到就不显示
+        }
+
+        return Result.success(new MessagePageVO(
+                page.list(), page.total(), page.nextCursor(), summaryUntilSeq));
     }
 }

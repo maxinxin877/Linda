@@ -241,4 +241,46 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
      */
     @Delete("DELETE FROM conversation WHERE id = #{id}")
     int purgeById(@Param("id") Long id);
+
+    /**
+     * 回写压缩摘要。
+     *
+     * 带条件更新，不用无脑覆盖：两个请求可能同时触发压缩，
+     * 后写的会把先写的摘要盖掉，而先写的那份对应的摘要边界（summary_until_seq）
+     * 可能已经更大——覆盖后摘要与边界就对不上了。
+     *
+     * 条件：只允许在「从未压缩过」或「新边界比旧边界更大」时写入。
+     * 这样并发下只有覆盖范围更大的那份能落库，不会回退。
+     */
+    @Update("""
+            UPDATE conversation
+            SET summary = #{summary},
+                summary_until_seq = #{untilSeq},
+                summary_at = #{now},
+                updated_at = #{now}
+            WHERE id = #{id}
+              AND deleted_at IS NULL
+              AND (summary_until_seq IS NULL OR summary_until_seq < #{untilSeq})
+            """)
+    int writeSummary(@Param("id") Long id,
+                     @Param("summary") String summary,
+                     @Param("untilSeq") int untilSeq,
+                     @Param("now") java.time.LocalDateTime now);
+
+    /**
+     * 只读摘要两列，供上下文组装使用。
+     *
+     * 不返回整个实体：组装上下文在流式线程里跑，没必要把软删、预览、
+     * 回收站那一堆字段一起查回来。
+     */
+    @Select("""
+            SELECT summary AS summary, summary_until_seq AS summaryUntilSeq
+            FROM conversation
+            WHERE id = #{id} AND deleted_at IS NULL
+            """)
+    ConversationSummary selectSummary(@Param("id") Long id);
+
+    /** 摘要投影。字段为 null 表示该会话从未压缩过。 */
+    record ConversationSummary(String summary, Integer summaryUntilSeq) {
+    }
 }

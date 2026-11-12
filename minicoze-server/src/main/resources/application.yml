@@ -206,6 +206,23 @@ minicoze:
     # 总开关。上线初期建议先设 false 观察打标情况，确认无误再打开。
     purge-enabled: ${CONVERSATION_PURGE_ENABLED:true}
 
+  # 上下文压缩：长对话的早期内容压成摘要，避免「用户第 2 轮交代的约束
+  # 到第 20 轮被静默丢弃」。任何失败都会降级为原有的直接截断，不影响对话。
+  context:
+    compression:
+      # 总开关。出问题可立即关掉，关掉后行为退回到压缩引入前的直接截断。
+      enabled: ${CONTEXT_COMPRESSION_ENABLED:true}
+      # 触发阈值（估算 token）。超过它就压一次。
+      # 取 12000 的理由：主流模型上下文 8K~128K，留足余量给 system prompt、
+      # 本轮输入与模型输出；低于它的会话压缩毫无必要。
+      # 注意估算器是**保守**的（约 1.67 字符/token，系统性高估 30%~50%），
+      # 所以实际触发会比这个数字看起来更早一些——这是有意的，宁可早压。
+      threshold-tokens: ${CONTEXT_COMPRESSION_THRESHOLD_TOKENS:12000}
+      # 压缩后保留最近几轮原文（1 轮 ≈ 2 条消息）。
+      keep-recent-turns: ${CONTEXT_COMPRESSION_KEEP_RECENT_TURNS:5}
+      # 压缩调用的超时。超时即降级为截断，绝不阻断本轮对话。
+      timeout-ms: ${CONTEXT_COMPRESSION_TIMEOUT_MS:8000}
+
   trace:
     # 外部 SDK/API 链路保留期（天）。只作用于 trace_source=SDK_API，
     # 浏览器对话（WEB_UI）的链路不受影响。

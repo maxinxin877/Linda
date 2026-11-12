@@ -50,6 +50,20 @@ public class ConversationEntity {
     /** 判定到期、进入清理候选的时间；null = 未进入候选。满缓冲期后才真正删除 */
     private LocalDateTime purgeScheduledAt;
 
+    /**
+     * 早期对话的压缩摘要（V2.4.1）。为 null 表示从未压缩过。
+     *
+     * 与 summaryUntilSeq 配套：组装上下文时 seq <= summaryUntilSeq 的部分
+     * 由这段摘要代替，避免长对话把用户早先交代的关键约束静默丢弃。
+     */
+    private String summary;
+
+    /** 摘要覆盖到 message.seq（含）。用 seq 而不是条数：seq 单调递增且不受删除影响 */
+    private Integer summaryUntilSeq;
+
+    /** 最近一次压缩的时间 */
+    private LocalDateTime summaryAt;
+
     public Long getId() {
         return id;
     }
@@ -146,5 +160,42 @@ public class ConversationEntity {
     /** 是否已软删 */
     public boolean isDeleted() {
         return deletedAt != null;
+    }
+
+    /**
+     * 早期对话的压缩摘要。为 null 表示从未压缩过。
+     *
+     * 与 {@link #summaryUntilSeq} 配套使用：组装上下文时，
+     * seq <= summaryUntilSeq 的消息由这段摘要代替。
+     */
+    public String getSummary() {
+        return summary;
+    }
+
+    public void setSummary(String summary) {
+        this.summary = summary;
+    }
+
+    /**
+     * 摘要覆盖到 message.seq（含）。
+     *
+     * 用 seq 而不是消息条数：seq 是会话内单调递增且不受删除影响的稳定序号
+     * （见 MessageService.nextSeqs），拿它做边界不会被后续插入打乱。
+     */
+    public Integer getSummaryUntilSeq() {
+        return summaryUntilSeq;
+    }
+
+    public void setSummaryUntilSeq(Integer summaryUntilSeq) {
+        this.summaryUntilSeq = summaryUntilSeq;
+    }
+
+    /** 最近一次压缩的时间，用于排查「摘要什么时候生成的」 */
+    public LocalDateTime getSummaryAt() {
+        return summaryAt;
+    }
+
+    public void setSummaryAt(LocalDateTime summaryAt) {
+        this.summaryAt = summaryAt;
     }
 }

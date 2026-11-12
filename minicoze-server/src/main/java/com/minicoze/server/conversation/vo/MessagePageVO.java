@@ -21,5 +21,19 @@ public record MessagePageVO(
 
         @Schema(description = "下一页游标，原样传给下次请求的 cursor。为 null 表示已经到底，不用再翻",
                 example = "38")
-        Integer nextCursor) {
+        Integer nextCursor,
+
+        /**
+         * 上下文被压缩到哪个 seq（含）。
+         *
+         * 前端据此在消息列表中间渲染一条「之前 N 轮已压缩」的分隔标记。
+         * 为 null 表示该会话从未压缩过。
+         *
+         * 标记**刻意不落库成一条 message**：那会占用 seq、干扰轮数计算
+         * （nextSeqs 按消息条数推），也会污染 historyOf 的历史过滤。
+         * 只用一个边界值，前端按它决定在哪插入即可。
+         */
+        @Schema(description = "上下文已压缩到的 seq（含）；null 表示从未压缩。"
+                + "前端在 seq 等于该值的消息之后渲染压缩标记", example = "20")
+        Integer summaryUntilSeq) {
 }

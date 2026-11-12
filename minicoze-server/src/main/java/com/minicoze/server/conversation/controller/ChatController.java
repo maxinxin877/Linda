@@ -1,5 +1,8 @@
 package com.minicoze.server.conversation.controller;
 
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executor;
 
 import com.minicoze.server.config.TraceExecutorConfig;
@@ -15,6 +18,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.minicoze.server.common.Result;
 import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.common.model.agent.AgentMetaBundle;
 import com.minicoze.server.conversation.service.AgentConfigService;
 import com.minicoze.server.conversation.service.AgentRunSummary;
 import com.minicoze.server.conversation.service.ChatPrepare;
@@ -22,7 +26,9 @@ import com.minicoze.server.conversation.service.ChatService;
 import com.minicoze.server.conversation.service.MessageService;
 import com.minicoze.server.conversation.service.PythonAgentClientService;
 import com.minicoze.server.conversation.service.SseEventPublisher;
+import com.minicoze.server.conversation.mapper.ConversationMapper;
 import com.minicoze.server.conversation.stream.ChatStreamRunner;
+import com.minicoze.server.conversation.stream.ContextCompressionService;
 import com.minicoze.server.conversation.stream.StreamTerminalPort;
 import com.minicoze.server.conversation.dto.ChatRequestDTO;
 import com.minicoze.server.conversation.dto.StopChatRequestDTO;
@@ -41,9 +47,9 @@ import jakarta.validation.Valid;
  * context-path 是 /api，本类 {@code @RequestMapping("/conversations")}
  * 对外实际是 POST /api/conversations/chat。再写 /api 就成了 /api/api。
  *
- * <p>流的执行（回调注册、事件分发、终态降级、断流）全部交给
+ * 流的执行（回调注册、事件分发、终态降级、断流）全部交给
  * {@link ChatStreamRunner}，与外部 SDK 入口共用同一份实现。本类只保留
- * <b>浏览器入口独有</b>的东西：历史消息从库里查、终态写 message + trace。
+ * 浏览器入口独有的东西：历史消息从库里查、终态写 message + trace。
  */
 @Tag(name = "对话-流式对话", description = "发起 SSE 流式对话与中断。浏览器侧需用 fetch + ReadableStream 读取")
 @RestController
@@ -55,11 +61,11 @@ public class ChatController {
     /**
      * 历史消息总字符预算（兜底闸）。
      *
-     * <p>{@code MAX_HISTORY_TURNS}(100) 只限制<b>条数</b>（200 条），字符数仍然无界：
+     * {@code MAX_HISTORY_TURNS}(100) 只限制条数（200 条），字符数仍然无界：
      * {@code message.content} 是 TEXT，模型输出可达 {@code maxTokens=8192} 对应的数万字符，
      * 200 条 × 数万 ≈ 千万字符，足以撑爆内存并让上游 400（超出上下文窗口）。
      *
-     * <p>取 20 万字符 ≈ 10 万 token 量级，已高于绝大多数模型的上下文窗口，
+     * 取 20 万字符约 10 万 token 量级，已高于绝大多数模型的上下文窗口，
      * 正常流量触不到；它拦的是「长文档问答把整篇塞进历史」这类失控。
      */
     private static final int HISTORY_MAX_CHARS = 200_000;
@@ -75,25 +81,34 @@ public class ChatController {
     /**
      * 入口无关的流执行器。
      *
-     * <p>构造时已注入 {@code streamExecutor}。🔴 必须用 {@code streamExecutor}
+     * 构造时已注入 {@code streamExecutor}。必须用 {@code streamExecutor}
      * 而不是 {@code traceExecutor}：{@code streamTo} 一直占着线程直到整条流结束
      * （最长 305s），而 {@code traceExecutor} 承载的是三路工具元数据、核心 A 绑定查询
-     * 这类<b>带 500ms 硬超时的短任务</b>。两者混在一个池里，4 条并发流就能把短任务
-     * 全部挤到超时，工具与知识库静默降级（2026-10-29 修掉的真实缺陷，
-     * 详见 {@link TraceExecutorConfig} 的类注释）。
+     * 这类带 500ms 硬超时的短任务。两者混在一个池里，4 条并发流就能把短任务
+     * 全部挤到超时，工具与知识库静默降级。详见 {@link TraceExecutorConfig} 的类注释。
      */
     private final ChatStreamRunner runner;
+
+    /** 摘要读写。只在流式线程里用，不参与 prepare 的行锁区间 */
+    private final ConversationMapper conversationMapper;
+
+    /** 上下文压缩。失败自动降级为原截断路径，不影响对话 */
+    private final ContextCompressionService compressionService;
 
     public ChatController(ChatService chatService,
                           MessageService messageService,
                           AgentConfigService agentConfigService,
                           PythonAgentClientService pythonAgentClient,
                           SseEventPublisher ssePublisher,
+                          ConversationMapper conversationMapper,
+                          ContextCompressionService compressionService,
                           @Qualifier(TraceExecutorConfig.STREAM_EXECUTOR_NAME) Executor streamExecutor) {
         this.chatService = chatService;
         this.messageService = messageService;
         this.agentConfigService = agentConfigService;
         this.pythonAgentClient = pythonAgentClient;
+        this.conversationMapper = conversationMapper;
+        this.compressionService = compressionService;
         this.runner = new ChatStreamRunner(pythonAgentClient, ssePublisher, streamExecutor);
     }
 
@@ -103,7 +118,7 @@ public class ChatController {
      * 准备阶段必须同步执行：三张表落库完成后才能下发 start 帧，
      * 放到异步线程里前端会先拿到空连接再等 id。重复 traceId 在此抛 40901。
      *
-     * <p>本方法不接收 {@code X-Trace-Id} 形参：请求头由 {@code TraceIdFilter}
+     * 本方法不接收 {@code X-Trace-Id} 形参：请求头由 {@code TraceIdFilter}
      * 统一解析（含格式校验与兜底重生成），上下文里已是合法值，再声明一个参数
      * 只会拿到未经使用、易被误读为「入口源」的副本。
      */
@@ -131,7 +146,7 @@ public class ChatController {
         // traceId 已由 TraceIdFilter 解析并写入上下文
         String traceId = TraceIdContext.get();
 
-        // 铁律①：准备阶段（事务内），失败直接抛，由 GlobalExceptionHandler 转业务码
+        // 准备阶段（事务内），失败直接抛，由 GlobalExceptionHandler 转业务码
         ChatPrepare prep = chatService.prepare(req, traceId, userId);
 
         // 上下文组装放在 ContextBuilder 里（异步线程执行）：它要查历史消息，
@@ -150,12 +165,19 @@ public class ChatController {
         // 先取轮数再查历史（顺序不可换）。轮数来自 prepare 阶段查好的
         // agent_version.history_turns，此处不回查核心 A。
         int historyTurns = agentConfigService.historyTurns(prep.agentInfo());
+        List<AgentRuntimeContext.AgentMessage> history =
+                historyOf(prep.conversationId(), historyTurns, prep.traceId());
+
+        // 上下文压缩：超过 token 阈值时把早期消息压成摘要，避免长对话把
+        // 用户早先交代的关键约束静默丢弃。失败一律降级（见 ContextCompressionService），
+        // 不会影响本轮对话。
+        history = compressIfNeeded(prep, history);
 
         return agentConfigService.buildContext(
                 prep.agentInfo(),
-                historyOf(prep.conversationId(), historyTurns, prep.traceId()),
-                // 🔴 用 userContent 不用 firstUserText：后者只有 30 字（标题素材），
-                //    当输入传给模型会静默截断超长提问
+                history,
+                // 用 userContent 不用 firstUserText：后者只有 30 字（标题素材），
+                // 当输入传给模型会静默截断超长提问
                 prep.userContent(),
                 req.variables(),
                 // 透传给 Python 供知识库检索写 retrieve_trace.conversation_id
@@ -164,18 +186,102 @@ public class ChatController {
                 prep.conversationId(),
                 // 本轮 user 消息 id：Python 只做透传，工具调用回填
                 // plugin_invocation / workflow_run 的 message_id。落库归核心 F/C。
-                // 🔴 用 user 不用 assistant：工具流水要回答「哪一轮提问触发了它」，
-                //    assistant 占位 id 只在流末 UPDATE 和 start 帧里有意义。
+                // 用 user 不用 assistant：工具流水要回答「哪一轮提问触发了它」，
+                // assistant 占位 id 只在流末 UPDATE 和 start 帧里有意义。
                 prep.userMessageId(),
-                // 🔴 agentId 必传：Python 拿它当工具调用的归属列
-                //    （plugin_invocation.agent_id NOT NULL），缺了插件/工作流 100% 失败
+                // agentId 必传：Python 拿它当工具调用的归属列
+                // （plugin_invocation.agent_id NOT NULL），缺了插件/工作流 100% 失败
                 prep.agentId());
+    }
+
+    /**
+     * 按需压缩历史消息。
+     *
+     * 任何失败都返回原列表——压缩是优化，不能因为模型调不通就让对话挂掉。
+     *
+     * 压缩成功后立刻回写 conversation。回写失败只记日志不影响本轮：
+     * 摘要这次已经在内存里生效了，最坏情况是下一轮重新压一次。
+     */
+    private List<AgentRuntimeContext.AgentMessage> compressIfNeeded(
+            ChatPrepare prep, List<AgentRuntimeContext.AgentMessage> history) {
+        if (history == null || history.isEmpty()) {
+            return history;
+        }
+
+        try {
+            List<String> contents = new ArrayList<>(history.size());
+            for (AgentRuntimeContext.AgentMessage m : history) {
+                contents.add(m.content());
+            }
+
+            // 已有摘要就不再压（避免摘要逐版本漂移），由 Service 内部判断
+            String existing = null;
+            if (prep.conversationId() != null) {
+                var summaryRow = conversationMapper.selectSummary(prep.conversationId());
+                if (summaryRow != null) {
+                    existing = summaryRow.summary();
+                }
+            }
+
+            // 必须用 build(bundle) 而不是 buildForTrace：后者刻意**不解密**
+            // 模型凭据（它是给持行锁的 prepare 用的），baseUrl/apiKey 都会是 null，
+            // 压缩调用必然降级。这里传空 bundle 是有意的——压缩只需要模型凭据，
+            // 不需要插件/工作流/知识库那三路元数据，传空可避免多一轮并行查询。
+            AgentRuntimeContext.AgentConfig config = agentConfigService.build(
+                    prep.agentInfo(), AgentMetaBundle.empty(), prep.agentId());
+
+            var result = compressionService.maybeCompress(contents, existing, config, prep.traceId());
+            if (!result.compressed()) {
+                return history;
+            }
+
+            // 拼成：system(摘要) + 保留的最近若干条原文
+            List<AgentRuntimeContext.AgentMessage> merged = new ArrayList<>();
+            merged.add(new AgentRuntimeContext.AgentMessage(
+                    "SYSTEM",
+                    "[以下是本次会话早期内容的摘要]\n" + result.summary(),
+                    null));
+            merged.addAll(history.subList(result.keepFrom(), history.size()));
+
+            writeSummarySafely(prep, result);
+            return merged;
+        } catch (Exception ex) {
+            log.warn("[chat] 上下文压缩异常，本轮使用原始历史 traceId={} reason={}",
+                    prep.traceId(), ex.toString());
+            return history;
+        }
+    }
+
+    /**
+     * 回写摘要，失败只记日志。
+     *
+     * {@code summaryUntilSeq} 取「已压缩的最后一条消息的 seq」。
+     * 这里没有逐条 seq，用本轮 user 消息的 seq 兜底并留出余量——
+     * 目的是给下一轮一个稳定边界，不要求精确到每一条。
+     */
+    private void writeSummarySafely(ChatPrepare prep, ContextCompressionService.Result result) {
+        try {
+            // ChatPrepare.assistantSeq 是 int 基本类型，不会是 null。
+            // 这里用它当摘要边界：它是本轮 assistant 占位消息的 seq，
+            // 即「已产出内容的最新位置」，下一轮据此知道摘要覆盖到哪。
+            int untilSeq = prep.assistantSeq();
+            if (untilSeq <= 0) {
+                return;
+            }
+            int written = conversationMapper.writeSummary(
+                    prep.conversationId(), result.summary(), untilSeq, LocalDateTime.now());
+            log.info("[chat] 上下文摘要已落库 traceId={} untilSeq={} 影响行数={}",
+                    prep.traceId(), untilSeq, written);
+        } catch (Exception ex) {
+            log.warn("[chat] 摘要落库失败（本轮摘要已在内存生效）traceId={} reason={}",
+                    prep.traceId(), ex.toString());
+        }
     }
 
     /**
      * 浏览器入口的终态写入：message + trace 两张表。
      *
-     * <p>与外部 SDK 入口的唯一差别就在这类里（那边只有 agent_trace）。
+     * 与外部 SDK 入口的唯一差别就在这类里（那边只有 agent_trace）。
      * 适配成 {@link StreamTerminalPort} 后，执行器不必知道有这个差别。
      */
     private final class ChatTerminalPort implements StreamTerminalPort {
@@ -248,9 +354,9 @@ public class ChatController {
         // abort 内部带 user_id 校验，不能只凭 traceId 让人中断他人链路
         boolean won = chatService.abort(dto.traceId(), dto.conversationId(), userId);
         if (won) {
-            // 🔴 顺序不可反：先落终态再断流。
-            //    反过来的话，流线程可能先收到取消异常、先把 fail() 写完，
-            //    于是「用户主动停止」被记成 FAILED，而 abort 的条件更新因 status≠RUNNING 落空
+            // 顺序不可反：先落终态再断流。
+            // 反过来的话，流线程可能先收到取消异常、先把 fail() 写完，
+            // 于是「用户主动停止」被记成 FAILED，而 abort 的条件更新因 status≠RUNNING 落空
             boolean broken = pythonAgentClient.cancelByTraceId(dto.traceId());
             log.info("[chat] 中断请求已受理 traceId={} 已断流={}", dto.traceId(), broken);
         }
@@ -273,12 +379,12 @@ public class ChatController {
         // 一轮 = USER + ASSISTANT 两条
         int wanted = turns * 2;
 
-        // 🔴 多查 2 条：本轮刚落库的两条占位也占 seq 名额。不多查的话
+        // 多查 2 条：本轮刚落库的两条占位也占 seq 名额。不多查的话
         // limit 会被它们占满，过滤本轮后历史不足 → 「配了 1 轮却一条历史都带不上」
         java.util.List<com.minicoze.server.conversation.entity.MessageEntity> rows =
                 messageService.listRecentByConversation(conversationId, wanted + 2);
 
-        // 🔴 判据必须是 traceId 精确相等。旧实现用 `!"USER".equals(role) || traceId == null`，
+        // 判据必须是 traceId 精确相等。旧实现用 `!"USER".equals(role) || traceId == null`，
         // 对 USER 消息求值恒为 false（每条 USER 都带 traceId）→ 历史里的 USER 消息
         // 被全部过滤，模型看不到用户问过什么，即「多轮记不住」的根因。
         java.util.List<com.minicoze.server.conversation.entity.MessageEntity> historyRows =
@@ -287,11 +393,11 @@ public class ChatController {
             if (currentTraceId != null && currentTraceId.equals(m.getTraceId())) {
                 continue;
             }
-            // 🔴 空内容不进上下文。上一轮「还没出 token 就点停止」或「Python 直接报错」
-            //    都会留下 content='' 的 assistant 行；而 Python 侧明确要求<b>保留</b>
-            //    空 assistant（runtime.py: `if not content and msg.role != "ASSISTANT": continue`），
-            //    也就是这条空消息会真的发给模型——浪费 token 还让模型困惑。
-            //    外部链路的 normalize() 早就有这层过滤，主链路此前漏了，两条链路行为不对称。
+            // 空内容不进上下文。上一轮「还没出 token 就点停止」或「Python 直接报错」
+            // 都会留下 content='' 的 assistant 行；而 Python 侧明确要求保留
+            // 空 assistant（runtime.py: `if not content and msg.role != "ASSISTANT": continue`），
+            // 也就是这条空消息会真的发给模型——浪费 token 还让模型困惑。
+            // 外部链路的 normalize() 早就有这层过滤，主链路此前漏了，两条链路行为不对称。
             if (m.getContent() == null || m.getContent().isBlank()) {
                 continue;
             }
@@ -319,7 +425,7 @@ public class ChatController {
     /**
      * 按总字符预算从「最近」往回保留，并把起点对齐到 user。
      *
-     * <p>为什么截断点必须落在 user：history 是「user 问 / assistant 答」交替的序列，
+     * 为什么截断点必须落在 user：history 是「user 问 / assistant 答」交替的序列，
      * 从中间切会让模型收到一段没有提问的「助手自说自话」，语义错乱且部分端点直接 400。
      * 与 {@code ApiChatServiceImpl#trimHistory} 同一判据，只是那边按条数、这边按字符。
      *
@@ -339,7 +445,7 @@ public class ChatController {
             start = i;
         }
 
-        // 起点落在 assistant 上时，这一轮缺提问。优先<b>向后</b>让位到最近的 user
+        // 起点落在 assistant 上时，这一轮缺提问。优先向后让位到最近的 user
         // （整轮丢掉：宁可不带，也不给模型一段没有提问的「助手自说自话」）。
         if (start < rows.size() && !ROLE_USER.equalsIgnoreCase(rows.get(start).getRole())) {
             int forward = start;
@@ -349,11 +455,11 @@ public class ChatController {
             if (forward < rows.size()) {
                 start = forward;
             } else {
-                // 🔴 向后已经没有 user 了——说明预算内只剩「最后一轮的 assistant」。
-                //    此时必须<b>向前</b>把这一轮的提问补进来，而不是返回空历史。
-                //    真实场景：一条 30 万字的超长提问 + 短回答，从后往前累加时
-                //    提问超预算被 break、起点停在 assistant，向后找不到 user，
-                //    于是「至少留一条」的保护形同虚设，最终返回空——恰恰是上面注释禁止的结果。
+                // 向后已经没有 user 了——说明预算内只剩「最后一轮的 assistant」。
+                // 此时必须向前把这一轮的提问补进来，而不是返回空历史。
+                // 真实场景：一条 30 万字的超长提问 + 短回答，从后往前累加时
+                // 提问超预算被 break、起点停在 assistant，向后找不到 user，
+                // 于是「至少留一条」的保护形同虚设，最终返回空——恰恰是上面注释禁止的结果。
                 int backward = start;
                 while (backward >= 0 && !ROLE_USER.equalsIgnoreCase(rows.get(backward).getRole())) {
                     backward--;

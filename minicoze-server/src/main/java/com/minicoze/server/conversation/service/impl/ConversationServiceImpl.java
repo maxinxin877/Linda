@@ -66,7 +66,7 @@ public class ConversationServiceImpl implements ConversationService {
     public ConversationEntity detail(Long id, Long userId) {
         ConversationEntity entity = conversationMapper.selectActiveByIdAndUser(id, userId);
         if (entity == null) {
-            // 🔴 「不存在」与「不属于你」抛同一个码，避免泄露资源存在性
+            // 「不存在」与「不属于你」抛同一个码，避免泄露资源存在性
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         return entity;
@@ -74,7 +74,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public boolean rename(Long id, Long userId, String title) {
-        // 🔴 判 null 与截断一起做：接口是 public 的，@Valid 的 @NotBlank 只保护 HTTP 入口，
+        // 判 null 与截断一起做：接口是 public 的，@Valid 的 @NotBlank 只保护 HTTP 入口，
         //    内部调用（含将来的批处理、数据迁移）传 null 会在这里 NPE。
         //    下面注释原本就写了「@Size 校验可能被绕过（如内部调用）」——同一个理由对 null 也成立。
         if (title == null) {
@@ -177,7 +177,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public ConversationEntity requireActiveForUpdate(Long id, Long userId) {
-        // 🔴 FOR UPDATE 锁住会话行：分配 seq 前必须串行化同一会话，否则两个并发请求
+        // FOR UPDATE 锁住会话行：分配 seq 前必须串行化同一会话，否则两个并发请求
         //    SELECT MAX(seq) 会拿到同一个值 → 撞号。锁随事务结束释放。
         ConversationEntity entity = conversationMapper.selectActiveByIdAndUserForUpdate(id, userId);
         if (entity == null) {
