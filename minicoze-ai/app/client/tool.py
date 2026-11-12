@@ -202,12 +202,42 @@ class _BaseToolClient(TraceAsyncClient):
     def __init__(self, *, timeout: Optional[float] = None, **kwargs: Any) -> None:
         # **kwargs 透传给 httpx.AsyncClient（如 transport=），测试用 MockTransport
         # 注入假响应时不需要改生产代码。
+        #
+        # 默认复用进程级共享 transport：调用方是「每次请求新建一个客户端」，
+        # 不共享就等于每次重新 TCP + TLS 握手（本机实测 60-70ms）。
+        # 显式传 transport 时以传入为准（测试用 MockTransport）。
+        from app.core.http_pool import shared_transport
+
+        if "transport" not in kwargs:
+            kwargs["transport"] = shared_transport()
+            # 🔴 标记 transport 是借来的：aclose() 只关自己、不关共享池。
+            #    实测不这么做的话，任何一个 client 关闭都会让其它并发请求
+            #    立刻 ConnectError —— 共享池是进程级的，不属于单个请求。
+            self._owns_transport = False
+        else:
+            self._owns_transport = True
         super().__init__(
             base_url=settings.java_base_url,
             timeout=timeout if timeout is not None else settings.timeout_seconds,
             client_name=self.client_name,
             **kwargs,
         )
+
+    async def aclose(self) -> None:
+        """关闭本客户端。
+
+        transport 是共享的（见 __init__）时不能连带关闭：共享池属于进程，
+        任何一次工具调用结束就把它关掉，会让其它并发对话立刻报 ConnectError
+        （实测：共用同一 transport 的另一个 client 在第一个 aclose 后立刻
+        TransportError: ConnectError）。这里只释放本 client 自己的连接引用，
+        把池留给进程生命周期，由 http_pool.close_shared_transport 统一收尾。
+        """
+        if self._owns_transport:
+            await super().aclose()
+            return
+        # 借用共享 transport：不调用 super().aclose()，它内部会关掉 transport。
+        # 本 client 没有自建连接池，无需额外清理。
+        return
 
     async def _post(self, url: str, payload: Dict[str, Any], *, what: str) -> Dict[str, Any]:
         """发起回调并把失败翻译成 :class:`ToolExecutionUnavailable`。

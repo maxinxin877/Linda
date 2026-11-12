@@ -190,3 +190,58 @@ async def test_failure_before_calling_java_still_counted():
     payload = done_event(events)
 
     assert payload["toolFailedCount"] == 1, "调用 Java 之前失败也必须计入"
+
+
+@pytest.mark.asyncio
+async def test_business_failure_counts_as_failed(monkeypatch):
+    """Java 返回 success=false（工具跑了但业务失败）必须计入 toolFailedCount。
+
+    背景（2026-11-12 实测）：原实现只在异常分支计失败。
+    插件/工作流正常返回 HTTP 200 但 body.success=false 时，走的是成功分支：
+    tool_result 的 status 写 SUCCESS、toolFailedCount 不增，
+    而 output 里却带着 {"error": ...}。
+    结果链路页显示「这轮工具全部成功」，实际上一个都没成。
+    """
+    import app.client.tool as tool_module
+    from app.agent.runtime import AgentRuntime
+
+    class _BusinessFail:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        async def invoke(self, **kwargs: Any):
+            return {"success": False, "data": None, "error": "目标服务返回 500"}
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr(tool_module, "PluginClient", _BusinessFail)
+
+    request = build_request([{
+        "name": "math__calculator__math__calculator",
+        "description": "计算器",
+        "parameters": {"type": "object", "properties": {}},
+        "refId": 2000000000000000005,
+        "pluginCode": "math__calculator",
+    }])
+    llm = FakeLlm([
+        [LlmDelta(tool_calls=[ToolCallDelta(
+            id="c1", name="math__calculator__math__calculator",
+            arguments='{"expression":"1+1"}', index=0)],
+            finish_reason="tool_calls")],
+        [LlmDelta(content="工具没成功", finish_reason="stop")],
+    ])
+    rt = AgentRuntime(request)
+    rt.llm = llm  # type: ignore[assignment]
+
+    events = [e async for e in rt.run()]
+    payload = done_event(events)
+
+    assert payload["toolCallCount"] == 1
+    assert payload["toolFailedCount"] == 1, "业务失败必须计入失败次数"
+
+    # tool_result 的 status 也必须是 FAILED —— Java 侧据此落 plugin_invocation
+    results = [e for e in events if e.type == SseEventType.TOOL_RESULT]
+    assert len(results) == 1
+    assert results[0].data["status"] == "FAILED"
+    assert results[0].data["error"] == "目标服务返回 500"
