@@ -27,6 +27,12 @@ venv/
 # 日志
 logs/
 *.log
+# 重定向日志的 stderr 半（`cmd > x.log 2> x.log.err` 产出），
+# `*.log` 匹配不到它，曾经把 vite 的 err 文件带进待提交列表
+*.log.err
+
+# 本地起服务留下的 pid 文件
+*.pid
 
 # Maven Wrapper 自动下载产物（mvnw/mvnw.cmd 与 wrapper.properties 必须提交）
 .mvn/wrapper/maven-wrapper.jar
