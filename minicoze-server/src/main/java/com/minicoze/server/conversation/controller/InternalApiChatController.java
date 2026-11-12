@@ -71,7 +71,7 @@ public class InternalApiChatController {
     /**
      * 入口无关的流执行器。
      *
-     * <p>🔴 与 {@code ChatController} 共用 {@code streamExecutor}，绝不能退回
+     * 与 {@code ChatController} 共用 {@code streamExecutor}，绝不能退回
      * {@code traceExecutor}——后者承载带 500ms 硬超时的短查询，
      * 混入长阻塞的流式任务会让工具元数据集体超时（详见 {@link TraceExecutorConfig}）。
      */
@@ -95,7 +95,7 @@ public class InternalApiChatController {
      *
      * @param rawUserId  {@code X-User-Id} 头，必填，缺失/非法直接 40000
      *
-     * <p>不接收 {@code X-Trace-Id} 形参：该头由 {@code TraceIdFilter} 解析校验后
+     * 不接收 {@code X-Trace-Id} 形参：该头由 {@code TraceIdFilter} 解析校验后
      * 写进 {@code TraceIdContext}，此处取上下文即可。留一个未使用的参数会让人误以为
      * 它才是 traceId 的入口。
      */
@@ -131,12 +131,12 @@ public class InternalApiChatController {
         // 与响应头、日志、Python 侧必须是同一个 traceId
         String traceId = TraceIdContext.get();
 
-        // 铁律①：准备阶段（事务内），失败直接抛，由 GlobalExceptionHandler 转业务码
+        // 准备阶段（事务内），失败直接抛，由 GlobalExceptionHandler 转业务码
         ApiChatPrepare prep = apiChatService.begin(req, traceId, userId);
 
         return runner.start(
                 "api-chat",
-                // 🔴 三个 id 恒 null、assistantSeq 恒 0。不落 message 表就没有真实
+                // 三个 id 恒 null、assistantSeq 恒 0。不落 message 表就没有真实
                 // messageId，发一个「临时雪花」会让 SDK 使用者以为能回查，比 null 更糟
                 new ChatStreamRunner.StartFrame(null, null, null, 0),
                 () -> buildRuntimeContext(prep),
@@ -151,7 +151,7 @@ public class InternalApiChatController {
                 prep.inputText(),
                 // D 的请求体无 variables，显式传空表（传 null 也能被 Python 兜底，但语义模糊）
                 Map.of(),
-                // 🔴 conversationId 传 null：外部链路没有会话。Python 侧是 `if conversation_id:`
+                // conversationId 传 null：外部链路没有会话。Python 侧是 `if conversation_id:`
                 // 假值判断，null 时该键整个不出现在检索请求体里（不是发 null），B 侧按字段缺失处理
                 null,
                 null,
@@ -163,7 +163,7 @@ public class InternalApiChatController {
     /**
      * 外部入口的终态写入：只有 agent_trace 一张表。
      *
-     * <p>没有 {@code persistPartial} —— 外部入口没有「停止」接口，
+     * 没有 {@code persistPartial} —— 外部入口没有「停止」接口，
      * 部分正文随连接断开一起丢弃，这与既有行为一致（此前也没有补写）。
      */
     private final class ApiTerminalPort implements StreamTerminalPort {

@@ -21,21 +21,17 @@ import com.minicoze.server.conversation.service.StreamCancelHandle;
 /**
  * 入口无关的 SSE 流执行器。
  *
- * <p>浏览器入口（{@code /conversations/chat}）与外部 SDK 入口
- * （{@code /internal/agent/sdk-stream}）此前各自复制了一份约 200 行的流执行代码：
- * 三个 SSE 回调、{@code streamTo} 的事件 switch、终态降级三件套、断流收尾。
- * 两份实现已经出现过分叉——同一个「调用方断开」场景，浏览器侧记 ABORTED、
- * SDK 侧记 FAILED + 50201，导致两条链路的失败率无法横向比较。
+ * 浏览器入口与外部 SDK 入口曾经各抄一份流执行代码，已经分叉过：同一个「调用方断开」
+ * 场景，浏览器侧记 ABORTED、SDK 侧记 FAILED + 50201，两条链路的失败率无法横向比较。
+ * 所以统一到本类，只保留所有入口都一样的部分。
  *
- * <p>本类只保留「所有入口都一样」的部分。真正的入口差异被收敛成三处：
- * <ul>
- *   <li>{@link StreamTerminalPort} —— 终态写哪里（message / trace 还是只有 trace）</li>
- *   <li>{@link #buildContext} —— 历史消息从哪来（查库 / 调用方自带）</li>
- *   <li>{@link #startFrame} —— start 帧里的 id 是真实值还是 null</li>
- * </ul>
+ * 入口差异收敛成三处：
+ * - {@link StreamTerminalPort} 终态写哪里（message / trace 还是只有 trace）
+ * - {@link #start} 的 context 参数 历史消息从哪来（查库 / 调用方自带）
+ * - {@link StartFrame} start 帧里的 id 是真实值还是 null
  *
- * <p>不注入任何 conversation 服务：构造参数只有「Python 客户端 + SSE 发布器 +
- * 流式线程池」这三样两个入口都必然有的东西，所以它是可以脱离业务被测的。
+ * 不注入任何 conversation 服务：构造参数只有两个入口都必然有的三样，
+ * 所以它可以脱离业务被测。
  */
 public final class ChatStreamRunner {
 
@@ -52,8 +48,8 @@ public final class ChatStreamRunner {
     /**
      * 本轮上文的组装方式。
      *
-     * <p>做成函数而不是让执行器去查库：外部 SDK 入口的历史由调用方随请求带来，
-     * 不需要也<b>不应该</b>查库（它没有 conversationId）。
+     * 做成函数而不是让执行器自己查库：外部 SDK 入口的历史由调用方随请求带来，
+     * 它没有 conversationId，查库既查不到也不该查。
      */
     @FunctionalInterface
     public interface ContextBuilder {
@@ -75,17 +71,17 @@ public final class ChatStreamRunner {
     /**
      * 发起一条流：注册回调 → 下发 start → 异步跑主循环。
      *
-     * <p>本方法必须在请求线程同步执行完：三张表落库（已由调用方在 prepare 阶段完成）
-     * 之后才有 id 可发，放异步线程会让前端先拿到空连接再干等。
+     * 本方法必须在请求线程同步执行完：三张表落库之后才有 id 可发，
+     * 放异步线程会让前端先拿到一个空连接再干等。
      *
-     * <p>顺序不可换：三个回调必须在 {@code execute} 之前注册，否则存在
-     * 「流已跑完、回调还没挂上」的窗口 —— 此时客户端断开就没人写终态，
+     * 三个回调必须在 {@code execute} 之前注册，顺序不可换。
+     * 否则存在「流已跑完、回调还没挂上」的窗口，此时客户端断开没人写终态，
      * message 永久 STREAMING、trace 永久 RUNNING。
      *
-     * @param tag          日志前缀（{@code chat} / {@code api-chat}），仅用于区分入口
-     * @param startFrame   start 帧内容
-     * @param context      上下文组装函数，在主循环里调用（会查历史，故不能放请求线程）
-     * @param port         终态写入口
+     * @param tag        日志前缀（{@code chat} / {@code api-chat}），仅用于区分入口
+     * @param startFrame start 帧内容
+     * @param context    上下文组装函数，在主循环里调用（会查历史，故不能放请求线程）
+     * @param port       终态写入口
      */
     public SseEmitter start(String tag, StartFrame startFrame, ContextBuilder context,
                             StreamTerminalPort port) {
@@ -157,25 +153,24 @@ public final class ChatStreamRunner {
     /**
      * 流式主循环，跑在异步线程，不占请求线程。
      *
-     * <p>铁律②：流式期间【绝不开事务】，整段在异步线程里做 token 内存聚合。
+     * 流式期间绝不开事务，整段在异步线程里做 token 内存聚合。
      * 逐帧落库会把一次流式变成上千次写。
      */
     private void runLoop(String tag, SseEmitter emitter, ContextBuilder context,
                          StreamTerminalPort port, StreamOutcome outcome) {
         StringBuilder buffer = new StringBuilder();
 
-        // 🔴 取消句柄必须在外层持有：abort 从另一个线程打断流后，
-        //    这里要靠它区分「用户主动停止」与「上游故障」，处理方式完全不同
+        // 取消句柄必须在外层持有：abort 从另一个线程打断流后，
+        // 这里要靠它区分「用户主动停止」与「上游故障」，两者处理方式完全不同
         StreamCancelHandle[] handle = {StreamCancelHandle.NONE};
 
         try {
             AgentRunRequestDTO runReq = new AgentRunRequestDTO(context.build(), null, null);
 
             handle[0] = pythonAgentClient.run(runReq, event -> {
-                // 🔴 必须就地兜住：本方法跑在 Reactor 的事件回调里，外面 dispatch()
-                //    会用 catch (Exception) 把一切吞掉（它防的是「推 SSE 失败中断流」）。
-                //    异常一旦冒出去而 claim 已用掉，就再没有路径写终态 →
-                //    message 永久 STREAMING、trace 永久 RUNNING。
+                // 必须就地兜住：本方法跑在 Reactor 的事件回调里，异常冒出去后外层
+                // dispatch 的 catch 已无从写终态（claim 可能已被用掉），
+                // message 会永久 STREAMING、trace 永久 RUNNING。
                 try {
                     dispatch(tag, emitter, event.type(), event.data(), buffer, port, outcome);
                 } catch (Exception ex) {
@@ -184,9 +179,9 @@ public final class ChatStreamRunner {
                 }
             });
 
-            // 🔴 取消后 run() 可能「正常返回」而不是抛异常（dispose 直接结束流），
-            //    这条路径走不到下面的 catch，必须在这里补一次收尾，
-            //    否则用户点停止后 message 会一直停在 STREAMING
+            // 取消后 run() 可能「正常返回」而不是抛异常（dispose 直接结束流），
+            // 这条路径走不到下面的 catch，必须在这里补一次收尾，
+            // 否则用户点停止后 message 会一直停在 STREAMING
             if (handle[0].isCancelled()) {
                 persistPartial(tag, port, buffer);
                 // 取消本身就是一种终态：抢下来，避免 finally 的 complete()
@@ -195,8 +190,8 @@ public final class ChatStreamRunner {
             }
         } catch (BusinessException ex) {
             if (handle[0].isCancelled()) {
-                // 🔴 被中断导致的退出不能写 fail：abort() 已把 trace/message 落成 ABORTED，
-                //    这里再写会覆盖成 FAILED，用户明明是自己停的，链路却记成故障
+                // 被中断导致的退出不能写 fail：abort() 已把 trace/message 落成 ABORTED，
+                // 这里再写会覆盖成 FAILED，用户明明是自己停的，链路却记成故障
                 persistPartial(tag, port, buffer);
                 outcome.claim();
             } else if (outcome.claim()) {
@@ -229,9 +224,9 @@ public final class ChatStreamRunner {
             case SseEventType.TOKEN -> {
                 String text = str(data, "text");
                 boolean reasoning = isReasoning(data);
-                // 🔴 reasoning=true 是推理模型的思维链，推给前端显示但绝不累加进 buffer
-                //    —— 否则会混进正文落库，用户刷新后看到「思考过程 + 答案」的拼接体。
-                //    7 类事件是冻结契约，思维链靠此标记位区分，不新增第 8 类事件。
+                // reasoning=true 是推理模型的思维链，推给前端显示但不累加进 buffer。
+                // 攒进去会把「思考 + 答案」拼成一坨落库，用户刷新后看到的就是这个拼接体。
+                // 7 类事件是冻结契约，思维链靠此标记位区分，不新增第 8 类事件。
                 if (!reasoning) {
                     buffer.append(text == null ? "" : text);
                     // 同步一份快照给 StreamOutcome：超时/关闭回调在别的线程，
@@ -246,9 +241,8 @@ public final class ChatStreamRunner {
             case SseEventType.REFERENCE -> ssePublisher.sendReference(emitter, data);
             case SseEventType.DONE -> onDone(tag, emitter, data, buffer, port, outcome);
             case SseEventType.ERROR -> {
-                // 🔴 用 Python 给的 code，不要一律按 50201 兜：
-                //    上游能区分 50401（模型超时）与 50000（内部错误），
-                //    硬编码会让前端看到的诊断方向是错的。
+                // 用 Python 给的 code，不要一律按 50201 兜：上游能区分 50401（模型超时）
+                // 与 50000（内部错误），硬编码会让前端看到的诊断方向是错的。
                 int code = intCode(data, "code", ErrorCode.UPSTREAM_ERROR.getCode());
                 String msg = str(data, "message");
                 ssePublisher.sendError(emitter, code, msg);
@@ -263,17 +257,16 @@ public final class ChatStreamRunner {
     private void onDone(String tag, SseEmitter emitter, Map<String, Object> data,
                         StringBuilder buffer, StreamTerminalPort port, StreamOutcome outcome) {
         AgentRunSummary summary = AgentRunSummary.from(data);
-        // 铁律③：终态单事务。可能已被 onError/onTimeout 抢先写过终态，
+        // 终态单事务：可能已被 onError/onTimeout 抢先写过终态，
         // 此时再写会把 ABORTED/FAILED 覆盖成 SUCCEEDED
         if (!outcome.claim()) {
             log.info("[{}] 终态已被回调抢先写入，跳过 finish traceId={}", tag, port.traceId());
             return;
         }
 
-        // 🔴 done 帧必须等终态真的写成功之后再发，不能提前发。
-        //    提前发的话，一旦终态降级成 FAILED，前端已经收到 done：
-        //    它认为本轮成功（不重试、不提示），后台却记着一条故障，
-        //    两边永久不一致，且用户看到的内容和库里存的也对不上。
+        // done 帧必须等终态真的写成功之后再发。提前发的话，一旦终态降级成 FAILED，
+        // 前端已经收到 done，就会认为本轮成功（不重试、不提示），后台却记着一条故障，
+        // 两边永久不一致，用户看到的内容和库里存的也对不上。
         if (safeSuccess(tag, port, buffer.toString(), summary)) {
             ssePublisher.sendDone(emitter, data);
         } else {
@@ -287,10 +280,7 @@ public final class ChatStreamRunner {
     /**
      * 写成功终态，异常就地兜住并转写失败终态。
      *
-     * <p>🔴 返回值不是装饰：调用方必须据此决定发 {@code done} 还是 {@code error}。
-     * 返回 {@code false} 表示「成功终态写失败、已降级写成 FAILED」，
-     * 此时若照旧发 done，前端会当作本轮成功——它不重试也不提示，
-     * 而后台记的是一条 FAILED，两边永久不一致。
+     * 返回值不是装饰：调用方必须据此决定发 {@code done} 还是 {@code error}。
      *
      * @return true = SUCCEEDED 已落库；false = 已降级成 FAILED（或降级也失败）
      */
@@ -300,11 +290,9 @@ public final class ChatStreamRunner {
             return port.success(text, summary);
         } catch (Exception ex) {
             log.error("[{}] 成功终态写入失败，转写失败终态 traceId={}", tag, port.traceId(), ex);
-            // 🔴 必须 return false，不能 return port.fail(...)：
-            //    两个方法的 boolean 语义不同 —— fail 返回「FAILED 是否写成功」，
-            //    而本方法要回答的是「SUCCEEDED 是否写成功」。降级成功时 fail 返回 true，
-            //    直接透传会让调用方以为成功终态已落库，于是照旧发 done 帧。
-            //    降级成不成功，SUCCEEDED 都没写成，一律 false。
+            // 必须 return false，不能 return port.fail(...)：两个方法的 boolean 语义不同。
+            // fail 返回的是「FAILED 是否写成功」，而降级成功时它返回 true ——
+            // 直接透传会让调用方以为 SUCCEEDED 已落库，于是照旧发 done 帧。
             try {
                 port.fail(ErrorCode.INTERNAL_ERROR.getCode(), "终态写入失败：" + ex.getMessage());
             } catch (Exception ignored) {
@@ -319,7 +307,7 @@ public final class ChatStreamRunner {
         try {
             port.timeout(partialText == null ? "" : partialText);
         } catch (Exception ex) {
-            log.error("[{}] 🔴 超时终态写入失败，记录将永久悬挂，需人工修复 traceId={}",
+            log.error("[{}] 超时终态写入失败，记录将永久悬挂，需人工修复 traceId={}",
                     tag, port.traceId(), ex);
         }
     }
@@ -327,7 +315,7 @@ public final class ChatStreamRunner {
     /**
      * 用户中断后，把已生成的部分落库。
      *
-     * <p>stop 线程只改状态、拿不到流线程的聚合缓冲，内容是空的。不管的话，
+     * stop 线程只改状态、拿不到流线程的聚合缓冲，内容是空的。不管的话，
      * 用户点了停止再刷新，已看到的那半段回答就消失了。故由流线程收尾时补写一次。
      */
     private void persistPartial(String tag, StreamTerminalPort port, StringBuilder buffer) {
@@ -341,7 +329,7 @@ public final class ChatStreamRunner {
             log.info("[{}] 用户中断，已保存部分内容 {} 字符 traceId={}",
                     tag, partial.length(), port.traceId());
         } catch (Exception ex) {
-            // 🔴 部分内容写失败不能影响中断本身：用户要的是"停"，不是"存"
+            // 部分内容写失败不能影响中断本身：用户要的是「停」，不是「存」
             log.warn("[{}] 保存部分内容失败（中断已生效）traceId={}", tag, port.traceId(), ex);
         }
     }
@@ -349,12 +337,11 @@ public final class ChatStreamRunner {
     /**
      * 调用方已经走了，别再让模型白跑。
      *
-     * <p>三个 SSE 回调原本只写终态、不断流。于是调用方断开后：前端确实收不到内容了，
-     * 但 Reactor 订阅还活着、{@code cancelled} 标志还是 false，模型会一直生成到
-     * 自然结束或 {@code done.await} 的 305s 超时 —— 白烧推理 token，
+     * SSE 回调只写终态、不断流，所以调用方断开后前端收不到内容了，但 Reactor 订阅还活着，
+     * 模型会一直生成到自然结束或 {@code done.await} 的 305s 超时 —— 白烧推理 token，
      * 还独占一个 {@code streamExecutor} 线程（流式并发的稀缺资源）。
      *
-     * <p>{@code cancelByTraceId} 对 null / 未知 traceId 安全返回 false，重复调用幂等。
+     * {@code cancelByTraceId} 对 null / 未知 traceId 安全返回 false，重复调用幂等。
      */
     private void cancelUpstream(String tag, StreamTerminalPort port) {
         try {
@@ -377,7 +364,7 @@ public final class ChatStreamRunner {
     /**
      * 取整数业务码，缺失/非法时用兜底值。
      *
-     * <p>上游发的是 JSON number，反序列化到 Map 后可能是 Integer / Long，
+     * 上游发的是 JSON number，反序列化到 Map 后可能是 Integer / Long，
      * 也可能因为上游改写成字符串而变成 String，三种都认。
      */
     private int intCode(Map<String, Object> data, String key, int fallback) {
@@ -401,7 +388,7 @@ public final class ChatStreamRunner {
     /**
      * 该 token 帧是否为推理模型的思考过程。
      *
-     * <p>兼容布尔 true 与字符串 "true"：反序列化到 {@code Map<String,Object>}
+     * 兼容布尔 true 与字符串 "true"：反序列化到 {@code Map<String,Object>}
      * 时值类型取决于上游怎么写。
      */
     private boolean isReasoning(Map<String, Object> data) {

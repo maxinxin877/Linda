@@ -74,7 +74,7 @@ public class ApiChatServiceImpl implements ApiChatService {
     }
 
     /**
-     * 铁律①：单事务，只插 agent_trace 一行。
+     * 单事务，只插 agent_trace 一行。
      *
      * 本方法内有两处 IO（查 Agent 配置、查模型连接），但外部链路无行锁
      * （不碰 conversation、不分配 seq），不会堵住其他请求。
@@ -97,7 +97,7 @@ public class ApiChatServiceImpl implements ApiChatService {
         NormalizedMessages normalized = normalize(req.messages());
 
         AgentInfoProvider infoProvider = agentInfoProvider.getIfAvailable();
-        // 🔴 硬编码 false：外部只能跑正式发布版，草稿是半成品不能暴露给客户
+        // 硬编码 false：外部只能跑正式发布版，草稿是半成品不能暴露给客户
         AgentInfo agentInfo = infoProvider == null
                 ? null
                 : infoProvider.find(agentId, false);

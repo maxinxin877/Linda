@@ -17,10 +17,10 @@ import com.minicoze.server.conversation.entity.AgentTraceEntity;
  * 与 {@link ConversationPurgeLogMapper} 分开：那个按会话维度删，这个按链路维度删。
  * SDK 链路本来就没有会话（conversation_id 恒为 NULL），混在一张表里字段会大面积为空。
  *
- * <p>🔴 只处理 {@code trace_source = 'SDK_API'}。WEB_UI 链路不在此清理范围：
+ * 只处理 {@code trace_source = 'SDK_API'}。WEB_UI 链路不在此清理范围：
  * 它是用户在浏览器里操作的轨迹，与 Agent 调试强相关，保留价值高于外部调用记录。
  *
- * <p>🔴 只处理已结束（{@code status <> 'RUNNING'}）的链路。
+ * 只处理已结束（{@code status <> 'RUNNING'}）的链路。
  * 还在跑的链路随时可能被工具回调反查身份（{@code selectIdentityByTraceId}），
  * 删掉会让回调报「traceId 不存在或已失效」，正常的工具调用直接失败。
  */

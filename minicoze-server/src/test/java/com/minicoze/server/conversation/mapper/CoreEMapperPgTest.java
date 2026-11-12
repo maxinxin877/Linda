@@ -15,20 +15,20 @@ import org.springframework.boot.test.context.SpringBootTest;
  * 本测试的存在理由是防回归：曾经三个 Mapper 的可空参数都用
  * {@code #{x} IS NULL} 写法，而 JDBC 占位符不带类型信息，
  * PostgreSQL 无法推断类型，直接报：
- * <pre>ERROR: could not determine data type of parameter $2</pre>
+ * ERROR: could not determine data type of parameter $2
  * 这类 Bug 在「不连库的纯 Mockito 单测」里永远测不出来 —— 必须真连 PG。
  *
  * 为什么默认跳过、需显式开启：{@code @SpringBootTest} 会拉起 Flyway +
  * Hikari，依赖本机真实 PG 凭据（各人不同），CI 上必然挂。
  * 与 {@code AgentTraceQueryServiceTest} 同样的取舍：让默认测试不依赖外部状态。
  * 本机跑法：
- * <pre>
+ *
  * export RUN_PG_INTEGRATION_TEST=true
  * export SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:5432/minicoze
  * export POSTGRES_USER=minicoze
  * export POSTGRES_PASSWORD=***
  * mvn test -Dtest=CoreEMapperPgTest
- * </pre>
+ *
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "RUN_PG_INTEGRATION_TEST", matches = "true")
@@ -80,7 +80,7 @@ class CoreEMapperPgTest {
     @Test
     @DisplayName("AgentTraceMapper.selectTraceList：conversationId/agentId 为 null 与有值时都能执行")
     void traceListWithConversationAndAgentFilter() {
-        // 🔴 本用例守的是「新增可空 Long 参数必须 CAST」这条：
+        // 本用例守的是「新增可空 Long 参数必须 CAST」这条：
         //    本次为链路列表加了 conversationId / agentId 两个可选筛选，
         //    它们都是 BIGINT 且常传 null。漏了 CAST 时 PG 直接报
         //    `could not determine data type of parameter $3/$4` ——
@@ -128,7 +128,7 @@ class CoreEMapperPgTest {
     @Test
     @DisplayName("MessageMapper.completeAssistant：token_usage 是 jsonb 列，写 JSON 字符串不得报类型错")
     void completeAssistantWritesJsonb() {
-        // 🔴 曾经的 Bug：token_usage 列是 jsonb，入参是 JSON 字符串，
+        // 曾经的 Bug：token_usage 列是 jsonb，入参是 JSON 字符串，
         //    PG 报 "column token_usage is of type jsonb but expression is of type character varying"
         //    → 终态收尾失败 → agent_trace 永远停在 RUNNING。
         //    这里用「不存在的 id」触发 UPDATE（影响 0 行），

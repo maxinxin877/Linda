@@ -31,7 +31,7 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
             + "FROM agent_trace WHERE trace_id = #{traceId}")
     AgentTraceEntity selectIdentityByTraceId(String traceId);
 
-    // ===== 以下为【对外】查询，与上方内部反查形成对照 =====
+    // 以下为对外查询，与上方内部反查形成对照
 
     /** 对外链路详情：必须带 {@code AND user_id = ?}，漏掉即为越权 */
     @Select("SELECT * FROM agent_trace WHERE trace_id = #{traceId} AND user_id = #{userId}")
@@ -86,11 +86,11 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
      * 窗口随翻页漂移，用户看到的数字会自己变。这里用真正的
      * {@code started_at >= since} 时间窗口，口径稳定。
      *
-     * 🔴 只统计顶层链路（{@code parent_trace_id IS NULL}）：
+     * 只统计顶层链路（{@code parent_trace_id IS NULL}）：
      * 工具/工作流内部再发起的子链路挂在父链路上，算进来会把
      * "用户发起了几次对话"夸大成"系统跑了多少次调用"。
      *
-     * 🔴 {@code since} 必须显式 CAST：JDBC 占位符无类型，PG 会报
+     * {@code since} 必须显式 CAST：JDBC 占位符无类型，PG 会报
      * {@code could not determine data type of parameter}。
      */
     @Select("""

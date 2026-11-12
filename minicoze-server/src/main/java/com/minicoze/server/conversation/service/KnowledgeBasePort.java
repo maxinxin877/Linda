@@ -15,8 +15,9 @@ import com.minicoze.server.common.model.agent.KnowledgeBaseMeta;
  * （Python 侧不暴露检索工具）。
  *
  * 表落地后两种走法二选一，不要都做：
- * ① 核心 B 提供批量查询 → 加适配器映射；② 核心 B 只给「按 agentId 列绑定」→
- * 适配器内部先查绑定再查库，本接口签名不变（推荐：绑定归谁管就由谁在适配器里消化）。
+ * - 核心 B 提供批量查询：加适配器映射
+ * - 核心 B 只给「按 agentId 列绑定」：适配器内部先查绑定再查库，本接口签名不变。
+ *   推荐这条，绑定归谁管就由谁在适配器里消化。
  */
 public interface KnowledgeBasePort {
 

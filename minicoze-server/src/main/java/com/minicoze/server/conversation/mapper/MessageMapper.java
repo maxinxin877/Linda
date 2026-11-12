@@ -158,10 +158,10 @@ public interface MessageMapper extends BaseMapper<MessageEntity> {
      * {@code content = ''} 作为哨兵：只有「中断态且内容为空」才覆盖，
      * 不碰已经写入的内容，重复调用也安全。
      *
-     * <p>🔴 状态条件必须同时包含 {@code FAILED}，不能只认 {@code ABORTED}。
+     * 状态条件必须同时包含 {@code FAILED}，不能只认 {@code ABORTED}。
      * 用户「点停止」和「直接断连接（关标签页 / 断网 / 刷新）」是两条不同路径：
      * 前者由 stop 线程把状态写成 ABORTED；后者由 {@code onError} 回调抢到终态、
-     * 写成 FAILED。<b>两者都已有部分内容生成、都需要补写</b>。
+     * 写成 FAILED。两者都已有部分内容生成、都需要补写。
      * 只认 ABORTED 时，客户端断开那条路径的 UPDATE 恒匹配 0 行——
      * 实测（真实环境，slow 模式收 3 token 后断 TCP）日志是
      * 「已保存部分内容 21 字符 生效行数=0」，用户刷新后那半段回答凭空消失。
