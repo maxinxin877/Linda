@@ -204,4 +204,42 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
     int abort(@Param("traceId") String traceId,
               @Param("userId") Long userId,
               @Param("now") LocalDateTime now);
+
+    /**
+     * 扫描超时仍未收尾的链路，供定时任务回收。
+     *
+     * 与 {@link #abort} 的区别：不带 user_id —— 这是系统级回收，不是某个用户的中断请求。
+     *
+     * 为什么必须有这一步：终态是「先抢占、后写库」，进程被 kill 或线程池关停超时，
+     * 链路就永久停在 RUNNING。实测库里存在 22 天前遗留的 RUNNING 记录，
+     * 没有任何机制会回收它们。
+     */
+    @Select("""
+            SELECT trace_id FROM agent_trace
+            WHERE status = 'RUNNING' AND started_at < #{cutoff}
+            ORDER BY started_at
+            LIMIT #{limit}
+            """)
+    List<String> selectStaleRunning(@Param("cutoff") LocalDateTime cutoff,
+                                    @Param("limit") int limit);
+
+    /**
+     * 把超时未收尾的链路落成 TIMEOUT。
+     *
+     * 用 TIMEOUT 而不是 ABORTED：这不是用户主动中断，也不是业务失败，
+     * 而是「收尾机制本身没跑完」——单独一个状态才能统计出这类故障。
+     */
+    @Update("""
+            UPDATE agent_trace
+            SET status = 'TIMEOUT',
+                error_code = #{errorCode},
+                error_message = #{errorMessage},
+                finished_at = #{now},
+                updated_at = #{now}
+            WHERE trace_id = #{traceId} AND status = 'RUNNING'
+            """)
+    int markStaleTimeout(@Param("traceId") String traceId,
+                         @Param("errorCode") String errorCode,
+                         @Param("errorMessage") String errorMessage,
+                         @Param("now") LocalDateTime now);
 }
