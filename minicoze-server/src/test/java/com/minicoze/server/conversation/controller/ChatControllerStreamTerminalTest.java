@@ -36,41 +36,41 @@ import com.minicoze.server.conversation.service.MessageService;
 import com.minicoze.server.conversation.service.PythonAgentClientService;
 import com.minicoze.server.conversation.service.SseEventPublisher;
 import com.minicoze.server.conversation.service.StreamCancelHandle;
+import com.minicoze.server.conversation.stream.ContextCompressionService;
 import com.minicoze.server.conversation.vo.MessagePageVO;
 
 /**
  * 流式链路的「终态不悬挂」与「断开即断流」测试（2026-10-29）。
  *
- * <h3>防的两个真实缺陷</h3>
+ * 防的两个真实缺陷
  *
- * <p><b>P1-2 终态悬挂</b>：{@code PythonAgentClientServiceImpl#dispatch} 用
+ * P1-2 终态悬挂：{@code PythonAgentClientServiceImpl#dispatch} 用
  * {@code catch (Exception)} 罩住整个 {@code onEvent.accept(event)}，
  * 本意是「推 SSE 失败不要中断整条流」。但 {@code onEvent} 里同时还干了「写终态」。
  * 一旦 {@code finish()} 抛异常被它吞掉，而 {@code claim()} 已经用掉——
- * 后续所有兜底路径的 {@code claim()} 都返回 false，<b>再没有任何路径会写终态</b>。
+ * 后续所有兜底路径的 {@code claim()} 都返回 false，再没有任何路径会写终态。
  * 结果是 {@code message} 永久 STREAMING、{@code agent_trace} 永久 RUNNING，
- * 而项目<b>没有任何定时任务清理残留</b>。
+ * 而项目没有任何定时任务清理残留。
  *
- * <p><b>P1-3 断开不断流</b>：三个 SSE 回调原来只写终态、不调 {@code cancelByTraceId}。
+ * P1-3 断开不断流：三个 SSE 回调原来只写终态、不调 {@code cancelByTraceId}。
  * 用户关标签页后 Reactor 订阅还活着，模型继续生成到自然结束或 305s 超时
  * ——白烧 token，还白占一个流式线程。
  *
- * <h3>🔴 桩必须让缺陷真能发生</h3>
+ * 桩必须让缺陷真能发生
  *
- * <p>这两条都是「异常路径」，最容易写成假绿：若桩只是正常返回，
+ * 这两条都是「异常路径」，最容易写成假绿：若桩只是正常返回，
  * 生产代码里有没有 try/catch 都一样绿。所以这里的桩让
- * {@code finish()} / {@code fail()} / {@code cancelByTraceId()} <b>真的抛 RuntimeException</b>。
+ * {@code finish()} / {@code fail()} / {@code cancelByTraceId()} 真的抛 RuntimeException。
  *
- * <h3>🔴 反向验证方式（改完必须手动跑一遍）</h3>
- * <ul>
- *   <li>去掉 {@code safeFinish} 的 try/catch（改成直接 {@code chatService.finish}）→
- *       {@link #finishFailureFallsBackToFail} 必须变红；</li>
- *   <li>注释掉 {@code emitter.onCompletion} 里的 {@code cancelledByClient(prep)} →
- *       {@link #completionTriggersUpstreamCancel} 与
- *       {@link #terminalIsWrittenBeforeUpstreamCancel} 必须变红。</li>
- * </ul>
+ * 反向验证方式（改完必须手动跑一遍）
  *
- * <p>注意本类用的是<b>同步执行器</b>（{@code Runnable::run}）：它测终态逻辑，不测并发。
+ * - 去掉 {@code safeFinish} 的 try/catch（改成直接 {@code chatService.finish}）→
+ *    {@link #finishFailureFallsBackToFail} 必须变红；
+ * - 注释掉 {@code emitter.onCompletion} 里的 {@code cancelledByClient(prep)} →
+ *    {@link #completionTriggersUpstreamCancel} 与
+ *    {@link #terminalIsWrittenBeforeUpstreamCancel} 必须变红。
+ *
+ * 注意本类用的是同步执行器（{@code Runnable::run}）：它测终态逻辑，不测并发。
  * 线程池容量由 {@code TraceExecutorConfigTest} 用真线程池覆盖，
  * 两者刻意分开——把容量塞进这条用例只会让两个失败原因糊在一起。
  */
@@ -101,13 +101,26 @@ class ChatControllerStreamTerminalTest {
         ssePublisher = new RecordingSsePublisher();
         controller = new ChatController(chatService, new StubMessageService(events),
                 new StubAgentConfigService(), pythonAgentClient,
-                ssePublisher, (Executor) Runnable::run);
+                ssePublisher,
+                // 本类测的是终态语义，不涉及压缩：直接传空桩
+                null, compression(), (Executor) Runnable::run);
     }
 
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();
         com.minicoze.server.security.TraceIdContext.clear();
+    }
+
+    /**
+     * 一个永远不压缩的 compression 桩。
+     *
+     * 阈值设成 Integer.MAX_VALUE，保证 any 历史都不会触发压缩——
+     * 本类测的是终态写入口径（谁先 claim、发 done 还是 error），
+     * 与上下文压缩无关，压缩在这里必须是「不参与」的。
+     */
+    private ContextCompressionService compression() {
+        return new ContextCompressionService(Integer.MAX_VALUE, 5, 1000, true);
     }
 
     private ChatRequestDTO req() {
@@ -117,19 +130,19 @@ class ChatControllerStreamTerminalTest {
     /**
      * 手工触发 {@link SseEmitter} 的收尾回调。
      *
-     * <p>🔴 为什么不能直接调 {@code emitter.complete()}：那个方法在<b>没有 Servlet 容器</b>时
+     * 为什么不能直接调 {@code emitter.complete()}：那个方法在没有 Servlet 容器时
      * 只是把内部 {@code complete} 标志置 true，只有当 Spring MVC 把 emitter 交给
      * {@code DeferredResult} 之后才会真正回调 {@code completionCallback}。
-     * 单元测试里没有容器，{@code complete()} 是一个<b>静默空操作</b>——
+     * 单元测试里没有容器，{@code complete()} 是一个静默空操作——
      * 用它写断言会得到一个永远绿、也永远什么都没测的用例
      * （与「{@code Mono.just()} 同步发射」同类的坑）。
      *
-     * <p>这里直接取出 Controller 注册进去的那个 lambda 并执行它，
-     * 打的就是<b>调用点</b>本身：三个回调里有没有补断流，一测便知。
+     * 这里直接取出 Controller 注册进去的那个 lambda 并执行它，
+     * 打的就是调用点本身：三个回调里有没有补断流，一测便知。
      */
     private static void fireCallback(SseEmitter emitter, String field) {
         try {
-            // 🔴 字段在父类 ResponseBodyEmitter 上，不在 SseEmitter 上。
+            // 字段在父类 ResponseBodyEmitter 上，不在 SseEmitter 上。
             //    getDeclaredField 不查父类，必须自己沿继承链往上找，
             //    否则报 NoSuchFieldException——这个错很容易被误读成「版本不兼容」。
             java.lang.reflect.Field f = null;
@@ -180,12 +193,10 @@ class ChatControllerStreamTerminalTest {
         fireCallback(emitter, "timeoutCallback");
     }
 
-    // ============================================================
-    // P1-2：终态写失败必须转写失败终态
-    // ============================================================
+    // ---- P1-2：终态写失败必须转写失败终态 ----
 
     @Test
-    @DisplayName("🔴 finish 抛异常 → 必须转写 FAILED（否则 message 永久 STREAMING）")
+    @DisplayName("finish 抛异常 → 必须转写 FAILED（否则 message 永久 STREAMING）")
     void finishFailureFallsBackToFail() {
         // 桩让成功终态真的炸——模拟「Hikari 连接池耗尽 / 唯一键冲突」
         chatService.finishThrows = new RuntimeException("connection pool exhausted");
@@ -196,7 +207,7 @@ class ChatControllerStreamTerminalTest {
         assertNotNull(emitter);
         assertEquals(1, chatService.finishCalls, "finish 应被调用一次");
         assertTrue(chatService.failCalls >= 1,
-                "🔴 finish 抛异常后没有转写失败终态：message 会永久停在 STREAMING、"
+                "finish 抛异常后没有转写失败终态：message 会永久停在 STREAMING、"
                         + "trace 永久停在 RUNNING，且没有定时任务清理。"
                         + "（根因：dispatch 的 catch(Exception) 会吞掉 onEvent 里的异常）");
         assertNotNull(chatService.lastFailMessage,
@@ -204,7 +215,7 @@ class ChatControllerStreamTerminalTest {
     }
 
     @Test
-    @DisplayName("🔴 fail 也抛异常时不能外抛（否则打断整条流的收尾）")
+    @DisplayName("fail 也抛异常时不能外抛（否则打断整条流的收尾）")
     void failFailureDoesNotPropagate() {
         // 两级都炸：连降级终态都写不进去（连接池彻底耗尽）
         chatService.finishThrows = new RuntimeException("boom-1");
@@ -217,7 +228,7 @@ class ChatControllerStreamTerminalTest {
     }
 
     @Test
-    @DisplayName("🔴 正常 done 帧：只写成功终态，不写 fail")
+    @DisplayName("正常 done 帧：只写成功终态，不写 fail")
     void doneWritesSuccessOnly() {
         pythonAgentClient.emitDone = true;
 
@@ -228,12 +239,10 @@ class ChatControllerStreamTerminalTest {
                 "正常结束写了失败终态：会把 SUCCEEDED 覆盖成 FAILED");
     }
 
-    // ============================================================
-    // N2：终态写失败降级时，绝不能把 done 发给客户端
-    // ============================================================
+    // ---- N2：终态写失败降级时，绝不能把 done 发给客户端 ----
 
     @Test
-    @DisplayName("🔴 终态降级成 FAILED → 必须发 error，绝不能发 done")
+    @DisplayName("终态降级成 FAILED → 必须发 error，绝不能发 done")
     void degradedFinishMustNotSendDone() {
         // finish 炸 → safeFinish 内部降级成 fail
         chatService.finishThrows = new RuntimeException("connection pool exhausted");
@@ -242,12 +251,12 @@ class ChatControllerStreamTerminalTest {
         controller.chat(req());
 
         assertFalse(ssePublisher.sent.contains(SseEventType.DONE),
-                "🔴 终态已降级成 FAILED，却仍把 done 发给了客户端："
+                "终态已降级成 FAILED，却仍把 done 发给了客户端："
                         + "前端会当作本轮成功（不重试、不提示），而后台记的是一条 FAILED，"
                         + "两边永久不一致，用户看到的内容也和库里存的对不上。"
                         + "实际发送序列=" + ssePublisher.sent);
         assertTrue(ssePublisher.sent.contains(SseEventType.ERROR),
-                "🔴 done 没发，但也没发 error：契约要求 done 与 error 只出现其一，"
+                "done 没发，但也没发 error：契约要求 done 与 error 只出现其一，"
                         + "两者都没有会让前端一直等下一帧直到超时。实际发送序列="
                         + ssePublisher.sent);
     }
@@ -266,7 +275,7 @@ class ChatControllerStreamTerminalTest {
     }
 
     @Test
-    @DisplayName("🔴 正常路径仍然发 done（改动不能把正常流也掐掉）")
+    @DisplayName("正常路径仍然发 done（改动不能把正常流也掐掉）")
     void normalPathStillSendsDone() {
         pythonAgentClient.emitDone = true;
 
@@ -278,56 +287,54 @@ class ChatControllerStreamTerminalTest {
                 "正常结束发了 error。实际发送序列=" + ssePublisher.sent);
     }
 
-    // ============================================================
-    // P1-3：客户端断开必须断流
-    // ============================================================
+    // ---- P1-3：客户端断开必须断流 ----
 
     @Test
-    @DisplayName("🔴 onCompletion 未写终态 → 补写终态 + 必须调 cancelByTraceId")
+    @DisplayName("onCompletion 未写终态 → 补写终态 + 必须调 cancelByTraceId")
     void completionTriggersUpstreamCancel() {
         // 不发 done 帧：流线程正常返回但没写终态，收尾落在 finally → 回调
         SseEmitter emitter = controller.chat(req());
         fireCompletion(emitter);
 
         assertTrue(pythonAgentClient.cancelCalls >= 1,
-                "🔴 客户端断开/关闭后没有调 cancelByTraceId：Reactor 订阅还活着，"
+                "客户端断开/关闭后没有调 cancelByTraceId：Reactor 订阅还活着，"
                         + "模型会一直生成到自然结束或 305s 超时，白烧 token 且白占流式线程");
         assertEquals(TRACE_ID, pythonAgentClient.lastCancelTraceId,
                 "断流必须按本轮 traceId 精确取消，传错等于没取消");
     }
 
     @Test
-    @DisplayName("🔴 onError（客户端断开）也必须断流")
+    @DisplayName("onError（客户端断开）也必须断流")
     void errorTriggersUpstreamCancel() {
         SseEmitter emitter = controller.chat(req());
         fireError(emitter);
 
         assertTrue(pythonAgentClient.cancelCalls >= 1,
-                "🔴 客户端连接异常时没有断流：这是最常见的断开路径（关标签页/断网/切页），"
+                "客户端连接异常时没有断流：这是最常见的断开路径（关标签页/断网/切页），"
                         + "漏了它等于 P1-3 根本没修");
     }
 
     @Test
-    @DisplayName("🔴 onTimeout（SSE 300s 超时）也必须断流")
+    @DisplayName("onTimeout（SSE 300s 超时）也必须断流")
     void timeoutTriggersUpstreamCancel() {
         SseEmitter emitter = controller.chat(req());
         fireTimeout(emitter);
 
         assertTrue(pythonAgentClient.cancelCalls >= 1,
-                "🔴 SSE 超时后没有断流：模型侧还会继续跑到自己的 305s 上限");
+                "SSE 超时后没有断流：模型侧还会继续跑到自己的 305s 上限");
         assertTrue(events.contains("timeout"),
                 "超时回调没有写 TIMEOUT 终态：" + events);
     }
 
     @Test
-    @DisplayName("🔴 三个回调都要断流（缺一个就有一条路径漏）")
+    @DisplayName("三个回调都要断流（缺一个就有一条路径漏）")
     void allThreeCallbacksCancel() {
         // 分别用三个全新实例，避免「第一个 claim 成功后其余直接空转」掩盖缺失
         for (String which : new String[] {"completion", "error", "timeout"}) {
             RecordingPythonAgentClient client = new RecordingPythonAgentClient(new ArrayList<>());
             ChatController c = new ChatController(new RecordingChatService(new ArrayList<>()),
                     new StubMessageService(new ArrayList<>()), new StubAgentConfigService(), client,
-                    new RecordingSsePublisher(), (Executor) Runnable::run);
+                    new RecordingSsePublisher(), null, compression(), (Executor) Runnable::run);
 
             SseEmitter emitter = c.chat(req());
             switch (which) {
@@ -341,7 +348,7 @@ class ChatControllerStreamTerminalTest {
     }
 
     @Test
-    @DisplayName("🔴 先写终态、再断流（顺序反了会把「用户停止」记成 FAILED）")
+    @DisplayName("先写终态、再断流（顺序反了会把「用户停止」记成 FAILED）")
     void terminalIsWrittenBeforeUpstreamCancel() {
         SseEmitter emitter = controller.chat(req());
         // 流线程未写终态 → onCompletion 取到抢占权 → 补写 fail → 再断流
@@ -355,12 +362,12 @@ class ChatControllerStreamTerminalTest {
         assertTrue(terminal >= 0, "没有任何终态写入：" + events);
         assertTrue(cancelAt >= 0, "没有断流调用：" + events);
         assertTrue(terminal < cancelAt,
-                "🔴 顺序反了：先断流再写终态，流线程会先收到取消异常、先写 FAILED，"
+                "顺序反了：先断流再写终态，流线程会先收到取消异常、先写 FAILED，"
                         + "于是「用户主动停止」被记成故障。实际顺序=" + events);
     }
 
     @Test
-    @DisplayName("🔴 断流本身抛异常不能影响已写的终态（也不能中断收尾）")
+    @DisplayName("断流本身抛异常不能影响已写的终态（也不能中断收尾）")
     void cancelFailureDoesNotBreakTeardown() {
         pythonAgentClient.cancelThrows = new RuntimeException("reactor disposed");
         SseEmitter emitter = controller.chat(req());
@@ -371,12 +378,10 @@ class ChatControllerStreamTerminalTest {
         assertTrue(events.contains("fail"), "终态应在断流之前就写好：" + events);
     }
 
-    // ============================================================
-    // P3-1：取消路径要 claim，别把 ABORTED 覆盖成 FAILED
-    // ============================================================
+    // ---- P3-1：取消路径要 claim，别把 ABORTED 覆盖成 FAILED ----
 
     @Test
-    @DisplayName("🔴 已被用户中断的流不得再写 fail（否则 ABORTED 被覆盖成 FAILED）")
+    @DisplayName("已被用户中断的流不得再写 fail（否则 ABORTED 被覆盖成 FAILED）")
     void cancelledStreamDoesNotWriteFail() {
         // run() 正常返回，但句柄已处于已取消状态——这是真实路径：
         // abort 从另一个线程 dispose 掉订阅后，blockLast() 直接返回而不是抛异常
@@ -385,12 +390,12 @@ class ChatControllerStreamTerminalTest {
         controller.chat(req());
 
         assertEquals(0, chatService.failCalls,
-                "🔴 被用户中断的流写了 fail：abort() 已落 ABORTED，这里覆盖成 FAILED，"
+                "被用户中断的流写了 fail：abort() 已落 ABORTED，这里覆盖成 FAILED，"
                         + "用户明明是自己停的，链路却记成故障");
     }
 
     @Test
-    @DisplayName("🔴 中断后已生成的部分内容要落库（用户点停止再刷新不该丢回答）")
+    @DisplayName("中断后已生成的部分内容要落库（用户点停止再刷新不该丢回答）")
     void cancelledStreamPersistsPartial() {
         pythonAgentClient.returnCancelledHandle = true;
 
@@ -401,9 +406,7 @@ class ChatControllerStreamTerminalTest {
                         + "用户已看到的那半段回答刷新后就消失了。实际调用=" + events);
     }
 
-    // ============================================================
-    // 桩
-    // ============================================================
+    // ---- 桩 ----
 
     /** 记录调用顺序与参数的 ChatService 桩 */
     private static final class RecordingChatService implements ChatService {
@@ -480,7 +483,7 @@ class ChatControllerStreamTerminalTest {
                 onEvent.accept(new AgentStreamEvent(SseEventType.DONE, Map.of("message", "ok")));
             }
             if (returnCancelledHandle) {
-                // 🔴 必须先推一个 token：persistPartialOnAbort 在 buffer 为空时
+                // 必须先推一个 token：persistPartialOnAbort 在 buffer 为空时
                 //    直接 return（空内容没东西可落，这是对的）。
                 //    桩不推 token 就永远走不到「落部分内容」那段代码，
                 //    用例会绿得毫无意义。
@@ -595,7 +598,7 @@ class ChatControllerStreamTerminalTest {
 
         @Override
         public int abortAssistantByTraceId(String traceId, String partialText) {
-            // 🔴 记一笔：中断路径落部分内容靠这个方法，它就是「用户点停止后
+            // 记一笔：中断路径落部分内容靠这个方法，它就是「用户点停止后
             //    刷新还能看到半段回答」的唯一实现点
             events.add("abortPartial");
             return 1;
