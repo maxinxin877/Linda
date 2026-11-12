@@ -18,7 +18,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * 入参仍必须能接住浏览器传来的字符串。本测试固化的正是这条边界：
  *
  * - 出参：{@code Long} → 字符串（JacksonConfig 全局规则）
- * - 入参：字符串 → {@code Long}（Jackson 自动转换，前端不用改）
+ *    入参：字符串 → {@code Long}（Jackson 自动转换，前端不用改）
  *
  * 不起 Spring 容器：只验 JSON 转换，不需要上下文。
  */
@@ -34,7 +34,7 @@ class IdTypeContractTest {
                             com.fasterxml.jackson.databind.ser.std.ToStringSerializer.instance));
 
     @Test
-    @DisplayName("🔴 浏览器传来的字符串 ID 能被自动转成 Long（前端不用改）")
+    @DisplayName("浏览器传来的字符串 ID 能被自动转成 Long（前端不用改）")
     void stringIdIsAcceptedAsLong() throws Exception {
         String json = "{\"conversationId\":\"1857394857386752000\","
                 + "\"agentId\":\"1857394857386752001\",\"content\":\"你好\"}";
@@ -46,7 +46,7 @@ class IdTypeContractTest {
     }
 
     @Test
-    @DisplayName("🔴 浏览器传来的数字 ID 也能收（不挑格式）")
+    @DisplayName("浏览器传来的数字 ID 也能收（不挑格式）")
     void numericIdIsAcceptedAsLong() throws Exception {
         String json = "{\"conversationId\":1857394857386752000,"
                 + "\"agentId\":1857394857386752001,\"content\":\"你好\"}";
@@ -58,7 +58,7 @@ class IdTypeContractTest {
     }
 
     @Test
-    @DisplayName("🔴 出参形态不变：Long 序列化成字符串（前端无感）")
+    @DisplayName("出参形态不变：Long 序列化成字符串（前端无感）")
     void longIsSerializedAsString() throws Exception {
         ChatRequestDTO dto = new ChatRequestDTO(
                 1857394857386752000L, 1857394857386752001L, "你好", null, false);
@@ -72,7 +72,7 @@ class IdTypeContractTest {
     }
 
     @Test
-    @DisplayName("🔴 conversationId 不传 = 新会话（null 不能被当成 0）")
+    @DisplayName("conversationId 不传 = 新会话（null 不能被当成 0）")
     void absentConversationIdStaysNull() throws Exception {
         String json = "{\"agentId\":\"1857394857386752001\",\"content\":\"你好\"}";
 
@@ -82,7 +82,7 @@ class IdTypeContractTest {
     }
 
     @Test
-    @DisplayName("🔴 stop 接口的 conversationId 同样接字符串")
+    @DisplayName("stop 接口的 conversationId 同样接字符串")
     void stopAcceptsStringId() throws Exception {
         String json = "{\"conversationId\":\"1857394857386752000\",\"traceId\":\"abc\"}";
 

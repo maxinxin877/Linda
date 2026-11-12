@@ -25,23 +25,23 @@ import com.minicoze.server.common.model.agent.AgentInfo;
 /**
  * {@link AgentInfoAdapter} 单测：只验「跨模块翻译」这一段，不起 Spring 容器。
  *
- * <p><b>为什么必须单独测这个类</b>：它是本轮新加的、专门补「{@code AgentInfoProvider}
+ * 为什么必须单独测这个类：它是本轮新加的、专门补「{@code AgentInfoProvider}
  * 全仓无实现 → 配置全下发不了」这个静默降级断点的。而静默降级的特点就是
- * <b>错了也不报</b>——所以这里刻意不写 {@code assertNotNull} 了事，每个字段都断言具体值。
+ * 错了也不报——所以这里刻意不写 {@code assertNotNull} 了事，每个字段都断言具体值。
  *
- * <p>重点防三类真实会发生的回归：
- * <ul>
- *   <li><b>id 静默变 null</b>：A 侧 id 以 String 出参，{@code parseId} 遇到非法值返回 null
- *       而不抛。若 A 改成返回带前缀的串（如 {@code "ag_123"}），模型连接会静默为空，
- *       对话照跑但带走默认模型——不报错，比报错更难查。</li>
- *   <li><b>record 按位置传参串位</b>：{@code AgentInfo} 13 个字段、
- *       {@code AgentRuntimeConfigVO} 也是 13 个，其中 {@code versionId} 与
- *       {@code modelConfigId} 是<b>相邻的同类型</b>（String→Long）。
- *       将来谁在中间插一个同类型字段，编译能过、数据错位、测试若只断言非空则照样绿。
- *       故专门有一条「错位护栏」用例。</li>
- *   <li><b>异常被吞成 null</b>：A 侧 40400（Agent 不存在）/40903（未发布）必须让调用方
- *       看到，绝不能带空配置继续跑。</li>
- * </ul>
+ * 重点防三类真实会发生的回归：
+ *
+ * - id 静默变 null：A 侧 id 以 String 出参，{@code parseId} 遇到非法值返回 null
+ *    而不抛。若 A 改成返回带前缀的串（如 {@code "ag_123"}），模型连接会静默为空，
+ *   - 对话照跑但带走默认模型——不报错，比报错更难查。
+ * - record 按位置传参串位：{@code AgentInfo} 13 个字段、
+ *    {@code AgentRuntimeConfigVO} 也是 13 个，其中 {@code versionId} 与
+ *    {@code modelConfigId} 是相邻的同类型（String→Long）。
+ *   - 将来谁在中间插一个同类型字段，编译能过、数据错位、测试若只断言非空则照样绿。
+ *   - 故专门有一条「错位护栏」用例。
+ * - 异常被吞成 null：A 侧 40400（Agent 不存在）/40903（未发布）必须让调用方
+ *    看到，绝不能带空配置继续跑。
+ *
  */
 @ExtendWith(MockitoExtension.class)
 class AgentInfoAdapterTest {
@@ -56,10 +56,10 @@ class AgentInfoAdapterTest {
 
     /**
      * 按 A 侧契约字段顺序造一个「全都配齐」的 VO：
-     *  agentId, <b>createdBy</b>, versionId, systemPrompt, modelConfigId, modelProvider,
+     *  agentId, createdBy, versionId, systemPrompt, modelConfigId, modelProvider,
      *  modelName, temperature, topP, maxTokens, historyTurns, workflows, kbs, plugins
      *
-     * <p>🔴 注意 {@code createdBy} 在第 2 位（agentId 之后），不在末尾。
+     * 注意 {@code createdBy} 在第 2 位（agentId 之后），不在末尾。
      * 这是核心 A 于 39abfd8 加字段时选的插入位置——恰恰插进了
      * {@code agentId} / {@code versionId} / {@code systemPrompt} 三个 String 中间，
      * 是 record 按位置传参最危险的形态：类型全兼容，串位后编译器一声不响。
@@ -84,7 +84,7 @@ class AgentInfoAdapterTest {
     }
 
     @Test
-    @DisplayName("🔴 全字段映射：逐个断言具体值，不能只断言非空")
+    @DisplayName("全字段映射：逐个断言具体值，不能只断言非空")
     void mapsEveryFieldWithExactValue() {
         when(agentService.getRuntimeConfig(AGENT_ID, false)).thenReturn(fullConfig());
 
@@ -113,7 +113,7 @@ class AgentInfoAdapterTest {
     }
 
     @Test
-    @DisplayName("🔴 错位护栏：相邻同类型字段不许串位（provider / modelName / 两个 id）")
+    @DisplayName("错位护栏：相邻同类型字段不许串位（provider / modelName / 两个 id）")
     void adjacentSameTypedFieldsDoNotShift() {
         // 刻意让「相邻且同类型」的两组字段一个有值一个为空：
         //   modelConfigId 有值 + versionId 为空（都是 String→Long）
@@ -209,7 +209,7 @@ class AgentInfoAdapterTest {
     }
 
     @Test
-    @DisplayName("🔴 40400 / 40903 必须透传，不能被吞成 null 带空配置继续跑")
+    @DisplayName("40400 / 40903 必须透传，不能被吞成 null 带空配置继续跑")
     void businessExceptionPropagates() {
         // 「Agent 不存在」和「Agent 还没发布」都不该静默降级成空配置：
         // 空配置能跑起来，用户会看到一个「能回答但什么设定都不生效」的 Agent，
@@ -227,9 +227,9 @@ class AgentInfoAdapterTest {
     }
 
     @Test
-    @DisplayName("🔴 createdBy 必须映射出真实归属：SDK 越权校验的唯一数据源")
+    @DisplayName("createdBy 必须映射出真实归属：SDK 越权校验的唯一数据源")
     void createdByMapsRealOwner() {
-        // ✅ 本条原为「故意断言缺陷」的用例（当时 A 侧契约不带 createdBy，
+        // 本条原为「故意断言缺陷」的用例（当时 A 侧契约不带 createdBy，
         //    适配器只能返 null，checkOwnership 恒走放行分支，等于拿到任一 api_key
         //    就能跑别人的 Agent）。核心 A 于 39abfd8 补了该字段后本用例如预期变红，
         //    现改为校验真实值——这正是「故意断言缺陷」的用法：缺陷修好就自动报警。

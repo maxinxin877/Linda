@@ -39,7 +39,7 @@ class ChatStreamRunnerReasoningTest {
     }
 
     @Test
-    @DisplayName("🔴 reasoning=true 的 token 帧是思考过程")
+    @DisplayName("reasoning=true 的 token 帧是思考过程")
     void trueMarkIsReasoning() throws Exception {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("text", "让我想想");
@@ -49,7 +49,7 @@ class ChatStreamRunnerReasoningTest {
     }
 
     @Test
-    @DisplayName("🔴 普通 token 帧（无 reasoning 键）不是思考过程")
+    @DisplayName("普通 token 帧（无 reasoning 键）不是思考过程")
     void absentMarkIsNotReasoning() throws Exception {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("text", "正式答案");
@@ -58,7 +58,7 @@ class ChatStreamRunnerReasoningTest {
     }
 
     @Test
-    @DisplayName("🔴 reasoning=false 不是思考过程")
+    @DisplayName("reasoning=false 不是思考过程")
     void falseMarkIsNotReasoning() throws Exception {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("text", "正式答案");
@@ -68,7 +68,7 @@ class ChatStreamRunnerReasoningTest {
     }
 
     @Test
-    @DisplayName("🔴 字符串形态的标记也能识别（JSON 反序列化的类型不确定）")
+    @DisplayName("字符串形态的标记也能识别（JSON 反序列化的类型不确定）")
     void stringMarkIsReasoning() throws Exception {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("text", "让我想想");
@@ -78,7 +78,7 @@ class ChatStreamRunnerReasoningTest {
     }
 
     @Test
-    @DisplayName("🔴 data 为 null 不炸")
+    @DisplayName("data 为 null 不炸")
     void nullDataIsSafe() throws Exception {
         assertFalse(isReasoning(null));
     }

@@ -41,9 +41,7 @@ class AdapterTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    // ============================================================
-    // PluginToolAdapter
-    // ============================================================
+    // ---- PluginToolAdapter ----
 
     /** 只实现被测方法，其余方法被调到就直接抛，避免测试隐式依赖别的接口 */
     private static PluginService pluginServiceReturning(List<Map<String, Object>> rows) {
@@ -249,9 +247,7 @@ class AdapterTest {
         assertEquals(Map.of(), result.get(0).parameters().get("properties"));
     }
 
-    // ============================================================
-    // WorkflowAdapter
-    // ============================================================
+    // ---- WorkflowAdapter ----
 
     /**
      * 工作流服务桩。
@@ -304,7 +300,7 @@ class AdapterTest {
             public Map<String, Object> runWorkflow(String workflowId,
                     com.fasterxml.jackson.databind.JsonNode inputParams,
                     String traceId, String toolCallId, String agentId) {
-                // 🔴 返回类型随核心 C 的 B3 修复一起改成 Map（原 String）：
+                // 返回类型随核心 C 的 B3 修复一起改成 Map（原 String）：
                 //    核心 C 现在返回 {runId, success, result}，本桩只用于装配验证，
                 //    不关心内容，抛异常表示「本用例不该走到执行路径」。
                 throw new UnsupportedOperationException();
@@ -331,7 +327,7 @@ class AdapterTest {
 
         List<WorkflowMeta> result = adapter.listAvailable(List.of(1L, 2L, 3L));
 
-        // 🔴 三条全下发：核心 C 已保证返回的都是 active 且未软删，
+        // 三条全下发：核心 C 已保证返回的都是 active 且未软删，
         //    适配器的职责是「映射」，不是「再判一次可用」。
         //    若这里仍断言 1 条，说明补查逻辑又回来了（getWorkflowDetail 会抛 AssertionError）。
         assertEquals(3, result.size(), "核心 C 已过滤，适配器应原样映射三条");

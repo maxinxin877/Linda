@@ -47,7 +47,7 @@ class ChatStreamRunnerErrorCodeTest {
     }
 
     @Test
-    @DisplayName("🔴 上游的 50401 必须原样透传，不能被改写成 50201")
+    @DisplayName("上游的 50401 必须原样透传，不能被改写成 50201")
     void upstreamTimeoutCodeIsHonored() throws Exception {
         int fallback = 50201;
 
@@ -82,13 +82,13 @@ class ChatStreamRunnerErrorCodeTest {
     @Test
     @DisplayName("data 为 null 或 code 非数字 → 兜底，不抛异常打断收尾")
     void badInputFallsBackInsteadOfThrowing() throws Exception {
-        // 🔴 这里抛异常会直接跳过终态写入，消息永远停在 STREAMING
+        // 这里抛异常会直接跳过终态写入，消息永远停在 STREAMING
         assertEquals(50201, intCode(null, 50201));
         assertEquals(50201, intCode(payloadWithCode("boom"), 50201));
     }
 
     @Test
-    @DisplayName("🔴 dispatch 的 ERROR 分支必须走 intCode（断言调用点，不只看方法本身）")
+    @DisplayName("dispatch 的 ERROR 分支必须走 intCode（断言调用点，不只看方法本身）")
     void errorBranchActuallyUsesIntCode() throws Exception {
         // intCode 方法本身正确，但调用点若仍写 ErrorCode.UPSTREAM_ERROR.getCode()，
         // 上面那些用例照样全绿 —— 属于「测了 A 没测 B」的假绿。

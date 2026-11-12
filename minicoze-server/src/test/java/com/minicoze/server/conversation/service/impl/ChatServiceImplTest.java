@@ -67,7 +67,7 @@ class ChatServiceImplTest {
         when(seqAllocator.nextSeqs(anyLong(), org.mockito.ArgumentMatchers.eq(2)))
                 .thenReturn(java.util.List.of(1, 2));
         // 核心 A 未接入时 versionId 为 null，这里给一个空壳配置即可。
-        // 🔴 签名已改为 buildForTrace(AgentInfo, Long agentId)——prepare() 跑在
+        // 签名已改为 buildForTrace(AgentInfo, Long agentId)——prepare() 跑在
         //    事务 + 会话行锁内，不能解密模型凭据（那是 streamTo 阶段的事），
         //    所以它拿到的是「只够落库」的最小配置：base_url / api_key 恒为 null。
         when(agentConfigService.buildForTrace(
@@ -78,7 +78,7 @@ class ChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 预览态：会话行 is_preview 必须为 true（否则会混进正式会话列表）")
+    @DisplayName("预览态：会话行 is_preview 必须为 true（否则会混进正式会话列表）")
     void previewSessionIsMarkedAsPreview() {
         stubPrepareDeps();
 
@@ -118,7 +118,7 @@ class ChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 预览态消息也照常落库（本次只修会话标记，消息不区分）")
+    @DisplayName("预览态消息也照常落库（本次只修会话标记，消息不区分）")
     void previewMessagesAreStillPersisted() {
         stubPrepareDeps();
 
@@ -140,7 +140,7 @@ class ChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 链路记录带上了新会话 id 与 agentId（agent_trace.conversation_id NOT NULL）")
+    @DisplayName("链路记录带上了新会话 id 与 agentId（agent_trace.conversation_id NOT NULL）")
     void traceCarriesConversationAndAgentId() {
         stubPrepareDeps();
         var prep = service.prepare(req(Boolean.TRUE), "f".repeat(32), 1L);
@@ -168,7 +168,7 @@ class ChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 firstUserText 只给标题用，本轮输入必须完整传给模型")
+    @DisplayName("firstUserText 只给标题用，本轮输入必须完整传给模型")
     void userContentIsNotTruncated() {
         stubPrepareDeps();
         // 200 字，远超标题上限 30
@@ -186,7 +186,7 @@ class ChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 已存在的会话：不重复建会话（延迟创建只在首轮）")
+    @DisplayName("已存在的会话：不重复建会话（延迟创建只在首轮）")
     void existingConversationIsNotRecreated() {
         ConversationEntity existing = new ConversationEntity();
         existing.setId(123L);

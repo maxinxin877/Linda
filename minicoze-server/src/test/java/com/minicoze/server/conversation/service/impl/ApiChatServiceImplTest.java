@@ -46,7 +46,7 @@ import com.minicoze.server.conversation.service.TraceService;
  *   归属校验写错方向（{@code userId.equals(createdBy)} 写成反向没问题，
  *   但判 null 时选错「放行/拒绝」就是事故）；
  * - system 消息重复：外部 system 进了 messages → 模型收到两条 system → 端点 400；
- * - 落库越界：外部链路意外写了 conversation / message，把调用方的
+ *    落库越界：外部链路意外写了 conversation / message，把调用方的
  *   用户前端灌满空会话。
  */
 @ExtendWith(MockitoExtension.class)
@@ -90,7 +90,7 @@ class ApiChatServiceImplTest {
                 AGENT_ID, 7L, 3L, "deepseek-chat", "https://x", "sk-x",
                 "", 0.7, 0.9, 8192, "deepseek", Map.of());
         when(agentConfigService.buildForTrace(any(), any())).thenReturn(config);
-        // 🔴 必须桩：trimHistory 无条件调用它，Mockito 对 int 的默认返回值是 0，
+        // 必须桩：trimHistory 无条件调用它，Mockito 对 int 的默认返回值是 0，
         //    而 0 的语义是「明确不带历史」→ 不桩会让所有历史用例凭空清空
         when(agentConfigService.historyTurns(any())).thenReturn(10);
     }
@@ -107,12 +107,10 @@ class ApiChatServiceImplTest {
         when(infoProvider.find(anyLong(), anyBoolean())).thenReturn(info);
     }
 
-    // ============================================================
-    // ① 越权校验
-    // ============================================================
+    // ---- 越权校验 ----
 
     @Test
-    @DisplayName("🔴 越权：Agent 不属于该用户 → 40300（否则拿到 api_key 就能跑别人的 Agent）")
+    @DisplayName("越权：Agent 不属于该用户 → 40300（否则拿到 api_key 就能跑别人的 Agent）")
     void rejectsAgentOwnedByAnotherUser() {
         stubAgentLookupOnly(infoWithOwner(OWNER_ID));
 
@@ -136,7 +134,7 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 createdBy 为 null → 放行而非拒绝（本地 dev 通道无 Agent 表，不能因此全盘不可用）")
+    @DisplayName("createdBy 为 null → 放行而非拒绝（本地 dev 通道无 Agent 表，不能因此全盘不可用）")
     void nullCreatedByIsAllowed() {
         stubAgent(infoWithOwner(null));
 
@@ -147,7 +145,7 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 强制正式版本：find 的第二参必须硬编码 false，不受任何入参影响")
+    @DisplayName("强制正式版本：find 的第二参必须硬编码 false，不受任何入参影响")
     void alwaysRequestsPublishedVersion() {
         stubAgent(infoWithOwner(OWNER_ID));
 
@@ -157,12 +155,10 @@ class ApiChatServiceImplTest {
         verify(infoProvider).find(AGENT_ID, false);
     }
 
-    // ============================================================
-    // ② 落库范围
-    // ============================================================
+    // ---- 落库范围 ----
 
     @Test
-    @DisplayName("🔴 只落 agent_trace：conversation_id 恒 null、trace_source 恒 SDK_API")
+    @DisplayName("只落 agent_trace：conversation_id 恒 null、trace_source 恒 SDK_API")
     void persistsOnlyTraceWithNullConversation() {
         stubAgent(infoWithOwner(OWNER_ID));
 
@@ -184,7 +180,7 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 撞 traceId 主键 → 40901（trace_id 即幂等键）")
+    @DisplayName("撞 traceId 主键 → 40901（trace_id 即幂等键）")
     void duplicateTraceIdBecomesDuplicateSubmit() {
         stubAgent(infoWithOwner(OWNER_ID));
         // initRunning 返回 void，必须用 doThrow 而不是 when(...).thenThrow(...)
@@ -211,12 +207,10 @@ class ApiChatServiceImplTest {
         assertEquals(4000, captor.getValue().getInputText().length());
     }
 
-    // ============================================================
-    // ③ system 合并
-    // ============================================================
+    // ---- system 合并 ----
 
     @Test
-    @DisplayName("🔴 system 不进 messages，合并进 systemPrompt（否则模型收到两条 system → 400）")
+    @DisplayName("system 不进 messages，合并进 systemPrompt（否则模型收到两条 system → 400）")
     void systemMessageIsMergedIntoSystemPrompt() {
         stubAgent(infoWithOwner(OWNER_ID));
 
@@ -256,7 +250,7 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 合并不能就地改原对象：两次调用各自拼接，不累积")
+    @DisplayName("合并不能就地改原对象：两次调用各自拼接，不累积")
     void mergeDoesNotMutateOriginalInfo() {
         AgentInfo shared = infoWithOwner(OWNER_ID);
         stubAgent(shared);
@@ -268,9 +262,7 @@ class ApiChatServiceImplTest {
         assertEquals("你是客服助手", shared.systemPrompt());
     }
 
-    // ============================================================
-    // ④ messages 归一化
-    // ============================================================
+    // ---- messages 归一化 ----
 
     @Test
     @DisplayName("历史消息 role 转大写，本轮输入不进 history（buildContext 会自己追加）")
@@ -301,9 +293,9 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 没有 user 消息 → 40000（否则 input_text 为空，链路无从回查）")
+    @DisplayName("没有 user 消息 → 40000（否则 input_text 为空，链路无从回查）")
     void rejectsWhenNoUserMessage() {
-        // 🔴 不打任何桩：消息归一化在查 Agent 之前，桩了也只会触发
+        // 不打任何桩：消息归一化在查 Agent 之前，桩了也只会触发
         //    Mockito 的 UnnecessaryStubbingException —— 那反倒证明「没查库就先拒了」
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.begin(req(msg("assistant", "我先说话")), TRACE_ID, OWNER_ID));
@@ -313,7 +305,7 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 本轮输入（最后一条 user）之后还有 user/assistant → 40000")
+    @DisplayName("本轮输入（最后一条 user）之后还有 user/assistant → 40000")
     void rejectsMessageAfterLastUser() {
         // 最后一条是 assistant 而非 user，它不是本轮输入 → 拒绝。同样无需桩
         BusinessException ex = assertThrows(BusinessException.class,
@@ -337,7 +329,7 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 role=tool 不支持 → 40000（缺 tool_call_id 配对会让模型 400）")
+    @DisplayName("role=tool 不支持 → 40000（缺 tool_call_id 配对会让模型 400）")
     void rejectsToolRole() {
         // 同样在归一化阶段就拒，不打桩
         BusinessException ex = assertThrows(BusinessException.class,
@@ -361,9 +353,7 @@ class ApiChatServiceImplTest {
         assertEquals(1, prep.history().size(), "空 assistant 被跳过，只剩第一条 user");
     }
 
-    // ============================================================
-    // ⑤ 参数与终态
-    // ============================================================
+    // ---- 参数与终态 ----
 
     @Test
     @DisplayName("agentId 为空 → 40000")
@@ -430,7 +420,7 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 超时写 TIMEOUT 而非 FAILED（否则排障分不清「模型报错」与「链路卡住」）")
+    @DisplayName("超时写 TIMEOUT 而非 FAILED（否则排障分不清「模型报错」与「链路卡住」）")
     void timeoutWritesTimeoutStatus() {
         stubAgent(infoWithOwner(OWNER_ID));
         ApiChatPrepare prep = service.begin(req(msg("user", "hi")), TRACE_ID, OWNER_ID);
@@ -448,9 +438,7 @@ class ApiChatServiceImplTest {
                 any());
     }
 
-    // ============================================================
-    // ⑧ 历史兜底截断（外部链路不查库，只能在这里兜）
-    // ============================================================
+    // ---- 历史兜底截断（外部链路不查库，只能在这里兜） ----
 
     /** 造 history：asks 条「user + assistant」交替，末尾接本轮输入 */
     private ApiChatRequestDTO reqWithHistory(int pairs) {
@@ -476,7 +464,7 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 历史超限：按轮数截断，且截断点必须落在 user 上（否则模型收到无提问的助手回复）")
+    @DisplayName("历史超限：按轮数截断，且截断点必须落在 user 上（否则模型收到无提问的助手回复）")
     void historyOverLimitTrimsAtUserBoundary() {
         stubAgent(infoWithOwner(OWNER_ID));
         when(agentConfigService.historyTurns(any())).thenReturn(2);
@@ -491,7 +479,7 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 边界对齐：窗口起点是 assistant 时必须向前让位到 user（真实场景：调用方回传的历史以半截 assistant 开头）")
+    @DisplayName("边界对齐：窗口起点是 assistant 时必须向前让位到 user（真实场景：调用方回传的历史以半截 assistant 开头）")
     void trimAlignsBackwardToUserWhenWindowStartsAtAssistant() {
         stubAgent(infoWithOwner(OWNER_ID));
         when(agentConfigService.historyTurns(any())).thenReturn(2);
@@ -518,12 +506,12 @@ class ApiChatServiceImplTest {
         assertEquals(5, prep.history().size(),
                 "让位后应保留 5 条；若为 4 条说明没做边界对齐");
         assertEquals("USER", prep.history().get(0).role(),
-                "🔴 窗口起点是 assistant 时必须向前让位，否则模型收到「无提问的助手回复」");
+                "窗口起点是 assistant 时必须向前让位，否则模型收到「无提问的助手回复」");
         assertEquals("问1", prep.history().get(0).content());
     }
 
     @Test
-    @DisplayName("🔴 historyTurns=0：明确不带历史，全部丢弃（0 与 null 语义不同）")
+    @DisplayName("historyTurns=0：明确不带历史，全部丢弃（0 与 null 语义不同）")
     void zeroTurnsDropsAllHistory() {
         stubAgent(infoWithOwner(OWNER_ID));
         when(agentConfigService.historyTurns(any())).thenReturn(0);
@@ -536,7 +524,7 @@ class ApiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 绝对条数硬上限：historyTurns 配再大也不会超过 400 条（防 OOM）")
+    @DisplayName("绝对条数硬上限：historyTurns 配再大也不会超过 400 条（防 OOM）")
     void absoluteMessageCapApplies() {
         stubAgent(infoWithOwner(OWNER_ID));
         when(agentConfigService.historyTurns(any())).thenReturn(100);
