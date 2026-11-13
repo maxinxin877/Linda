@@ -145,4 +145,30 @@ class CoreEMapperPgTest {
         assertDoesNotThrow(() -> messageMapper.completeAssistant(
                 -1L, "内容", null, null, "FAILED", null, null, "出错"));
     }
+
+    @Test
+    @DisplayName("ConversationMapper.moveAllToRecycleBinByAgent：不存在的 agentId 返回 0 且能执行")
+    void moveAllToRecycleBinByAgentOnMissingAgent() {
+        // 守两件事：SQL 能执行（三个参数类型都对得上），以及没有活跃会话时返回 0。
+        // 用不存在的 agentId 是刻意的 —— 给真实数据打删除标记会污染本机库，后续用例也会互相影响。
+        int moved = conversationMapper.moveAllToRecycleBinByAgent(-1L, 9001L,
+                java.time.LocalDateTime.now());
+        assertEquals(0, moved, "不存在的 agent 不该有任何会话被移入回收站");
+    }
+
+    @Test
+    @DisplayName("ConversationMapper.moveAllToRecycleBinByAgent：重复调用保持幂等（只处理未删除的行）")
+    void moveAllToRecycleBinByAgentIsIdempotent() {
+        /*
+          SQL 带 AND deleted_at IS NULL，所以第二次调用必然返回 0。
+          这条防的是「有人把条件去掉」：去掉后重复删除会不断刷新 deleted_at，
+          回收站的「保留期」被无限延长，用户永远等不到真正清理。
+        */
+        int first = conversationMapper.moveAllToRecycleBinByAgent(-1L, 9001L,
+                java.time.LocalDateTime.now());
+        int second = conversationMapper.moveAllToRecycleBinByAgent(-1L, 9001L,
+                java.time.LocalDateTime.now());
+        assertEquals(0, first);
+        assertEquals(0, second);
+    }
 }

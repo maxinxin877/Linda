@@ -57,10 +57,15 @@ import com.minicoze.server.plugin.entity.PluginEntity;
 import com.minicoze.server.plugin.mapper.PluginMapper;
 import com.minicoze.server.workflow.entity.WorkflowEntity;
 import com.minicoze.server.workflow.mapper.WorkflowMapper;
+import com.minicoze.server.agent.service.AgentConversationCleaner;
+import org.springframework.beans.factory.ObjectProvider;
 
 
 @Service
 public class AgentServiceImpl implements AgentService {
+
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(AgentServiceImpl.class);
 
     private static final String STATUS_DRAFT = "DRAFT";
     private static final String VERSION_TYPE_DRAFT = "DRAFT";
@@ -76,6 +81,13 @@ public class AgentServiceImpl implements AgentService {
     private final KnowledgeBaseMapper knowledgeBaseMapper;
     private final PluginMapper pluginMapper;
     private final WorkflowMapper workflowMapper;
+    /**
+     * 会话清理端口，由 conversation 模块的 adapter 实现。
+     *
+     * 用 ObjectProvider 而不是直注入：会话模块尚未接入时容器里没有该 Bean，
+     * 直注入会让整个应用起不来。此时删 Agent 仍然成功，只是不清理会话。
+     */
+    private final ObjectProvider<AgentConversationCleaner> conversationCleaner;
 
     public AgentServiceImpl(AgentMapper agentMapper, AgentVersionMapper agentVersionMapper,
                             AgentPluginBindingMapper agentPluginBindingMapper,
@@ -84,7 +96,8 @@ public class AgentServiceImpl implements AgentService {
                             @Qualifier("traceExecutor") Executor traceExecutor, @Lazy ModelConfigService modelConfigService,
                             AgentConfigSnapshotMapper snapshotMapper,
                             KnowledgeBaseMapper knowledgeBaseMapper, PluginMapper pluginMapper,
-                            WorkflowMapper workflowMapper) {
+                            WorkflowMapper workflowMapper,
+                            ObjectProvider<AgentConversationCleaner> conversationCleaner) {
         this.agentMapper = agentMapper;
         this.agentVersionMapper = agentVersionMapper;
         this.agentPluginBindingMapper = agentPluginBindingMapper;
@@ -96,6 +109,7 @@ public class AgentServiceImpl implements AgentService {
         this.knowledgeBaseMapper = knowledgeBaseMapper;
         this.pluginMapper = pluginMapper;
         this.workflowMapper = workflowMapper;
+        this.conversationCleaner = conversationCleaner;
     }
 
     @Override
@@ -489,6 +503,25 @@ public class AgentServiceImpl implements AgentService {
         agentPluginBindingMapper.softDeleteActiveByAgentId(agentId);
         kbBindingMapper.softDeleteByAgent(agentId);
         workflowBindingMapper.softDeleteByAgent(agentId);
+
+        /*
+          会话历史一并移入回收站。
+
+          此前漏了这步：Agent 删掉后 conversation.agent_id 指向一条已删除的行，
+          用户侧历史列表按 agentId 查全是孤儿会话 —— 既打不开（agent 没了）
+          又不会自己消失。实测一个 Agent 名下能堆 19 个。
+
+          放在 agent 软删之后：先确认归属与删除成功，再动子资源。
+          与上面三张绑定表同事务，任何一步失败整体回滚。
+          用软删而非物理删除：Agent 本身是软删，两者对等，误删还能恢复。
+
+          端口缺席（会话模块未接入）时跳过，不让删 Agent 因此失败。
+        */
+        AgentConversationCleaner cleaner = conversationCleaner.getIfAvailable();
+        if (cleaner != null) {
+            int moved = cleaner.moveConversationsToRecycleBin(agentId, userId);
+            log.info("[agent] 删除 Agent 时已移入回收站的会话数={} agentId={}", moved, agentId);
+        }
     }
 
     private AgentDetailVO toDetail(AgentEntity agent) {

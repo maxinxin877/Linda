@@ -142,6 +142,25 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
                          @Param("now") java.time.LocalDateTime now);
 
     /**
+     * 按 agentId 批量移入回收站（Agent 被删除时级联处理它的全部会话）。
+     *
+     * 三个要点：
+     * - 只处理 deleted_at IS NULL 的行：已在回收站的不重复写时间戳，
+     *   已恢复的会话也不会被这条误删
+     * - deleted_by 取 agent 的创建者：能删 Agent 的人就是会话的主人，
+     *   这里不按 user_id 过滤，因为调用方已在校验过 Agent 归属
+     * - 不带 purge_scheduled_at：走正常的保留期流程，不做特殊加速
+     */
+    @Update("""
+            UPDATE conversation
+            SET deleted_at = #{now}, deleted_by = #{userId}
+            WHERE agent_id = #{agentId} AND deleted_at IS NULL
+            """)
+    int moveAllToRecycleBinByAgent(@Param("agentId") Long agentId,
+                                   @Param("userId") Long userId,
+                                   @Param("now") java.time.LocalDateTime now);
+
+    /**
      * 恢复。必须带 user_id 防越权。
      *
      * 同时清空 purge_scheduled_at：已经进了清理候选的会话一旦被恢复，

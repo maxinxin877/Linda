@@ -66,6 +66,23 @@ public interface ConversationService {
     int purgeReady(int bufferDays, int batchSize);
 
     /**
+     * 某个 Agent 被删除时，把它的所有会话一并移入回收站。
+     *
+     * 供核心 A 删除 Agent 时调用（经 adapter 转发，不让 agent 包直接依赖本模块）。
+     * 用的是软删而非物理删除：Agent 本身也是软删，两者对等；误删还能从回收站捞回来。
+     *
+     * 不删 agent_trace：链路是观测数据，价值独立于会话是否存在（团队既定口径）。
+     *
+     * 幂等：重复调用不会重复写时间戳，也不会把已恢复的会话再删一次
+     * （只处理 deleted_at IS NULL 的行）。
+     *
+     * @param agentId 被删除的 Agent
+     * @param userId  Agent 的创建者，会写进会话的 deleted_by（回收站据此展示删除人）
+     * @return 本次移入回收站的会话条数（0 表示本来就没有活跃会话）
+     */
+    int moveAllToRecycleBinByAgent(Long agentId, Long userId);
+
+    /**
      * 对话结束后刷新：更新时间 + 最近链路 id。
      * 不带归属条件——id 来自刚落库的实体，不是外部入参。
      */

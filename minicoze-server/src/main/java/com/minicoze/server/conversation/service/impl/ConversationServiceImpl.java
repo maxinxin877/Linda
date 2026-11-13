@@ -112,6 +112,24 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
+    public int moveAllToRecycleBinByAgent(Long agentId, Long userId) {
+        if (agentId == null) {
+            return 0;
+        }
+        /*
+          不做「先查有没有会话再更新」：那多一次往返且中间有窗口。
+          直接一条 UPDATE，返回的受影响行数就是真实移入回收站的条数。
+
+          deleted_by 传调用方给的 userId —— 能删 Agent 的人就是这些会话的主人，
+          SQL 里因此不再按 user_id 过滤（那是单条删除才需要的越权校验，
+          这里归属已由核心 A 的 softDeleteOwned 校验过）。
+        */
+        int affected = conversationMapper.moveAllToRecycleBinByAgent(
+                agentId, userId, LocalDateTime.now());
+        return affected;
+    }
+
+    @Override
     public RecycleBinPageVO recycleBin(Long userId, Integer page, Integer size) {
         int p = (page == null || page < 1) ? 1 : page;
         int s = (size == null || size < 1) ? 20 : Math.min(size, 100);
