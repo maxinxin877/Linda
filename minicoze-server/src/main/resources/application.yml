@@ -50,6 +50,32 @@ spring:
       #   单人本地保持默认即可；多人共用一个 PG 时各自调小（如 DB_POOL_MAX=8）。
       maximum-pool-size: ${DB_POOL_MAX:20}
       minimum-idle: ${DB_POOL_MIN_IDLE:10}
+  # Redis：跨实例共享状态（限流计数、配额等）。
+  #
+  # 为什么要有它：此前所有跨请求状态都放进程内存，单机能跑，多实例部署时
+  # 各算各的 —— 32 个实例等于把限流放宽 32 倍。Redis 是这类状态的标准落点。
+  #
+  # 🔴 三个超时都必须显式给：默认值偏长，Redis 挂掉时请求会一直挂在那里，
+  #    表现为「对话卡住不返回」，比直接报错更难排查。
+  # 连接失败时的行为见 RedisConfig：不 fail-fast，降级为内存实现（见该类注释）。
+  redis:
+    # 总开关。关掉后全程使用进程内存实现（与引入 Redis 之前行为一致）。
+    # 用于「本机不想起容器」或「线上临时排障」两种场景。
+    enabled: ${REDIS_ENABLED:true}
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:}
+    database: ${REDIS_DATABASE:0}
+    # 超时单位都是毫秒
+    timeout: 1000ms
+    connect-timeout: 1000ms
+    lettuce:
+      shutdown-timeout: 200ms
+      pool:
+        enabled: true
+        max-active: ${REDIS_POOL_MAX_ACTIVE:16}
+        max-idle: ${REDIS_POOL_MAX_IDLE:8}
+        min-idle: ${REDIS_POOL_MIN_IDLE:0}
   # 数据库迁移：脚本位于 classpath:db/migration，命名 V{版本号}__{描述}.sql
   # ⚠️ 版本号由团队按模块分配，禁止占用他人版本号：
   #    一期 V1.0~V1.9（已冻结），二期涉及表/字段变更一律用 V2 开头（V2.0.x~V2.9.x 按模块）。
