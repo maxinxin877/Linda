@@ -64,16 +64,18 @@ public class MessageController {
         // 摘要边界：查询失败不能影响历史消息本身可读，
         // 退化为「没有压缩标记」比整页 500 好得多
         Integer summaryUntilSeq = null;
+        String summaryContent = null;
         try {
             ConversationMapper.ConversationSummary summary = conversationMapper.selectSummary(id);
             if (summary != null) {
                 summaryUntilSeq = summary.summaryUntilSeq();
+                summaryContent = summary.summary();
             }
         } catch (Exception ignored) {
             // 标记只是展示层增强，取不到就不显示
         }
 
         return Result.success(new MessagePageVO(
-                page.list(), page.total(), page.nextCursor(), summaryUntilSeq));
+                page.list(), page.total(), page.nextCursor(), summaryUntilSeq, summaryContent));
     }
 }

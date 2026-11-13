@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { CloseOutlined, SendOutlined } from '@ant-design/icons';
+import { AnswerUsageLine } from './AnswerUsageLine';
 import { MarkdownBlock } from './PreviewMarkdown';
 import { KnowledgeResultCard, ToolResultCard } from './PreviewResultCards';
 import { isKnowledgeTool, type PreviewMessage } from './previewTypes';
@@ -226,10 +227,7 @@ function PreviewBubble({
         )}
 
         {!isUser && message.usage && !streaming && (
-          <div className="preview-usage">
-            <span>{(message.usage.durationMs / 1000).toFixed(1)}s</span>
-            <span>{message.usage.totalTokens} tokens</span>
-          </div>
+          <AnswerUsageLine usage={message.usage} />
         )}
       </div>
     </div>

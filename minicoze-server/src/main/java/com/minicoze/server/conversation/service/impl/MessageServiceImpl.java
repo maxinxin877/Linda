@@ -70,9 +70,10 @@ public class MessageServiceImpl implements MessageService {
         }
 
         Integer nextCursor = hasMore && !rows.isEmpty() ? rows.get(rows.size() - 1).getSeq() : null;
-        // summaryUntilSeq 传 null：本 Service 只管消息，摘要边界由 Controller 补
-        // （那里已经做过会话归属校验，再查一次会话表不安全也不必要）
-        return new MessagePageVO(rows.stream().map(MessageVO::from).toList(), total, nextCursor, null);
+        // summaryUntilSeq / summaryContent 传 null：本 Service 只管消息，
+        // 摘要边界与正文由 Controller 补（那里已做过会话归属校验，
+        // 再查一次会话表既不安全也不必要）
+        return new MessagePageVO(rows.stream().map(MessageVO::from).toList(), total, nextCursor, null, null);
     }
 
     @Override

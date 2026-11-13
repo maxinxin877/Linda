@@ -698,16 +698,8 @@ body {
 
 /* ---------- 用量 ---------- */
 
-.preview-usage {
-  display: flex;
-  gap: 10px;
-  margin-top: 8px;
-  padding-top: 7px;
-  border-top: 1px solid #f7edf2;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
+/* 用量行已统一由 components/chat/AnswerUsageLine 渲染（对话页与预览面板共用），
+   .chat-answer__usage 那套样式在 ChatPage.css 里，这里不再保留独立样式 */
 
 /* 历史消息里失败原因：跟着气泡走，不弹全局提示 */
 .agent-preview__msg-error {

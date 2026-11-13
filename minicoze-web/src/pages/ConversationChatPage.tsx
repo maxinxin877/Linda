@@ -47,7 +47,7 @@ import { ConfirmDelete } from '../utils/confirm';
 import { message } from '../utils/message';
 import { readReasoningExpanded } from '../utils/theme';
 import { ChatStreamError, type SseHandlers } from '../utils/sse';
-import { formatCount } from '../utils/traceFormat';
+import { AnswerUsageLine } from '../components/chat/AnswerUsageLine';
 import '../styles/ChatPage.css';
 
 const USE_MOCK_CHAT = import.meta.env.VITE_CHAT_MODE === 'mock';
@@ -677,77 +677,72 @@ const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMess
 });
 
 /**
- * 回答气泡底部的链路统计行（模型 / token / 耗时）。
- *
- * 需求来源：用户要能在对话页直接看到「这一轮到底花了多少 token」，
- * 而不是每次都点「查看链路」跳出去查。
- *
- * 几个刻意的取舍：
- * - 全为 0 或缺失时整行不渲染。user 消息、老数据、失败轮都没有统计，
- *   渲染成一片 0 比不显示更误导。
- * - 明确标「累计」：promptTokens 是 llm_call_count 次调用的和，
- *   工具轮次多时会远大于单次数值。不标清楚，用户会以为配置没生效。
- * - 思考 token 为 0 时不显示，避免非推理模型上一片噪音。
- */
-const AnswerUsageLine = memo(({ usage }: { usage?: ChatMessageUsage }) => {
-  if (!usage) return null;
-
-  const hasToken =
-    (usage.totalTokens ?? 0) > 0 ||
-    (usage.promptTokens ?? 0) > 0 ||
-    (usage.completionTokens ?? 0) > 0;
-  if (!hasToken) return null;
-
-  const parts: Array<{ key: string; label: string; value: string }> = [];
-  if (usage.model) parts.push({ key: 'model', label: '模型', value: usage.model });
-  if ((usage.promptTokens ?? 0) > 0) {
-    parts.push({ key: 'prompt', label: '输入', value: formatCount(usage.promptTokens) });
-  }
-  if ((usage.completionTokens ?? 0) > 0) {
-    parts.push({ key: 'completion', label: '输出', value: formatCount(usage.completionTokens) });
-  }
-  if ((usage.reasoningTokens ?? 0) > 0) {
-    parts.push({ key: 'reasoning', label: '思考', value: formatCount(usage.reasoningTokens) });
-  }
-  if ((usage.totalTokens ?? 0) > 0) {
-    parts.push({ key: 'total', label: '合计', value: formatCount(usage.totalTokens) });
-  }
-  if ((usage.latencyMs ?? 0) > 0) {
-    parts.push({ key: 'latency', label: '耗时', value: `${((usage.latencyMs ?? 0) / 1000).toFixed(1)}s` });
-  }
-
-  if (parts.length === 0) return null;
-
-  return (
-    <div className="chat-answer__usage" aria-label="本轮链路统计">
-      <span className="chat-answer__usage-note">多轮累计</span>
-      {parts.map((part) => (
-        <span key={part.key} className="chat-answer__usage-item">
-          <span className="chat-answer__usage-label">{part.label}</span>
-          <span className="chat-answer__usage-value">{part.value}</span>
-        </span>
-      ))}
-    </div>
-  );
-});
-
-/**
- * 「此前内容已压缩」分隔标记。
+ * 「此前内容已压缩」标记，双形态。
  *
  * 长对话的早期内容会被压成摘要送进模型，用户需要知道「我前面说的话并没有
  * 全部按原文给模型」。不给这个提示的话，用户会以为模型看过全文，
  * 而它其实只看到了一段摘要——回答不符合预期时也无从判断原因。
  *
+ * 两种形态服务于两个不同的目的，都要保留：
+ * - divider：插在列表中间，标明「从哪条开始被压掉」这个具体位置
+ * - banner：常驻列表顶部，保证「只要压缩过就一定能看见」。
+ *   只靠 divider 的话，会话越长它被顶得越靠上，用户默认停在最新消息处根本看不到
+ *
+ * 为什么要能展开看摘要：用户早期交代的约束（行业、格式要求）只存在摘要里。
+ * 只提示「已压缩」而不给内容的话，模型后来违反约束时，用户分不清是摘要丢了
+ * 还是模型没遵守，也就无从补救（重说一遍 or 开新会话）。
+ *
  * 不落库成 message：那会占用 seq、干扰轮数计算，也会被当成真实消息渲染。
  */
-function CompressionDivider({ turns }: { turns: number }) {
+function CompressionDivider({
+  turns,
+  summary,
+  variant = 'divider'
+}: {
+  turns: number;
+  summary?: string | null;
+  variant?: 'divider' | 'banner';
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const hasSummary = Boolean(summary && summary.trim());
+  const isBanner = variant === 'banner';
+
+  const toggle = () => hasSummary && setExpanded((v) => !v);
+  const label = isBanner
+    ? `本会话早期 ${turns} 轮内容已压缩为摘要，模型只看到摘要而非原文`
+    : `此前 ${turns} 轮对话已压缩为摘要`;
+
   return (
-    <div className="chat-compression-divider" role="separator" aria-label="上下文压缩标记">
-      <span className="chat-compression-divider__line" />
-      <span className="chat-compression-divider__text">
-        此前 {turns} 轮对话已压缩为摘要
-      </span>
-      <span className="chat-compression-divider__line" />
+    <div
+      className={`chat-compression-divider chat-compression-divider--${variant}`}
+      role={isBanner ? 'status' : 'separator'}
+      aria-label="上下文压缩标记"
+    >
+      <div className="chat-compression-divider__row">
+        {!isBanner && <span className="chat-compression-divider__line" />}
+        <button
+          type="button"
+          className="chat-compression-divider__text"
+          onClick={toggle}
+          disabled={!hasSummary}
+          aria-expanded={hasSummary ? expanded : undefined}
+          title={hasSummary ? (expanded ? '收起摘要' : '查看摘要内容') : undefined}
+        >
+          {label}
+          {hasSummary && (
+            <span
+              className={`chat-compression-divider__caret${expanded ? ' is-open' : ''}`}
+              aria-hidden="true"
+            >
+              ▾
+            </span>
+          )}
+        </button>
+        {!isBanner && <span className="chat-compression-divider__line" />}
+      </div>
+      {hasSummary && expanded && (
+        <div className="chat-compression-divider__summary">{summary}</div>
+      )}
     </div>
   );
 }
@@ -812,7 +807,7 @@ function toChatMessages(messages: ConversationMessage[]): ChatMessage[] {
               completionTokens: message.tokenUsage?.completionTokens ?? null,
               reasoningTokens: message.tokenUsage?.reasoningTokens ?? null,
               totalTokens: message.tokenUsage?.totalTokens ?? null,
-              latencyMs: message.latencyMs ?? null,
+              durationMs: message.latencyMs ?? null, // 历史接口字段叫 latencyMs，统一到共享类型的 durationMs
               ttftMs: message.ttftMs ?? null,
               finishReason: null
             };
@@ -873,6 +868,8 @@ export default function ChatPage() {
     nextCursor: string | null;
     /** 上下文已压缩到的 seq；null 表示从未压缩 */
     summaryUntilSeq: number | null;
+    /** 压缩摘要正文，供分隔标记展开查看；未压缩时为 null */
+    summaryContent: string | null;
   } | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
@@ -942,6 +939,10 @@ export default function ChatPage() {
   const summaryUntilSeq =
     messagePage?.conversationId === selectedConversationId
       ? messagePage.summaryUntilSeq
+      : null;
+  const summaryContent =
+    messagePage?.conversationId === selectedConversationId
+      ? messagePage.summaryContent
       : null;
 
   useLayoutEffect(() => {
@@ -1160,7 +1161,8 @@ export default function ChatPage() {
       setMessagePage({
         conversationId: conversation.id,
         nextCursor: response.nextCursor,
-        summaryUntilSeq: response.summaryUntilSeq
+        summaryUntilSeq: response.summaryUntilSeq,
+        summaryContent: response.summaryContent ?? null
       });
       setLoadingEarlier(false);
     } catch (requestError) {
@@ -1235,7 +1237,8 @@ export default function ChatPage() {
               conversationId,
               nextCursor: response.nextCursor,
               // 翻更早的页时摘要边界可能已变化（期间发生过压缩），以最新响应为准
-              summaryUntilSeq: response.summaryUntilSeq ?? current.summaryUntilSeq
+              summaryUntilSeq: response.summaryUntilSeq ?? current.summaryUntilSeq,
+              summaryContent: response.summaryContent ?? current.summaryContent
             }
           : current
       );
@@ -1499,7 +1502,7 @@ export default function ChatPage() {
             completionTokens: data.completionTokens,
             reasoningTokens: data.reasoningTokens,
             totalTokens: data.totalTokens,
-            latencyMs: data.durationMs,
+            durationMs: data.durationMs,
             ttftMs: data.ttftMs,
             finishReason: data.finishReason
           }
@@ -1681,6 +1684,21 @@ export default function ChatPage() {
             </div>
           ) : (
             <>
+              {/*
+                会话级压缩提示：常驻在列表顶部。
+
+                只靠列表中间那条分隔标记是不够的 —— 会话越长，标记被顶得越靠上，
+                用户打开会话默认停在最新消息处，几乎永远看不到它。
+                顶部这条保证「只要压缩过就能看见」，中间的标记则保留，
+                因为它标明的是「从哪条开始被压掉」这个具体位置。
+              */}
+              {summaryUntilSeq !== null && (
+                <CompressionDivider
+                  variant="banner"
+                  turns={Math.ceil(summaryUntilSeq / 2)}
+                  summary={summaryContent}
+                />
+              )}
               {nextCursor && (
                 <Button
                   type="text"
@@ -1735,7 +1753,10 @@ export default function ChatPage() {
                     */
                     <Fragment key={item.id}>
                       {summaryUntilSeq !== null && item.seq === summaryUntilSeq && (
-                        <CompressionDivider turns={Math.ceil(item.seq / 2)} />
+                        <CompressionDivider
+                          turns={Math.ceil(item.seq / 2)}
+                          summary={summaryContent}
+                        />
                       )}
                       <List.Item className={`chat-message chat-message--${item.role}`}>
                         {item.role === 'assistant' && (

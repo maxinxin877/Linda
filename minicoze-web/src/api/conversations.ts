@@ -70,6 +70,8 @@ export interface ConversationMessagesPage {
    * 后端刻意不把它落成一条 message —— 那会占用 seq 并干扰轮数计算。
    */
   summaryUntilSeq: number | null;
+  /** 压缩摘要正文，供分隔标记展开查看；未压缩时为 null */
+  summaryContent?: string | null;
 }
 
 interface ConversationMessagesResponse {
@@ -77,6 +79,7 @@ interface ConversationMessagesResponse {
   messages?: ConversationMessage[];
   nextCursor?: string | number | null;
   summaryUntilSeq?: number | string | null;
+  summaryContent?: string | null;
 }
 
 export function getConversations(params: {
@@ -136,7 +139,12 @@ export async function getConversationMessages(
         : String(response.nextCursor),
     // 宽容解析：后端可能是数字或字符串（BIGINT 出参习惯转字符串），
     // 拿不到就不显示压缩标记，不能让整页历史加载失败
-    summaryUntilSeq: toSeq(response.summaryUntilSeq)
+    summaryUntilSeq: toSeq(response.summaryUntilSeq),
+    // 摘要是可选的展示增强，老版本后端不下发该字段，缺失时按 null 处理
+    summaryContent:
+      typeof response.summaryContent === 'string' && response.summaryContent.trim()
+        ? response.summaryContent
+        : null
   };
 }
 
