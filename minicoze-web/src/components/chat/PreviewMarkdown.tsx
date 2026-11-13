@@ -48,13 +48,56 @@ function renderToken(token: Token, key: number) {
       );
     case 'blockquote':
       return <blockquote key={key}>{renderInline((token as Tokens.Blockquote).tokens)}</blockquote>;
+    case 'table':
+      return <div key={key}>{renderTable(token as Tokens.Table)}</div>;
     case 'hr':
       return <hr key={key} />;
     case 'space':
+    case 'def':
       return null;
     default:
       return <p key={key}>{token.raw}</p>;
   }
+}
+
+/**
+ * 表格渲染。
+ *
+ * 此前缺这个分支，表格落到 default 用 token.raw 原样输出，用户看到的是
+ * "| 模型 | 能力 |" 加一行 "|---|---|" 的竖线原文 —— 模型答对比类问题基本都会用表格，
+ * 所以这个缺口实际很常见。
+ *
+ * 结构与 ConversationChatPage 里的 renderMarkdownTable 保持一致（同样的
+ * chat-markdown__table-wrap 外层与 is-left/center/right 对齐类），
+ * 否则同一个表格在对话页与预览页的横向滚动和对齐会不一样。
+ */
+function renderTable(token: Tokens.Table) {
+  return (
+    <div className="chat-markdown__table-wrap">
+      <table>
+        <thead>
+          <tr>
+            {token.header.map((cell, index) => (
+              <th key={index} className={cell.align ? `is-${cell.align}` : undefined}>
+                {renderInline(cell.tokens)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {token.rows.map((row, rowIndex) => (
+            <tr key={rowIndex}>
+              {row.map((cell, cellIndex) => (
+                <td key={cellIndex} className={cell.align ? `is-${cell.align}` : undefined}>
+                  {renderInline(cell.tokens)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function renderInline(tokens: Token[] | undefined) {
