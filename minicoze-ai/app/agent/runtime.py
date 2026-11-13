@@ -133,6 +133,8 @@ class AgentRuntime:
         self._reasoning_tokens = 0
         self._started_at = time.monotonic()
         self._ttft_ms: Optional[int] = None
+        # 降级轮空正文的补偿只做一次，避免模型持续吐标记导致死循环
+        self._degraded_compensated = False
 
     # ---------------- 对外入口 ----------------
 
@@ -278,6 +280,28 @@ class AgentRuntime:
                                self.context.trace_id)
 
             assistant_text = "".join(assistant_text_parts)
+
+            # 触顶降级轮拿到空正文时，补一次「用已有信息作答」的机会。
+            #
+            # 这个分支解决的是 text_guard 过滤后的真空：模型被禁用工具后常把
+            # 「我还想查一下」当成标记吐出来，标记被整块丢掉后正文就是空的 ——
+            # 用户看到一个没有任何内容的空气泡。实测该形态在 tool_limit 轮稳定出现。
+            #
+            # 只补一次（_compensated 标志），否则模型持续吐标记会变成死循环。
+            # 补偿轮依旧不带 tools，否则等于绕过轮数上限。
+            if (degraded and not assistant_text.strip()
+                    and not self._degraded_compensated):
+                self._degraded_compensated = True
+                logger.warning("[runtime] 降级轮正文为空（疑为标记被过滤），"
+                               "将补一次强制作答 traceId=%s", self.context.trace_id)
+                messages.append({
+                    "role": "user",
+                    "content": "已到工具调用上限。请直接基于目前已知的信息给出回答，"
+                               "不要再调用任何工具，也不要输出任何调用标记。",
+                })
+                # 回到循环顶部：round_index 继续自增，仍然满足 > tool_call_limit，
+                # 所以下一次调用的 allow_tools 依旧是 []，不会误开工具。
+                continue
 
             # 🔴 触顶后的那一轮**不再执行工具**，直接收尾。
             #    这一轮请求里没带 tools，正常模型不会返回 tool_calls；但若它偏偏

@@ -436,8 +436,21 @@ async def test_tool_limit_degrades_to_direct_answer():
     assert llm.calls[0].get("tools")
     assert not llm.calls[1].get("tools")
 
-    # 🔴 且必须收尾 —— 不能无限循环。轮数 = 1 次带工具 + 1 次降级
-    assert len(llm.calls) == 2
+    # 🔴 必须收尾 —— 不能无限循环。
+    #
+    # 轮数 = 1 次带工具 + 1 次降级 + 1 次空正文补偿。
+    #
+    # 为什么是 3 而不是 2：本用例的桩让降级轮只返回 tool_calls、没有正文
+    # （轮次用完就重复最后一轮，所以永远吐不出文字）。runtime 见到
+    # 「降级轮正文为空」会补一次强制作答（见 test_degraded_empty_body.py），
+    # 补偿轮依旧不带工具、且只补一次，因此必然终止。
+    #
+    # 补偿用尽后仍为空，靠 done 帧的 emptyBody 让前端给出可读提示。
+    assert len(llm.calls) == 3, (
+        f"应为 带工具1 + 降级1 + 空正文补偿1 = 3 次，实际 {len(llm.calls)} 次"
+    )
+    assert not llm.calls[2].get("tools"), "补偿轮也不能带工具，否则等于绕过上限"
+    assert done["emptyBody"] is True, "补偿后仍无正文，必须标 emptyBody"
 
 
 @pytest.mark.asyncio
