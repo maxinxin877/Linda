@@ -48,6 +48,8 @@ export type PluginNodeData = {
   toolName: string;
   inputs: WorkflowInputBinding[];
   outputs: WorkflowOutputField[];
+  /** 插件提供图标 URL 时优先展示；当前后端节点定义未默认下发该字段。 */
+  iconUrl?: string;
 };
 
 export type EndNodeData = {
@@ -129,10 +131,15 @@ export type RunWorkflowPayload = {
   inputParams: Record<string, unknown>;
 };
 
+export type WorkflowRunResponse = {
+  data: unknown;
+  traceId?: string;
+};
+
 export type WorkflowRunResultState =
-  | { status: "running" }
-  | { status: "success"; data: unknown }
-  | { status: "error"; error: string };
+  | { status: "running"; data?: unknown; traceId?: string }
+  | { status: "success"; data: unknown; traceId?: string }
+  | { status: "error"; error: string; data?: unknown; traceId?: string };
 
 export type ApiResponse<T> = {
   code: number;
