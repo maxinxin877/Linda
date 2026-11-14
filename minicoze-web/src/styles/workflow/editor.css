@@ -1,10 +1,29 @@
-.workflow-editor {
-  --color-primary: #ed9ac6;
-  --color-primary-dark: #e79fd8;
-  --color-primary-light: #e997b8e6;
-  --color-primary-pale: #fce8f0;
-  --color-primary-shadow: rgba(237, 154, 198, 0.1);
-  --color-primary-shadow-hover: rgba(237, 154, 198, 0.3);
+.workflow-editor,
+.workflow-run-detail-page {
+  --workflow-text: var(--workflow-token-text);
+  --workflow-text-secondary: var(--workflow-token-text-secondary);
+  --workflow-surface: var(--workflow-token-surface);
+  --workflow-canvas: var(--workflow-token-canvas);
+  --workflow-sunken: var(--workflow-token-sunken);
+  --workflow-border: var(--workflow-token-border);
+  --workflow-border-strong: var(--workflow-token-border-strong);
+  --color-primary: var(--workflow-primary);
+  --color-primary-dark: var(--workflow-primary-hover);
+  --color-primary-light: var(--workflow-primary-border);
+  --color-primary-pale: var(--workflow-primary-bg);
+  --color-primary-shadow: rgb(0 0 0 / 8%);
+  --color-primary-shadow-hover: rgb(0 0 0 / 14%);
+}
+
+html[data-theme='dark'] .workflow-editor,
+html[data-theme='dark'] .workflow-run-detail-page {
+  --workflow-text: #f4edf2;
+  --workflow-text-secondary: #b8aab3;
+  --workflow-surface: #211c23;
+  --workflow-canvas: #17141a;
+  --workflow-sunken: #2a242c;
+  --workflow-border: #463842;
+  --workflow-border-strong: #5a4854;
 }
 
 /* 页面整体 */
@@ -19,8 +38,8 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #f7f8fa;
-  color: #30352f;
+  background: var(--workflow-canvas);
+  color: var(--workflow-text);
   font-family:
     Inter,
     -apple-system,
@@ -40,7 +59,7 @@
   flex-shrink: 0;
   height: 60px;
   padding: 0 28px;
-  background: #ffffff;
+  background: var(--workflow-surface);
   border: none;
   border-radius: 0;
 }
@@ -65,14 +84,14 @@
 }
 
 .workflow-header__info strong {
-  color: #344b37;
+  color: var(--workflow-text);
   font-size: 19px;
   font-weight: 700;
   letter-spacing: -0.3px;
 }
 
 .workflow-subtitle {
-  color: #92988f;
+  color: var(--workflow-text-secondary);
   font-size: 13px;
   font-weight: 400;
 }
@@ -84,14 +103,14 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: #f7f8fa;
+  background: var(--workflow-canvas);
 }
 
 /* React Flow 填满画布 */
 .workflow-canvas .react-flow {
   width: 100%;
   height: 100%;
-  background: #f7f8fa;
+  background: var(--workflow-canvas);
 }
 
 .workflow-canvas .react-flow__background {
@@ -100,45 +119,311 @@
 
 /* 节点卡片 */
 .workflow-canvas .react-flow__node {
-  min-width: 120px;
-  padding: 12px 18px;
-  border: 1px solid #eadde5;
-  border-radius: 8px;
-  background: #ffffff;
-  color: #594450;
+  width: 308px;
+  min-width: 300px;
+  max-width: 320px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.workflow-node {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 14px;
+  border: 1px solid var(--workflow-border);
+  border-radius: var(--workflow-radius);
+  background: var(--workflow-surface);
+  color: var(--workflow-text);
   font-size: 13px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  box-shadow:
+    0 10px 30px rgb(15 23 42 / 8%),
+    0 2px 8px rgb(15 23 42 / 5%);
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    background-color 0.18s ease;
+}
+
+.workflow-canvas .react-flow__node:hover .workflow-node {
+  transform: translateY(-2px);
+  box-shadow:
+    0 14px 34px rgb(15 23 42 / 11%),
+    0 3px 10px rgb(15 23 42 / 6%);
 }
 
 /* 节点选中状态 */
-.workflow-canvas .react-flow__node.selected {
-  border-color: var(--color-primary);
+.workflow-canvas .react-flow__node.selected .workflow-node {
+  border-color: var(--workflow-primary);
   box-shadow:
-    0 0 0 2px var(--color-primary-shadow),
-    0 3px 10px rgba(0, 0, 0, 0.08);
+    0 0 0 3px var(--workflow-primary-bg),
+    0 14px 34px rgb(15 23 42 / 12%);
 }
 
-/* 开始节点 */
-.workflow-canvas .react-flow__node-input {
-  border-color: #b8d0b7;
-  background: #f3f8f0;
+.workflow-node__header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
 }
 
-/* 结束节点 */
-.workflow-canvas .react-flow__node-output {
-  border-color: #e6d5a9;
-  background: #fffaf0;
+.workflow-node__avatar {
+  display: inline-flex;
+  flex: 0 0 42px;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  overflow: hidden;
+  border: 1px solid var(--workflow-border);
+  border-radius: 12px;
+  background: var(--workflow-sunken);
+  color: var(--workflow-primary);
+  font-size: 21px;
+}
+
+.workflow-node__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.workflow-node__heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workflow-node__heading strong,
+.workflow-node__heading span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-node__heading strong {
+  color: var(--workflow-text);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.workflow-node__heading span {
+  color: var(--workflow-text-secondary);
+  font-size: 11px;
+}
+
+.workflow-node__status-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--workflow-text-secondary);
+  font-size: 12px;
+}
+
+.workflow-node__actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+}
+
+.workflow-node__delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--workflow-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+.workflow-node__delete:hover,
+.workflow-node__delete:focus-visible {
+  background: var(--workflow-primary-bg);
+  color: var(--workflow-primary-active);
+  opacity: 1;
+}
+
+.workflow-node__delete:focus-visible {
+  outline: 2px solid var(--workflow-primary);
+  outline-offset: 1px;
+}
+
+.workflow-node--running .workflow-node__status-icon {
+  color: var(--workflow-primary);
+}
+
+.workflow-node--success .workflow-node__status-icon {
+  color: var(--workflow-primary);
+}
+
+.workflow-node--failed .workflow-node__status-icon {
+  color: var(--workflow-error);
+}
+
+.workflow-node__meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin-top: 10px;
+  color: var(--workflow-text-secondary);
+  font-size: 11px;
+}
+
+.workflow-node__meta > span {
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--workflow-sunken);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-node__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.workflow-node__io {
+  display: grid;
+  gap: 7px;
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid var(--workflow-border);
+}
+
+.workflow-node__io-group {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: start;
+  gap: 7px;
+}
+
+.workflow-node__io-label {
+  color: var(--workflow-text-secondary);
+  font-size: 10px;
+  line-height: 21px;
+}
+
+.workflow-node__io-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.workflow-node__io-items span {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--workflow-primary-bg);
+  color: var(--workflow-primary-active);
+  font-size: 10px;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-node--running {
+  border-color: var(--workflow-primary);
+  animation: workflow-node-pulse 1.8s ease-in-out infinite;
+}
+
+.workflow-node--success {
+  border-color: var(--workflow-primary-border);
+  background: var(--workflow-primary-bg);
+}
+
+.workflow-node--failed {
+  border-color: var(--workflow-error);
+  background: color-mix(in srgb, var(--workflow-error) 7%, var(--workflow-surface));
+}
+
+.workflow-node--idle {
+  border-color: var(--workflow-border);
+}
+
+.workflow-node--pending {
+  border-style: dashed;
+  border-color: var(--workflow-border-strong);
+}
+
+.workflow-node--skipped {
+  border-color: var(--workflow-border);
+  background: var(--workflow-sunken);
+  color: var(--workflow-text-secondary);
+}
+
+.workflow-node--pending .workflow-node__status-icon,
+.workflow-node--skipped .workflow-node__status-icon {
+  color: var(--workflow-text-secondary);
+}
+
+@keyframes workflow-node-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 0 var(--workflow-primary-bg),
+      0 10px 30px rgb(15 23 42 / 8%);
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 5px var(--workflow-primary-bg),
+      0 14px 34px rgb(15 23 42 / 12%);
+  }
+}
+
+.workflow-node__handle.react-flow__handle {
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--workflow-surface);
+  background: var(--workflow-primary);
+  box-shadow: 0 0 0 1px var(--workflow-primary-border);
 }
 
 /* 连线 */
 .workflow-canvas .react-flow__edge-path {
-  stroke: #d6a8c1;
-  stroke-width: 1.6;
+  stroke: var(--workflow-border-strong);
+  stroke-width: 1.7;
 }
 
 /* 连线箭头 */
 .workflow-canvas .react-flow__arrowhead {
-  fill: #d6a8c1;
+  fill: var(--workflow-border-strong);
+}
+
+.workflow-canvas .react-flow__edge.animated .react-flow__edge-path,
+.workflow-canvas .react-flow__edge.workflow-edge--running .react-flow__edge-path {
+  stroke: var(--workflow-primary);
+  stroke-width: 2.2;
+  stroke-dasharray: 7 5;
+  animation: workflow-edge-flow 0.7s linear infinite;
+}
+
+.workflow-canvas .react-flow__edge.animated .react-flow__arrowhead,
+.workflow-canvas .react-flow__edge.workflow-edge--running .react-flow__arrowhead {
+  fill: var(--workflow-primary);
+}
+
+@keyframes workflow-edge-flow {
+  to {
+    stroke-dashoffset: -24;
+  }
 }
 
 /* 左下角画布控制器 */
@@ -219,9 +504,9 @@
 
 /* 普通按钮悬停 */
 .workflow-toolbar__button:hover {
-  border-color: #f5d9e7;
+  border-color: var(--workflow-primary-border);
   background: var(--color-primary-pale);
-  color: #a84f7c;
+  color: var(--workflow-primary-active);
 }
 
 /* 点击反馈 */
@@ -246,9 +531,9 @@
 
 /* 缩略图激活状态 */
 .workflow-toolbar__button--active {
-  border-color: #f0c6dc;
+  border-color: var(--workflow-primary-border);
   background: var(--color-primary-pale);
-  color: #a84f7c;
+  color: var(--workflow-primary-active);
 }
 
 .toolbar-thumbnail-icon {
@@ -280,7 +565,7 @@
   background: #ffffff;
 
   box-shadow:
-    0 10px 30px rgba(237, 154, 198, 0.16),
+    0 10px 30px rgb(0 0 0 / 10%),
     0 3px 8px rgba(60, 35, 50, 0.05);
 
   animation: node-menu-appear 0.16s ease-out;
@@ -316,9 +601,9 @@
 
 /* 菜单选项悬停 */
 .workflow-node-menu__item:hover {
-  border-color: #f7dce9;
+  border-color: var(--workflow-primary-border);
   background: var(--color-primary-pale);
-  color: #a84f7c;
+  color: var(--workflow-primary-active);
 }
 
 /* 菜单节点图标 */
@@ -342,9 +627,9 @@
 
 /* 悬停时图标同步强调 */
 .workflow-node-menu__item:hover .node-menu-icon {
-  border-color: #edc1d8;
-  background: #ffffff;
-  color: #a84f7c;
+  border-color: var(--workflow-primary-border);
+  background: var(--workflow-surface);
+  color: var(--workflow-primary-active);
 }
 
 /* 菜单出现动画 */
@@ -452,7 +737,7 @@
   background: #ffffff;
   border-left: 1px solid #f1dce7;
 
-  box-shadow: -6px 0 20px rgba(237, 154, 198, 0.1);
+  box-shadow: -6px 0 20px rgb(0 0 0 / 8%);
 }
 
 /* 抽屉顶部 */
@@ -503,8 +788,8 @@
 }
 
 .node-drawer__header button:hover {
-  background: #fce8f0;
-  color: #a84f7c;
+  background: var(--workflow-primary-bg);
+  color: var(--workflow-primary-active);
 }
 
 .node-drawer__header button svg {
@@ -517,7 +802,7 @@
 }
 
 .node-drawer__header button:focus-visible {
-  outline: 2px solid #ed9ac6;
+  outline: 2px solid var(--workflow-primary);
   outline-offset: 2px;
 }
 
@@ -562,8 +847,8 @@
 /* 输入框聚焦状态 */
 .node-drawer__content input:focus,
 .node-drawer__content textarea:focus {
-  border-color: #ed9ac6;
-  box-shadow: 0 0 0 3px rgba(237, 154, 198, 0.12);
+  border-color: var(--workflow-primary);
+  box-shadow: 0 0 0 3px var(--workflow-primary-bg);
 }
 
 /* 多行输入框 */
@@ -634,8 +919,8 @@
 .start-input-item input[type='text']:focus,
 .start-input-item select:focus,
 .start-input-item textarea:focus {
-  border-color: #ed9ac6;
-  box-shadow: 0 0 0 3px rgba(237, 154, 198, 0.12);
+  border-color: var(--workflow-primary);
+  box-shadow: 0 0 0 3px var(--workflow-primary-bg);
 }
 
 /* 必填项复选框 */
@@ -643,7 +928,7 @@
   width: 16px;
   height: 16px;
   margin: 2px 0 4px;
-  accent-color: #ed9ac6;
+  accent-color: var(--workflow-primary);
   cursor: pointer;
 }
 
@@ -705,8 +990,8 @@
 /* 聚焦状态 */
 .node-drawer select:focus,
 .start-input-item select:focus {
-  border-color: #ed9ac6;
-  box-shadow: 0 0 0 3px rgba(237, 154, 198, 0.14);
+  border-color: var(--workflow-primary);
+  box-shadow: 0 0 0 3px var(--workflow-primary-bg);
 }
 
 /* 下拉选项 */
@@ -736,7 +1021,7 @@
   padding: 8px 14px;
   margin-top: 10px;
   color: #c66d9d;
-  background: #fce8f0;
+  background: var(--workflow-primary-bg);
   border: 1px solid #f3c8dc;
   border-radius: 7px;
   font-family: inherit;
@@ -785,7 +1070,7 @@
 
 .start-add-input-button:focus-visible,
 .start-delete-input-button:focus-visible {
-  outline: 2px solid #ed9ac6;
+  outline: 2px solid var(--workflow-primary);
   outline-offset: 2px;
 }
 
@@ -877,8 +1162,8 @@
 }
 
 .workflow-run-result-panel__header button:hover {
-  background: #fce8f0;
-  color: #a84f7c;
+  background: var(--workflow-primary-bg);
+  color: var(--workflow-primary-active);
 }
 
 .workflow-run-result-panel__header button svg {
@@ -1104,14 +1389,14 @@
   width: 240px;
   min-width: 0;
   padding: 6px 10px;
-  border: 1px solid #ed9ac6;
+  border: 1px solid var(--workflow-primary);
   border-radius: 8px;
   outline: none;
   background: #fffafd;
   color: #3f3540;
   font-size: 15px;
   font-weight: 600;
-  box-shadow: 0 0 0 3px rgba(237, 154, 198, 0.12);
+  box-shadow: 0 0 0 3px var(--workflow-primary-bg);
 }
 
 .workflow-name-edit-button {
@@ -1120,4 +1405,475 @@
   height: 30px;
   padding: 0;
   color: #c16d9d;
+}
+
+/* 运行结果：只保留最终输出与运行报告 */
+.workflow-run-result-panel {
+  border-color: var(--workflow-border);
+  background: var(--workflow-surface);
+  color: var(--workflow-text);
+  box-shadow: 0 20px 54px rgb(15 23 42 / 18%);
+}
+
+.workflow-run-result-panel__header {
+  border-bottom-color: var(--workflow-border);
+  background: var(--workflow-surface);
+}
+
+.workflow-run-result-panel__header h2,
+.workflow-run-result-section h3,
+.workflow-run-result-panel__error h3 {
+  color: var(--workflow-text);
+}
+
+.workflow-run-result-panel__header button:not(.ant-btn) {
+  color: var(--workflow-text-secondary);
+}
+
+.workflow-run-result-panel__header button:not(.ant-btn):hover {
+  background: var(--workflow-primary-bg);
+  color: var(--workflow-primary-active);
+}
+
+.workflow-run-result-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workflow-run-result-panel__actions .ant-btn {
+  width: auto;
+  height: 32px;
+  padding-inline: 11px;
+  border-color: var(--workflow-border);
+  border-radius: 8px;
+  color: var(--workflow-text-secondary);
+  font-size: 12px;
+}
+
+.workflow-run-result-panel__actions .ant-btn:not(:disabled):hover {
+  border-color: var(--workflow-primary);
+  color: var(--workflow-primary-active);
+}
+
+.workflow-run-result-panel__status--running {
+  background: var(--workflow-primary-bg);
+  color: var(--workflow-primary-active);
+}
+
+.workflow-run-result-panel__status--success {
+  background: var(--workflow-primary-bg);
+  color: var(--workflow-primary-active);
+}
+
+.workflow-run-result-panel__status--error {
+  background: color-mix(in srgb, var(--workflow-error) 10%, transparent);
+  color: var(--workflow-error);
+}
+
+.workflow-run-result-panel__body {
+  background: var(--workflow-surface);
+}
+
+.workflow-run-result-panel__loading {
+  color: var(--workflow-text-secondary);
+}
+
+.workflow-run-result-panel__spinner {
+  border-color: var(--workflow-border);
+  border-top-color: var(--workflow-primary);
+}
+
+.workflow-run-result-panel__error {
+  border-color: color-mix(in srgb, var(--workflow-error) 35%, transparent);
+  background: color-mix(in srgb, var(--workflow-error) 7%, var(--workflow-surface));
+}
+
+.workflow-run-result-panel__error p {
+  margin: 0;
+  color: var(--workflow-error);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.workflow-run-result-section {
+  margin-bottom: 20px;
+}
+
+.workflow-run-result-section__title span {
+  color: var(--workflow-text-secondary);
+}
+
+.workflow-run-output {
+  min-width: 0;
+  max-height: 300px;
+  overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--workflow-border);
+  border-radius: 10px;
+  background: var(--workflow-sunken);
+  color: var(--workflow-text);
+  font-size: 13px;
+  line-height: 1.72;
+}
+
+.workflow-run-output__markdown > :first-child,
+.workflow-run-output__markdown > :first-child > :first-child {
+  margin-top: 0;
+}
+
+.workflow-run-output__markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.workflow-run-output__markdown h1,
+.workflow-run-output__markdown h2,
+.workflow-run-output__markdown h3,
+.workflow-run-output__markdown h4,
+.workflow-run-output__markdown h5,
+.workflow-run-output__markdown h6 {
+  margin: 0.9em 0 0.45em;
+  color: var(--workflow-text);
+  line-height: 1.4;
+}
+
+.workflow-run-output__markdown p,
+.workflow-run-output__markdown ul,
+.workflow-run-output__markdown ol,
+.workflow-run-output__markdown blockquote,
+.workflow-run-output__markdown table {
+  margin: 0.65em 0;
+}
+
+.workflow-run-output__markdown blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--workflow-primary-border);
+  color: var(--workflow-text-secondary);
+}
+
+.workflow-run-output__markdown pre:not(.chat-code__pre) {
+  max-width: 100%;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--workflow-surface);
+}
+
+.workflow-run-output__markdown code:not(.chat-code__pre code) {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--workflow-surface);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+
+.workflow-run-output__markdown a {
+  color: var(--workflow-primary-active);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.workflow-run-output__markdown img,
+.workflow-run-output__image img {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  margin: 10px auto;
+  border-radius: 8px;
+  object-fit: contain;
+}
+
+.workflow-run-output__image {
+  margin: 0;
+}
+
+.workflow-run-output__text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.workflow-run-output__muted {
+  margin: 0;
+  color: var(--workflow-text-secondary);
+}
+
+.workflow-run-output__list {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.workflow-run-output__object {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.workflow-run-output__object > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 24%) minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--workflow-border);
+}
+
+.workflow-run-output__object > div:last-child {
+  border-bottom: 0;
+}
+
+.workflow-run-output__object dt {
+  color: var(--workflow-text-secondary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.workflow-run-output__object dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.workflow-run-output__table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.workflow-run-output table {
+  width: 100%;
+  min-width: 420px;
+  border-collapse: collapse;
+}
+
+.workflow-run-output th,
+.workflow-run-output td {
+  padding: 7px 9px;
+  border: 1px solid var(--workflow-border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.workflow-run-output th {
+  background: var(--workflow-surface);
+  color: var(--workflow-text-secondary);
+  font-size: 11px;
+}
+
+.workflow-run-output .chat-code {
+  margin: 0;
+  border-color: var(--workflow-border);
+  background: var(--workflow-surface);
+}
+
+.workflow-run-output .chat-code__bar {
+  border-bottom-color: var(--workflow-border);
+}
+
+.workflow-run-output .chat-code__pre {
+  max-height: 260px;
+  overflow: auto;
+  color: var(--workflow-text);
+}
+
+.workflow-run-output .chat-code__lang,
+.workflow-run-output .chat-code__copy {
+  color: var(--workflow-text-secondary);
+}
+
+.workflow-run-output .chat-code__tok--keyword {
+  color: var(--workflow-primary-active);
+}
+
+.workflow-run-output .chat-code__tok--string {
+  color: var(--workflow-success);
+}
+
+.workflow-run-output .chat-code__tok--number {
+  color: var(--workflow-warning);
+}
+
+.workflow-run-output .chat-code__tok--type {
+  color: var(--workflow-primary);
+}
+
+.workflow-run-output .chat-code__tok--comment {
+  color: var(--workflow-text-secondary);
+}
+
+.workflow-run-output .chat-code__tok--function {
+  color: var(--workflow-primary-active);
+}
+
+.workflow-run-report {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.workflow-run-report > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--workflow-border);
+  border-radius: 9px;
+  background: var(--workflow-sunken);
+}
+
+.workflow-run-report span {
+  color: var(--workflow-text-secondary);
+  font-size: 11px;
+}
+
+.workflow-run-report strong {
+  color: var(--workflow-text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.workflow-run-debug {
+  padding-top: 12px;
+  border-top: 1px solid var(--workflow-border);
+}
+
+.workflow-run-debug > summary {
+  color: var(--workflow-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.workflow-run-debug__list {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.workflow-run-debug__list article {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--workflow-border);
+  border-radius: 9px;
+  background: var(--workflow-sunken);
+}
+
+.workflow-run-debug__list header,
+.workflow-run-debug__list footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.workflow-run-debug__list header {
+  margin-bottom: 8px;
+}
+
+.workflow-run-debug__list header strong {
+  color: var(--workflow-text);
+}
+
+.workflow-run-debug__list header span,
+.workflow-run-debug__list footer {
+  color: var(--workflow-text-secondary);
+  font-size: 11px;
+}
+
+.workflow-run-debug__list article > div {
+  margin-top: 8px;
+}
+
+.workflow-run-debug__list h4 {
+  margin: 0 0 5px;
+  color: var(--workflow-text-secondary);
+  font-size: 11px;
+}
+
+.workflow-run-debug__list footer {
+  justify-content: space-between;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--workflow-border);
+}
+
+.workflow-run-detail-page {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 24px;
+  background: var(--workflow-canvas);
+  color: var(--workflow-text);
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+}
+
+.workflow-run-detail-page > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(1100px, 100%);
+  margin: 0 auto 16px;
+}
+
+.workflow-run-detail-page > header h1 {
+  margin: 0;
+  color: var(--workflow-text);
+  font-size: 18px;
+}
+
+.workflow-run-detail-page__state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 240px;
+  color: var(--workflow-text-secondary);
+}
+
+.workflow-run-result-panel--detail {
+  position: relative;
+  inset: auto;
+  width: min(1100px, 100%);
+  max-height: none;
+  margin: 0 auto;
+}
+
+.workflow-run-result-panel--detail .workflow-run-result-panel__body {
+  overflow: visible;
+}
+
+html[data-theme='dark'] .workflow-node {
+  box-shadow:
+    0 12px 32px rgb(0 0 0 / 30%),
+    0 2px 8px rgb(0 0 0 / 22%);
+}
+
+html[data-theme='dark'] .workflow-run-result-panel {
+  box-shadow: 0 20px 54px rgb(0 0 0 / 40%);
+}
+
+@media (max-width: 680px) {
+  .workflow-run-result-panel__actions .ant-btn span:not(.anticon) {
+    display: none;
+  }
+
+  .workflow-run-report {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .workflow-node {
+    width: 300px;
+  }
+
+  .workflow-run-detail-page {
+    padding: 14px;
+  }
 }

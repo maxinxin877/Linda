@@ -31,8 +31,10 @@ const FileListPage = lazy(() => import('../pages/FileListPage'));
 // Workflow é¡µé¢
 const WorkflowListPage = lazy(() => import('../pages/WorkflowListPage'));
 const WorkflowEditorPage = lazy(() => import('../pages/WorkflowEditorPage'));
+const WorkflowRunListPage = lazy(() => import('../pages/WorkflowRunListPage'));
+const WorkflowRunDetailPage = lazy(() => import('../pages/WorkflowRunDetailPage'));
 
-// Á´Â·×·×Ù£ºÁĞ±í + ÏêÇé×êÈ¡£¨¶Ô»° / ²å¼ş / ÖªÊ¶¿â / ¹¤×÷Á÷£©
+// é“¾è·¯è¿½è¸ªï¼šåˆ—è¡¨ + è¯¦æƒ…ï¼ˆå¯¹è¯ / æ’ä»¶ / çŸ¥è¯†åº“ / å·¥ä½œæµï¼‰
 const TraceListPage = lazy(() => import('../pages/TraceListPage'));
 const TraceDetailPage = lazy(() => import('../pages/TraceDetailPage'));
 
@@ -100,6 +102,10 @@ const router = createBrowserRouter([
         element: withSuspense(<WorkflowEditorPage />),
       },
       {
+        path: 'workflow-runs/:runId',
+        element: withSuspense(<WorkflowRunDetailPage />),
+      },
+      {
         element: withSuspense(<AppLayout />),
         children: [
           // é»˜è®¤è¿›å…¥æ–°å¯¹è¯é¡µ
@@ -123,6 +129,10 @@ const router = createBrowserRouter([
 
           // Workflow
           { path: 'workflow', element: withSuspense(<WorkflowListPage />) },
+          {
+            path: 'workflow-runs',
+            element: withSuspense(<WorkflowRunListPage />),
+          },
 
           { path: 'plugin', element: withSuspense(<PluginPage />) },
           { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },
