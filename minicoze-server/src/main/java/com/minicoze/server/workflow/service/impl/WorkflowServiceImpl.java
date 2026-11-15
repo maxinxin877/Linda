@@ -129,16 +129,15 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     @Override
     public void deleteWorkflow(String workflowId) {
-        try {
-            Long id = Long.valueOf(workflowId);
-            // 🔴 调用了 getEntityOrThrow，里面会自动校验越权
-            WorkflowEntity entity = getEntityOrThrow(workflowId);
-            if (entity != null) {
-                entity.setDeletedAt(LocalDateTime.now());
-                entity.setUpdatedAt(LocalDateTime.now());
-                workflowMapper.updateById(entity);
-            }
-        } catch (NumberFormatException ignored) {}
+        // 🔴 不要再包 try/catch 吞 NumberFormatException。
+        // getEntityOrThrow 已经把「非法 id / 不存在 / 非本人」统一翻译成 40400，
+        // 外层再吞一次会让这三种失败全部返回成功：前端提示删除成功、
+        // 列表刷新后记录还在，用户只会怀疑数据错乱。
+        // 与 getWorkflow / updateWorkflow 保持同一口径：查不到就是 40400。
+        WorkflowEntity entity = getEntityOrThrow(workflowId);
+        entity.setDeletedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        workflowMapper.updateById(entity);
     }
 
     @Override
