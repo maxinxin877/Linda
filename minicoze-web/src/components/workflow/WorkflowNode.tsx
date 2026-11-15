@@ -133,6 +133,13 @@ export default function WorkflowNode({
     (data as WorkflowNodeData & { __workflowRuntime?: WorkflowNodeRunState })
       .__workflowRuntime ?? { status: "idle" };
   const onDelete = useContext(WorkflowNodeActionsContext);
+  /*
+   * 预置的开始/结束节点（data.pinned）只允许拖动、不允许删除：
+   * 它们承担整条链路唯一的输入起点/输出终点，删掉就没有可运行的骨架了。
+   * 键盘 Delete 走 React Flow 的 node.deletable（在 WorkflowEditor 里下发），
+   * 这里只管把节点头部那个「—」按钮藏掉，不额外改版式。
+   */
+  const pinned = "pinned" in data && data.pinned === true;
   const [iconFailed, setIconFailed] = useState(false);
   const summary = getNodeSummary(type, data);
   const iconUrl =
@@ -166,7 +173,7 @@ export default function WorkflowNode({
         </div>
 
         <div className="workflow-node__actions">
-          {onDelete && (
+          {onDelete && !pinned && (
             <button
               type="button"
               className="workflow-node__delete nodrag nopan"
