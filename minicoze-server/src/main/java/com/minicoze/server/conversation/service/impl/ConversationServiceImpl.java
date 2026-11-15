@@ -66,7 +66,7 @@ public class ConversationServiceImpl implements ConversationService {
     public ConversationEntity detail(Long id, Long userId) {
         ConversationEntity entity = conversationMapper.selectActiveByIdAndUser(id, userId);
         if (entity == null) {
-            // 🔴 「不存在」与「不属于你」抛同一个码，避免泄露资源存在性
+            // 「不存在」与「不属于你」抛同一个码，避免泄露资源存在性
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         return entity;
@@ -74,7 +74,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public boolean rename(Long id, Long userId, String title) {
-        // 🔴 判 null 与截断一起做：接口是 public 的，@Valid 的 @NotBlank 只保护 HTTP 入口，
+        // 判 null 与截断一起做：接口是 public 的，@Valid 的 @NotBlank 只保护 HTTP 入口，
         //    内部调用（含将来的批处理、数据迁移）传 null 会在这里 NPE。
         //    下面注释原本就写了「@Size 校验可能被绕过（如内部调用）」——同一个理由对 null 也成立。
         if (title == null) {
@@ -87,9 +87,47 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public boolean archive(Long id, Long userId) {
-        // 先校验归属再软删：softDelete SQL 不带 user_id，防越权删他人会话
+        // 先校验归属：archive SQL 里虽有 deleted_at IS NULL 但不带 user_id，
+        // 直接调用会归档别人的会话
         detail(id, userId);
-        return conversationMapper.softDelete(id, LocalDateTime.now()) > 0;
+
+        if (conversationMapper.archive(id, LocalDateTime.now()) > 0) {
+            return true;
+        }
+        /*
+          更新 0 行的两种情况，语义不同：
+
+          - 已归档：幂等成功。用户连点两次、或前端重复提交，都不该报错
+          - 已删除：不能归档一条在回收站里的会话。此时 detail() 已经放行过了
+            （它只排除 deleted_at），所以这里必须显式判一次，
+            否则会返回 true 让前端以为归档成功，而实际什么也没发生
+        */
+        ConversationEntity current = conversationMapper.selectActiveByIdAndUser(id, userId);
+        return current != null && current.isArchived();
+    }
+
+    @Override
+    public boolean unarchive(Long id, Long userId) {
+        detail(id, userId);
+        // 未归档时取消一次返回 0，按幂等成功处理（与 archive 同一口径）
+        conversationMapper.unarchive(id);
+        return true;
+    }
+
+    @Override
+    public ConversationListVO archivedPage(Long userId, Long agentId, Integer page, Integer size) {
+        int p = (page == null || page < 1) ? 1 : page;
+        int s = (size == null || size < 1) ? 20 : Math.min(size, 100);
+
+        long total = conversationMapper.countArchived(userId, agentId);
+        // 最后一页不必再查：offset 已超总数时返回空列表即可
+        if ((long) (p - 1) * s >= total) {
+            return new ConversationListVO(java.util.List.of(), total, p, s);
+        }
+        return new ConversationListVO(
+                conversationMapper.selectArchived(userId, agentId, s, (long) (p - 1) * s)
+                        .stream().map(ConversationVO::from).toList(),
+                total, p, s);
     }
 
     @Override
@@ -109,6 +147,24 @@ public class ConversationServiceImpl implements ConversationService {
         }
         // 极端并发下：查的时候还在，更新时已被另一请求删除。再确认一次仍按幂等处理
         return conversationMapper.selectDeletedByIdAndUser(id, userId) != null;
+    }
+
+    @Override
+    public int moveAllToRecycleBinByAgent(Long agentId, Long userId) {
+        if (agentId == null) {
+            return 0;
+        }
+        /*
+          不做「先查有没有会话再更新」：那多一次往返且中间有窗口。
+          直接一条 UPDATE，返回的受影响行数就是真实移入回收站的条数。
+
+          deleted_by 传调用方给的 userId —— 能删 Agent 的人就是这些会话的主人，
+          SQL 里因此不再按 user_id 过滤（那是单条删除才需要的越权校验，
+          这里归属已由核心 A 的 softDeleteOwned 校验过）。
+        */
+        int affected = conversationMapper.moveAllToRecycleBinByAgent(
+                agentId, userId, LocalDateTime.now());
+        return affected;
     }
 
     @Override
@@ -177,7 +233,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public ConversationEntity requireActiveForUpdate(Long id, Long userId) {
-        // 🔴 FOR UPDATE 锁住会话行：分配 seq 前必须串行化同一会话，否则两个并发请求
+        // FOR UPDATE 锁住会话行：分配 seq 前必须串行化同一会话，否则两个并发请求
         //    SELECT MAX(seq) 会拿到同一个值 → 撞号。锁随事务结束释放。
         ConversationEntity entity = conversationMapper.selectActiveByIdAndUserForUpdate(id, userId);
         if (entity == null) {

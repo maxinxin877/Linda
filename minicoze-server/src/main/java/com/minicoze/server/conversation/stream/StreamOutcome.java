@@ -1,6 +1,7 @@
-package com.minicoze.server.conversation.controller;
+package com.minicoze.server.conversation.stream;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 一条 SSE 流的「终态写入权」。
@@ -19,6 +20,29 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class StreamOutcome {
 
     private final AtomicBoolean claimed = new AtomicBoolean(false);
+
+    /**
+     * 流线程已产出的正文快照，供回调线程在超时/关闭时抢救。
+     *
+     * 为什么放这里：正文聚合缓冲是流线程的局部变量，只有流线程拿得到。
+     * 而 {@code onTimeout} / {@code onCompletion} 跑在 servlet 异步回调线程上——
+     * 此前它们写终态时只能传空串，于是一条已经生成几千字、最后超时的回答被落成
+     * 空内容，用户刷新后内容凭空消失。
+     *
+     * 由流线程在每次追加后更新；回调线程读到的是「至少到这里为止」的内容，
+     * 差一点可接受（总比全丢强）。
+     */
+    private final AtomicReference<String> partialText = new AtomicReference<>("");
+
+    /** 流线程调用：更新已产出正文快照 */
+    void updatePartialText(String text) {
+        partialText.set(text);
+    }
+
+    /** 回调线程调用：取当前已产出正文（可能为空串） */
+    String partialText() {
+        return partialText.get();
+    }
 
     /**
      * 尝试取得终态写入权。

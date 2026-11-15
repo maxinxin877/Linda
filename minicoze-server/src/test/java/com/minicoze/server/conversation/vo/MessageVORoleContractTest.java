@@ -16,20 +16,20 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * MessageVO 的 {@code role} 取值契约（2026-10-30）。
  *
- * <p>🔴 修的是一个真实会把前端写错的缺陷：{@code MessageVO.role} 的
+ * 修的是一个真实会把前端写错的缺陷：{@code MessageVO.role} 的
  * {@code @Schema(allowableValues)} 曾写成小写 {@code {"user","assistant"}}，
  * 而库里存的是大写 {@code USER}/{@code ASSISTANT}（{@code ChatServiceImpl}
  * 硬编码，{@code V1.4} 的 {@code ck_message_role} 也只允许大写 + SYSTEM/TOOL）。
  *
- * <p>危害路径：前端在 Knife4j / Swagger 上看到小写枚举，写出
+ * 危害路径：前端在 Knife4j / Swagger 上看到小写枚举，写出
  * {@code if (msg.role === 'user')} —— 恒为 {@code false}，对话气泡全部渲染成助手样式。
- * 而这个问题<b>编译不报错、运行不抛异常、单测也不会红</b>，只能靠断言固化成契约。
+ * 而这个问题编译不报错、运行不抛异常、单测也不会红，只能靠断言固化成契约。
  *
- * <p>本测试同时固定两件事，缺一不可：
- * <ol>
- *   <li>{@code MessageVO.role} 的注解枚举必须是<b>大写</b>，与 DB CHECK 对齐；</li>
- *   <li>实体里存的值就是大写，注解不是"事后美化"而是真实反映。</li>
- * </ol>
+ * 本测试同时固定两件事，缺一不可：
+ *
+ * - {@code MessageVO.role} 的注解枚举必须是大写，与 DB CHECK 对齐；
+ *    实体里存的值就是大写，注解不是"事后美化"而是真实反映。
+ *
  * 只断言其一都会留缺口：只查注解，注解可以改对而 DB 仍是小写；
  * 只查存储值，注解错了前端照样会看错。
  */
@@ -40,7 +40,7 @@ class MessageVORoleContractTest {
             Arrays.asList("USER", "ASSISTANT", "SYSTEM", "TOOL");
 
     @Test
-    @DisplayName("🔴 @Schema 的 allowableValues 必须是大写，且与 DB CHECK 完全一致")
+    @DisplayName("@Schema 的 allowableValues 必须是大写，且与 DB CHECK 完全一致")
     void schemaAllowableValuesAreUpperCaseAndMatchDbCheck() throws Exception {
         Schema schema = MessageVO.class.getDeclaredField("role").getAnnotation(Schema.class);
         assertTrue(schema != null, "role 字段必须带 @Schema，否则 Knife4j 上不显示枚举");

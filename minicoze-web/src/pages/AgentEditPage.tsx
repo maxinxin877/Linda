@@ -359,11 +359,22 @@ export default function AgentEditPage() {
             }),
 
           // 第 6 类：结束。补上用量，状态转 completed
+          //
+          // 字段要与对话页保持一致（model / prompt / completion / reasoning / total / duration）。
+          // 此前只填了 durationMs + totalTokens，导致预览底部只有「39.4s 25002 tokens」，
+          // 而对话页能显示完整六项 —— 同一个模型同一轮，两个界面信息量不同，用户会以为算错了。
           onDone: (data) =>
             patchLastAssistant((item) => ({
               ...item,
               status: 'completed',
-              usage: { durationMs: data.durationMs, totalTokens: data.totalTokens }
+              usage: {
+                model: data.model,
+                promptTokens: data.promptTokens,
+                completionTokens: data.completionTokens,
+                reasoningTokens: data.reasoningTokens,
+                totalTokens: data.totalTokens,
+                durationMs: data.durationMs
+              }
             })),
 
           // 第 7 类：错误。气泡保留（前面可能已有部分输出），只标记失败

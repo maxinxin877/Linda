@@ -81,11 +81,11 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
         AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicInteger frames = new AtomicInteger();
 
-        // 🔴 用 subscribe + latch 而非 blockLast：后者返回 void，拿不到 Disposable
+        // 用 subscribe + latch 而非 blockLast：后者返回 void，拿不到 Disposable
         //    就无法从别的线程打断——这是「中断不断流」的技术根因。
         //    NDJSON（一行一个 JSON），不是 SSE，混淆会导致解析全失败。
         //
-        // 🔴 traceId 必须手动搬过线程：不指定 Scheduler 时三个回调都跑在
+        // traceId 必须手动搬过线程：不指定 Scheduler 时三个回调都跑在
         //    reactor-http-nio-* 上，那里没有 MDC 也没有 ThreadLocal，
         //    TraceMdcTaskDecorator 只装饰 traceExecutor 提交的任务，覆盖不到。
         //    不搬的后果是流式期间全部日志打成 [traceId=-]——流式链路恰恰最需要 traceId。
@@ -99,7 +99,7 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
                 .timeout(timeout)
                 .subscribe(
                         line -> withTrace(traceId, () -> {
-                            // 🔴 取消后必须立刻停止派发：dispose() 只断开订阅，
+                            // 取消后必须立刻停止派发：dispose() 只断开订阅，
                             //    已进入 reactor 缓冲的帧仍会继续回调，用户点了停止还会再冒出 token
                             if (cancelled.get()) {
                                 return;
@@ -133,7 +133,7 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
             unregister(traceId, handle);
         }
 
-        // 🔴 取消要单独判：abort 已把 trace/message 写成 ABORTED，
+        // 取消要单独判：abort 已把 trace/message 写成 ABORTED，
         //    这里若按异常处理会再写一次 FAILED，把「用户主动停止」记成故障
         if (cancelled.get()) {
             log.info("[chat] Python 流已被中断 traceId={} frames={}", traceId, frames.get());
@@ -236,7 +236,7 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
             log.error("[chat] Python 流式超时（上限 {}s）traceId={}", timeoutSeconds, TraceIdContext.get(), ex);
             return new BusinessException(ErrorCode.AGENT_TIMEOUT);
         }
-        // 🔴 兜底不再当作超时：50401 会把人引去查「下游慢」，而走到这里的异常与超时无关。
+        // 兜底不再当作超时：50401 会把人引去查「下游慢」，而走到这里的异常与超时无关。
         //    宁可给一个模糊的 50201，也不要给一个明确但错误的诊断方向。
         log.error("[chat] Python 流式异常（未分类）traceId={}", TraceIdContext.get(), ex);
         return new BusinessException(ErrorCode.UPSTREAM_ERROR,
@@ -258,7 +258,7 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
         try {
             onEvent.accept(event);
         } catch (Exception ex) {
-            // 🔴 推 SSE 失败不能中断流——用户已看到的内容会突然断掉
+            // 推 SSE 失败不能中断流——用户已看到的内容会突然断掉
             log.warn("[chat] SSE 帧推送失败 traceId={} type={}", TraceIdContext.get(), type, ex);
         }
     }
@@ -296,7 +296,7 @@ public class PythonAgentClientServiceImpl implements PythonAgentClientService {
 
         @Override
         public void cancel() {
-            // 🔴 必须 countDown：Reactor 取消时通常不回调 onComplete，只靠 latch 会永久阻塞
+            // 必须 countDown：Reactor 取消时通常不回调 onComplete，只靠 latch 会永久阻塞
             if (cancelled.compareAndSet(false, true)) {
                 disposable.dispose();
                 done.countDown();

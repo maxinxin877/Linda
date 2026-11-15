@@ -43,7 +43,7 @@ class ApiChatRequestDTOJsonTest {
     private final ObjectMapper om = Jackson2ObjectMapperBuilder.json().build();
 
     @Test
-    @DisplayName("🔴 只说「你好」的最小请求：一条 user 消息即可，不需要 assistant / system")
+    @DisplayName("只说「你好」的最小请求：一条 user 消息即可，不需要 assistant / system")
     void minimalHelloRequestIsJustOneUserMessage() throws Exception {
         String json = "{\"agentId\":100,\"messages\":[{\"role\":\"user\",\"content\":\"你好\"}]}";
 
@@ -64,14 +64,14 @@ class ApiChatRequestDTOJsonTest {
     }
 
     @Test
-    @DisplayName("🔴 退化成 content 字符串时：静默变 null，不报错 —— 这是要防的坑")
+    @DisplayName("退化成 content 字符串时：静默变 null，不报错 —— 这是要防的坑")
     void contentStringShapeSilentlyBecomesNull() throws Exception {
         // 有人照着主链路的 {agentId, content} 写外部调用
         String json = "{\"agentId\":100,\"content\":\"你好\"}";
 
         ApiChatRequestDTO req = om.readValue(json, ApiChatRequestDTO.class);
 
-        // 🔴 不抛异常：Jackson 把未知字段 content 忽略，messages 留 null
+        // 不抛异常：Jackson 把未知字段 content 忽略，messages 留 null
         //    错误被推迟到 Service 层才以 40000 暴露，排查时看不出「我字段名写错了」
         assertNull(req.messages(),
                 "messages 为 null 不会在反序列化时报错，而是拖到 Service 层才 40000");

@@ -1,11 +1,23 @@
 from abc import ABC, abstractmethod
 from typing import Dict, Any
+import ast
 import datetime
 import requests
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
+
+#: 内置工具发外部请求用的会话。
+#:
+#: ``trust_env = False`` 是硬要求（与 ``core/http_pool.py`` 同一条理由）：
+#: 本机与 CI 常注入 HTTP_PROXY/HTTPS_PROXY，requests 默认会读环境代理，
+#: 于是请求被转发到代理上——表现为超时或连到错误的目标，且很难从日志看出来。
+#:
+#: 复用同一个 Session 而不是每次 requests.get：保留连接池，
+#: 天气/搜索/HTTP 请求工具连续调用时省掉重复的 TCP+TLS 握手。
+_http = requests.Session()
+_http.trust_env = False
 
 class BaseTool(ABC):
     name: str
@@ -59,7 +71,7 @@ class WeatherTool(BaseTool):
         try:
             # j1 全量三日预报单次要 8 秒以上，改用单行格式（实测 1~4 秒）
             url = f"https://wttr.in/{city}?format=%l|%C|%t"
-            response = requests.get(url, timeout=15)
+            response = _http.get(url, timeout=15)
             response.raise_for_status()
 
             text = response.text.strip()
@@ -102,7 +114,7 @@ class SearchTool(BaseTool):
                 "count": 3
             }
             
-            response = requests.post(url, json=payload, headers=headers, timeout=10)
+            response = _http.post(url, json=payload, headers=headers, timeout=10)
             response.raise_for_status()
             data = response.json()
             
@@ -122,8 +134,54 @@ class SearchTool(BaseTool):
             return {"error": f"搜索失败: {str(e)}"}
 
 
-# ==================== 🔴 新增：计算器工具 ====================
+# ==================== 计算器工具 ====================
+#: 计算器允许的 AST 节点白名单。
+#:
+#: 为什么要白名单而不是黑名单：eval 的逃逸手法无穷（属性链、下划线魔术方法、
+#: 生成器表达式、f-string 等），黑名单永远漏。这里只放行"算术"必需的节点，
+#: 其余一律拒绝 —— 包括 Attribute / Call / Import / Lambda / Comprehension。
+#:
+#: 曾经用裸 eval 执行模型产出的表达式，实测 __import__('sys') 可直接返回结果。
+#: 表达式来自模型的 function-calling 参数，而模型参数可被用户输入影响，
+#: 等于把「提示注入 → 任意代码执行」整条链路打开。
+_ALLOWED_ARITHMETIC_NODES = (
+    ast.Expression,   # 顶层容器
+    ast.BinOp, ast.UnaryOp, ast.Constant,
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
+    ast.USub, ast.UAdd,
+    ast.Compare, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq,
+    ast.BoolOp, ast.And, ast.Or, ast.Not,
+)
+
+
+def _safe_arithmetic_eval(expression: str) -> Any:
+    """只计算算术表达式，拒绝一切属性访问、函数调用与导入。
+
+    Raises:
+        ValueError: 表达式语法错误，或包含白名单之外的语法结构
+    """
+    if not expression or not expression.strip():
+        raise ValueError("表达式为空")
+    # 长度上限：正常算式用不到这么长，防超长表达式拖慢解析
+    if len(expression) > 200:
+        raise ValueError("表达式过长（上限 200 字符）")
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"表达式语法错误: {exc.msg}") from exc
+
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED_ARITHMETIC_NODES):
+            raise ValueError(
+                f"表达式包含不支持的语法: {type(node).__name__}（只允许算术运算）")
+
+    return eval(compile(tree, "<calculator>", "eval"), {"__builtins__": {}}, {})
+
+
 class CalculatorTool(BaseTool):
+    # Tool.name 是裸 tool.code（与 plugin_tool.code 一致）。
+    # 与核心 F 对齐：plugin.code 用 math_calculator，tool.code 保持 math__calculator，
+    # 模型看到的完整名 = math_calculator__math__calculator。
     name = "math__calculator"
     description = "四则运算与常用科学计算，支持表达式传入。"
     parameters = {
@@ -133,13 +191,11 @@ class CalculatorTool(BaseTool):
         },
         "required": ["expression"]
     }
-    
+
     def invoke(self, args: Dict[str, Any]) -> Any:
         expression = args.get("expression", "")
         try:
-            # 注意：eval 存在一定安全隐患，但在受控的测试/一期演示环境中可以使用。
-            # 若要更安全，可使用 ast.literal_eval 或第三方数学解析库。
-            result = eval(expression)
+            result = _safe_arithmetic_eval(expression)
             return {"expression": expression, "result": result}
         except Exception as e:
             return {"error": f"计算失败: {str(e)}"}
@@ -147,6 +203,8 @@ class CalculatorTool(BaseTool):
 
 # ==================== 🔴 新增：HTTP 请求工具 ====================
 class HttpRequestTool(BaseTool):
+    # 同 CalculatorTool：tool.code 保持 http__request，
+    # 完整名 = http_request__http__request
     name = "http__request"
     description = "向指定地址发起一次 HTTP 请求，返回状态码与响应体，供 Agent 调用自建服务。"
     parameters = {
@@ -163,21 +221,50 @@ class HttpRequestTool(BaseTool):
         method = args.get("method", "GET").upper()
         try:
             if method == "GET":
-                res = requests.get(url, timeout=5)
+                res = _http.get(url, timeout=5)
             else:
-                res = requests.post(url, timeout=5)
+                res = _http.post(url, timeout=5)
             return {"status_code": res.status_code, "body": res.text[:500]}
         except Exception as e:
             return {"error": f"请求失败: {str(e)}"}
 
 
-# 统一注册所有工具
-AVAILABLE_TOOLS = {
+# 统一注册所有工具。
+#
+# 🔴 键必须与「Java 下发的完整工具名」plugin.code 两下划线 tool.code 逐字一致：
+#    chat_routes 组装 function schema 时用这个完整名。
+#
+# 约定（与核心 F 对齐）：plugin.code 不含双下划线，tool.code 保持原样。
+# 所以内置插件的完整名是 http_request__http__request 这种形态，
+# 前缀不重复，但 tool.code 自身带下划线。
+#
+# 🔴 同时注册一份**裸 tool.code** 别名：plugin_routes 的
+#    POST /ai/tools/{tool_code}/invoke 收的是裸 code（Java 侧
+#    PluginServiceImpl 拼的路径是 /ai/tools/{toolCode}/invoke），
+#    与完整名不是同一个键。只留完整名会让核心 F 的调用 404。
+#    两条路径指向同一个工具实例，不会出现两份状态。
+_BASE_TOOLS = {
+    "system__system__get_current_time": TimeTool(),
+    "system__system__echo_text": EchoTool(),
+    "weather__weather__get_weather": WeatherTool(),
+    "search__search__web_search": SearchTool(),
+    "math_calculator__math__calculator": CalculatorTool(),
+    "http_request__http__request": HttpRequestTool(),
+}
+
+# 裸 tool.code -> 工具实例。直接手写而不是从完整名切：
+# tool.code 自身含双下划线，按分隔符切会切错。
+_BARE_TOOLS = {
     "system__get_current_time": TimeTool(),
     "system__echo_text": EchoTool(),
     "weather__get_weather": WeatherTool(),
     "search__web_search": SearchTool(),
-    # 🔴 注册新增的两个工具
     "math__calculator": CalculatorTool(),
-    "http__request": HttpRequestTool()
+    "http__request": HttpRequestTool(),
+}
+
+AVAILABLE_TOOLS = {
+    **_BASE_TOOLS,
+    # 裸 tool.code 别名，供 /ai/tools/{tool_code}/invoke 使用
+    **_BARE_TOOLS,
 }

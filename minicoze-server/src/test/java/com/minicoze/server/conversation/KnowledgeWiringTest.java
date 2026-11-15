@@ -87,7 +87,7 @@ class KnowledgeWiringTest {
     }
 
     @Test
-    @DisplayName("🔴 接入后：knowledgeEnabled 从 false 翻成 true")
+    @DisplayName("接入后：knowledgeEnabled 从 false 翻成 true")
     void knowledgeTurnsOn() {
         AgentRuntimeContext ctx = withKnowledge().buildContext(
                 agentWithKbs(List.of(1001L, 1002L)), List.of(), "你好", Map.of(), 1L, 2L, AGENT_ID);
@@ -109,7 +109,7 @@ class KnowledgeWiringTest {
     }
 
     @Test
-    @DisplayName("🔴 kbInfos 带出 name+description：Python 靠它生成工具描述")
+    @DisplayName("kbInfos 带出 name+description：Python 靠它生成工具描述")
     void kbInfosCarriesNameAndDescription() {
         AgentRuntimeContext ctx = withKnowledge().buildContext(
                 agentWithKbs(List.of(1001L)), List.of(), "你好", Map.of(), 1L, 2L, AGENT_ID);

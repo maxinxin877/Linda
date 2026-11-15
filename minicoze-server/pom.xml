@@ -82,6 +82,18 @@
             <artifactId>spring-boot-starter-webflux</artifactId>
         </dependency>
 
+        <!--
+          Redis：跨实例共享状态（限流计数、配额等）。
+          此前项目没有 Redis，所有跨请求状态都是进程内存 —— 单机能跑，扩到多实例就各算各的。
+
+          lettuce 是 Boot 默认客户端，无需额外配置连接池参数即可用；
+          连接超时必须显式给（见 application.yml），否则 Redis 挂掉时请求会一直挂住。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+
         <!-- AOP：调用日志切面（ApiCallLogAspect）需要 @Aspect -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

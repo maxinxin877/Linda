@@ -1,6 +1,7 @@
 package com.minicoze.server.workflow.controller;
 
 import com.minicoze.server.common.Result;
+import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.security.TraceIdContext;
 import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
@@ -68,17 +69,45 @@ public class WorkflowController {
     // agent_workflow_binding 的读取归 agent 模块，本模块不再直连绑定表，
     // 否则又是跨模块引用对方 Mapper（见 AGENTS.md 二-3）。
 
-    @Operation(summary = "执行工作流", description = "核心 E 或测试调用此接口运行工作流")
+    @Operation(summary = "执行工作流",
+            description = "同步返回结果；async=true 时立即返回 runId，前端用 GET /workflow-runs/{runId} 轮询进度。"
+                    + "失败时 HTTP 仍为 200，但 code≠0 且 data 里带节点明细、耗时与 token 统计。")
     @PostMapping("/run")
-    public Result<Map<String, Object>> run(@Valid @RequestBody RunWorkflowRequestDTO request) {
+    public Result<Map<String, Object>> run(
+            @Valid @RequestBody RunWorkflowRequestDTO request,
+            @RequestParam(name = "async", required = false, defaultValue = "false") boolean async) {
         String traceId = TraceIdContext.get();
 
-        return Result.success(workflowService.runWorkflow(
+        if (async) {
+            return Result.success(workflowService.startWorkflowRunAsync(
+                    request.getWorkflowId(),
+                    request.getInputParams(),
+                    traceId,
+                    request.getToolCallId(),
+                    request.getAgentId()
+            ));
+        }
+
+        Map<String, Object> data = workflowService.runWorkflow(
                 request.getWorkflowId(),
                 request.getInputParams(),
                 traceId,
                 request.getToolCallId(),
                 request.getAgentId()
-        ));
+        );
+
+        if (Boolean.TRUE.equals(data.get("success"))) {
+            return Result.success(data);
+        }
+
+        // 失败也给 data：前端要按 failedNodeId 高亮、要展示耗时与已产生的 token。
+        // 业务码放在 code 上，Python 调用方的判定逻辑不变（它只看 code≠0）。
+        int code = (data.get("errorCode") instanceof Number number)
+                ? number.intValue()
+                : ErrorCode.INTERNAL_ERROR.getCode();
+        String message = (data.get("errorMessage") instanceof String text)
+                ? text
+                : "工作流执行失败";
+        return new Result<>(code, message, data);
     }
 }

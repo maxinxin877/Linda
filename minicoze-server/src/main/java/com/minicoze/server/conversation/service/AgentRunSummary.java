@@ -9,6 +9,15 @@ import java.util.Map;
  * 由各自模块的表负责，不在本表重复存。
  *
  * @param tokenUsage token 明细（JSON 字符串，直接存 message.token_usage）
+ * @param reasoningTokens 思考 token 数（推理模型）。
+ *        与 completionTokens 分开记，因为推理模型把思考也算进输出预算，
+ *        「正文没出来但 completionTokens 满了」只有拆开才看得懂。
+ * @param finishReason 结束原因：stop / length / tool_limit 等。
+ *        length 表示被 max_tokens 截断，链路页据此提示「内容不完整」。
+ * @param emptyBody 本轮正文是否为空（Python 侧的 emptyBody）。
+ *        推理模型把思考也算进输出预算，思考吃满时正文一个 token 都没有，
+ *        表现为用户看到一个空气泡。仅凭 finishReason=length 判断不出来：
+ *        截断但已有部分正文时同样成立，两者给用户的提示完全不同。
  */
 public record AgentRunSummary(
         String modelName,
@@ -22,11 +31,24 @@ public record AgentRunSummary(
         Integer llmCallCount,
         Integer toolCallCount,
         Integer toolFailedCount,
-        Integer referenceCount) {
+        Integer referenceCount,
+        Integer reasoningTokens,
+        String finishReason,
+        boolean emptyBody) {
 
     /** 空汇总（异常路径下用） */
     public static AgentRunSummary empty() {
-        return new AgentRunSummary(null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0);
+        return new AgentRunSummary(null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, null, false);
+    }
+
+    /**
+     * 是否因输出上限被截断。
+     *
+     * 单独给个判定方法而不是让各处写 equals("length")：拼写错了不报错，
+     * 只会让「被截断却显示正常」悄悄回来。
+     */
+    public boolean truncated() {
+        return "length".equalsIgnoreCase(finishReason);
     }
 
     /** 从 done 帧载荷提取；缺字段一律按 0/null 处理，不抛异常 */
@@ -49,11 +71,31 @@ public record AgentRunSummary(
                 // 工具失败次数：与 toolCallCount 分开，否则「调用 3 次全失败」
                 // 与「调用 3 次全成功」在链路上无法区分
                 integer(done.get("toolFailedCount")),
-                integer(done.get("referenceCount")));
+                integer(done.get("referenceCount")),
+                integer(done.get("reasoningTokens")),
+                str(done.get("finishReason")),
+                // Python 侧显式标记「正文为空」。不能用 finishReason=length 代替：
+                // 截断但已产出部分正文时同样成立，两种情形给用户的提示不同。
+                bool(done.get("emptyBody")));
     }
 
     private static String str(Object v) {
         return v == null ? null : String.valueOf(v);
+    }
+
+    /**
+     * 宽松取布尔：Python 可能给 true/false，也可能给字符串 "true"。
+     * 缺失或无法识别一律按 false —— 老版本 Python 不下发该字段时，
+     * 不能因此把正常回答误标成「空正文」。
+     */
+    private static boolean bool(Object v) {
+        if (v == null) {
+            return false;
+        }
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        return Boolean.parseBoolean(String.valueOf(v));
     }
 
     private static Long lng(Object v) {

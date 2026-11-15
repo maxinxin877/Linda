@@ -57,11 +57,53 @@ class ChatRequest(BaseModel):
     #: 明文 API Key，由 Java 从模型配置下发。
     #: 🔴 绝不打印、绝不写日志、绝不落库。
     api_key: str | None = None
+    #: 是否允许注入内置工具 schema，默认关闭。
+    #:
+    #: 工作流 LLM 节点是「纯提示词补全」场景：调用方只想要一段按 prompt
+    #: 生成的内容。无条件挂上全部工具 schema 有两个实测副作用：
+    #: 1. 工具定义本身要计费（6 个工具 schema 约 500 prompt tokens，
+    #:    同一句话从 26 token 涨到 550 token，约 21 倍）；
+    #: 2. 模型会被工具列表带偏角色 —— 传「你是翻译助手」的 system prompt
+    #:    时不再翻译，而是回一句工具助手式的寒暄。
+    #: 所以只有确实需要工具的场景才显式传 ``enable_tools=true``。
+    enable_tools: bool = False
 
 
 class ChatResponse(BaseModel):
     reply: str
     tool_used: str | None = None
+
+    # 本次请求的 token 用量：多轮工具调用逐轮累加。
+    # Java 侧（LlmNodeExecutor）把它写进节点输出，最终汇总到 workflow_run 的统计列。
+    # 缺省 0 而不是 None：前端展示"0 token"比展示空更明确。
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    model_calls: int = 0
+
+
+def _accumulate_usage(response: Any, totals: dict) -> None:
+    """把一次模型调用的 usage 累加进 totals（原地修改）。
+
+    为什么要逐轮累加：多轮工具调用里每一轮都是独立的一次计费调用，
+    只取最后一轮会严重低估消耗；上游没回 usage 时只累加调用次数，不能把统计清零。
+    """
+    totals["model_calls"] += 1
+
+    usage = getattr(response, "usage", None)
+
+    def pick(name: str) -> int:
+        value = getattr(usage, name, None)
+        if value is None and isinstance(usage, dict):
+            value = usage.get(name)
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    totals["prompt_tokens"] += pick("prompt_tokens")
+    totals["completion_tokens"] += pick("completion_tokens")
+    totals["total_tokens"] += pick("total_tokens")
 
 
 def _build_client(request: "ChatRequest") -> OpenAI:
@@ -87,9 +129,12 @@ def chat_with_tools(request: ChatRequest):
     print(f"🧠 接收到的 Model: {request.model}, SystemPrompt: {request.system_prompt}")
 
     client = _build_client(request)
-    
-    tools = [tool.to_openai_schema() for tool in AVAILABLE_TOOLS.values()]
-    
+
+    # 工具 schema 只在调用方显式开启时才注入。
+    # 注意用「空列表 + 不传 tools 参数」而不是传 tools=[]：部分服务商
+    # 对空数组会报 400，缺省不传才是合法的「无工具」请求。
+    tools = [tool.to_openai_schema() for tool in AVAILABLE_TOOLS.values()] if request.enable_tools else []
+
     messages = []
     if request.system_prompt:
         messages.append({"role": "system", "content": request.system_prompt})
@@ -99,16 +144,21 @@ def chat_with_tools(request: ChatRequest):
     
     used_names: list[str] = []
 
+    # 本次请求的 token 汇总（含多轮工具调用），最终随响应回给 Java
+    usage_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "model_calls": 0}
+
     def tool_used() -> str | None:
         return ",".join(used_names) if used_names else None
 
-    def call_model(tool_choice: str):
-        return client.chat.completions.create(
-            model=request.model,
-            messages=messages,
-            tools=tools,
-            tool_choice=tool_choice,
-        ).choices[0].message
+    def call_model(tool_choice: str | None = None):
+        payload: dict[str, Any] = {"model": request.model, "messages": messages}
+        if tools:
+            payload["tools"] = tools
+        if tools and tool_choice:
+            payload["tool_choice"] = tool_choice
+        response = client.chat.completions.create(**payload)
+        _accumulate_usage(response, usage_totals)
+        return response.choices[0].message
 
     # 多轮工具调用。
     #
@@ -123,12 +173,17 @@ def chat_with_tools(request: ChatRequest):
     # 「最后一轮之后的续问」提前消费掉收尾响应，收尾请求反而不执行。
     response_message = call_model("auto")
 
+    # 未开启工具：一次成型的纯补全，直接返回。
+    # 既不走工具回填循环，也不多发一次 tool_choice="none" 的收尾请求。
+    if not tools:
+        return ChatResponse(reply=response_message.content, **usage_totals)
+
     for round_index in range(MAX_TOOL_ROUNDS):
         tool_calls = response_message.tool_calls or []
 
         # 模型不再要工具，这就是最终答案
         if not tool_calls:
-            return ChatResponse(reply=response_message.content, tool_used=tool_used())
+            return ChatResponse(reply=response_message.content, tool_used=tool_used(), **usage_totals)
 
         # OpenAI 协议要求 assistant 消息里出现的每一个 tool_call_id，
         # 后面都必须跟一条对应的 tool 消息，否则下一次请求直接 400：
@@ -149,7 +204,7 @@ def chat_with_tools(request: ChatRequest):
     # tool 消息已全部补齐，只差模型给结论。用 tool_choice="none"
     # 明确禁止再调工具，避免它又提出新的调用。
     final_message = call_model("none")
-    return ChatResponse(reply=final_message.content, tool_used=tool_used())
+    return ChatResponse(reply=final_message.content, tool_used=tool_used(), **usage_totals)
 
 
 def _run_tool_call(tool_call, used_names: list[str]) -> dict:

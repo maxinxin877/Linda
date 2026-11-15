@@ -46,7 +46,7 @@ public class KnowledgeBaseAdapter implements KnowledgeBasePort {
 
     @Override
     public List<KnowledgeBaseMeta> listBases(List<Long> kbIds) {
-        // 🔴 空必须直接返回，不能退化成查全量——否则没绑知识库的 Agent 会拿到全公司知识库
+        // 空必须直接返回，不能退化成查全量——否则没绑知识库的 Agent 会拿到全公司知识库
         if (kbIds == null || kbIds.isEmpty()) {
             return List.of();
         }

@@ -86,7 +86,12 @@ async def search(*, query: str, agent_id: Optional[int] = None,
     return {"chunks": hits, "available": True}
 
 
-def build_reference_events(chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def build_reference_events(
+    chunks: List[Dict[str, Any]],
+    *,
+    tool_call_id: Optional[str] = None,
+    source: str = "tool",
+) -> List[Dict[str, Any]]:
     """把检索结果转成 ``reference`` 事件的载荷列表。
 
     ⚠️ 只做字段搬运，**不做展示格式化** —— 切片怎么显示归基础 C。
@@ -96,6 +101,17 @@ def build_reference_events(chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     🔴 字段名**只认文档定义的那一套**，不做多来源兼容（审计 m5）：
     兼容写法（``chunk.get("documentName") or chunk.get("docName")``）
     会把「对端字段改名了」这种契约破坏伪装成「正常返回 null」。
+
+    🔴 ``tool_call_id`` / ``source`` 是**归属信息**，不是检索字段。
+    此前 reference 没有归属字段，前端只能靠「挂到最后一个知识库工具」
+    去猜这条引用是哪次检索产生的 —— 只要历史里有多条引用就会挂错卡片。
+    带上 toolCallId 后前端可按 id 精确匹配。
+
+    Args:
+        tool_call_id: 产出这批引用的工具调用 id。
+            预检索（模型还没发起任何工具调用）时为 None。
+        source: ``"tool"`` 表示工具调用产生，``"prefetch"`` 表示预检索产生。
+            前端据此在「没有对应工具卡片」时决定是否单独渲染引用区块。
     """
     events: List[Dict[str, Any]] = []
     for chunk in chunks:
@@ -106,9 +122,14 @@ def build_reference_events(chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]
             # 缺失就说明对端没按契约返回，记 warning 而不是静默产出 None
             logger.warning("[knowledge] 命中记录缺 chunkId，字段=%s", list(chunk.keys()))
             continue
-        events.append({
+        event: Dict[str, Any] = {
             "chunkId": chunk_id,
             "documentName": chunk.get("documentName"),
             "score": chunk.get("score"),
-        })
+            # 归属信息：不参与检索，只用于前端把引用挂到正确的工具卡片上
+            "source": source,
+        }
+        if tool_call_id:
+            event["toolCallId"] = tool_call_id
+        events.append(event)
     return events

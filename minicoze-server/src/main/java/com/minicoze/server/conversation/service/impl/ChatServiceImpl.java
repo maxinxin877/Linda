@@ -79,7 +79,7 @@ public class ChatServiceImpl implements ChatService {
     }
 
     /**
-     * 铁律①：准备阶段单事务。
+     * 准备阶段单事务。
      *
      * REQUIRES_NEW：本方法由 Controller 直接调用（无外层事务），显式声明是为让意图明确，
      * 并防止将来有人在事务里调它时意外加入外层。
@@ -111,11 +111,11 @@ public class ChatServiceImpl implements ChatService {
             conv.setIsPreview(req.isPreviewFlag());
             conv.setCreatedAt(now);
             conv.setUpdatedAt(now);
-            // 🔴 必须先插会话：agent_trace.conversation_id 是 NOT NULL，顺序不可调换
+            // 必须先插会话：agent_trace.conversation_id 是 NOT NULL，顺序不可调换
             conversationService.insert(conv);
         } else {
             Long cid = req.conversationId();
-            // 🔴 用带 FOR UPDATE 的版本：锁住会话行，串行化同一会话的 seq 分配。
+            // 用带 FOR UPDATE 的版本：锁住会话行，串行化同一会话的 seq 分配。
             //    不锁的话两个并发请求 SELECT MAX(seq) 会拿到同一个值 → 撞号。
             ConversationEntity conv = conversationService.requireActiveForUpdate(cid, userId);
             // Agent 不一致对外统一 40400，不泄露「该会话属于别的 Agent」这一事实
@@ -125,13 +125,13 @@ public class ChatServiceImpl implements ChatService {
             conversationId = cid;
         }
 
-        // 🔴 Agent 配置只查一次：后续 historyTurns / buildContext 全部复用
+        // Agent 配置只查一次：后续 historyTurns / buildContext 全部复用
         AgentInfoProvider infoProvider = agentInfoProvider.getIfAvailable();
         AgentInfo agentInfo = infoProvider == null
                 ? null
                 : infoProvider.find(agentId, req.isPreviewFlag());
 
-        // 🔴 用 buildForTrace 而不是 build：本方法在事务 + 会话行锁（FOR UPDATE）内，
+        // 用 buildForTrace 而不是 build：本方法在事务 + 会话行锁（FOR UPDATE）内，
         //    而 build 会调 ModelConnectionProvider 做「查库 + AES 解密 apiKey」两跳 IO。
         //    prepare 只需要 versionId / modelId / modelName（都是落库字段），
         //    这三者从 AgentInfo 直接可取，解密留到 streamTo 阶段（那里不在事务内）。
@@ -155,7 +155,7 @@ public class ChatServiceImpl implements ChatService {
         userMsg.setSeq(userSeq);
         messageService.insert(userMsg);
 
-        // 🔴 assistant 占位必须【立即落库】：前端中途刷新也能看到气泡（status=STREAMING）
+        // assistant 占位必须【立即落库】：前端中途刷新也能看到气泡（status=STREAMING）
         MessageEntity assistMsg = new MessageEntity();
         assistMsg.setId(Ids.nextId());
         assistMsg.setConversationId(conversationId);
@@ -168,7 +168,7 @@ public class ChatServiceImpl implements ChatService {
         assistMsg.setSeq(assistantSeq);
         messageService.insert(assistMsg);
 
-        // 🔴 链路必须放在会话之后（conversation_id NOT NULL）
+        // 链路必须放在会话之后（conversation_id NOT NULL）
         AgentTraceEntity trace = new AgentTraceEntity();
         trace.setTraceId(traceId);
         trace.setConversationId(conversationId);
@@ -191,14 +191,14 @@ public class ChatServiceImpl implements ChatService {
         try {
             traceService.initRunning(trace);
         } catch (DuplicateKeyException ex) {
-            // 🔴 trace_id 是主键 → 天然幂等键。断网重试复用同一 traceId 会撞这里。
+            // trace_id 是主键 → 天然幂等键。断网重试复用同一 traceId 会撞这里。
             log.warn("[chat] traceId 已存在，判定为重复提交 traceId={}", traceId);
             throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT);
         }
 
         return new ChatPrepare(conversationId, agentId, userId, userMsg.getId(), assistMsg.getId(),
                 assistantSeq, traceId, isNew,
-                // 🔴 两个字段不能合成一个：userContent 是发给模型的完整输入，
+                // 两个字段不能合成一个：userContent 是发给模型的完整输入，
                 //    firstUserText 只是 30 字标题素材。曾把后者当输入传给模型，
                 //    导致超 30 字的提问被静默截断（落库是全量，所以从历史里看不出来）。
                 content,
@@ -206,13 +206,13 @@ public class ChatServiceImpl implements ChatService {
                 agentInfo);
     }
 
-    /** 铁律③：终态成功（单事务） */
+    /** 终态成功（单事务） */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary) {
         AgentRunSummary s = (summary == null) ? AgentRunSummary.empty() : summary;
 
-        // 🔴 completeAssistant 带 WHERE status='STREAMING'，返回 false 说明被中断接口抢先写过——
+        // completeAssistant 带 WHERE status='STREAMING'，返回 false 说明被中断接口抢先写过——
         //    此时必须放弃本次写入，否则用户点停止的结果会被 SUCCEEDED 覆盖
         boolean won = messageService.completeAssistant(prep.assistantMessageId(),
                 aggregatedText == null ? "" : aggregatedText,
@@ -227,12 +227,15 @@ public class ChatServiceImpl implements ChatService {
                 s.promptTokens(), s.completionTokens(), s.totalTokens(),
                 s.llmCallCount(), s.toolCallCount(), s.toolFailedCount(), s.referenceCount(),
                 s.ttftMs(), s.durationMs(),
-                s.modelId(), s.modelName(), null, null);
+                s.modelId(), s.modelName(), null, null,
+                // 思考 token 与结束原因：链路页据此识别「被 max_tokens 截断」，
+                // 否则一轮正文为空但 status=SUCCEEDED 的记录无从解释
+                s.reasoningTokens(), s.finishReason());
 
         conversationService.touch(prep.conversationId(), prep.traceId());
     }
 
-    /** 铁律③：终态失败（单事务）。中断、异常走这里；超时走 {@link #timeout} */
+    /** 终态失败（单事务）。中断、异常走这里；超时走 {@link #timeout} */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void fail(ChatPrepare prep, String partialText, Integer code, String errorMessage) {
@@ -249,7 +252,7 @@ public class ChatServiceImpl implements ChatService {
         conversationService.touch(prep.conversationId(), prep.traceId());
     }
 
-    /** 铁律③：终态超时（单事务）。与 fail 的唯一差别是 trace 写 TIMEOUT */
+    /** 终态超时（单事务）。与 fail 的唯一差别是 trace 写 TIMEOUT */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void timeout(ChatPrepare prep, String partialText) {

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Button, Modal, Typography, theme } from 'antd';
 import type { JsonSchema } from '../../types/plugin';
+import JsonViewer from './JsonViewer';
 import SchemaDoc from './SchemaDoc';
 
 const { Text } = Typography;
@@ -14,11 +15,11 @@ interface SchemaJsonBlockProps {
 }
 
 /**
- * 表格单元格里的 Schema 预览：一个可滚动的 JSON 原文块 + 一个「查看字段表」入口。
+ * 表格单元格里的 Schema 预览：一个分色、可折叠的 JSON 视图 + 一个「查看字段表」入口。
  *
  * 为什么单元格不直接放 SchemaDoc：SchemaDoc 内部是一张 antd Table，
  * 塞进外层 Table 的单元格会出现嵌套横向滚动容器、继承 hover/padding、
- * 列宽和外面的 scroll.x 互相打架。单元格只放纯文本块，字段表放进整行宽度的展开行或弹窗里。
+ * 列宽和外面的 scroll.x 互相打架。单元格只放 JSON 视图，字段表放进整行宽度的展开行或弹窗里。
  */
 function SchemaJsonBlock({ schema, title }: SchemaJsonBlockProps) {
   const { token } = theme.useToken();
@@ -40,20 +41,7 @@ function SchemaJsonBlock({ schema, title }: SchemaJsonBlockProps) {
           空对象 {'{}'}
         </Text>
       )}
-      <pre
-        style={{
-          margin: 0,
-          padding: token.paddingXS,
-          maxHeight: 160,
-          overflow: 'auto',
-          background: token.colorFillQuaternary,
-          borderRadius: token.borderRadius,
-          fontSize: token.fontSizeSM,
-          whiteSpace: 'pre'
-        }}
-      >
-        {JSON.stringify(schema, null, 2)}
-      </pre>
+      <JsonViewer value={schema} />
       <Button
         type="link"
         size="small"

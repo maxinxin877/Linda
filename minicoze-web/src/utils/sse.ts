@@ -1,4 +1,8 @@
 import { TRACE_ID_HEADER, generateTraceId } from './trace';
+import {
+  consumeSseStream as consumeSseStreamBytes,
+  type SseRawFrame
+} from './sseCore';
 
 export type SseEventType =
   | 'start'
@@ -41,6 +45,15 @@ export interface SseReferenceData {
   chunkId: string;
   documentName: string | null;
   score: number | null;
+  /**
+   * 产出这批引用的工具调用 id。预检索（模型尚未调用工具）时不带。
+   *
+   * 此前没有这个字段，前端只能靠「挂到最后一个知识库工具」猜归属——
+   * 只要历史里有多条引用就会挂错卡片。
+   */
+  toolCallId?: string;
+  /** `tool` = 工具调用产生，`prefetch` = 系统预检索产生 */
+  source?: 'tool' | 'prefetch';
 }
 
 export interface SseDoneData {
@@ -58,6 +71,13 @@ export interface SseDoneData {
   referenceCount: number;
   finishReason: string;
   degraded: boolean;
+  /**
+   * 输出是否被 max_tokens 截断（finish_reason=length）。
+   * 推理模型会把思考也算进预算，截断时正文可能一个字都没有。
+   */
+  truncated: boolean;
+  /** 正文是否为空。为 true 时不能只渲染一个空气泡，必须给提示。 */
+  emptyBody: boolean;
 }
 
 export interface SseEnvelope<T = unknown> {
@@ -90,11 +110,6 @@ export class ChatStreamError extends Error {
     this.code = code;
     this.traceId = traceId;
   }
-}
-
-interface SseFrame {
-  event: string;
-  data: string;
 }
 
 interface StreamOptions {
@@ -179,11 +194,21 @@ function parseToolResult(data: Record<string, unknown>): SseToolResultData {
 }
 
 function parseReference(data: Record<string, unknown>): SseReferenceData {
-  return {
+  const parsed: SseReferenceData = {
     chunkId: requireString(data.chunkId, 'reference.chunkId')!,
     documentName: requireString(data.documentName, 'reference.documentName', true),
     score: data.score === null ? null : requireNumber(data.score, 'reference.score')
   };
+
+  // 归属字段是可选的（老版本 Python 不下发），缺失时不写进对象，
+  // 让前端走「按最后一个知识库工具」的老兜底逻辑
+  if (typeof data.toolCallId === 'string' && data.toolCallId) {
+    parsed.toolCallId = data.toolCallId;
+  }
+  if (data.source === 'tool' || data.source === 'prefetch') {
+    parsed.source = data.source;
+  }
+  return parsed;
 }
 
 function parseDone(data: Record<string, unknown>): SseDoneData {
@@ -196,49 +221,48 @@ function parseDone(data: Record<string, unknown>): SseDoneData {
     throw new ChatStreamError('done.modelId 必须是数字、字符串或 null');
   }
 
+  /*
+    统计字段一律宽容解析（缺失按 0 处理），只有 modelId 与 finishReason 强校验。
+    理由：done 帧到达时正文已经完整渲染完了，此时因为一个统计字段缺失就抛
+    ChatStreamError，会让这条已成功的回答被整条标成 error（调用方在 onError
+    里把气泡置为失败）——用户看到的是"回答正常显示，但底下报红"。
+    统计字段只影响链路信息展示，不该有否决一轮回答的权力。
+  */
   return {
-    model: requireString(data.model, 'done.model', true),
+    model: optionalString(data.model),
     modelId,
-    tokenUsage: requireString(data.tokenUsage, 'done.tokenUsage', true),
-    durationMs: requireNumber(data.durationMs, 'done.durationMs'),
-    ttftMs: requireNumber(data.ttftMs, 'done.ttftMs'),
-    promptTokens: requireNumber(data.promptTokens, 'done.promptTokens'),
-    completionTokens: requireNumber(data.completionTokens, 'done.completionTokens'),
-    totalTokens: requireNumber(data.totalTokens, 'done.totalTokens'),
-    reasoningTokens: requireNumber(data.reasoningTokens, 'done.reasoningTokens'),
-    llmCallCount: requireNumber(data.llmCallCount, 'done.llmCallCount'),
-    toolCallCount: requireNumber(data.toolCallCount, 'done.toolCallCount'),
-    referenceCount: requireNumber(data.referenceCount, 'done.referenceCount'),
+    tokenUsage: optionalString(data.tokenUsage),
+    durationMs: numberOrZero(data.durationMs),
+    ttftMs: numberOrZero(data.ttftMs),
+    promptTokens: numberOrZero(data.promptTokens),
+    completionTokens: numberOrZero(data.completionTokens),
+    totalTokens: numberOrZero(data.totalTokens),
+    reasoningTokens: numberOrZero(data.reasoningTokens),
+    llmCallCount: numberOrZero(data.llmCallCount),
+    toolCallCount: numberOrZero(data.toolCallCount),
+    referenceCount: numberOrZero(data.referenceCount),
     finishReason: requireString(data.finishReason, 'done.finishReason')!,
-    degraded: data.degraded === true
+    degraded: data.degraded === true,
+    // 宽容解析：老版本 Python 不下发这两个字段，缺失时按 false 处理，
+    // 不能让「升级前端、后端没跟着升」的窗口期直接抛错。
+    truncated: data.truncated === true,
+    emptyBody: data.emptyBody === true
   };
 }
 
-function parseFrame(raw: string): SseFrame | null {
-  let event = 'message';
-  const dataLines: string[] = [];
-
-  for (const line of raw.split(/\r\n|\r|\n/)) {
-    if (!line || line.startsWith(':')) continue;
-
-    const separator = line.indexOf(':');
-    const field = separator === -1 ? line : line.slice(0, separator);
-    const value = separator === -1 ? '' : line.slice(separator + 1).replace(/^ /, '');
-
-    if (field === 'event') {
-      event = value;
-    } else if (field === 'data') {
-      dataLines.push(value);
-    }
-  }
-
-  return dataLines.length > 0 ? { event, data: dataLines.join('\n') } : null;
+/** 字符串或 null；缺失/类型不符返回 null（仅用于展示字段） */
+function optionalString(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
 }
 
-function findFrameBoundary(buffer: string): { index: number; length: number } | null {
-  const match = /\r\n\r\n|\n\n|\r\r/.exec(buffer);
-
-  return match?.index === undefined ? null : { index: match.index, length: match[0].length };
+/** 数字或 0；缺失/类型不符返回 0（统计字段缺失不该让已完成的回答变成错误） */
+function numberOrZero(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
 }
 
 export function dispatchSseEnvelope(envelope: SseEnvelope, handlers: SseHandlers): boolean {
@@ -294,7 +318,7 @@ export function dispatchSseEnvelope(envelope: SseEnvelope, handlers: SseHandlers
   }
 }
 
-function parseEnvelope(frame: SseFrame, handlers: SseHandlers): boolean {
+function parseEnvelope(frame: SseRawFrame, handlers: SseHandlers): boolean {
   let parsed: unknown;
 
   try {
@@ -363,51 +387,12 @@ export async function consumeSSEStream(
   handlers: SseHandlers,
   options: StreamOptions = {}
 ): Promise<void> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-  let terminal = false;
-
-  try {
-    while (!terminal) {
-      if (options.signal?.aborted) throw abortError();
-
-      const { done, value } = await reader.read();
-
-      if (done) {
-        buffer += decoder.decode();
-
-        if (buffer.trim()) {
-          const tail = parseFrame(buffer);
-          if (tail) terminal = parseEnvelope(tail, handlers);
-        }
-        break;
-      }
-
-      buffer += decoder.decode(value, { stream: true });
-      let boundary = findFrameBoundary(buffer);
-
-      while (boundary) {
-        const rawFrame = buffer.slice(0, boundary.index);
-        buffer = buffer.slice(boundary.index + boundary.length);
-        const frame = parseFrame(rawFrame);
-
-        if (frame) {
-          terminal = parseEnvelope(frame, handlers);
-          if (terminal) break;
-        }
-
-        boundary = findFrameBoundary(buffer);
-      }
-    }
-  } finally {
-    try {
-      await reader.cancel();
-    } catch {
-      // 流可能已经关闭。
-    }
-    reader.releaseLock();
-  }
+  // 字节层（分帧 / 解码 / 取消）交给 sseCore，这里只剩本域的协议语义。
+  await consumeSseStreamBytes(stream, {
+    signal: options.signal,
+    makeAbortError: abortError,
+    onFrame: (frame) => parseEnvelope(frame, handlers)
+  });
 }
 
 async function readHttpError(response: Response): Promise<ChatStreamError> {

@@ -108,14 +108,11 @@ public class AgentConfigServiceImpl implements AgentConfigService {
         this.traceExecutor = traceExecutor;
     }
 
-    // ============================================================
-    // ① 配置装配
-    // ============================================================
 
     @Override
     public AgentRuntimeContext.AgentConfig build(AgentInfo info, AgentMetaBundle bundle, Long agentId) {
         if (info == null) {
-            // 📌 2026-10-29 合并核心 A 后语义已变：Adapter 已常驻容器（AgentInfoAdapter），
+            // 2026-10-29 合并核心 A 后语义已变：Adapter 已常驻容器（AgentInfoAdapter），
             //    这里不再代表「核心 A 未接入」。正常链路下 info 不会是 null——
             //    查不到 Agent / 未发布时核心 A 会直接抛 40400 / 40903。
             //    保留本分支只为防御：万一 provider 被摘掉或返回 null，
@@ -132,7 +129,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
         ModelConnectionProvider.ModelConnection conn = resolveConnection(info.modelConfigId());
 
         return new AgentRuntimeContext.AgentConfig(
-                // 🔴 用调用方入参：AgentInfo 刻意不回传 agentId（请求参数里本来就有），
+                // 用调用方入参：AgentInfo 刻意不回传 agentId（请求参数里本来就有），
                 //    但 Python 拿它当 plugin_invocation.agent_id（NOT NULL），
                 //    填 null 会让插件/工作流调用 100% 报「agentId 为空」
                 agentId,
@@ -154,13 +151,13 @@ public class AgentConfigServiceImpl implements AgentConfigService {
     }
 
     /**
-     * 只装配落库所需字段，<b>不解密模型凭据</b>。专供事务 + 行锁内的 prepare 阶段。
+     * 只装配落库所需字段，不解密模型凭据。专供事务 + 行锁内的 prepare 阶段。
      *
-     * <p>为什么不复用 {@link #build}：它会调 {@link #resolveConnection}，
+     * 为什么不复用 {@link #build}：它会调 {@link #resolveConnection}，
      * 那是「基础 D 查库 + AES 解密 apiKey」两跳 IO，而 prepare 持有会话行锁。
      * 一次 10ms 的解密，在并发场景下会被放大成「同会话请求全排在 FOR UPDATE 上」。
      *
-     * <p>本方法刻意<b>不</b>查 modelName 的兜底来源：{@code AgentInfo#modelName}
+     * 本方法刻意不查 modelName 的兜底来源：{@code AgentInfo#modelName}
      * 来自 Agent 版本快照，正是要落 {@code agent_trace.model_name} 的值；
      * 拿不到就留 null，比为了兜一个展示字段去解密凭据划算。
      */
@@ -189,9 +186,6 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 Map.of());
     }
 
-    // ============================================================
-    // ② 历史轮数
-    // ============================================================
 
     @Override
     public int historyTurns(AgentInfo info) {
@@ -225,18 +219,14 @@ public class AgentConfigServiceImpl implements AgentConfigService {
         return turns;
     }
 
-    // ============================================================
-    // ③ 模型连接
-    // ============================================================
 
     /**
      * 取模型连接信息。三种「拿不到」处理方式不同：
-     * 
-     *   -{@code modelConfigId == null} → 空连接（草稿态可空）；-
-     *   -基础 D 未接入 → 空连接（占位态，Python 会报「模型服务地址未配置」）；-
-     *   -模型不可用（不存在/停用/软删）→ 抛 40401。这是明确业务错误，
-     *       静默降级会让人排查找错方向。-
-     * 
+     *
+     * - {@code modelConfigId == null}：空连接（草稿态可空）
+     * - 基础 D 未接入：空连接（占位态，Python 会报「模型服务地址未配置」）
+     * - 模型不可用（不存在/停用/软删）：抛 40401。这是明确业务错误，
+     *   静默降级会让人排查找错方向
      */
     private ModelConnectionProvider.ModelConnection resolveConnection(Long modelConfigId) {
         if (modelConfigId == null) {
@@ -260,19 +250,14 @@ public class AgentConfigServiceImpl implements AgentConfigService {
         return conn;
     }
 
-    // ============================================================
-    // ④ 工具元数据：三路并行
-    // ============================================================
 
     /**
      * 并行拉取三路工具元数据。四条纪律：
-     * 
-     *   -必须传 {@code traceExecutor}（否则丢 traceId）；-
-     *   -必须 {@code get(timeout)} 而非 {@code join()}（join 无超时，慢查询会拖住整个对话）；-
-     *   -三路<b>共享</b>一个 500ms 总预算，不是每路各 500ms（否则最坏 1500ms，
-     *       「并行」名不副实）；-任何一路失败/超时只降级该路为空，不影响其他路，
-     *       也不让对话失败——工具与知识库是增强能力，缺了对话仍应正常进行。-
-     * 
+     *
+     * - 必须传 {@code traceExecutor}，否则丢 traceId
+     * - 必须用 {@code get(timeout)} 而非 {@code join()}：join 无超时，慢查询会拖住整个对话
+     * - 三路共享一个 500ms 总预算，不是每路各 500ms，否则最坏 1500ms，「并行」名不副实
+     * - 任何一路失败/超时只降级该路为空，不让对话失败：工具与知识库是增强能力，缺了对话仍应正常
      */
     private AgentMetaBundle loadMetaInParallel(AgentInfo info) {
         // 快路径：一个都没绑，不必起线程
@@ -282,7 +267,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
 
         long startNanos = System.nanoTime();
 
-        // ---- ① 插件工具（核心 F，经本模块端口）----
+        // 插件工具（核心 F，经本模块端口）
         CompletableFuture<List<PluginToolMeta>> pluginFuture = hasIds(info.plugins())
                 ? CompletableFuture.supplyAsync(() -> {
                     PluginToolPort port = pluginToolPortProvider.getIfAvailable();
@@ -295,7 +280,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 }, traceExecutor)
                 : CompletableFuture.completedFuture(List.of());
 
-        // ---- ② 工作流（核心 C，经本模块端口）----
+        // 工作流（核心 C，经本模块端口）
         CompletableFuture<List<WorkflowMeta>> workflowFuture = hasIds(info.workflows())
                 ? CompletableFuture.supplyAsync(() -> {
                     WorkflowPort port = workflowPortProvider.getIfAvailable();
@@ -308,7 +293,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 }, traceExecutor)
                 : CompletableFuture.completedFuture(List.of());
 
-        // ---- ③ 知识库（核心 B，经本模块端口）----
+        // 知识库（核心 B，经本模块端口）
         CompletableFuture<List<KnowledgeBaseMeta>> kbFuture = hasIds(info.kbs())
                 ? CompletableFuture.supplyAsync(() -> {
                     KnowledgeBasePort port = knowledgeBasePortProvider.getIfAvailable();
@@ -321,7 +306,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 }, traceExecutor)
                 : CompletableFuture.completedFuture(List.of());
 
-        // 🔴 三路共用一个截止时间，而不是每路各等 500ms。
+        // 三路共用一个截止时间，而不是每路各等 500ms。
         //    老写法是三个独立的 get(500)，三路全超时总耗时 1500ms —— 那时日志里
         //    「三路并行，串行写法会是三者之和」就成了假话（实际正是三者之和）。
         //    正常情况三路都在 10ms 内返回，用剩余预算对它们毫无影响；
@@ -383,7 +368,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
     /**
      * 取「距离共享截止时间还剩多少毫秒」，至少给 1ms。
      *
-     * <p>给 1 而非 0 或负数：{@code get(0, ...)} 的语义是<b>立即超时</b>，
+     * 给 1 而非 0 或负数：{@code get(0, ...)} 的语义是立即超时，
      * 传负数会抛 {@code IllegalArgumentException}。前一路吃光预算时，
      * 后面几路应当是「立刻拿已算好的结果，拿不到就降级」，而不是抛参数异常。
      */
@@ -396,9 +381,6 @@ public class AgentConfigServiceImpl implements AgentConfigService {
         return ids != null && !ids.isEmpty();
     }
 
-    // ============================================================
-    // ⑤ 工具清单 / extra
-    // ============================================================
 
     /**
      * 组装可用工具清单。工具名编码是跨模块硬契约，改一个字符对面就 404：
@@ -411,7 +393,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
     private List<AgentRuntimeContext.AgentTool> buildTools(AgentMetaBundle bundle) {
         List<AgentRuntimeContext.AgentTool> tools = new ArrayList<>();
 
-        // ---- 插件 ----
+        // 插件
         for (PluginToolMeta t : bundle.pluginTools()) {
             if (t.pluginCode() == null || t.toolCode() == null || t.pluginId() == null) {
                 // 拼不出工具名或定位不到插件就等于调不通，跳过而不是拼出 "null__xxx"
@@ -424,14 +406,14 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                     t.description(),
                     t.parameters() == null || t.parameters().isEmpty()
                             ? EMPTY_PARAMETERS : t.parameters(),
-                    t.pluginId(),   // 🔴 refId 必填：invoke 路径要 pluginId
-                    // 🔴 pluginCode 也要下发：工具名是两段拼接，Python 只有拿到前缀
+                    t.pluginId(),   // refId 必填：invoke 路径要 pluginId
+                    // pluginCode 也要下发：工具名是两段拼接，Python 只有拿到前缀
                     //    才能精确剥出 tool.code。缺了它，当 plugin.code 与 tool.code
                     //    相同时（http__request / math__calculator）会反推出错误结果。
                     t.pluginCode()));
         }
 
-        // ---- 工作流 ----
+        // 工作流
         for (WorkflowMeta w : bundle.workflows()) {
             if (w.code() == null) {
                 log.warn("[agent-config] 工作流缺 code，跳过 id={}", w.id());
@@ -445,7 +427,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                             : w.name(),
                     w.parameters() == null || w.parameters().isEmpty()
                             ? EMPTY_PARAMETERS : w.parameters(),
-                    w.id(),   // 🔴 refId 必填：Python 靠它定位工作流
+                    w.id(),   // refId 必填：Python 靠它定位工作流
                     // 工作流不是插件，pluginCode 留空
                     null));
         }
@@ -464,7 +446,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
     private Map<String, Object> buildExtra(AgentMetaBundle bundle) {
         Map<String, Object> extra = new LinkedHashMap<>();
 
-        // 🔴 降级必须可观测：三路任一失败/超时只打 WARN 的话，用户感知是
+        // 降级必须可观测：三路任一失败/超时只打 WARN 的话，用户感知是
         //    「Agent 忽然不查知识库了」，而 agent_trace 里没有任何字段记录这件事，
         //    只能靠 traceId 翻混杂的日志，事后无法统计降级频次。
         //    放进 extra 透传给 Python：它能提示用户，也能在自身日志里留痕。
@@ -488,9 +470,6 @@ public class AgentConfigServiceImpl implements AgentConfigService {
         return extra;
     }
 
-    // ============================================================
-    // ⑥ 完整上下文
-    // ============================================================
 
     @Override
     public AgentRuntimeContext buildContext(AgentInfo info,

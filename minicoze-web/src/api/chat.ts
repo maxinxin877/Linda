@@ -1,5 +1,5 @@
 import type { ChatRequest } from '../types/api';
-import { API_BASE_URL, http } from '../utils/request';
+import { API_BASE_URL } from '../utils/request';
 import { postSSE, type SseHandlers } from '../utils/sse';
 
 /** SSE 流式对话接口 */
@@ -19,10 +19,3 @@ export function streamChat(
 ): Promise<void> {
   return postSSE(CHAT_STREAM_URL, body, handlers, init);
 }
-
-/**
- * 同步对话兼容接口。
- * 当前后端对话接口实际返回 SSE，不是普通 JSON。
- */
-export const chat = (body: ChatRequest): Promise<null> =>
-  http.post<null>('/conversations/chat', body);

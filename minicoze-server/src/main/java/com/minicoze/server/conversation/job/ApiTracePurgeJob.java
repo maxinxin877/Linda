@@ -16,22 +16,21 @@ import com.minicoze.server.conversation.util.Ids;
 /**
  * 外部 SDK/API 链路保留期清理。
  *
- * <p>只清 {@code trace_source = 'SDK_API'} 的链路，浏览器对话（WEB_UI）不在此范围。
+ * 只清 {@code trace_source = 'SDK_API'} 的链路，浏览器对话（WEB_UI）不在此范围。
  * 外部调用量大且格式统一，长期堆在 agent_trace 里会拖慢所有链路查询；
- * 而它们又不属于「用户自己的对话历史」，保留期设短一些更合理。
+ * 它们又不属于「用户自己的对话历史」，保留期设短些更合理。
  *
- * <p>为什么单独一个任务、不复用 {@link ConversationPurgeJob}：
- * 两者删除维度不同 —— 会话清理按 conversation_id 删会话，会把消息一起删；
- * SDK 链路根本没有会话（conversation_id 恒为 NULL），它是按 trace_id 删链路。
- * 混在一个任务里，条件一旦写混就会误删用户对话。
+ * 为什么不复用 {@link ConversationPurgeJob}：两者删除维度不同。
+ * 会话清理按 conversation_id 删会话、会把消息一起删；SDK 链路根本没有会话
+ * （conversation_id 恒为 NULL），它是按 trace_id 删链路。混在一个任务里，
+ * 条件一旦写混就会误删用户对话。
  *
- * <p>🔴 与 {@link ConversationPurgeJob} 的关键差异：那个任务<b>刻意不删 agent_trace</b>
- * （链路是观测数据，独立于会话存在）；而本任务<b>必须</b>删 agent_trace 本体，
- * 因为它清理的对象就是链路本身。
+ * 与 {@link ConversationPurgeJob} 的关键差异：那个任务刻意不删 agent_trace
+ * （链路独立于会话存在）；本任务必须删 agent_trace 本体，因为它清理的就是链路。
  *
- * <p>不做两段式缓冲，直接按保留期删除。理由：链路是调用日志而非用户数据，
- * 误删的代价远低于误删会话；且 SDK 调用方自己也有记录，不像对话那样只此一份。
- * 仍在提供 {@code purge-enabled} 开关，上线初期可以先关掉观察。
+ * 不做两段式缓冲，直接按保留期删除：链路是调用日志而非用户数据，
+ * 误删代价远低于误删会话，且 SDK 调用方自己也有记录。
+ * 仍提供 {@code purge-enabled} 开关，上线初期可先关掉观察。
  */
 @Component
 public class ApiTracePurgeJob {

@@ -1,3 +1,5 @@
+import type { AnswerUsage } from './AnswerUsageLine';
+
 /** 预览面板内一条工具调用的完整生命周期 */
 export interface PreviewToolCall {
   toolCallId: string;
@@ -38,8 +40,13 @@ export interface PreviewMessage {
   toolCalls?: PreviewToolCall[];
   references?: PreviewReference[];
   status?: PreviewMessageStatus;
-  /** 一轮结束后的用量统计，用来在气泡底部显示耗时与 token */
-  usage?: { durationMs: number; totalTokens: number };
+  /**
+   * 一轮结束后的用量统计。
+   *
+   * 字段与对话页的 AnswerUsageLine 共用同一份（见 AnswerUsage），
+   * 两处渲染同一个组件，避免「预览只给耗时+tokens、对话页给六项」的信息量差异。
+   */
+  usage?: AnswerUsage;
   /** 历史消息里带的失败原因（后端只对 FAILED 消息下发） */
   errorMessage?: string;
 }

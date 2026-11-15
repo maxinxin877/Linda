@@ -190,6 +190,23 @@
   word-break: break-all;
 }
 
+/* 思考 token 占比：附在「出 N」后面，同字号但更淡，不与主数值抢注意力 */
+.trace-meta__hint {
+  margin-left: 4px;
+  color: var(--trace-ink-3);
+  font-size: 0.92em;
+}
+
+/*
+  截断警告横条。
+  放在标题行内、指标区上方：finish_reason=length 时 status 仍是 SUCCEEDED，
+  只靠状态标签完全看不出问题，这条警示是唯一的显式信号。
+*/
+.trace-head__alert {
+  flex-basis: 100%;
+  margin: 8px 0 0;
+}
+
 /* ---------- 主体：画布 + 检视 ---------- */
 
 /*

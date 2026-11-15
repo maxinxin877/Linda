@@ -29,8 +29,16 @@ from typing import List, Optional
 
 __all__ = ["ToolCallMarkupFilter"]
 
-#: 会被整块丢弃的标记名。``tool_calls`` 是外层，``invoke`` 是没有外层包装时的兜底。
-_BLOCK_NAMES = ("tool_calls", "invoke")
+#: 会被整块丢弃的标记名。
+#:
+#: 🔴 ``calls`` 是 2026-11-12 实测发现的形态：模型有时把外层写成
+#: ``<｜｜DSML｜｜calls>`` 而不是 ``tool_calls``。漏掉它的后果是
+#: 内层的 invoke/parameter 被清掉（因为 invoke 在名单里），
+#: 但**外层那对标签留在了正文里** —— 用户看到的就是两句尖括号夹着一片空白。
+#:
+#: 这三者覆盖了目前实测到的所有外层形态。再遇到新变体应继续往这里加，
+#: 但注意：硬编码名单本质上追不上模型变体，长期方案见 docs/63 §4.3。
+_BLOCK_NAMES = ("tool_calls", "calls", "invoke")
 
 #: 竖线写法：全角双竖线（DSML 实测）、全角单竖线、ASCII 单/双竖线。
 _BARS = ("｜｜", "｜", "||", "|")
@@ -41,23 +49,47 @@ def _canonicals(name: str, closing: bool) -> List[str]:
 
     除常规写法外，还带「闭合标签尾部多一个竖线」的 ASCII 变体
     （``</|tool_calls|>``），否则该变体在块内会被当成无闭合而丢多。
+
+    竖线后那个空格形态（``</｜｜DSML｜｜ invoke>``）必须一并生成：
+    它和正则里的 ``\\s*`` 是两条独立的路径 —— 正则在完整标签上兜底，
+    这里则在**标签被切碎成两片**时把尾巴压住。少了它，
+    一片刚好断在 ``</｜｜DSML｜｜ `` 的流会先把这个尾巴下发出去，
+    等下一片 ``invoke>`` 到齐时正文里已经多了一截尖括号。
     """
     head = "</" if closing else "<"
     out: List[str] = []
     for bar in _BARS:
         for dsml in ("DSML" + bar, ""):
-            base = f"{head}{bar}{dsml}{name}"
-            out.append(base + ">")
-            out.append(base + bar + ">")
-            out.append(base + bar[0] + ">")
+            for sep in ("", " "):
+                base = f"{head}{bar}{dsml}{sep}{name}"
+                out.append(base + ">")
+                out.append(base + bar + ">")
+                out.append(base + bar[0] + ">")
     return out
 
 
+#: 🔴 起始标签的正则必须**从 _BLOCK_NAMES 生成**，不能另写一份字面量。
+#:
+#: 此前这里是独立硬编码的 ``(tool_calls|invoke)``，与 _BLOCK_NAMES 各写一套：
+#: 往名单里加 ``calls`` 后，结束标签的正则（用 rf-string 从名单生成）能认它，
+#: 但起始标签的正则认不出来 —— 结果 ``<||DSML||calls>`` 被当成普通文本原样输出，
+#: 而内部的 invoke/parameter 反而被清掉了（因为 invoke 在名单里）。
+#: 用户看到的就是「两行尖括号夹着一片空白」。
+#: 竖线与标签名之间允许空白。
+#:
+#: 2026-11-12 实测漏网形态：``<｜｜DSML｜｜ calls>`` 与 ``</｜｜DSML｜｜ invoke>``
+#: —— 竖线后面多了一个空格。此前 ``{name}`` 紧跟竖线，这类写法起止标签都匹配不上，
+#: 于是一整块伪工具调用原样漏进正文。触发条件是这个模型在
+#: ``tool_limit`` 降级轮偶尔换了输出风格，同一 prompt 复现率不高，但一旦命中必现。
+#: 竖线后补 ``\s*`` 收掉它，对原有无空格写法零影响。
 _START_RE = re.compile(
-    r"<[｜|]{1,2}(?:DSML[｜|]{1,2})?(tool_calls|invoke)\b[^>]*>", re.IGNORECASE)
+    r"<[｜|]{1,2}(?:DSML[｜|]{1,2})?\s*("
+    + "|".join(re.escape(n) for n in sorted(_BLOCK_NAMES, key=len, reverse=True))
+    + r")\b[^>]*>",
+    re.IGNORECASE)
 _END_RE = {
     name: re.compile(
-        rf"</[｜|]{{1,2}}(?:DSML[｜|]{{1,2}})?{name}[｜|]{{0,2}}\s*>", re.IGNORECASE)
+        rf"</[｜|]{{1,2}}(?:DSML[｜|]{{1,2}})?\s*{name}[｜|]{{0,2}}\s*>", re.IGNORECASE)
     for name in _BLOCK_NAMES
 }
 

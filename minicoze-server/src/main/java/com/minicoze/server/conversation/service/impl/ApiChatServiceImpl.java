@@ -74,7 +74,7 @@ public class ApiChatServiceImpl implements ApiChatService {
     }
 
     /**
-     * 铁律①：单事务，只插 agent_trace 一行。
+     * 单事务，只插 agent_trace 一行。
      *
      * 本方法内有两处 IO（查 Agent 配置、查模型连接），但外部链路无行锁
      * （不碰 conversation、不分配 seq），不会堵住其他请求。
@@ -97,7 +97,7 @@ public class ApiChatServiceImpl implements ApiChatService {
         NormalizedMessages normalized = normalize(req.messages());
 
         AgentInfoProvider infoProvider = agentInfoProvider.getIfAvailable();
-        // 🔴 硬编码 false：外部只能跑正式发布版，草稿是半成品不能暴露给客户
+        // 硬编码 false：外部只能跑正式发布版，草稿是半成品不能暴露给客户
         AgentInfo agentInfo = infoProvider == null
                 ? null
                 : infoProvider.find(agentId, false);
@@ -165,7 +165,9 @@ public class ApiChatServiceImpl implements ApiChatService {
                 s.promptTokens(), s.completionTokens(), s.totalTokens(),
                 s.llmCallCount(), s.toolCallCount(), s.toolFailedCount(), s.referenceCount(),
                 s.ttftMs(), s.durationMs(),
-                s.modelId(), s.modelName(), null, null);
+                s.modelId(), s.modelName(), null, null,
+                // 与网页对话同口径：外部 SDK 调用一样要能看出「这轮被截断了」
+                s.reasoningTokens(), s.finishReason());
         if (!won) {
             // 已被中断 / 超时回调抢先写过，不覆盖
             log.info("[api-chat] 链路已是终态，放弃写 SUCCEEDED traceId={}", prep.traceId());
@@ -197,6 +199,20 @@ public class ApiChatServiceImpl implements ApiChatService {
         if (!won) {
             log.info("[api-chat] 链路已是终态，放弃写 TIMEOUT traceId={}", prep.traceId());
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public boolean abort(ApiChatPrepare prep) {
+        // 与浏览器链路同理：调用方断连不是服务端故障，落 ABORTED 而非 FAILED。
+        // 这条链路不落 message 表，所以不需要像 ChatServiceImpl 那样收尾 assistant 消息。
+        boolean won = traceService.abort(prep.traceId(), prep.userId());
+        if (won) {
+            log.info("[api-chat] 链路已中断（调用方断连）traceId={}", prep.traceId());
+        } else {
+            log.info("[api-chat] 链路已终态，中断无效 traceId={}", prep.traceId());
+        }
+        return won;
     }
 
     /**

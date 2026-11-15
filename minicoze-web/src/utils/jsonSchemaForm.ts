@@ -328,6 +328,8 @@ export function buildExample(fields: SchemaField[]): ToolArgs {
 }
 
 export interface ToolExample {
+  /** 示例的原始对象，供 JSON 视图渲染成可折叠结构 */
+  value: unknown;
   /** 缩进 2 空格的 JSON 文本，可直接粘进测试弹窗的「以 JSON 填写」 */
   json: string;
   /**
@@ -357,5 +359,6 @@ export function toolExample(schema: unknown): ToolExample {
     .filter((field) => !!field.degrade || field.type === 'object' || field.type === 'array')
     .map((field) => field.label);
 
-  return { json: JSON.stringify(buildExample(fields), null, 2), unfillable };
+  const example = buildExample(fields);
+  return { value: example, json: JSON.stringify(example, null, 2), unfillable };
 }

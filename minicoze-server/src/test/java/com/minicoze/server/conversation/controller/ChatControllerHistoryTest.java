@@ -72,7 +72,7 @@ class ChatControllerHistoryTest {
     }
 
     @Test
-    @DisplayName("🔴 历史里的 USER 消息必须保留（旧实现把它们全过滤掉了）")
+    @DisplayName("历史里的 USER 消息必须保留（旧实现把它们全过滤掉了）")
     void userMessagesAreKept() throws Exception {
         List<MessageEntity> rows = List.of(
                 msg(1, "USER", "第一个问题", "trace-old-1", "COMPLETED"),
@@ -90,7 +90,7 @@ class ChatControllerHistoryTest {
     }
 
     @Test
-    @DisplayName("🔴 本轮刚落库的两条占位消息要排除（否则与本轮输入重复）")
+    @DisplayName("本轮刚落库的两条占位消息要排除（否则与本轮输入重复）")
     void currentRoundMessagesAreExcluded() throws Exception {
         List<MessageEntity> rows = List.of(
                 msg(1, "USER", "老问题", "trace-old", "COMPLETED"),
@@ -107,7 +107,7 @@ class ChatControllerHistoryTest {
     }
 
     @Test
-    @DisplayName("🔴 轮数 = 2 时按「条数」查（2 轮 = 4 条 + 本轮占位 2 条）")
+    @DisplayName("轮数 = 2 时按「条数」查（2 轮 = 4 条 + 本轮占位 2 条）")
     void turnsTranslateToMessageLimit() throws Exception {
         StubMessageService.lastRequestedLimit = -1;
         List<MessageEntity> rows = List.of(
@@ -118,7 +118,7 @@ class ChatControllerHistoryTest {
 
         historyOf(rows, 2, "trace-current");
 
-        // 🔴 多查 2 条是给本轮刚落库的占位消息（user + assistant）留位置。
+        // 多查 2 条是给本轮刚落库的占位消息（user + assistant）留位置。
         //    不多查的话 limit 会被本轮占满 → 过滤后历史不足，
         //    表现为「配了 1 轮却一条历史都带不上」。
         assertEquals(6, StubMessageService.lastRequestedLimit,
@@ -126,7 +126,7 @@ class ChatControllerHistoryTest {
     }
 
     @Test
-    @DisplayName("🔴 轮数为 0 时不带任何历史，也不查 DB")
+    @DisplayName("轮数为 0 时不带任何历史，也不查 DB")
     void zeroTurnsSkipsQuery() throws Exception {
         StubMessageService.lastRequestedLimit = -1;
         StubMessageService.callCount = 0;
@@ -138,7 +138,7 @@ class ChatControllerHistoryTest {
     }
 
     @Test
-    @DisplayName("🔴 配了 1 轮但历史够时，要真的带得上 1 轮（off-by-N 回归）")
+    @DisplayName("配了 1 轮但历史够时，要真的带得上 1 轮（off-by-N 回归）")
     void oneTurnStillCarriesOneRound() throws Exception {
         // 两轮历史 + 本轮两条占位
         List<MessageEntity> rows = List.of(
@@ -158,7 +158,7 @@ class ChatControllerHistoryTest {
     }
 
     @Test
-    @DisplayName("🔴 配 2 轮但只有 1 轮历史时，带得上的就是有的那些")
+    @DisplayName("配 2 轮但只有 1 轮历史时，带得上的就是有的那些")
     void turnsExceedAvailableHistory() throws Exception {
         List<MessageEntity> rows = List.of(
                 msg(1, "USER", "q1", "t1", "COMPLETED"),
@@ -173,7 +173,7 @@ class ChatControllerHistoryTest {
     }
 
     @Test
-    @DisplayName("🔴 历史顺序必须按时间正序（模型看到「先问后答」）")
+    @DisplayName("历史顺序必须按时间正序（模型看到「先问后答」）")
     void historyKeepsChronologicalOrder() throws Exception {
         List<MessageEntity> rows = List.of(
                 msg(1, "USER", "q1", "t1", "COMPLETED"),
@@ -189,16 +189,14 @@ class ChatControllerHistoryTest {
         assertEquals("a2", history.get(3).content());
     }
 
-    // ============================================================
-    // P2-1：空内容不进上下文（2026-10-29）
-    // ============================================================
+    // ---- P2-1：空内容不进上下文（2026-10-29） ----
 
     @Test
-    @DisplayName("🔴 空的 assistant 历史不得发给模型（Python 侧会真的收下它）")
+    @DisplayName("空的 assistant 历史不得发给模型（Python 侧会真的收下它）")
     void blankAssistantIsDropped() throws Exception {
         // 真实成因：上一轮「还没出 token 就点停止」或「Python 直接报错」，
         // assistant 行留下 content=''。而 Python 侧 runtime.py 的规则是
-        //     if not content and msg.role != "ASSISTANT": continue
+        //    if not content and msg.role != "ASSISTANT": continue
         // ——空 assistant 不在跳过之列，会被真的发给模型：白烧 token 还让模型困惑。
         // 外部链路的 normalize() 早就有这层过滤，主链路此前漏了。
         List<MessageEntity> rows = List.of(
@@ -218,7 +216,7 @@ class ChatControllerHistoryTest {
     }
 
     @Test
-    @DisplayName("🔴 纯空白的 content 也要丢（blank 不只是 empty）")
+    @DisplayName("纯空白的 content 也要丢（blank 不只是 empty）")
     void whitespaceOnlyContentIsDropped() throws Exception {
         List<MessageEntity> rows = List.of(
                 msg(1, "USER", "q1", "t1", "COMPLETED"),
@@ -243,12 +241,10 @@ class ChatControllerHistoryTest {
         assertEquals(1, history.size(), "null 内容应被过滤而不是抛异常：" + history);
     }
 
-    // ============================================================
-    // P2-2：字符预算闸（2026-10-29）
-    // ============================================================
+    // ---- P2-2：字符预算闸（2026-10-29） ----
 
     @Test
-    @DisplayName("🔴 历史总字符超预算 → 从最近往回保留，且截断点落在 USER 上")
+    @DisplayName("历史总字符超预算 → 从最近往回保留，且截断点落在 USER 上")
     void oversizedHistoryIsTrimmedByChars() throws Exception {
         // 预算 200_000 字符。3 轮 × 10 万字符 = 30 万，必然超预算。
         // 从后往前加：a3(10万) + q3(10万) = 20 万，正好等于预算 → 不 break；
@@ -266,7 +262,7 @@ class ChatControllerHistoryTest {
 
         int total = history.stream().mapToInt(m -> m.content().length()).sum();
         assertTrue(total <= 200_000, "总字符 " + total + " 超了预算 200000");
-        // 🔴 截断点必须落在 USER：从中间切会让模型收到「没有提问的助手自说自话」，
+        // 截断点必须落在 USER：从中间切会让模型收到「没有提问的助手自说自话」，
         //    语义错乱，部分上游端点直接 400
         assertEquals("USER", history.get(0).role(),
                 "截断后第一条不是 USER，模型会收到半轮对话：" + history.get(0).role());
@@ -274,7 +270,7 @@ class ChatControllerHistoryTest {
     }
 
     @Test
-    @DisplayName("🔴 单条就超预算时至少留一条（不能返回空历史）")
+    @DisplayName("单条就超预算时至少留一条（不能返回空历史）")
     void singleOversizedMessageIsKept() throws Exception {
         // 一条就 30 万字符，超了 20 万预算
         String huge = "y".repeat(300_000);

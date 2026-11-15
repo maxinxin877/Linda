@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
  * 防的问题（docs/18 §7.3 新增观察）：工具名编码规则
  * 同一份契约在 Java 与 Python 各写了一遍常量：
  * - Java：{@code AgentConfigServiceImpl.PLUGIN_SEPARATOR / WORKFLOW_PREFIX}
- * - Python：{@code app/client/tool.py} 的 {@code PLUGIN_SEPARATOR / WORKFLOW_PREFIX}
+ *    Python：{@code app/client/tool.py} 的 {@code PLUGIN_SEPARATOR / WORKFLOW_PREFIX}
  * 两侧没有任何机制保证同步。改一侧忘改另一侧 → Java 生成 {@code a__b}、Python
  * 按 {@code __} 切分拿不到 → 工具调用 404，且报错信息完全看不出是常量不一致。
  *
@@ -72,7 +72,7 @@ class ToolNameConstantContractTest {
     }
 
     @Test
-    @DisplayName("🔴 PLUGIN_SEPARATOR 必须与 Python 侧一致（不一致则插件工具调用 404）")
+    @DisplayName("PLUGIN_SEPARATOR 必须与 Python 侧一致（不一致则插件工具调用 404）")
     void pluginSeparatorMatchesPython() throws Exception {
         Path toolPy = locateToolPy();
         Assumptions.assumeTrue(toolPy != null,
@@ -86,7 +86,7 @@ class ToolNameConstantContractTest {
     }
 
     @Test
-    @DisplayName("🔴 WORKFLOW_PREFIX 必须与 Python 侧一致（不一致则工作流工具永不命中）")
+    @DisplayName("WORKFLOW_PREFIX 必须与 Python 侧一致（不一致则工作流工具永不命中）")
     void workflowPrefixMatchesPython() throws Exception {
         Path toolPy = locateToolPy();
         Assumptions.assumeTrue(toolPy != null,

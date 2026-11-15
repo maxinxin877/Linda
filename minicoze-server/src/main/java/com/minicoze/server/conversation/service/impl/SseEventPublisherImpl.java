@@ -24,7 +24,7 @@ public class SseEventPublisherImpl implements SseEventPublisher {
     public void sendStart(SseEmitter emitter, Long conversationId, Long userMessageId,
                           Long assistantMessageId, int assistantSeq, String traceId) {
         Map<String, Object> data = new LinkedHashMap<>();
-        // 🔴 id 直接放 Long：JacksonConfig 全局把 Long 序列化成字符串，前端形态不变
+        // id 直接放 Long：JacksonConfig 全局把 Long 序列化成字符串，前端形态不变
         data.put("conversationId", conversationId);
         data.put("userMessageId", userMessageId);
         data.put("assistantMessageId", assistantMessageId);
@@ -38,7 +38,7 @@ public class SseEventPublisherImpl implements SseEventPublisher {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("text", text == null ? "" : text);
         if (reasoning) {
-            // 🔴 思维链标记：前端据此区别渲染，且不并入正文
+            // 思维链标记：前端据此区别渲染，且不并入正文
             data.put("reasoning", Boolean.TRUE);
         }
         send(emitter, SseEventVO.ok(SseEventType.TOKEN, data));

@@ -10,9 +10,9 @@ import com.baomidou.mybatisplus.annotation.TableName;
  * 链路运行记录（agent_trace），核心 E 建表 V1.4。
  *
  * 方案 A 身份反查依赖三个前提，改动前必读：
- * ① 主键必须是 {@code trace_id VARCHAR(32)}，不能换成自增 id → 反查走主键零额外索引；
- * ② 必须含 {@code user_id}——Python 回调只带 X-Trace-Id，userId 由此列反查；
- * ③ 不要加 {@code deleted_at}（流水表，团队规范 §5）→ 真加了反查 SQL 必须同步去掉该条件。
+ * - 主键必须是 {@code trace_id VARCHAR(32)}，不能换成自增 id，反查走主键零额外索引
+ * - 必须含 {@code user_id}：Python 回调只带 X-Trace-Id，userId 由此列反查
+ * - 不要加 {@code deleted_at}（流水表，团队规范 §5）；真加了反查 SQL 必须同步去掉该条件
  *
  * @see com.minicoze.server.conversation.service.AgentTraceQueryService
  */
@@ -62,6 +62,16 @@ public class AgentTraceEntity {
      */
     private Integer toolFailedCount;
     private Integer referenceCount;
+    /**
+     * 思考 token 数（推理模型）。与 completionTokens 分开记：
+     * 推理模型把思考算进输出预算，合并后就分不清「正文被打断」还是「预算被思考吃光」。
+     */
+    private Integer reasoningTokens;
+    /**
+     * 结束原因：stop / length / tool_limit 等。
+     * length 表示被 max_tokens 截断；NULL 表示历史数据没有该信息。
+     */
+    private String finishReason;
 
     /** 首字耗时（毫秒） */
     private Integer firstTokenMs;
@@ -206,6 +216,22 @@ public class AgentTraceEntity {
 
     public void setToolFailedCount(Integer toolFailedCount) {
         this.toolFailedCount = toolFailedCount;
+    }
+
+    public Integer getReasoningTokens() {
+        return reasoningTokens;
+    }
+
+    public void setReasoningTokens(Integer reasoningTokens) {
+        this.reasoningTokens = reasoningTokens;
+    }
+
+    public String getFinishReason() {
+        return finishReason;
+    }
+
+    public void setFinishReason(String finishReason) {
+        this.finishReason = finishReason;
     }
 
     public Integer getReferenceCount() {

@@ -42,7 +42,7 @@ import reactor.core.scheduler.Schedulers;
  *
  * 桩必须让回调真的跑在别的线程上，否则测不出任何问题。
  * 这是一个实际踩过的坑：最初用
- * <pre>{@code .exchangeFunction(r -> Mono.just(ClientResponse.create(...).body(...).build()))}</pre>
+ * {@code .exchangeFunction(r -> Mono.just(ClientResponse.create(...).body(...).build()))}
  * 结果回调在调用线程上同步执行（{@code Mono.just} 是同步发射的），
  * 于是「去掉修复代码」测试依然全绿——假覆盖。
  * 改为 {@code Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())} 后，
@@ -85,7 +85,7 @@ class PythonAgentClientTraceIdTest {
     }
 
     @Test
-    @DisplayName("🔴 护栏：回调必须跑在非调用线程上（否则本类其余用例都是假覆盖）")
+    @DisplayName("护栏：回调必须跑在非调用线程上（否则本类其余用例都是假覆盖）")
     void callbacksRunOffCallerThread() {
         TraceIdContext.bind(TRACE_ID);
 
@@ -104,7 +104,7 @@ class PythonAgentClientTraceIdTest {
     }
 
     @Test
-    @DisplayName("🔴 回调线程上必须能读到 traceId（否则 logback 打出 [traceId=-]）")
+    @DisplayName("回调线程上必须能读到 traceId（否则 logback 打出 [traceId=-]）")
     void traceIdVisibleInsideCallback() {
         TraceIdContext.bind(TRACE_ID);
 
@@ -131,7 +131,7 @@ class PythonAgentClientTraceIdTest {
     }
 
     @Test
-    @DisplayName("🔴 调用线程的 traceId 不能被 withTrace 的清理误删")
+    @DisplayName("调用线程的 traceId 不能被 withTrace 的清理误删")
     void callerThreadContextPreserved() {
         TraceIdContext.bind(TRACE_ID);
 
@@ -216,7 +216,7 @@ class PythonAgentClientTraceIdTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> client(failing).run(new AgentRunRequestDTO(null, 30, null), event -> { }));
 
-        // 🔴 未分类异常必须是 50201，不能是 50401。曾经 translate 的兜底分支
+        // 未分类异常必须是 50201，不能是 50401。曾经 translate 的兜底分支
         //    把所有未知异常都判成「超时」，症状是把排查方向指向「下游慢」，与真因无关。
         assertEquals(ErrorCode.UPSTREAM_ERROR.getCode(), ex.getCode(),
                 "未分类异常不能被误判成超时（50401），会指错排查方向");
@@ -230,7 +230,7 @@ class PythonAgentClientTraceIdTest {
      * 没有这一条，把兜底分支整个删掉也能让上面那条通过——那就成了另一种假覆盖。
      */
     @Test
-    @DisplayName("🔴 真正的超时仍必须是 50401（收窄兜底不能把真超时一起改掉）")
+    @DisplayName("真正的超时仍必须是 50401（收窄兜底不能把真超时一起改掉）")
     void realTimeoutMapsToGatewayTimeout() {
         TraceIdContext.bind(TRACE_ID);
 

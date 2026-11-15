@@ -60,7 +60,7 @@ class KnowledgeBaseAdapterTest {
     }
 
     @Test
-    @DisplayName("🔴 空/ null 入参直接短路，绝不透传给核心 B（防查全量）")
+    @DisplayName("空/ null 入参直接短路，绝不透传给核心 B（防查全量）")
     void emptyIdsShortCircuit() {
         QueryStub stub = new QueryStub();
         KnowledgeBaseAdapter adapter = adapterWith(stub);
@@ -140,7 +140,7 @@ class KnowledgeBaseAdapterTest {
         BusinessException thrown = assertThrows(BusinessException.class,
                 () -> adapterWith(stub).listBases(List.of(1L)));
 
-        // 🔴 必须同一个实例：吞掉再 new 一个会丢失原始堆栈与错误码语义
+        // 必须同一个实例：吞掉再 new 一个会丢失原始堆栈与错误码语义
         assertSame(tooMany, thrown);
     }
 }

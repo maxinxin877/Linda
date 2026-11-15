@@ -65,6 +65,28 @@ public interface TraceService {
                    Long modelId, String modelName,
                    String errorCode, String errorMessage);
 
+    /**
+     * 收尾，并额外记录思考 token 与结束原因。
+     *
+     * 为什么要落这两列：推理模型的思考过程与正文共用 max_tokens，长推理会把预算吃光，
+     * finish_reason 变成 length 而正文为空。此前 agent_trace 只记 status=SUCCEEDED，
+     * 链路页完全看不出这一轮被截断了，只能靠 first_token_ms 是否等于 duration_ms 去猜。
+     *
+     * 沿用重载而不是改签名：参数越来越多，改签名会让所有调用点与测试桩一起改。
+     *
+     * @param reasoningTokens 思考 token 数；老路径不传时记 0
+     * @param finishReason    结束原因。null 表示未知（历史数据或调用方不提供），
+     *                        不能填 stop —— 那会把老数据伪装成「正常结束且未截断」
+     */
+    boolean finish(String traceId, String status,
+                   Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                   Integer llmCallCount, Integer toolCallCount, Integer toolFailedCount,
+                   Integer referenceCount,
+                   Integer firstTokenMs, Integer durationMs,
+                   Long modelId, String modelName,
+                   String errorCode, String errorMessage,
+                   Integer reasoningTokens, String finishReason);
+
     /** 中断：RUNNING → ABORTED。幂等 */
     boolean abort(String traceId, Long userId);
 }

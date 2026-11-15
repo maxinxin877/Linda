@@ -1,5 +1,8 @@
 # miniCoze/.gitignore —— 仓库级忽略规则
 
+# 本地记忆/助手产生的临时目录，不入库
+.memsearch/
+
 # 前端依赖与产物
 node_modules/
 dist/
@@ -27,6 +30,12 @@ venv/
 # 日志
 logs/
 *.log
+# 重定向日志的 stderr 半（`cmd > x.log 2> x.log.err` 产出），
+# `*.log` 匹配不到它，曾经把 vite 的 err 文件带进待提交列表
+*.log.err
+
+# 本地起服务留下的 pid 文件
+*.pid
 
 # Maven Wrapper 自动下载产物（mvnw/mvnw.cmd 与 wrapper.properties 必须提交）
 .mvn/wrapper/maven-wrapper.jar
@@ -77,6 +86,15 @@ e2e-cert.pem
 # 脚本如确需共享，请单独放到 docs/ 或用 Gist，不要整目录提交
 perf/
 
+# Agent 调试中途产物（临时 SQL/脚本、抓包原文、启动日志、验证截图），不入库
+_*.sql
+_*.py
+_*.json
+_*.txt
+_*.err
+_*.log
+browser-screenshots/
+
 # 审计/联调过程文档（docs/28-35）按团队约定保留本地，不入库
 docs/28-*.md
 docs/29-*.md
@@ -102,3 +120,7 @@ tmp/
 
 # 前端依赖锁文件：本机生成，不随仓库分发（依赖版本以 package.json 为准）
 minicoze-web/pnpm-lock.yaml
+
+# 本地学习/教程页面（learn/）与其校验脚本，属个人工具，不入公共仓库
+learn/
+verify.mjs

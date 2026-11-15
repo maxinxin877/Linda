@@ -36,10 +36,11 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
      */
     @Select("""
             SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
-                   last_trace_id, deleted_at
+                   last_trace_id, deleted_at, archived_at
             FROM conversation c
             WHERE c.user_id = #{userId}
               AND c.deleted_at IS NULL
+              AND c.archived_at IS NULL
               AND c.is_preview = FALSE
               AND (CAST(#{agentId} AS BIGINT) IS NULL OR c.agent_id = CAST(#{agentId} AS BIGINT))
               AND EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id)
@@ -63,6 +64,7 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
             SELECT COUNT(*) FROM conversation c
             WHERE c.user_id = #{userId}
               AND c.deleted_at IS NULL
+              AND c.archived_at IS NULL
               AND c.is_preview = FALSE
               AND (CAST(#{agentId} AS BIGINT) IS NULL OR c.agent_id = CAST(#{agentId} AS BIGINT))
               AND EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id)
@@ -77,7 +79,7 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
      */
     @Select("""
             SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
-                   last_trace_id, deleted_at
+                   last_trace_id, deleted_at, archived_at
             FROM conversation
             WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NULL
             """)
@@ -98,7 +100,7 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
      */
     @Select("""
             SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
-                   last_trace_id, deleted_at
+                   last_trace_id, deleted_at, archived_at
             FROM conversation
             WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NULL
             FOR UPDATE
@@ -120,9 +122,59 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
               @Param("traceId") String traceId,
               @Param("now") java.time.LocalDateTime now);
 
-    /** 软删（归档）。幂等：已软删的再删一次仍返回 1 */
-    @Update("UPDATE conversation SET deleted_at = #{now} WHERE id = #{id} AND deleted_at IS NULL")
-    int softDelete(@Param("id") Long id, @Param("now") java.time.LocalDateTime now);
+    /**
+     * 归档：写 archived_at，**不动 deleted_at**。
+     *
+     * 此前这里是软删（写 deleted_at），与回收站共用一个字段 —— 后果是用户点「归档」，
+     * 会话直接出现在回收站里，两个入口指向同一批数据。
+     *
+     * 幂等：已归档的会话再归档一次不刷新时间戳（archived_at IS NULL 是条件），
+     * 否则用户反复点击会把「归档时间」一直往后推，按时间排序就乱了。
+     */
+    @Update("""
+            UPDATE conversation
+            SET archived_at = #{now}
+            WHERE id = #{id} AND archived_at IS NULL AND deleted_at IS NULL
+            """)
+    int archive(@Param("id") Long id, @Param("now") java.time.LocalDateTime now);
+
+    /** 取消归档。幂等：未归档的取消一次返回 0，由上层当作成功 */
+    @Update("""
+            UPDATE conversation
+            SET archived_at = NULL
+            WHERE id = #{id} AND archived_at IS NOT NULL
+            """)
+    int unarchive(@Param("id") Long id);
+
+    /**
+     * 归档列表。必须带 agentId —— 按需求方口径，每个用户有自己的 Agent，
+     * 归档列表是「某个 Agent 下的归档会话」，不提供跨 Agent 的全量查询。
+     *
+     * 同时排除已删除的：会话先归档后删除时，它属于回收站而不是归档列表。
+     */
+    @Select("""
+            SELECT * FROM conversation
+            WHERE user_id = #{userId} AND agent_id = #{agentId}
+              AND archived_at IS NOT NULL
+              AND deleted_at IS NULL
+              AND is_preview = FALSE
+            ORDER BY archived_at DESC, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<ConversationEntity> selectArchived(@Param("userId") Long userId,
+                                            @Param("agentId") Long agentId,
+                                            @Param("limit") int limit,
+                                            @Param("offset") long offset);
+
+    /** 归档总数。条件必须与 {@link #selectArchived} 逐条一致，否则分页页数会漂 */
+    @Select("""
+            SELECT COUNT(*) FROM conversation
+            WHERE user_id = #{userId} AND agent_id = #{agentId}
+              AND archived_at IS NOT NULL
+              AND deleted_at IS NULL
+              AND is_preview = FALSE
+            """)
+    long countArchived(@Param("userId") Long userId, @Param("agentId") Long agentId);
 
     /**
      * 移入回收站：写删除时间与删除人。
@@ -140,6 +192,25 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
     int moveToRecycleBin(@Param("id") Long id,
                          @Param("userId") Long userId,
                          @Param("now") java.time.LocalDateTime now);
+
+    /**
+     * 按 agentId 批量移入回收站（Agent 被删除时级联处理它的全部会话）。
+     *
+     * 三个要点：
+     * - 只处理 deleted_at IS NULL 的行：已在回收站的不重复写时间戳，
+     *   已恢复的会话也不会被这条误删
+     * - deleted_by 取 agent 的创建者：能删 Agent 的人就是会话的主人，
+     *   这里不按 user_id 过滤，因为调用方已在校验过 Agent 归属
+     * - 不带 purge_scheduled_at：走正常的保留期流程，不做特殊加速
+     */
+    @Update("""
+            UPDATE conversation
+            SET deleted_at = #{now}, deleted_by = #{userId}
+            WHERE agent_id = #{agentId} AND deleted_at IS NULL
+            """)
+    int moveAllToRecycleBinByAgent(@Param("agentId") Long agentId,
+                                   @Param("userId") Long userId,
+                                   @Param("now") java.time.LocalDateTime now);
 
     /**
      * 恢复。必须带 user_id 防越权。
@@ -241,4 +312,46 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
      */
     @Delete("DELETE FROM conversation WHERE id = #{id}")
     int purgeById(@Param("id") Long id);
+
+    /**
+     * 回写压缩摘要。
+     *
+     * 带条件更新，不用无脑覆盖：两个请求可能同时触发压缩，
+     * 后写的会把先写的摘要盖掉，而先写的那份对应的摘要边界（summary_until_seq）
+     * 可能已经更大——覆盖后摘要与边界就对不上了。
+     *
+     * 条件：只允许在「从未压缩过」或「新边界比旧边界更大」时写入。
+     * 这样并发下只有覆盖范围更大的那份能落库，不会回退。
+     */
+    @Update("""
+            UPDATE conversation
+            SET summary = #{summary},
+                summary_until_seq = #{untilSeq},
+                summary_at = #{now},
+                updated_at = #{now}
+            WHERE id = #{id}
+              AND deleted_at IS NULL
+              AND (summary_until_seq IS NULL OR summary_until_seq < #{untilSeq})
+            """)
+    int writeSummary(@Param("id") Long id,
+                     @Param("summary") String summary,
+                     @Param("untilSeq") int untilSeq,
+                     @Param("now") java.time.LocalDateTime now);
+
+    /**
+     * 只读摘要两列，供上下文组装使用。
+     *
+     * 不返回整个实体：组装上下文在流式线程里跑，没必要把软删、预览、
+     * 回收站那一堆字段一起查回来。
+     */
+    @Select("""
+            SELECT summary AS summary, summary_until_seq AS summaryUntilSeq
+            FROM conversation
+            WHERE id = #{id} AND deleted_at IS NULL
+            """)
+    ConversationSummary selectSummary(@Param("id") Long id);
+
+    /** 摘要投影。字段为 null 表示该会话从未压缩过。 */
+    record ConversationSummary(String summary, Integer summaryUntilSeq) {
+    }
 }

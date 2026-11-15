@@ -46,7 +46,7 @@ class KnowledgeBaseRealDbTest {
     private KnowledgeBaseAdapter adapter;
 
     @Test
-    @DisplayName("🔴 真实库：DISABLED 库必须被过滤，只返回 ACTIVE")
+    @DisplayName("真实库：DISABLED 库必须被过滤，只返回 ACTIVE")
     void disabledIsFiltered() {
         List<KnowledgeBaseMeta> bases = adapter.listBases(List.of(KB_ACTIVE, KB_DISABLED, KB_MISSING));
 

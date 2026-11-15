@@ -141,7 +141,10 @@ docker compose down            # 保留数据卷；加 -v 会删除 pgdata
 
 - **脚本目录**：`minicoze-server/src/main/resources/db/migration/`，命名 `V{版本号}__{小写描述}.sql`（如 `V1.4__create_conversation_table.sql`）。
 - **启动即迁移**：后端启动时自动执行未应用的脚本，版本与 checksum 记录在 `flyway_schema_history` 表；**已执行脚本不可再修改**，改了会导致启动校验失败。
-- **版本号分配**：团队已拍板「**一人一个专属版本号**」，见 [docs/08-后端包结构与命名规范.md](docs/08-后端包结构与命名规范.md) §6.1 的团队版本号表。**禁止占用他人版本号。** 同模块追加脚本用三位序号（`V1.4.1`）。
+- **版本号分配**：一期为「**一人一个专属版本号**」，见 [docs/08-后端包结构与命名规范.md](docs/08-后端包结构与命名规范.md) §6.1 的团队版本号表。**禁止占用他人版本号。** 同模块追加脚本用三位序号（`V1.4.1`）。
+- **二期号段（2026-11-12 组长定案）**：凡涉及**表 / 字段的创建或修改**，版本号**一律用 `2` 开头**，一期 `V1.x` 冻结。号段 `V2.0.x`~`V2.9.x` 按模块固定（核心 A=`V2.0.x` … 基础 D=`V2.9.x`），模块内 `V2.2.1`→`V2.2.2` 顺序递增，**不跳号、不占别人的号**。详见 §6.1.2。
+  - 二期脚本一律写成**幂等**：`ADD COLUMN IF NOT EXISTS` / `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`。
+  - **已执行过的脚本禁止改名**（含 `V1.x` → `V2.x`），否则 Flyway 报 `Detected applied migration not resolved locally` 并拒绝启动。
 - **当前只有基线** `V0__baseline.sql`（版本号刻意用 V0，骨架期不含业务表，仅 `SELECT 1` 打通链路）。业务表由各模块负责人按自己的专属版本号拆分提交，**禁止手工连库改表**。
 - **建表规范**：一律遵守团队数据库强制规范 —— BIGINT 雪花主键（应用层生成，DB 不自增）、`TIMESTAMP` 不写精度、软删字段统一 `deleted_at`、普通索引用部分索引带 `WHERE deleted_at IS NULL`、**禁 `ON DELETE CASCADE`**、枚举用 `VARCHAR + CHECK` 不用 PG ENUM、BIGINT 出参序列化为字符串。
 - **开关**：`FLYWAY_ENABLED`（默认 `true`）。置 `false` 时后端不连库做迁移、可在数据库不可用时启动（纯前端联调，已实测）；生产必须为 `true`。
