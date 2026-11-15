@@ -129,6 +129,48 @@ class ModelConfigServiceImplTest {
     }
 
     @Test
+    @DisplayName("新建：vision / video 是不带维度的独立类型（不再挂在 chat 名下）")
+    void createShouldAcceptVisionAndVideoWithoutDim() {
+        when(modelProviderMapper.selectAliveByCode("volcengine"))
+                .thenReturn(provider("volcengine", "火山引擎（方舟）", "active"));
+        when(baseUrlValidator.validate(any(), anyString())).thenReturn(null);
+        when(modelConfigMapper.countNameConflict(anyLong(), anyString(), eq(0L))).thenReturn(0L);
+        when(apiKeyCryptoService.encrypt("sk-12345678"))
+                .thenReturn(new ApiKeyCryptoService.EncryptedApiKey("c", "i", "sk-1****", "fp"));
+        when(modelConfigMapper.insert(any(ModelConfigEntity.class))).thenAnswer(inv -> {
+            ModelConfigEntity entity = inv.getArgument(0);
+            entity.setId(CONFIG_ID);
+            // DB 的 ck_model_config_embedding_dim 要求 chat/vision/video 的维度必须为 NULL
+            assertThat(entity.getEmbeddingDim()).isNull();
+            assertThat(entity.getEmbeddingDims()).isNull();
+            return 1;
+        });
+
+        ModelConfigVO vision = service.create(new ModelConfigCreateDTO("volcengine", "视觉模型",
+                "doubao-seed-1-6-250615", "vision", null, null, null, "sk-12345678", null), USER_ID);
+        ModelConfigVO video = service.create(new ModelConfigCreateDTO("volcengine", "视频模型",
+                "doubao-seedance-1-0-pro-250528", "video", null, null, null, "sk-12345678", null), USER_ID);
+
+        assertThat(vision.modelType()).isEqualTo("vision");
+        assertThat(vision.embeddingDim()).isNull();
+        assertThat(video.modelType()).isEqualTo("video");
+        assertThat(video.embeddingDim()).isNull();
+    }
+
+    @Test
+    @DisplayName("新建：vision 带 embeddingDim → 40000（维度是 embedding 的专属契约）")
+    void createShouldRejectVisionWithDim() {
+        when(modelProviderMapper.selectAliveByCode("volcengine"))
+                .thenReturn(provider("volcengine", "火山引擎（方舟）", "active"));
+
+        assertThatThrownBy(() -> service.create(new ModelConfigCreateDTO("volcengine", "视觉模型",
+                "doubao-seed-1-6-250615", "vision", 1024, null, null, "sk-12345678", null), USER_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
+    }
+
+    @Test
     @DisplayName("新建：重名 → 44006")
     void createShouldRejectDuplicateName() {
         when(modelProviderMapper.selectAliveByCode("deepseek")).thenReturn(provider("deepseek", "DeepSeek", "active"));
