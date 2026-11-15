@@ -50,7 +50,9 @@ class LlmNodeExecutorTest {
         data.put("userPrompt", "hello");
         node.setData(data);
 
-        String output = executor.execute(node, "{}", "trace-test");
+        // execute 新增了 agentId 参数（工作流 LLM 节点回传 usage 时需要它做归属）。
+        // 本用例传 null：它验的是「按 modelConfigId 加载凭据」，agentId 不参与该路径。
+        String output = executor.execute(node, "{}", "trace-test", null);
 
         verify(modelGateway).credentials(1900000000000002001L);
         @SuppressWarnings("unchecked")
