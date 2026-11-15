@@ -5,6 +5,7 @@ import type { ToolArgs, ToolResult } from '../../types/plugin';
 import { errorTextOf, errorTypeOf } from '../../utils/errorType';
 import { safeStringify, truncateText } from '../../utils/truncateText';
 import { message } from '../../utils/message';
+import JsonViewer from './JsonViewer';
 
 const { Text } = Typography;
 
@@ -26,6 +27,8 @@ function DataBlock({ data }: { data: unknown }) {
 
   const text = safeStringify(data, 2);
   const shown = expanded ? { text, truncated: false, omitted: 0 } : truncateText(text, RESULT_MAX_CHARS);
+  // 执行成功给的是对象，走 JSON 视图；工具报错时 data 常常就是一段中文文本，那种仍按纯文本截断
+  const isStructured = data !== null && typeof data === 'object';
 
   const copy = () => {
     navigator.clipboard.writeText(text).then(
@@ -36,32 +39,36 @@ function DataBlock({ data }: { data: unknown }) {
 
   return (
     <div>
-      <pre
-        style={{
-          margin: 0,
-          padding: token.paddingSM,
-          maxHeight: expanded ? 480 : 240,
-          overflow: 'auto',
-          background: token.colorFillQuaternary,
-          borderRadius: token.borderRadius,
-          fontSize: token.fontSizeSM
-        }}
-      >
-        {shown.text}
-      </pre>
+      {isStructured ? (
+        <JsonViewer value={data} maxHeight={240} />
+      ) : (
+        <pre
+          style={{
+            margin: 0,
+            padding: token.paddingSM,
+            maxHeight: expanded ? 480 : 240,
+            overflow: 'auto',
+            background: token.colorFillQuaternary,
+            borderRadius: token.borderRadius,
+            fontSize: token.fontSizeSM
+          }}
+        >
+          {shown.text}
+        </pre>
+      )}
       <Space size={token.marginXS} style={{ marginTop: token.marginXXS }}>
-        {shown.truncated && (
+        {!isStructured && shown.truncated && (
           <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setExpanded(true)}>
             展开全部（还有 {shown.omitted} 字符未显示）
           </Button>
         )}
-        {expanded && text.length > RESULT_MAX_CHARS && (
+        {!isStructured && expanded && text.length > RESULT_MAX_CHARS && (
           <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setExpanded(false)}>
             收起
           </Button>
         )}
         <Button type="link" size="small" style={{ padding: 0 }} onClick={copy}>
-          复制{shown.truncated ? '完整结果' : ''}
+          复制{!isStructured && shown.truncated ? '完整结果' : ''}
         </Button>
       </Space>
     </div>
@@ -138,7 +145,7 @@ function ToolResultView({ result, requestError, sentArgs }: ToolResultViewProps)
             {
               key: 'sent',
               label: '本次发送的入参',
-              children: <pre style={{ margin: 0 }}>{JSON.stringify(sentArgs, null, 2)}</pre>
+              children: <JsonViewer value={sentArgs} maxHeight={240} />
             }
           ]}
         />
