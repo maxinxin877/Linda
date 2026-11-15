@@ -117,3 +117,7 @@ tmp/
 
 # 前端依赖锁文件：本机生成，不随仓库分发（依赖版本以 package.json 为准）
 minicoze-web/pnpm-lock.yaml
+
+# 本地学习/教程页面（learn/）与其校验脚本，属个人工具，不入公共仓库
+learn/
+verify.mjs
