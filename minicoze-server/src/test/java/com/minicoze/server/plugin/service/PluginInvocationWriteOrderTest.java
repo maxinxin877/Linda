@@ -23,6 +23,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.plugin.entity.PluginInvocationEntity;
 import com.minicoze.server.plugin.entity.PluginToolEntity;
@@ -55,11 +56,14 @@ class PluginInvocationWriteOrderTest {
     @Mock
     private PluginInvocationMapper invocationMapper;
 
+    @Mock
+    private AgentMapper agentMapper;
+
     private PluginServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper,
+        service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper, agentMapper,
                 new ObjectMapper());
     }
 

@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.minicoze.server.agent.entity.AgentEntity;
+import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
@@ -20,6 +22,7 @@ import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
 import com.minicoze.server.plugin.vo.ToolInvokeVO;
+import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
@@ -48,6 +51,7 @@ public class PluginServiceImpl implements PluginService {
     private final PluginMapper pluginMapper;
     private final PluginToolMapper toolMapper;
     private final PluginInvocationMapper invocationMapper;
+    private final AgentMapper agentMapper;
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
 
@@ -65,11 +69,26 @@ public class PluginServiceImpl implements PluginService {
             "math_calculator"
     );
 
+    /**
+     * 内置插件占用的命名空间（plugin.code 前缀）。
+     *
+     * 🔴 为什么要拦：插件 code 会成为工具名的前缀（{@code code__tool}），
+     * 而工作流/Agent 侧解析工具是**按全局 toolCode 查**的。任何登录用户都能
+     * POST /plugins 造一个 code 为 {@code system_xx} 的插件，再挂上同名工具，
+     * 就能冒充内置工具抢占解析结果 —— 这属于越权写入平台命名空间。
+     * 一期内置目录由迁移脚本维护，用户侧只允许使用自有前缀。
+     */
+    private static final List<String> RESERVED_PLUGIN_CODE_PREFIXES = Arrays.asList(
+            "system", "weather", "search", "http", "math"
+    );
+
     public PluginServiceImpl(PluginMapper pluginMapper, PluginToolMapper toolMapper,
-                             PluginInvocationMapper invocationMapper, ObjectMapper objectMapper) {
+                             PluginInvocationMapper invocationMapper, AgentMapper agentMapper,
+                             ObjectMapper objectMapper) {
         this.pluginMapper = pluginMapper;
         this.toolMapper = toolMapper;
         this.invocationMapper = invocationMapper;
+        this.agentMapper = agentMapper;
         this.objectMapper = objectMapper;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(3000);
@@ -81,6 +100,9 @@ public class PluginServiceImpl implements PluginService {
 
     @Override
     public PluginDetailVO createPlugin(CreatePluginRequestDTO request) {
+        // 归属校验①：内置命名空间是平台保留资源，用户侧不得占用/冒充
+        assertPluginCodeNotReserved(request.getCode());
+
         Long count = pluginMapper.selectCount(new LambdaQueryWrapper<PluginEntity>()
                 .eq(PluginEntity::getCode, request.getCode()));
         if (count > 0) throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT, "插件 code 已存在");
@@ -102,6 +124,9 @@ public class PluginServiceImpl implements PluginService {
     public List<PluginVO> listPlugins(String keyword) {
         LambdaQueryWrapper<PluginEntity> wrapper = new LambdaQueryWrapper<PluginEntity>()
                 .isNull(PluginEntity::getDeletedAt)
+                // 归属校验②：禁用插件不进列表 —— 状态是平台侧的可见性开关，
+                // 不过滤会让「已下线」的插件继续被任何用户看到并尝试调用
+                .eq(PluginEntity::getStatus, "active")
                 .orderByDesc(PluginEntity::getCreatedAt);
         if (keyword != null && !keyword.trim().isEmpty()) {
             wrapper.like(PluginEntity::getName, keyword.trim());
@@ -190,6 +215,11 @@ public class PluginServiceImpl implements PluginService {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 格式非法: " + pluginId);
         }
 
+        // 归属校验③：agentId 由请求方自带，HTTP 入口处是用户可任意填的。
+        // 不校验就等于「谁都能拿别人的 Agent 身份写工具流水」，审计与配额统计全部失真。
+        // 必须在 insert 流水之前校验，否则一条越权请求还会留下一条脏流水。
+        assertAgentOwnedByCurrentUser(agentIdVal);
+
         long startTime = System.currentTimeMillis();
         PluginInvocationEntity invocation = new PluginInvocationEntity();
         invocation.setPluginId(pluginIdVal);
@@ -207,6 +237,7 @@ public class PluginServiceImpl implements PluginService {
             PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
                     .eq(PluginToolEntity::getPluginId, pluginIdVal)
                     .eq(PluginToolEntity::getCode, toolCode)
+                    .eq(PluginToolEntity::getStatus, "active")
                     .isNull(PluginToolEntity::getDeletedAt));
             if (tool == null) throw new BusinessException(ErrorCode.NOT_FOUND, "该插件下工具不存在");
 
@@ -388,6 +419,55 @@ public class PluginServiceImpl implements PluginService {
         return str.length() > maxLength ? str.substring(0, maxLength) : str;
     }
 
+    /**
+     * 校验 {@code agentId} 属于当前登录用户。
+     *
+     * <p>背景：{@code /tools/{pluginId}/{toolCode}/invoke} 的 agentId 来自请求体，
+     * 服务端此前完全照单接收。任何登录用户都能带上别人的 agentId 调用工具，
+     * 造成两类后果：插件流水把消耗记到别人的 Agent 上（统计失真），
+     * 以及「以为在替某个 Agent 执行」的越权错觉。
+     *
+     * <p>放行规则：
+     * <ul>
+     *   <li>agentId 为空 —— 不涉及 Agent 归因，无需校验；</li>
+     *   <li>当前线程没有用户身份（工作流运行线程、内部服务通道的进程内调用）——
+     *       这类调用不经过 HTTP 边界，agentId 不是外部可控输入，按可信路径处理；</li>
+     *   <li>有用户身份 —— 必须是该 Agent 的创建者，否则 40300。</li>
+     * </ul>
+     */
+    private void assertAgentOwnedByCurrentUser(Long agentId) {
+        if (agentId == null) return;
+
+        Long currentUserId = currentUserIdOrNull();
+        if (currentUserId == null) return;
+
+        AgentEntity agent = agentMapper.selectActiveById(agentId);
+        if (agent == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "agent 不存在: " + agentId);
+        }
+        if (!currentUserId.equals(agent.getCreatedBy())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权以该 agent 身份调用工具");
+        }
+    }
+
+    /**
+     * 当前请求的用户 id；无用户身份（未登录、后台线程、内部服务通道）返回 null。
+     *
+     * 与 {@link CurrentUserHolder#requireUserId()} 的区别：那是「必须登录」的硬校验，
+     * 这里只是给归属判断取一个可选身份，不能因为拿不到就抛 401
+     * —— 工作流运行线程本来就没有 SecurityContext。
+     */
+    private Long currentUserIdOrNull() {
+        if (CurrentUserHolder.isInternalService()) return null;
+        String principal = CurrentUserHolder.currentUsername();
+        if (principal == null || principal.isBlank()) return null;
+        try {
+            return Long.valueOf(principal);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private PluginToolEntity requireTool(String pluginId, String toolId) {
         if (pluginId == null || pluginId.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 不能为空");
         if (toolId == null || toolId.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "toolId 不能为空");
@@ -397,6 +477,7 @@ public class PluginServiceImpl implements PluginService {
             tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
                     .eq(PluginToolEntity::getPluginId, Long.valueOf(pluginId))
                     .eq(PluginToolEntity::getId, Long.valueOf(toolId))
+                    .eq(PluginToolEntity::getStatus, "active")
                     .isNull(PluginToolEntity::getDeletedAt));
         } catch (NumberFormatException e) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 或 toolId 格式非法");
@@ -430,10 +511,32 @@ public class PluginServiceImpl implements PluginService {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 格式非法");
         }
         PluginEntity entity = pluginMapper.selectById(id);
-        if (entity == null || entity.getDeletedAt() != null) {
+        // 归属校验②：已删除/已禁用一律按「不存在」处理，不向调用方区分
+        // 「没有这个插件」和「这个插件被平台下线了」，避免探测平台配置状态
+        if (entity == null || entity.getDeletedAt() != null || !"active".equals(entity.getStatus())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "插件不存在");
         }
         return entity;
+    }
+
+    /**
+     * 拒绝占用内置插件命名空间。
+     *
+     * 命中规则：code 等于保留字，或以「保留字_ / 保留字__」开头。
+     * 例如 {@code system}、{@code system_evil}、{@code system__shadow} 全部拒绝，
+     * 而 {@code systematic} 这种恰好同前缀的普通名字仍然放行。
+     */
+    private void assertPluginCodeNotReserved(String code) {
+        if (code == null || code.isBlank()) return;
+        String normalized = code.trim().toLowerCase();
+        for (String prefix : RESERVED_PLUGIN_CODE_PREFIXES) {
+            if (normalized.equals(prefix)
+                    || normalized.startsWith(prefix + "_")
+                    || normalized.startsWith(prefix + "__")) {
+                throw new BusinessException(ErrorCode.FORBIDDEN,
+                        "插件 code 使用了平台保留命名空间: " + prefix + "，请换一个前缀");
+            }
+        }
     }
 
     private PluginVO toVO(PluginEntity entity) {
