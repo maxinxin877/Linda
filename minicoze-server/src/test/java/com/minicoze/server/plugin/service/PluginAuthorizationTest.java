@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Collections;
+import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +30,7 @@ import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
 import com.minicoze.server.plugin.entity.PluginEntity;
 import com.minicoze.server.plugin.entity.PluginInvocationEntity;
+import com.minicoze.server.plugin.entity.PluginToolEntity;
 import com.minicoze.server.plugin.mapper.PluginInvocationMapper;
 import com.minicoze.server.plugin.mapper.PluginMapper;
 import com.minicoze.server.plugin.mapper.PluginToolMapper;
@@ -143,5 +145,60 @@ class PluginAuthorizationTest {
 
         assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND);
         verify(invocationMapper).insert(any(PluginInvocationEntity.class));
+    }
+
+    // ==================== toolCode 反查归属插件 ====================
+
+    private PluginToolEntity tool(long pluginId, String code) {
+        PluginToolEntity t = new PluginToolEntity();
+        t.setId(pluginId + 1);
+        t.setPluginId(pluginId);
+        t.setCode(code);
+        t.setStatus("active");
+        return t;
+    }
+
+    private PluginEntity plugin(long id, String code, String status) {
+        PluginEntity p = new PluginEntity();
+        p.setId(id);
+        p.setCode(code);
+        p.setStatus(status);
+        return p;
+    }
+
+    @Test
+    @DisplayName("🔴 同名工具挂在多个插件下：直接报错，不再随机挑一个")
+    void rejectsAmbiguousToolCode() {
+        when(toolMapper.selectList(any()))
+                .thenReturn(List.of(tool(11L, "get_weather"), tool(22L, "get_weather")));
+        when(pluginMapper.selectBatchIds(any()))
+                .thenReturn(List.of(plugin(22L, "weather_02", "active"), plugin(11L, "weather", "active")));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.getPluginIdByToolCode("get_weather"));
+
+        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.PARAM_INVALID);
+        assertThat(ex.getMessage()).contains("同时存在");
+    }
+
+    @Test
+    @DisplayName("唯一候选时按插件 id 返回")
+    void resolvesUniqueToolCode() {
+        when(toolMapper.selectList(any())).thenReturn(List.of(tool(11L, "get_weather")));
+        when(pluginMapper.selectBatchIds(any())).thenReturn(List.of(plugin(11L, "weather", "active")));
+
+        assertThat(service.getPluginIdByToolCode("get_weather")).isEqualTo(11L);
+    }
+
+    @Test
+    @DisplayName("工具所属插件已下线时按不存在处理")
+    void rejectsToolUnderDisabledPlugin() {
+        when(toolMapper.selectList(any())).thenReturn(List.of(tool(11L, "get_weather")));
+        when(pluginMapper.selectBatchIds(any())).thenReturn(List.of(plugin(11L, "weather", "disabled")));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.getPluginIdByToolCode("get_weather"));
+
+        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND);
     }
 }

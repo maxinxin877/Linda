@@ -41,6 +41,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -350,16 +351,23 @@ public class PluginServiceImpl implements PluginService {
         PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
                 .eq(PluginToolEntity::getPluginId, pluginId)
                 .eq(PluginToolEntity::getCode, fullToolCode)
+                .eq(PluginToolEntity::getStatus, "active")
                 .isNull(PluginToolEntity::getDeletedAt)
                 .last("LIMIT 1"));
 
         if (tool == null && !toolCode.contains("__")) {
+            // 🔴 必须显式排序再 LIMIT 1：原来的写法在「code 恰好等于 toolCode」
+            // 和「code 以 toolCode__ 开头」同时命中时，返回哪条由数据库决定，
+            // 同一个工作流两次运行可能解析到不同工具。按 code 升序后
+            // 短名（精确命中）天然排在前面，结果稳定且符合直觉。
             tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
                     .eq(PluginToolEntity::getPluginId, pluginId)
+                    .eq(PluginToolEntity::getStatus, "active")
                     .isNull(PluginToolEntity::getDeletedAt)
                     .and(w -> w.eq(PluginToolEntity::getCode, toolCode)
                             .or()
                             .likeRight(PluginToolEntity::getCode, toolCode + "__"))
+                    .orderByAsc(PluginToolEntity::getCode)
                     .last("LIMIT 1"));
         }
 
@@ -369,14 +377,53 @@ public class PluginServiceImpl implements PluginService {
         return tool.getCode();
     }
 
+    /**
+     * 按 toolCode 反查所属插件。
+     *
+     * <p>原实现是 {@code selectOne + LIMIT 1}：同名工具挂在多个插件下时
+     * （例如 weather 与 weather_02 都可能有 get_weather），返回哪个由数据库
+     * 自由决定，同一次运行两次结果都可能不一样 —— 工具可能被派到另一个插件，
+     * 甚至派到已下线的插件上。
+     *
+     * <p>现在改为：只认「工具与插件都处于 active」的候选，按插件 id 升序稳定排序；
+     * 若确实存在多个候选，直接报错要求调用方带上 pluginId，
+     * 不再替调用方猜一个。
+     */
     @Override
     public Long getPluginIdByToolCode(String toolCode) {
-        PluginToolEntity tool = toolMapper.selectOne(new LambdaQueryWrapper<PluginToolEntity>()
+        if (toolCode == null || toolCode.isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "toolCode 不能为空");
+        }
+
+        List<PluginToolEntity> tools = toolMapper.selectList(new LambdaQueryWrapper<PluginToolEntity>()
                 .eq(PluginToolEntity::getCode, toolCode)
+                .eq(PluginToolEntity::getStatus, "active")
                 .isNull(PluginToolEntity::getDeletedAt)
-                .last("LIMIT 1"));
-        if (tool == null) throw new BusinessException(ErrorCode.NOT_FOUND, "未知工具: " + toolCode);
-        return tool.getPluginId();
+                .orderByAsc(PluginToolEntity::getPluginId));
+        if (CollectionUtils.isEmpty(tools)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "未知工具: " + toolCode);
+        }
+
+        // 过滤掉插件本体已下线/已删除的候选
+        List<Long> pluginIds = tools.stream()
+                .map(PluginToolEntity::getPluginId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+        List<Long> usable = pluginMapper.selectBatchIds(pluginIds).stream()
+                .filter(p -> p.getDeletedAt() == null && "active".equals(p.getStatus()))
+                .map(PluginEntity::getId)
+                .sorted()
+                .collect(Collectors.toList());
+
+        if (usable.isEmpty()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "工具所属插件不存在或已下线: " + toolCode);
+        }
+        if (usable.size() > 1) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "工具 " + toolCode + " 在多个插件下同时存在，请显式指定 pluginId");
+        }
+        return usable.get(0);
     }
 
     // ==================== 【核心E Agent调度内部调用】 ====================
