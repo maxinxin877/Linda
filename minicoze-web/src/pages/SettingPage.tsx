@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Avatar, Button, Segmented, Switch, Tag } from 'antd';
+import { Avatar, Button, Segmented, Switch, Tag, message } from 'antd';
 import {
   ApiOutlined,
   BookOutlined,
@@ -10,8 +10,11 @@ import {
   DesktopOutlined,
   MoonOutlined,
   SunOutlined,
-  UserOutlined
+  UserOutlined,
+  ReloadOutlined,
+  ClockCircleOutlined,
 } from '@ant-design/icons';
+
 import { useAuthStore } from '../store';
 import { useThemeMode } from '../utils/themeProvider';
 import {
@@ -20,190 +23,430 @@ import {
   writeChatFontSize,
   writeReasoningExpanded,
   type ChatFontSize,
-  type ThemeMode
+  type ThemeMode,
 } from '../utils/theme';
+
 import '../styles/SettingsPage.css';
 
-/** 构建时间：Vite 在构建时注入，开发态没有就是 undefined */
-const BUILD_TIME = typeof __BUILD_TIME__ === 'string' ? __BUILD_TIME__ : '开发模式';
+/** Vite 构建时注入；开发环境通常显示「开发模式」 */
+const BUILD_TIME =
+  typeof __BUILD_TIME__ === 'string' ? __BUILD_TIME__ : '开发模式';
 
-type HealthState = 'checking' | 'up' | 'down';
+type HealthState = 'checking' | 'up' | 'down' | 'timeout';
 
-/**
- * 设置页。
- *
- * 只放「影响整个产品行为」的偏好和只读的账号/版本信息。
- * 改昵称头像、改密码这些账号操作留在个人中心，
- * 这里只给一个跳转——同一个动作不该有两个入口。
- */
+const HEALTH_TIMEOUT = 5000;
+
 export default function SettingPage() {
   const navigate = useNavigate();
   const { user } = useAuthStore();
   const { mode, resolved, setMode } = useThemeMode();
 
-  const [fontSize, setFontSize] = useState<ChatFontSize>(() => readChatFontSize());
-  const [reasoningExpanded, setReasoningExpanded] = useState<boolean>(() => readReasoningExpanded());
+  const [fontSize, setFontSize] = useState<ChatFontSize>(
+    () => readChatFontSize(),
+  );
 
-  // 后端连通性：调 /api/health，失败也要如实显示，不假装正常
+  const [reasoningExpanded, setReasoningExpanded] = useState<boolean>(
+    () => readReasoningExpanded(),
+  );
+
   const [health, setHealth] = useState<HealthState>('checking');
   const [healthCheckedAt, setHealthCheckedAt] = useState<string | null>(null);
 
+  // 使用 ref 防止短时间内重复触发健康检查
+  const healthRequestRef = useRef(false);
+
+  /**
+   * 检查后端健康状态
+   * 5 秒内没有响应则判定为超时
+   */
   const checkHealth = useCallback(async () => {
+    if (healthRequestRef.current) return;
+
+    healthRequestRef.current = true;
     setHealth('checking');
+
+    const controller = new AbortController();
+    let isTimeout = false;
+
+    const timeoutId = window.setTimeout(() => {
+      isTimeout = true;
+      controller.abort();
+    }, HEALTH_TIMEOUT);
+
     try {
-      const response = await fetch('/api/health', { credentials: 'include' });
+      const response = await fetch('/api/health', {
+        method: 'GET',
+        credentials: 'include',
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        setHealth('down');
+        return;
+      }
+
       const body = await response.json();
-      setHealth(response.ok && body?.data?.status === 'up' ? 'up' : 'down');
+
+      setHealth(body?.data?.status === 'up' ? 'up' : 'down');
     } catch {
-      setHealth('down');
+      setHealth(isTimeout ? 'timeout' : 'down');
     } finally {
-      setHealthCheckedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
+      window.clearTimeout(timeoutId);
+      healthRequestRef.current = false;
+
+      setHealthCheckedAt(
+        new Date().toLocaleTimeString('zh-CN', {
+          hour12: false,
+        }),
+      );
     }
   }, []);
 
+  // 页面首次进入时自动检查
   useEffect(() => {
     void checkHealth();
   }, [checkHealth]);
 
-  const onFontSizeChange = (value: ChatFontSize) => {
-    setFontSize(value);
-    writeChatFontSize(value);
-    // 字号通过 html 属性切变量，对话页无需重挂载即可跟随
-    document.documentElement.setAttribute('data-chat-font', value);
-  };
-
-  // 首屏把已保存的字号同步到 DOM，避免进对话页才生效
+  // 同步字号到 DOM，让对话页无需重新挂载即可响应
   useEffect(() => {
     document.documentElement.setAttribute('data-chat-font', fontSize);
   }, [fontSize]);
 
+  // 主题切换
+  const onThemeChange = (value: ThemeMode) => {
+    setMode(value);
+    message.success('主题偏好已更新');
+  };
+
+  // 对话字号切换
+  const onFontSizeChange = (value: ChatFontSize) => {
+    setFontSize(value);
+    writeChatFontSize(value);
+    document.documentElement.setAttribute('data-chat-font', value);
+    message.success('对话字号已更新');
+  };
+
+  // 思考过程默认展开
   const onReasoningChange = (checked: boolean) => {
     setReasoningExpanded(checked);
     writeReasoningExpanded(checked);
+    message.success(checked ? '已开启默认展开思考过程' : '已关闭默认展开思考过程');
   };
 
+  const healthConfig = {
+    checking: {
+      label: '正在检查',
+      color: 'processing' as const,
+      icon: <ClockCircleOutlined />,
+      description: '正在请求后端健康检查接口',
+    },
+    up: {
+      label: '连接正常',
+      color: 'success' as const,
+      icon: <CheckCircleFilled />,
+      description: '后端服务当前可以正常响应',
+    },
+    down: {
+      label: '连接失败',
+      color: 'error' as const,
+      icon: <CloseCircleFilled />,
+      description: '无法正常获取后端健康状态',
+    },
+    timeout: {
+      label: '请求超时',
+      color: 'warning' as const,
+      icon: <ClockCircleOutlined />,
+      description: `后端在 ${HEALTH_TIMEOUT / 1000} 秒内没有响应`,
+    },
+  }[health];
+
+  const displayName = user?.nickname || user?.username || '未登录';
+
   return (
-    <div className="settings-page">
+    <div className="settings-page settings-page--enterprise">
+      {/* 页面标题 */}
       <header className="settings-head">
-        <h1 className="settings-title">设置</h1>
-        <p className="settings-subtitle">这些偏好保存在本机，换台设备需要重新设置。</p>
+        <div>
+          <div className="settings-eyebrow">PREFERENCES</div>
+          <h1 className="settings-title">设置</h1>
+          <p className="settings-subtitle">
+            管理产品外观、对话体验和个人偏好
+          </p>
+        </div>
       </header>
 
-      <section className="settings-panel" aria-labelledby="settings-appearance">
-        <h2 className="settings-panel__title" id="settings-appearance">外观</h2>
-
-        <div className="settings-row">
-          <div className="settings-row__text">
-            <span className="settings-row__label">主题</span>
-            <span className="settings-row__hint">
-              {mode === 'system'
-                ? `跟随系统，当前为${resolved === 'dark' ? '夜晚' : '白天'}`
-                : '已固定为当前选择，不再跟随系统'}
-            </span>
-          </div>
-          <Segmented<ThemeMode>
-            className="settings-theme-switch"
-            value={mode}
-            onChange={setMode}
-            options={[
-              { value: 'light', label: '白天', icon: <SunOutlined /> },
-              { value: 'dark', label: '夜晚', icon: <MoonOutlined /> },
-              { value: 'system', label: '跟随系统', icon: <DesktopOutlined /> }
-            ]}
-          />
-        </div>
-      </section>
-
-      <section className="settings-panel" aria-labelledby="settings-chat">
-        <h2 className="settings-panel__title" id="settings-chat">对话</h2>
-
-        <div className="settings-row">
-          <div className="settings-row__text">
-            <span className="settings-row__label">正文字号</span>
-            <span className="settings-row__hint">只影响对话页的回答与消息文字</span>
-          </div>
-          <Segmented<ChatFontSize>
-            value={fontSize}
-            onChange={onFontSizeChange}
-            options={[
-              { value: 'compact', label: '紧凑' },
-              { value: 'comfortable', label: '舒适' }
-            ]}
-          />
-        </div>
-
-        <div className="settings-row">
-          <div className="settings-row__text">
-            <span className="settings-row__label">默认展开思考过程</span>
-            <span className="settings-row__hint">调试 Agent 时能直接看到推理链路，不必每次点开</span>
-          </div>
-          <Switch checked={reasoningExpanded} onChange={onReasoningChange} />
-        </div>
-      </section>
-
-      <section className="settings-panel" aria-labelledby="settings-account">
-        <h2 className="settings-panel__title" id="settings-account">账号</h2>
-
-        <div className="settings-row settings-row--account">
-          <div className="settings-account">
-            <Avatar size={44} src={user?.avatar} icon={<UserOutlined />} />
-            <div className="settings-account__text">
-              <span className="settings-row__label">{user?.nickname || user?.username || '未登录'}</span>
-              <span className="settings-row__hint">{user?.email || '—'}</span>
+      <div className="settings-content">
+        {/* 外观设置 */}
+        <section
+          className="settings-panel"
+          aria-labelledby="settings-appearance"
+        >
+          <div className="settings-panel__heading">
+            <div>
+              <h2 className="settings-panel__title" id="settings-appearance">
+                外观
+              </h2>
+              <p className="settings-panel__description">
+                自定义产品界面的显示方式
+              </p>
             </div>
           </div>
-          <Button onClick={() => navigate('/app/profile')}>个人中心</Button>
-        </div>
-      </section>
 
-      <section className="settings-panel" aria-labelledby="settings-about">
-        <h2 className="settings-panel__title" id="settings-about">关于</h2>
+          <div className="settings-row">
+            <div className="settings-row__text">
+              <span className="settings-row__label">主题模式</span>
+              <span className="settings-row__hint">
+                {mode === 'system'
+                  ? `跟随系统设置，当前显示${resolved === 'dark' ? '深色' : '浅色'}主题`
+                  : mode === 'dark'
+                    ? '当前固定使用深色主题'
+                    : '当前固定使用浅色主题'}
+              </span>
+            </div>
 
-        <div className="settings-row">
-          <div className="settings-row__text">
-            <span className="settings-row__label">后端服务</span>
-            <span className="settings-row__hint">
-              {healthCheckedAt ? `上次检查 ${healthCheckedAt}` : '正在检查…'}
-            </span>
+            <Segmented<ThemeMode>
+              className="settings-theme-switch"
+              value={mode}
+              onChange={onThemeChange}
+              options={[
+                {
+                  value: 'light',
+                  label: (
+                    <span className="settings-segment-label">
+                      <SunOutlined />
+                      白天
+                    </span>
+                  ),
+                },
+                {
+                  value: 'dark',
+                  label: (
+                    <span className="settings-segment-label">
+                      <MoonOutlined />
+                      夜晚
+                    </span>
+                  ),
+                },
+                {
+                  value: 'system',
+                  label: (
+                    <span className="settings-segment-label">
+                      <DesktopOutlined />
+                      跟随系统
+                    </span>
+                  ),
+                },
+              ]}
+            />
           </div>
-          <div className="settings-health">
-            {health === 'checking' && <Tag>检查中</Tag>}
-            {health === 'up' && (
-              <Tag icon={<CheckCircleFilled />} color="success">连接正常</Tag>
-            )}
-            {health === 'down' && (
-              <Tag icon={<CloseCircleFilled />} color="error">连接失败</Tag>
-            )}
-            <Button size="small" onClick={() => void checkHealth()}>重新检查</Button>
-          </div>
-        </div>
+        </section>
 
-        <div className="settings-row">
-          <div className="settings-row__text">
-            <span className="settings-row__label">前端构建时间</span>
-            <span className="settings-row__hint">用于确认当前打开的是不是最新一版</span>
+        {/* 对话设置 */}
+        <section className="settings-panel" aria-labelledby="settings-chat">
+          <div className="settings-panel__heading">
+            <div>
+              <h2 className="settings-panel__title" id="settings-chat">
+                对话体验
+              </h2>
+              <p className="settings-panel__description">
+                调整 AI 对话内容的阅读和展示方式
+              </p>
+            </div>
           </div>
-          <span className="settings-value">{BUILD_TIME}</span>
-        </div>
-      </section>
 
-      <section className="settings-panel settings-panel--quiet" aria-labelledby="settings-links">
-        <h2 className="settings-panel__title" id="settings-links">更多</h2>
-        <div className="settings-links">
-          <button type="button" className="settings-link" onClick={() => navigate('/app/docs')}>
-            <ApiOutlined />
-            <span>API 文档</span>
-          </button>
-          <button type="button" className="settings-link" onClick={() => navigate('/app/sdk')}>
-            <CodeOutlined />
-            <span>SDK</span>
-          </button>
-          <button type="button" className="settings-link" onClick={() => navigate('/app/traces')}>
-            <BookOutlined />
-            <span>链路追踪</span>
-          </button>
-        </div>
-      </section>
+          <div className="settings-row">
+            <div className="settings-row__text">
+              <span className="settings-row__label">回答正文字号</span>
+              <span className="settings-row__hint">
+                仅影响对话页面中的回答与消息正文
+              </span>
+            </div>
+
+            <Segmented<ChatFontSize>
+              value={fontSize}
+              onChange={onFontSizeChange}
+              options={[
+                { value: 'compact', label: '紧凑' },
+                { value: 'comfortable', label: '舒适' },
+              ]}
+            />
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__text">
+              <span className="settings-row__label">
+                默认展开思考过程
+              </span>
+              <span className="settings-row__hint">
+                开启后，进入对话时默认展开 Agent 的思考过程展示
+              </span>
+            </div>
+
+            <Switch
+              checked={reasoningExpanded}
+              onChange={onReasoningChange}
+              checkedChildren="开启"
+              unCheckedChildren="关闭"
+            />
+          </div>
+        </section>
+
+        {/* 账号信息 */}
+        <section className="settings-panel" aria-labelledby="settings-account">
+          <div className="settings-panel__heading">
+            <div>
+              <h2 className="settings-panel__title" id="settings-account">
+                账号信息
+              </h2>
+              <p className="settings-panel__description">
+                当前登录账号的基本信息
+              </p>
+            </div>
+          </div>
+
+          <div className="settings-row settings-row--account">
+            <div className="settings-account">
+              <Avatar
+                size={48}
+                src={user?.avatar}
+                icon={<UserOutlined />}
+              />
+
+              <div className="settings-account__text">
+                <span className="settings-account__name">
+                  {displayName}
+                </span>
+
+                {user?.username &&
+                  user.username !== user.email &&
+                  !user.username.includes('@') && (
+                    <span className="settings-row__hint">
+                      用户名：{user.username}
+                    </span>
+                )}
+
+                <span className="settings-row__hint">
+                  邮箱：{user?.email || (
+                    user?.username?.includes('@') ? user.username : '尚未绑定邮箱'
+                  )}
+                </span>
+              </div>
+            </div>
+
+            <Button onClick={() => navigate('/app/profile')}>
+              个人中心
+            </Button>
+          </div>
+        </section>
+
+        {/* 系统状态与版本 */}
+        <section className="settings-panel" aria-labelledby="settings-about">
+          <div className="settings-panel__heading">
+            <div>
+              <h2 className="settings-panel__title" id="settings-about">
+                系统信息
+              </h2>
+              <p className="settings-panel__description">
+                查看服务运行状态和当前前端构建信息
+              </p>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__text">
+              <span className="settings-row__label">后端服务状态</span>
+              <span className="settings-row__hint">
+                {healthConfig.description}
+                {healthCheckedAt && ` · 最近检查 ${healthCheckedAt}`}
+              </span>
+            </div>
+
+            <div className="settings-health">
+              <Tag
+                icon={healthConfig.icon}
+                color={healthConfig.color}
+              >
+                {healthConfig.label}
+              </Tag>
+
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                loading={health === 'checking'}
+                disabled={health === 'checking'}
+                onClick={() => void checkHealth()}
+              >
+                重新检查
+              </Button>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row__text">
+              <span className="settings-row__label">前端构建时间</span>
+              <span className="settings-row__hint">
+                用于确认当前运行的前端版本
+              </span>
+            </div>
+
+            <span className="settings-value">{BUILD_TIME}</span>
+          </div>
+        </section>
+
+        {/* 更多入口 */}
+        <section
+          className="settings-panel settings-panel--quiet"
+          aria-labelledby="settings-links"
+        >
+          <div className="settings-panel__heading">
+            <div>
+              <h2 className="settings-panel__title" id="settings-links">
+                开发者资源
+              </h2>
+              <p className="settings-panel__description">
+                查看接口文档、开发工具和运行链路
+              </p>
+            </div>
+          </div>
+
+          <div className="settings-links">
+            <button
+              type="button"
+              className="settings-link"
+              onClick={() => navigate('/app/docs')}
+            >
+              <ApiOutlined />
+              <span>API 文档</span>
+            </button>
+
+            <button
+              type="button"
+              className="settings-link"
+              onClick={() => navigate('/app/sdk')}
+            >
+              <CodeOutlined />
+              <span>SDK</span>
+            </button>
+
+            <button
+              type="button"
+              className="settings-link"
+              onClick={() => navigate('/app/traces')}
+            >
+              <BookOutlined />
+              <span>链路追踪</span>
+            </button>
+          </div>
+        </section>
+
+        <footer className="settings-footer">
+          <span>设置修改后会即时生效</span>
+          <span>部分偏好仅保存在当前浏览器</span>
+        </footer>
+      </div>
     </div>
   );
 }

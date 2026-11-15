@@ -1,20 +1,14 @@
-/* ========================================
-   个人中心
 
-   沿用项目粉色体系，但这里是 Operate 界面：
-   用户来确认「我是谁」和「我能改什么」，不是来被说服的。
-   所以视觉重心只放在左侧身份区一处，右侧信息区保持安静，
-   所有力气控制在排版与对齐上，不加装饰。
+/* ========================================
+   LingDa 个人中心
+   品牌方向：明亮青蓝 + 深海军蓝
+   保留原有布局与交互，不修改业务逻辑
    ======================================== */
 
 .profile-page {
-  /*
-   * 这组局部变量必须引用全局主题变量，不能写死颜色。
-   * 之前写死 #3f3540 / #7c6f77，深色模式下它们仍是深色，
-   * 叠在深色卡片上等于「深字配深底」，账户信息整块几乎看不见。
-   */
-  --profile-primary: var(--accent);
-  --profile-primary-pale: var(--accent-pale);
+  --profile-primary: #16a6b8;
+  --profile-primary-hover: #118b9c;
+  --profile-primary-pale: #eaf5f7;
   --profile-border: var(--line-strong);
   --profile-hairline: var(--line-default);
   --profile-text: var(--text-primary);
@@ -24,14 +18,6 @@
   box-sizing: border-box;
   max-width: 1080px;
   margin: 0 auto;
-  /*
-   * 顶部对齐，不垂直居中。
-   *
-   * 试过 min-height + justify-content: center：1600×1000 下确实填满了下半屏，
-   * 但副作用更大 —— 内容高度超出后被居中推到上边界外，直接出现滚动条，
-   * 而「返回」按钮和左栏顶部会被裁掉。内容量固定不等于可以用居中糊弄，
-   * 顶部对齐 + 明确的上边距才是可预期的。
-   */
   padding: 8px 0 48px;
   color: var(--profile-text);
   font-family:
@@ -70,7 +56,7 @@
 .profile-back:hover {
   border-color: var(--profile-primary);
   background: var(--profile-primary-pale);
-  color: var(--accent-strong);
+  color: var(--profile-primary-hover);
 }
 
 .profile-back:focus-visible {
@@ -87,7 +73,7 @@
   align-items: start;
 }
 
-/* ---------- 身份区：全页唯一的重音 ---------- */
+/* ---------- 身份区 ---------- */
 
 .profile-identity {
   display: flex;
@@ -100,10 +86,6 @@
   text-align: center;
 }
 
-/*
- * 头像外圈用一层淡粉描边环而不是投影：
- * 投影会和卡片本身的阴影叠成两层深度，这里只需要一个柔和的边界。
- */
 .profile-avatar {
   display: flex;
   align-items: center;
@@ -112,12 +94,12 @@
   height: 112px;
   border-radius: 50%;
   background: var(--profile-primary-pale);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  box-shadow: inset 0 0 0 1px var(--profile-border);
 }
 
 .profile-avatar .ant-avatar {
-  background: #f6dbe8;
-  color: var(--accent-strong);
+  background: #d9f0f3;
+  color: #137f90;
   font-size: 40px;
 }
 
@@ -148,10 +130,10 @@
 .profile-role {
   margin-top: 14px;
   padding: 3px 11px;
-  border: 1px solid #ecc9db;
+  border: 1px solid #c8e6eb;
   border-radius: 7px;
   background: var(--profile-primary-pale);
-  color: var(--accent-strong);
+  color: #137f90;
   font-size: 12px;
   font-weight: 500;
 }
@@ -162,6 +144,14 @@
   padding-inline: 20px;
   border-radius: 9px;
   font-size: 13px;
+  background: var(--profile-primary);
+  border-color: var(--profile-primary);
+  box-shadow: 0 3px 9px rgba(22, 166, 184, 0.16);
+}
+
+.profile-edit-btn.ant-btn:hover {
+  background: var(--profile-primary-hover) !important;
+  border-color: var(--profile-primary-hover) !important;
 }
 
 /* ---------- 右侧面板 ---------- */
@@ -179,7 +169,6 @@
   background: var(--surface-card);
 }
 
-/* 退出登录那块刻意不给边框，视觉上退到最后一层 */
 .profile-panel--quiet {
   border-color: transparent;
   background: var(--profile-surface);
@@ -193,11 +182,8 @@
   letter-spacing: 0;
 }
 
-/*
- * 标签-值两列。
- * 标签固定 88px，值是剩余空间——不再像原来那样对半开，
- * 因为「昵称」这类标签根本不需要半行宽，对半分只会让值那一侧大片空白。
- */
+/* ---------- 账户信息 ---------- */
+
 .profile-rows {
   display: flex;
   flex-direction: column;
@@ -236,7 +222,6 @@
   overflow-wrap: anywhere;
 }
 
-/* 「已加入 N 天」是补充说明，压低一档，不抢值本身的注意力 */
 .profile-row__aside {
   color: var(--profile-text-secondary);
   font-size: 12px;
@@ -322,19 +307,11 @@
 
 /* ---------- 响应式 ---------- */
 
-/*
- * 900 以下单列。
- *
- * 注意：这里不处理侧边栏。430px 视口下内容区只剩 135px，
- * 是因为 AppLayout 的固定侧边栏（240px）不参与收缩 —— 那是全站行为，
- * 单改这一个页面会在别处造成不一致，所以本页只保证内容不被压坏。
- */
 @media (max-width: 900px) {
   .profile-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* 单列时身份区横向排列，省掉一整屏空白 */
   .profile-identity {
     flex-direction: row;
     flex-wrap: wrap;
@@ -378,7 +355,6 @@
   }
 }
 
-/* 窄屏：标签与值上下排，避免两列各占一半后都放不下内容 */
 @media (max-width: 640px) {
   .profile-page {
     padding: 8px 4px 40px;
@@ -399,7 +375,6 @@
     gap: 12px;
   }
 
-  /* 邮箱在窄屏允许换行，不要用省略号藏掉后半段 */
   .profile-email {
     white-space: normal;
     overflow-wrap: anywhere;
