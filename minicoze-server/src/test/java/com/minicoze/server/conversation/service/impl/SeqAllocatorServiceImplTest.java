@@ -32,7 +32,7 @@ class SeqAllocatorServiceImplTest {
     private SeqAllocatorServiceImpl service;
 
     @Test
-    @DisplayName("🔴 一次分配多个：只查一次库，返回连续递增的 seq")
+    @DisplayName("一次分配多个：只查一次库，返回连续递增的 seq")
     void allocatesConsecutiveSeqsWithSingleQuery() {
         when(messageMapper.selectMaxSeq(1001L)).thenReturn(5);
 
@@ -43,7 +43,7 @@ class SeqAllocatorServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 分配的两个 seq 绝不相同（防自撞号）")
+    @DisplayName("分配的两个 seq 绝不相同（防自撞号）")
     void allocatedSeqsAreDistinct() {
         when(messageMapper.selectMaxSeq(1001L)).thenReturn(5);
 

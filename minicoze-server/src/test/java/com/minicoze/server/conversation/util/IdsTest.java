@@ -30,7 +30,7 @@ class IdsTest {
     }
 
     @Test
-    @DisplayName("🔴 连续生成的 ID 不重复（撞主键会直接插入失败）")
+    @DisplayName("连续生成的 ID 不重复（撞主键会直接插入失败）")
     void idsAreUnique() {
         Set<Long> ids = new HashSet<>();
         for (int i = 0; i < 1000; i++) {

@@ -84,11 +84,21 @@ class KnowledgeClient(TraceAsyncClient):
     """
 
     def __init__(self, *, timeout: Optional[float] = None) -> None:
+        # 与 PluginClient/WorkflowClient 同一口径：复用进程级共享 transport，
+        # 并把「transport 是借来的」记下来，避免 aclose 时把共享池关掉。
+        from app.core.http_pool import shared_transport
+
+        self._owns_transport = False
         super().__init__(
             base_url=settings.java_base_url,
             timeout=timeout if timeout is not None else settings.timeout_seconds,
             client_name="knowledge",
+            transport=shared_transport(),
         )
+
+    async def aclose(self) -> None:
+        """关闭本客户端，但不关闭共享 transport（池属于进程，不归单次请求）。"""
+        return
 
     async def retrieve(self, *, query: str, agent_id: Optional[int] = None,
                        kb_ids: Optional[List[Union[int, str]]] = None,

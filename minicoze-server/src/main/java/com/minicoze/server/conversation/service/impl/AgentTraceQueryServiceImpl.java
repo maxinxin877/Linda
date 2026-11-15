@@ -33,9 +33,11 @@ public class AgentTraceQueryServiceImpl implements AgentTraceQueryService {
     /**
      * {@inheritDoc}
      *
-     * 四步：① 格式校验放最前（零成本，伪造请求不落 DB）② 主键反查
-     * ③ 查不到行按参数错误拒（不区分「不存在」与「已过期」，两者对 Python 处置相同）
-     * ④ {@code ABORTED} 按 40900 拒，拒绝执行残留工具调用。
+     * 四步：
+     * - 格式校验放最前（零成本，伪造请求不落 DB）
+     * - 主键反查
+     * - 查不到行按参数错误拒（不区分「不存在」与「已过期」，两者对 Python 处置相同）
+     * - {@code ABORTED} 按 40900 拒，拒绝执行残留工具调用
      */
     @Override
     @Transactional(readOnly = true, propagation = Propagation.SUPPORTS)

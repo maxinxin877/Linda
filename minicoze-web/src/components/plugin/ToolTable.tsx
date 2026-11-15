@@ -3,6 +3,7 @@ import { Button, Space, Table, Tag, Typography, theme } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { JsonSchema, PluginToolVO } from '../../types/plugin';
 import { toolExample } from '../../utils/jsonSchemaForm';
+import JsonViewer from './JsonViewer';
 import SchemaDoc from './SchemaDoc';
 import SchemaJsonBlock from './SchemaJsonBlock';
 import { BUILTIN_OUTPUT_SCHEMAS, STATUS_LABEL } from './pluginLabels';
@@ -23,7 +24,7 @@ function outputSchemaOf(tool: PluginToolVO): JsonSchema | null {
 /**
  * 详情页的工具表格。
  *
- * 单元格里放的是 SchemaJsonBlock（纯文本 JSON 块）而不是 SchemaDoc：
+ * 单元格里放的是 SchemaJsonBlock（分色可折叠的 JSON 视图）而不是 SchemaDoc：
  * SchemaDoc 内部就是一张 antd Table，套进单元格会出现嵌套横向滚动容器、
  * 继承 hover/padding、列宽跟外层 scroll.x 打架。字段表放到展开行里，那里有整行宽度。
  */
@@ -80,19 +81,7 @@ function ToolTable({ tools, onTest }: ToolTableProps) {
         const example = toolExample(tool.parameters);
         return (
           <div>
-            <pre
-              style={{
-                margin: 0,
-                padding: token.paddingXS,
-                maxHeight: 160,
-                overflow: 'auto',
-                background: token.colorFillQuaternary,
-                borderRadius: token.borderRadius,
-                fontSize: token.fontSizeSM
-              }}
-            >
-              {example.json}
-            </pre>
+            <JsonViewer value={example.value} />
             {example.unfillable.length > 0 && (
               <Text type="warning" style={{ fontSize: token.fontSizeSM }}>
                 必填字段 {example.unfillable.join('、')} 是对象/数组或无法生成示例值，

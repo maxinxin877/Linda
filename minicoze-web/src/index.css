@@ -432,6 +432,34 @@ body {
     transform: translateY(0);
   }
 }
+
+/*
+ * 登录页左半屏品牌文案：逐字浮现。
+ * 每个字一个 span，靠 animation-delay 排队，所以初始态必须自己写 opacity: 0 ——
+ * delay 期间元素用的是自身样式，不写这行就会整句先亮出来、再被动画重新演一遍。
+ * forwards 让最后一个字演完停在可见态，不回弹。
+ */
+@keyframes login-char-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.login-reveal-char {
+  display: inline-block;
+  opacity: 0;
+  animation: login-char-rise 0.45s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-reveal-char {
+    animation: none;
+    opacity: 1;
+  }
+}
 @media (max-width: 600px) {
   .agent-studio {
     padding: 32px 14px 48px;
@@ -698,16 +726,8 @@ body {
 
 /* ---------- 用量 ---------- */
 
-.preview-usage {
-  display: flex;
-  gap: 10px;
-  margin-top: 8px;
-  padding-top: 7px;
-  border-top: 1px solid #f7edf2;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
+/* 用量行已统一由 components/chat/AnswerUsageLine 渲染（对话页与预览面板共用），
+   .chat-answer__usage 那套样式在 ChatPage.css 里，这里不再保留独立样式 */
 
 /* 历史消息里失败原因：跟着气泡走，不弹全局提示 */
 .agent-preview__msg-error {

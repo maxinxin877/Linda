@@ -31,7 +31,7 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
             + "FROM agent_trace WHERE trace_id = #{traceId}")
     AgentTraceEntity selectIdentityByTraceId(String traceId);
 
-    // ===== 以下为【对外】查询，与上方内部反查形成对照 =====
+    // 以下为对外查询，与上方内部反查形成对照
 
     /** 对外链路详情：必须带 {@code AND user_id = ?}，漏掉即为越权 */
     @Select("SELECT * FROM agent_trace WHERE trace_id = #{traceId} AND user_id = #{userId}")
@@ -86,11 +86,11 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
      * 窗口随翻页漂移，用户看到的数字会自己变。这里用真正的
      * {@code started_at >= since} 时间窗口，口径稳定。
      *
-     * 🔴 只统计顶层链路（{@code parent_trace_id IS NULL}）：
+     * 只统计顶层链路（{@code parent_trace_id IS NULL}）：
      * 工具/工作流内部再发起的子链路挂在父链路上，算进来会把
      * "用户发起了几次对话"夸大成"系统跑了多少次调用"。
      *
-     * 🔴 {@code since} 必须显式 CAST：JDBC 占位符无类型，PG 会报
+     * {@code since} 必须显式 CAST：JDBC 占位符无类型，PG 会报
      * {@code could not determine data type of parameter}。
      */
     @Select("""
@@ -166,6 +166,8 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                 model_name = COALESCE(#{modelName}, model_name),
                 error_code = #{errorCode},
                 error_message = #{errorMessage},
+                reasoning_tokens = COALESCE(#{reasoningTokens}, reasoning_tokens),
+                finish_reason = COALESCE(#{finishReason}, finish_reason),
                 finished_at = #{finishedAt},
                 updated_at = #{finishedAt}
             WHERE trace_id = #{traceId} AND status = 'RUNNING'
@@ -185,6 +187,8 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                @Param("modelName") String modelName,
                @Param("errorCode") String errorCode,
                @Param("errorMessage") String errorMessage,
+               @Param("reasoningTokens") Integer reasoningTokens,
+               @Param("finishReason") String finishReason,
                @Param("finishedAt") LocalDateTime finishedAt);
 
     /**
@@ -200,4 +204,42 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
     int abort(@Param("traceId") String traceId,
               @Param("userId") Long userId,
               @Param("now") LocalDateTime now);
+
+    /**
+     * 扫描超时仍未收尾的链路，供定时任务回收。
+     *
+     * 与 {@link #abort} 的区别：不带 user_id —— 这是系统级回收，不是某个用户的中断请求。
+     *
+     * 为什么必须有这一步：终态是「先抢占、后写库」，进程被 kill 或线程池关停超时，
+     * 链路就永久停在 RUNNING。实测库里存在 22 天前遗留的 RUNNING 记录，
+     * 没有任何机制会回收它们。
+     */
+    @Select("""
+            SELECT trace_id FROM agent_trace
+            WHERE status = 'RUNNING' AND started_at < #{cutoff}
+            ORDER BY started_at
+            LIMIT #{limit}
+            """)
+    List<String> selectStaleRunning(@Param("cutoff") LocalDateTime cutoff,
+                                    @Param("limit") int limit);
+
+    /**
+     * 把超时未收尾的链路落成 TIMEOUT。
+     *
+     * 用 TIMEOUT 而不是 ABORTED：这不是用户主动中断，也不是业务失败，
+     * 而是「收尾机制本身没跑完」——单独一个状态才能统计出这类故障。
+     */
+    @Update("""
+            UPDATE agent_trace
+            SET status = 'TIMEOUT',
+                error_code = #{errorCode},
+                error_message = #{errorMessage},
+                finished_at = #{now},
+                updated_at = #{now}
+            WHERE trace_id = #{traceId} AND status = 'RUNNING'
+            """)
+    int markStaleTimeout(@Param("traceId") String traceId,
+                         @Param("errorCode") String errorCode,
+                         @Param("errorMessage") String errorMessage,
+                         @Param("now") LocalDateTime now);
 }

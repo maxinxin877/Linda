@@ -5,11 +5,11 @@ import com.minicoze.server.common.model.agent.AgentInfo;
 /**
  * Agent 配置提供者（核心 A 实现）。
  *
- * <p>📌 2026-10-29：核心 A 已合入，实现为
+ * 2026-10-29：核心 A 已合入，实现为
  * {@code conversation/service/adapter/AgentInfoAdapter}
  * （转接 {@code AgentService#getRuntimeConfig}），本接口已常驻容器。
  *
- * <p>仍用 {@code ObjectProvider.getIfAvailable()} 注入是**防御性**的：provider 万一被摘掉
+ * 仍用 {@code ObjectProvider.getIfAvailable()} 注入是**防御性**的：provider 万一被摘掉
  * 或返回 null，核心 E 走占位逻辑降级，不能让应用起不来、也不能 NPE 打断整条对话。
  */
 public interface AgentInfoProvider {

@@ -38,6 +38,18 @@ export interface TraceItem {
   /** 工具失败次数。与 toolCallCount 分开：后者只表示调用了几次，全失败时同样 > 0 */
   toolFailedCount: number | null;
   referenceCount: number | null;
+  /**
+   * 思考 token 数（推理模型的 reasoning_tokens）。
+   * 与 completionTokens 分开记：推理模型把思考也算进输出预算，
+   * 「正文没出来但 completion 满了」只有拆开才看得懂。
+   */
+  reasoningTokens: number | null;
+  /**
+   * 结束原因：stop / length / tool_limit 等。
+   * length 表示被 max_tokens 截断，正文可能不完整甚至为空。
+   * 历史数据为 null（当时未记录）。
+   */
+  finishReason: string | null;
   /** 首 token 耗时（整数毫秒）；未产出 token 时为 null */
   firstTokenMs: number | null;
   /** 总耗时（整数毫秒）；RUNNING 时为 null */

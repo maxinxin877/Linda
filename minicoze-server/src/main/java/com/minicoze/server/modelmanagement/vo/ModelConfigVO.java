@@ -29,7 +29,7 @@ public record ModelConfigVO(
         @Schema(description = "实际调用模型标识", example = "deepseek-chat")
         String modelName,
 
-        @Schema(description = "模型类型", example = "chat")
+        @Schema(description = "模型类型：chat / embedding / vision / video", example = "chat")
         String modelType,
 
         @Schema(description = "向量维度，仅 embedding 有值", example = "1024")

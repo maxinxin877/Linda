@@ -23,11 +23,14 @@ public record ModelConfigCreateDTO(
         @Size(max = 100, message = "modelName 最长 100 字符")
         String modelName,
 
-        @Schema(description = "模型类型：chat / embedding，默认 chat", example = "chat")
-        @Pattern(regexp = "^$|^(chat|embedding)$", message = "modelType 只能是 chat 或 embedding")
+        @Schema(description = "模型类型：chat 对话 / embedding 向量 / vision 视觉理解 / video 视频生成，默认 chat",
+                example = "chat")
+        @Pattern(regexp = "^$|^(chat|embedding|vision|video)$",
+                message = "modelType 只能是 chat、embedding、vision 或 video")
         String modelType,
 
-        @Schema(description = "向量维度；modelType=embedding 时必填且 >0；chat 必须为空", example = "1024")
+        @Schema(description = "向量维度；modelType=embedding 时必填且 >0；chat / vision / video 必须为空",
+                example = "1024")
         Integer embeddingDim,
 
         @Schema(description = "该模型支持的向量维度档位（CSV，如 256,512,1024,2048）；modelType=embedding 时可选，不填 = 只支持 embeddingDim", example = "256,512,1024,2048")

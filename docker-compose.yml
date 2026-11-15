@@ -45,6 +45,14 @@ services:
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-service:8000}
       AI_CONNECT_TIMEOUT: ${AI_CONNECT_TIMEOUT:-3000}
       AI_READ_TIMEOUT: ${AI_READ_TIMEOUT:-60000}
+      # Redis 连接。host 默认用 compose 服务名 redis（容器网络内可达），
+      # 本机直跑后端时 application.yml 的默认值 localhost 才生效 ——
+      # 两处默认值不同是有意的：容器里写 localhost 永远连不上 Redis 容器。
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      # 显式开关：置 false 则后端全程用内存实现，不尝试连 Redis
+      REDIS_ENABLED: ${REDIS_ENABLED:-true}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       # 接口文档（Knife4j）开关
       DOC_ENABLED: ${DOC_ENABLED:-true}
@@ -201,6 +209,48 @@ services:
       retries: 10
       start_period: 20s
 
+  # Redis：跨实例共享状态（限流计数、token 配额等）。
+  #
+  # 为什么现在才加：此前所有跨请求状态都放进程内存（LoginRateLimiter 的注释里写明了
+  # 「多实例部署时各算各的」）。单机能跑，但扩到多实例时限流会被等比例放宽。
+  #
+  # 后端对它的态度是**可降级**：Redis 不在时应用照常启动，限流退回内存实现。
+  # 所以本服务不设 depends_on: service_healthy —— 不希望 Redis 起不来就卡住后端。
+  #
+  # 未设置密码：仅监听内网 minicoze-net，不发布端口到宿主机。
+  # 若将来需要对外暴露，必须同时设置 REDIS_PASSWORD 与下面的 requirepass。
+  redis:
+    image: redis:7-alpine
+    container_name: minicoze-redis
+    command:
+      - redis-server
+      # appendonly：重启后限流计数不丢。丢了最坏结果是窗口提前重置，
+      # 对限流来说可接受，但开启成本很低（几十 KB）。
+      - --appendonly
+      - "yes"
+      # 内存上限 + 淘汰策略。限流 key 都带 TTL，正常不会涨到上限；
+      # 真到了说明有泄漏，这时淘汰老 key 比让 Redis 被 OOM kill 要好。
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-256mb}
+      - --maxmemory-policy
+      - allkeys-lru
+    volumes:
+      - redisdata:/data
+    ports:
+      # 仅本机开发需要：后端在宿主机直跑时（不走 compose）要能连到 Redis。
+      # Docker Desktop 下宿主机访问不到容器内网 IP，必须发布端口才行。
+      # 生产部署时删掉本段即可（默认值 127.0.0.1 绑本地，不会暴露到公网）。
+      - "${REDIS_PUBLISH_ADDR:-127.0.0.1}:${REDIS_HOST_PORT:-6379}:6379"
+    networks:
+      - minicoze-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
   # 网关：唯一对外入口，静态资源 -> frontend，/api -> backend，/ai -> ai-service
   nginx:
     image: nginx:1.27-alpine
@@ -239,3 +289,6 @@ volumes:
     name: minicoze-serverlogs
   ailogs:
     name: minicoze-ailogs
+  # Redis 持久化卷：appendonly 的落盘位置，容器重建不丢限流计数
+  redisdata:
+    name: minicoze-redisdata

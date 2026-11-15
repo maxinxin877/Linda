@@ -4,6 +4,7 @@ import type { ColumnsType } from 'antd/es/table';
 import type { JsonSchema } from '../../types/plugin';
 import { parseSchema } from '../../utils/jsonSchemaForm';
 import type { SchemaField } from '../../utils/jsonSchemaForm';
+import JsonViewer from './JsonViewer';
 
 const { Text } = Typography;
 
@@ -90,11 +91,7 @@ function SchemaDoc({ schema, title }: SchemaDocProps) {
             {
               key: 'raw',
               label: '查看原始 JSON Schema',
-              children: (
-                <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                  {JSON.stringify(schema, null, 2)}
-                </pre>
-              )
+              children: <JsonViewer value={schema} maxHeight={320} />
             }
           ]}
         />

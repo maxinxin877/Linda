@@ -111,4 +111,20 @@ class ModelVoAssemblerTest {
         assertThat(ModelVoAssembler.provider(provider).suggestedModels())
                 .containsExactly("text-embedding-v4");
     }
+
+    @Test
+    @DisplayName("火山引擎建议同时覆盖 vision / video / embedding 三类模型标识")
+    void shouldSuggestVolcengineModels() {
+        ModelProviderEntity provider = new ModelProviderEntity();
+        provider.setCode("volcengine");
+        provider.setIsBuiltin(Boolean.TRUE);
+        provider.setStatus("active");
+
+        // 建议仅是前端联想，不参与校验；这里只保证三条都来自火山方舟且都带版本日期
+        assertThat(ModelVoAssembler.provider(provider).suggestedModels())
+                .containsExactly(
+                        "doubao-seed-1-6-250615",
+                        "doubao-seedance-1-0-pro-250528",
+                        "doubao-embedding-large-text-250515");
+    }
 }

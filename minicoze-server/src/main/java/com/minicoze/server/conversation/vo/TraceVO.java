@@ -34,7 +34,7 @@ public record TraceVO(
         String parentTraceId,
 
         @Schema(description = "链路来源：WEB_UI（浏览器对话）/ SDK_API（外部 SDK）。"
-                + "🔴 取值见 TraceSource 常量类，不要按「WEB / API」猜——"
+                + "取值见 TraceSource 常量类，不要按「WEB / API」猜——"
                 + "此前文档写的就是 WEB/API/SUB，与实际写入值不符，按它做数据对账会查出 0 行",
                 allowableValues = {"WEB_UI", "SDK_API"}, example = "WEB_UI")
         String traceSource,
@@ -70,6 +70,17 @@ public record TraceVO(
 
         @Schema(description = "知识库引用条数", example = "0")
         Integer referenceCount,
+
+        @Schema(description = "思考 token 数（推理模型的 reasoning_tokens）。"
+                + "与 completionTokens 分开记：推理模型把思考也算进输出预算，"
+                + "「正文没出来但 completion 满了」只有拆开才看得懂", example = "1204")
+        Integer reasoningTokens,
+
+        @Schema(description = "结束原因：stop / length / tool_limit 等。"
+                + "length 表示被 max_tokens 截断，正文可能不完整甚至为空。"
+                + "历史数据为 null（当时未记录）",
+                allowableValues = {"stop", "length", "tool_limit"}, example = "stop")
+        String finishReason,
 
         @Schema(description = "首 token 耗时（整数毫秒）。未产出任何 token 时为 null", example = "412")
         Integer firstTokenMs,
@@ -109,6 +120,8 @@ public record TraceVO(
                 e.getToolCallCount(),
                 e.getToolFailedCount(),
                 e.getReferenceCount(),
+                e.getReasoningTokens(),
+                e.getFinishReason(),
                 e.getFirstTokenMs(),
                 e.getDurationMs(),
                 e.getErrorCode(),

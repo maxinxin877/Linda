@@ -1,8 +1,10 @@
 // minicoze-web/src/pages/models/ModelFormDrawer.tsx
-import { useEffect, useState } from 'react';
-import { AutoComplete, Button, Drawer, Form, Input, InputNumber, Radio, Select, Space, Typography } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, AutoComplete, Button, Drawer, Form, Input, InputNumber, Radio, Select, Space, Tooltip, Typography } from 'antd';
+import ProviderLogo from '@/components/ProviderLogo';
 import { modelApi } from '@/api/model';
 import { showSuccess } from '@/utils/message';
+import { MODEL_TYPE_LABEL, MODEL_TYPE_ORDER, allowedModelTypes, needsEmbeddingDim } from '@/types/model';
 import type { ModelConfig, ModelProvider, ModelType } from '@/types/model';
 
 interface Props {
@@ -80,6 +82,28 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
   const providerCode = Form.useWatch('providerCode', form);
   const selectedProvider = providers.find((item) => item.code === providerCode);
 
+  /**
+   * 该服务商能建的类型。编辑态额外保留"当前值"，
+   * 否则历史数据（比如之前存成 chat 的 model）会显示成一个不可选中的值。
+   */
+  const selectableTypes = useMemo(() => {
+    const list = allowedModelTypes(providerCode);
+    if (isEdit && record && !list.includes(record.modelType)) {
+      return [...list, record.modelType];
+    }
+    return list;
+  }, [providerCode, isEdit, record]);
+
+  // 先选了「视频生成」再改服务商 → 自动回落到对话，避免提交时被绕过校验
+  useEffect(() => {
+    if (!open || isEdit) {
+      return;
+    }
+    if (!selectableTypes.includes(modelType)) {
+      form.setFieldValue('modelType', 'chat');
+    }
+  }, [open, isEdit, selectableTypes, modelType, form]);
+
   useEffect(() => {
     if (!open) {
       return;
@@ -112,10 +136,10 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
           name: values.name.trim(),
           modelName: values.modelName.trim(),
           modelType: values.modelType,
-          embeddingDim: values.modelType === 'embedding' ? values.embeddingDim : undefined,
+          embeddingDim: needsEmbeddingDim(values.modelType) ? values.embeddingDim : undefined,
           // 支持档位：CSV 提交。传空串 = 清除，只保留默认维度一档
           embeddingDims:
-            values.modelType === 'embedding' ? formatDims(values.embeddingDims) : undefined,
+            needsEmbeddingDim(values.modelType) ? formatDims(values.embeddingDims) : undefined,
           // 空串 = 清除模型级覆盖，回到"继承服务商默认地址"
           baseUrl: values.baseUrl?.trim() ?? '',
           apiKey: values.apiKey?.trim() ? values.apiKey.trim() : undefined,
@@ -128,9 +152,9 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
           name: values.name.trim(),
           modelName: values.modelName.trim(),
           modelType: values.modelType,
-          embeddingDim: values.modelType === 'embedding' ? values.embeddingDim : undefined,
+          embeddingDim: needsEmbeddingDim(values.modelType) ? values.embeddingDim : undefined,
           embeddingDims:
-            values.modelType === 'embedding' ? formatDims(values.embeddingDims) : undefined,
+            needsEmbeddingDim(values.modelType) ? formatDims(values.embeddingDims) : undefined,
           baseUrl: values.baseUrl?.trim() || undefined,
           apiKey: (values.apiKey ?? '').trim(),
           remark: values.remark?.trim() || undefined
@@ -170,10 +194,25 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
           <Select
             disabled={isEdit}
             placeholder="请选择服务商"
+            showSearch
+            optionFilterProp="label"
             options={providers.map((item) => ({
               value: item.code,
               label: item.status === 'active' ? item.name : `${item.name}（已停用）`
             }))}
+            // 选中项与下拉项都带品牌徽标；label 保持字符串，搜索才能按名称过滤
+            labelRender={(option) => (
+              <Space size={8}>
+                <ProviderLogo code={String(option.value ?? '')} size={18} />
+                <span>{option.label}</span>
+              </Space>
+            )}
+            optionRender={(option) => (
+              <Space size={8}>
+                <ProviderLogo code={String(option.value ?? '')} size={20} />
+                <span>{option.label}</span>
+              </Space>
+            )}
           />
         </Form.Item>
 
@@ -201,16 +240,55 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
         <Form.Item
           name="modelType"
           label="模型类型"
-          extra={isEdit ? '类型与维度创建后不可修改，如需变更请删除后重建' : undefined}
+          extra={
+            isEdit
+              ? '类型与维度创建后不可修改，如需变更请删除后重建'
+              : `该服务商可建：${selectableTypes.map((type) => MODEL_TYPE_LABEL[type]).join(' / ')}`
+          }
           rules={[{ required: true, message: '请选择模型类型' }]}
         >
-          <Radio.Group disabled={isEdit}>
-            <Radio value="chat">对话</Radio>
-            <Radio value="embedding">向量</Radio>
+          <Radio.Group disabled={isEdit} style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {MODEL_TYPE_ORDER.map((type) => {
+              const supported = selectableTypes.includes(type);
+              return (
+                <span key={type}>
+                  <Tooltip
+                    title={
+                      supported
+                        ? undefined
+                        : `${selectedProvider?.name ?? providerCode ?? '该服务商'}没有接入${MODEL_TYPE_LABEL[type]}模型`
+                    }
+                  >
+                    {/* Tooltip 需要可 hover 的元素，禁用的 Radio 本身收不到事件，故包一层 span */}
+                    <Radio value={type} disabled={!supported}>
+                      {MODEL_TYPE_LABEL[type]}
+                    </Radio>
+                  </Tooltip>
+                </span>
+              );
+            })}
           </Radio.Group>
         </Form.Item>
 
-        {modelType === 'embedding' ? (
+        {modelType === 'vision' ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message="视觉理解模型沿对话协议（/chat/completions）接入，可直接一键探活；Agent / 工作流目前仍只认「对话」类型。"
+          />
+        ) : null}
+
+        {modelType === 'video' ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message="视频生成走异步任务接口（如火山方舟 /contents/generations/tasks），暂不支持一键探活；这里只做模型登记。"
+          />
+        ) : null}
+
+        {needsEmbeddingDim(modelType) ? (
           <Form.Item
             name="embeddingDim"
             label="向量维度"
@@ -227,7 +305,7 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
           </Form.Item>
         ) : null}
 
-        {modelType === 'embedding' ? (
+        {needsEmbeddingDim(modelType) ? (
           <Form.Item
             name="embeddingDims"
             label="支持的维度档位"

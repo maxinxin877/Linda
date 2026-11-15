@@ -30,8 +30,26 @@ public interface ConversationService {
     /** 重命名。@return 是否命中（0 行 = 不存在或无权） */
     boolean rename(Long id, Long userId, String title);
 
-    /** 归档（软删，写 deleted_at）。幂等 */
+    /**
+     * 归档（写 archived_at）。**与移入回收站是两件事**：归档后会话仍在列表中可见可恢复，
+     * 不进回收站。幂等：已归档的重复调用返回 true。
+     *
+     * @return false 表示会话已在回收站（不能归档一条待删除的会话）
+     */
     boolean archive(Long id, Long userId);
+
+    /** 取消归档。幂等：未归档时也返回 true */
+    boolean unarchive(Long id, Long userId);
+
+    /**
+     * 某个 Agent 下的归档会话列表。
+     *
+     * agentId **必填**：每个用户有自己的 Agent，归档列表按 Agent 组织，
+     * 不提供跨 Agent 的全量查询（那会让用户在一个列表里看到互相无关的会话）。
+     *
+     * 已移入回收站的会话不出现在这里 —— 删除优先于归档。
+     */
+    ConversationListVO archivedPage(Long userId, Long agentId, Integer page, Integer size);
 
     /**
      * 移入回收站：写 deleted_at 与 deleted_by，保留期内可恢复。
@@ -64,6 +82,23 @@ public interface ConversationService {
 
     /** 两段式清理第二段：删除已等满缓冲期的候选会话，返回删除条数 */
     int purgeReady(int bufferDays, int batchSize);
+
+    /**
+     * 某个 Agent 被删除时，把它的所有会话一并移入回收站。
+     *
+     * 供核心 A 删除 Agent 时调用（经 adapter 转发，不让 agent 包直接依赖本模块）。
+     * 用的是软删而非物理删除：Agent 本身也是软删，两者对等；误删还能从回收站捞回来。
+     *
+     * 不删 agent_trace：链路是观测数据，价值独立于会话是否存在（团队既定口径）。
+     *
+     * 幂等：重复调用不会重复写时间戳，也不会把已恢复的会话再删一次
+     * （只处理 deleted_at IS NULL 的行）。
+     *
+     * @param agentId 被删除的 Agent
+     * @param userId  Agent 的创建者，会写进会话的 deleted_by（回收站据此展示删除人）
+     * @return 本次移入回收站的会话条数（0 表示本来就没有活跃会话）
+     */
+    int moveAllToRecycleBinByAgent(Long agentId, Long userId);
 
     /**
      * 对话结束后刷新：更新时间 + 最近链路 id。

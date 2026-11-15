@@ -63,8 +63,7 @@ class ConversationRecycleBinTest {
         return entity;
     }
 
-    // ===== 移入回收站 =====
-
+    // ---- 移入回收站 ----
     @Test
     @DisplayName("移入回收站 → 执行带归属条件的更新")
     void moveToRecycleBinWritesOwner() {
@@ -106,8 +105,7 @@ class ConversationRecycleBinTest {
         verify(conversationMapper, never()).moveToRecycleBin(any(), any(), any());
     }
 
-    // ===== 恢复 =====
-
+    // ---- 恢复 ----
     @Test
     @DisplayName("恢复 → 走会同时清 purge_scheduled_at 的那条语句")
     void restoreClearsPurgeSchedule() {
@@ -118,8 +116,7 @@ class ConversationRecycleBinTest {
         verify(conversationMapper).restoreWithUser(500L, 40L);
     }
 
-    // ===== 清理 =====
-
+    // ---- 清理 ----
     @Test
     @DisplayName("purge → 先删消息，再删会话")
     void purgeDeletesMessagesFirst() {
@@ -143,8 +140,7 @@ class ConversationRecycleBinTest {
         verify(conversationMapper, never()).purgeById(any());
     }
 
-    // ===== 回收站列表 =====
-
+    // ---- 回收站列表 ----
     @Test
     @DisplayName("回收站条目 → 剩余天数按保留期换算")
     void recycleBinComputesRemainingDays() {

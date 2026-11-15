@@ -35,6 +35,16 @@ public class LlmNodeExecutor implements NodeExecutor {
     @Value("${minicoze.ai.base-url}")
     private String aiBaseUrl;
 
+    /**
+     * 调 Python 内部接口用的服务令牌。
+     *
+     * 🔴 走 Spring 配置（{@code minicoze.internal.token} ← {@code AGENT_INTERNAL_TOKEN}），
+     * 不再直接 {@code System.getenv}：环境变量只在进程启动时读得到，
+     * 单测与 Spring 上下文里注入不进去，只能靠 IDE 手工配环境变量才能跑通。
+     */
+    @Value("${minicoze.internal.token:}")
+    private String internalToken;
+
     public LlmNodeExecutor(ObjectMapper objectMapper, ModelGatewayService modelGatewayService) {
         this.objectMapper = objectMapper;
         this.modelGatewayService = modelGatewayService;
@@ -51,7 +61,7 @@ public class LlmNodeExecutor implements NodeExecutor {
     }
 
     @Override
-    public String execute(CanvasGraphDTO.Node node, String inputData, String traceId) {
+    public String execute(CanvasGraphDTO.Node node, String inputData, String traceId, String agentId) {
         try {
             String prompt = "";
             String systemPrompt = "";
@@ -71,7 +81,7 @@ public class LlmNodeExecutor implements NodeExecutor {
                 throw new BusinessException(ErrorCode.PARAM_INVALID, "LLM节点未配置模型ID (modelConfigId)");
             }
 
-            Long modelConfigId = Long.parseLong(modelConfigIdStr);
+            Long modelConfigId = parseModelConfigId(modelConfigIdStr);
             ModelCredentialsVO cred = modelGatewayService.credentials(modelConfigId);
 
             if (cred == null || cred.apiKey() == null) {
@@ -95,7 +105,7 @@ public class LlmNodeExecutor implements NodeExecutor {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("X-Trace-Id", traceId);
-            headers.set("X-Service-Token", System.getenv("AGENT_INTERNAL_TOKEN"));
+            headers.set("X-Service-Token", resolveInternalToken());
 
             log.info("🧠 LLM 节点正在请求 Python，Model: {}, ConfigId: {}, TraceId: {}",
                     cred.modelName(), modelConfigId, traceId);
@@ -111,10 +121,24 @@ public class LlmNodeExecutor implements NodeExecutor {
             }
 
             String reply = (String) response.get("reply");
-            log.info("🤖 大模型返回: {}", reply);
 
-            Map<String, String> output = new HashMap<>();
+            // 🔴 模型输出是「用户内容」：可能含业务数据、个人信息，长度可达数万字符。
+            // info 级别只记长度和 traceId（够定位是哪次运行），
+            // 完整内容降到 debug —— 默认 INFO 配置下不落盘，排查时按需打开。
+            log.info("🤖 大模型返回完成: {} 字符, TraceId: {}",
+                    reply == null ? 0 : reply.length(), traceId);
+            if (log.isDebugEnabled()) {
+                log.debug("🤖 大模型返回内容: {}", reply);
+            }
+
+            // token 用量随节点输出一起返回：服务层按节点流水汇总到 workflow_run 的统计列。
+            // Python 侧没返回（旧容器）时给 0，不阻断节点执行。
+            Map<String, Object> output = new HashMap<>();
             output.put("output", reply);
+            output.put("promptTokens", asInt(response.get("prompt_tokens")));
+            output.put("completionTokens", asInt(response.get("completion_tokens")));
+            output.put("totalTokens", asInt(response.get("total_tokens")));
+            output.put("modelCalls", asInt(response.get("model_calls")));
             return objectMapper.writeValueAsString(output);
 
         } catch (BusinessException e) {
@@ -128,5 +152,58 @@ public class LlmNodeExecutor implements NodeExecutor {
     @Override
     public String getType() {
         return "llm";
+    }
+
+    /**
+     * 取内部通道令牌。
+     *
+     * 未配置时返回空串并打一条 warn，而不是抛异常：令牌缺失是部署配置问题，
+     * 该在启动期由 {@code InternalTokenProperties#validate} 拦住（当前尚未接线，
+     * 属已知遗留）；业务节点这里只保证「不把 null 塞进请求头」，
+     * 让下游按正常 401 失败，而不是在拼 header 时抛一个无从下手的 NPE。
+     */
+    private String resolveInternalToken() {
+        if (internalToken == null || internalToken.isBlank()) {
+            log.warn("内部通道令牌未配置（minicoze.internal.token / AGENT_INTERNAL_TOKEN），"
+                    + "调用 Python 内部接口预计返回 401");
+            return "";
+        }
+        return internalToken;
+    }
+
+    /**
+     * 解析画布上的 modelConfigId。
+     *
+     * 节点配置是前端传上来的 JSON，{@code modelConfigId} 完全可能是
+     * "abc"、"" 之外的空格串、甚至对象（{@code asText()} 拿到 "null"）。
+     * 直接 {@code Long.parseLong} 会抛 NumberFormatException，被本类的
+     * 兜底 catch 翻译成 50000「服务内部错误」—— 明明是用户配置错了，
+     * 却报成服务端故障，前端也拿不到可操作的提示。
+     * 这里显式转成 40000 参数错误。
+     */
+    private static Long parseModelConfigId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "LLM节点未配置模型ID (modelConfigId)");
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException e) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "LLM节点 modelConfigId 格式非法（应为整数）: " + raw);
+        }
+    }
+
+    /** 宽松取整：Python 返回可能是 Integer / Long / null，缺省按 0 处理 */
+    private static int asInt(Object value) {        if (value == null) {
+            return 0;
+        }
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 }

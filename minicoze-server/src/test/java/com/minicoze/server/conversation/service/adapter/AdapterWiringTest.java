@@ -45,7 +45,7 @@ import com.minicoze.server.workflow.vo.WorkflowVO;
  *
  * 本类钉死的是跨模块硬契约，改一个字符 Python 侧就 404：
  * - 插件工具名 {@code {pluginCode}__{toolCode}}
- * - 工作流工具名 {@code __workflow__{code}}
+ *    工作流工具名 {@code __workflow__{code}}
  * - {@code refId}：插件必须是 pluginId（invoke 路径要它，无法从工具名推导）
  */
 class AdapterWiringTest {
@@ -80,9 +80,7 @@ class AdapterWiringTest {
         };
     }
 
-    // ============================================================
-    // 桩：只实现被测路径用到的方法
-    // ============================================================
+    // ---- 桩：只实现被测路径用到的方法 ----
 
     private static PluginService pluginServiceStub() {
         return new PluginService() {
@@ -96,7 +94,7 @@ class AdapterWiringTest {
                 row.put("toolCode", "get_weather");
                 row.put("toolName", "查天气");
                 row.put("description", "查询指定城市的天气");
-                // 🔴 这里刻意仍给 JsonNode：核心 F 自 10-27 起会转成 Map，
+                // 这里刻意仍给 JsonNode：核心 F 自 10-27 起会转成 Map，
                 //    但装配测试要验的是「即使上游给的是 JsonNode，适配器也不炸」，
                 //    即兜底分支确实接得住。正常路径由 AdapterTest 的 Map 用例覆盖。
                 row.put("parameters", MAPPER.createObjectNode()
@@ -172,7 +170,7 @@ class AdapterWiringTest {
 
             @Override
             public WorkflowDetailVO getWorkflowDetail(String workflowId) {
-                // 🔴 适配器不该调到这儿：核心 C 的批量接口已在 SQL 层过滤 status。
+                // 适配器不该调到这儿：核心 C 的批量接口已在 SQL 层过滤 status。
                 //    做成抛错，任何「又回去补查」的回归都会在装配测试里立刻暴露。
                 throw new AssertionError("适配器不该为判断可用性回查 getWorkflowDetail，id=" + workflowId);
             }
@@ -202,7 +200,7 @@ class AdapterWiringTest {
             public Map<String, Object> runWorkflow(String workflowId,
                     com.fasterxml.jackson.databind.JsonNode inputParams,
                     String traceId, String toolCallId, String agentId) {
-                // 🔴 返回类型随核心 C 的 B3 修复一起改成 Map（原 String）：
+                // 返回类型随核心 C 的 B3 修复一起改成 Map（原 String）：
                 //    核心 C 现在返回 {runId, success, result}，本桩只用于装配验证，
                 //    不关心内容，抛异常表示「本用例不该走到执行路径」。
                 throw new UnsupportedOperationException();
@@ -231,12 +229,10 @@ class AdapterWiringTest {
                 4096, null, workflows, kbs, plugins, 99L);
     }
 
-    // ============================================================
-    // 端到端装配
-    // ============================================================
+    // ---- 端到端装配 ----
 
     @Test
-    @DisplayName("🔴 插件 + 工作流同时接入：工具清单非空，工具名与 refId 符合跨模块契约")
+    @DisplayName("插件 + 工作流同时接入：工具清单非空，工具名与 refId 符合跨模块契约")
     void bothAdaptersProduceTools() {
         AgentConfigServiceImpl service = serviceWithRealAdapters();
 
@@ -253,12 +249,12 @@ class AdapterWiringTest {
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("没有插件工具，实际: " + tools));
 
-        // 🔴 工具名编码：{pluginCode}__{toolCode}
+        // 工具名编码：{pluginCode}__{toolCode}
         assertEquals("weather__get_weather", pluginTool.name());
         assertEquals("查询指定城市的天气", pluginTool.description());
-        // 🔴 refId 必须是 pluginId：invoke 路径 /tools/{pluginId}/{toolCode}/invoke 要它
+        // refId 必须是 pluginId：invoke 路径 /tools/{pluginId}/{toolCode}/invoke 要它
         assertEquals(501L, pluginTool.refId(), "插件 refId 必须是 pluginId，不是 toolId");
-        // 🔴 parameters 必须是已解析的 Map：上游给 JsonNode 时由兜底分支转好
+        // parameters 必须是已解析的 Map：上游给 JsonNode 时由兜底分支转好
         assertEquals("object", pluginTool.parameters().get("type"));
         assertNotNull(pluginTool.parameters().get("properties"),
                 "parameters 里的 properties 必须被解析出来，否则模型不知道传什么");
@@ -269,11 +265,11 @@ class AdapterWiringTest {
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("没有工作流工具，实际: " + tools));
 
-        // 🔴 工作流工具名：__workflow__{code}
+        // 工作流工具名：__workflow__{code}
         assertEquals("__workflow__approve_flow", wfTool.name());
         // description 为 null 时兜底成 name
         assertEquals("审批流", wfTool.description(), "工作流 description 空时应兜底成 name");
-        // 🔴 refId 必须是 workflow.id
+        // refId 必须是 workflow.id
         assertEquals(601L, wfTool.refId());
         assertEquals("object", wfTool.parameters().get("type"));
     }

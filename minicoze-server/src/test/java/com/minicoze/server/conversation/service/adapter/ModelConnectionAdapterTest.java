@@ -49,9 +49,7 @@ class ModelConnectionAdapterTest {
     /** 本次运行的 Agent id，下发给 Python 当工具流水归属列 */
     private static final Long AGENT_ID = 1001L;
 
-    // ============================================================
-    // 桩
-    // ============================================================
+    // ---- 桩 ----
 
     /**
      * 记录每次调用的 {@code modelConfigId}，并按预设返回 / 抛异常。
@@ -151,15 +149,13 @@ class ModelConnectionAdapterTest {
                 null);
     }
 
-    // ============================================================
-    // 用例
-    // ============================================================
+    // ---- 用例 ----
 
     @Test
-    @DisplayName("🔴 基础 D 的凭据必须原样装进 AgentConfig（baseUrl / apiKey / modelName）")
+    @DisplayName("基础 D 的凭据必须原样装进 AgentConfig（baseUrl / apiKey / modelName）")
     void credentialsAreWiredIntoAgentConfig() {
         GatewayStub gateway = GatewayStub.returning(new ModelCredentialsVO(
-                "1900000000000002001", "deepseek-chat",
+                "1900000000000002001", "deepseek-chat", "chat",
                 "https://api.deepseek.com/v1", "sk-real-key-from-D"));
 
         AgentConfigServiceImpl service = serviceWith(gateway);
@@ -179,7 +175,7 @@ class ModelConnectionAdapterTest {
     @DisplayName("A 侧 modelName 非空时以 A 为准（它要落 agent_trace）")
     void agentModelNameWinsOverGateway() {
         GatewayStub gateway = GatewayStub.returning(new ModelCredentialsVO(
-                "1", "model-from-D", "https://api.example.com/v1", "sk-x"));
+                "1", "model-from-D", "chat", "https://api.example.com/v1", "sk-x"));
 
         AgentInfo info = new AgentInfo(
                 7L, "p", 1L, "deepseek", "model-from-A",
@@ -193,7 +189,7 @@ class ModelConnectionAdapterTest {
     }
 
     @Test
-    @DisplayName("🔴 基础 D 的业务异常必须原样上抛，不能吞成 null 改了错误码")
+    @DisplayName("基础 D 的业务异常必须原样上抛，不能吞成 null 改了错误码")
     void businessExceptionFromGatewayPropagates() {
         // 模型已停用 → 基础 D 抛 44007
         BusinessException disabled = new BusinessException(
@@ -211,10 +207,10 @@ class ModelConnectionAdapterTest {
     }
 
     @Test
-    @DisplayName("🔴 modelConfigId 为 null 返回 null（草稿态合法，不是错误）")
+    @DisplayName("modelConfigId 为 null 返回 null（草稿态合法，不是错误）")
     void nullModelConfigIdYieldsNullWithoutError() {
         GatewayStub gateway = GatewayStub.returning(new ModelCredentialsVO(
-                "1", "m", "u", "k"));
+                "1", "m", "chat", "u", "k"));
 
         AgentConfigServiceImpl service = serviceWith(gateway);
         AgentRuntimeContextOf ctx = new AgentRuntimeContextOf(
@@ -230,7 +226,7 @@ class ModelConnectionAdapterTest {
     @DisplayName("适配器自身对 null id 直接返回 null（不依赖上层判空）")
     void adapterReturnsNullForNullId() {
         GatewayStub gateway = GatewayStub.returning(new ModelCredentialsVO(
-                "1", "m", "u", "k"));
+                "1", "m", "chat", "u", "k"));
 
         ModelConnectionAdapter adapter = adapterWith(gateway);
 
@@ -239,7 +235,7 @@ class ModelConnectionAdapterTest {
     }
 
     @Test
-    @DisplayName("🔴 基础 D 返回 null 凭据：抛 40401，不能 NPE")
+    @DisplayName("基础 D 返回 null 凭据：抛 40401，不能 NPE")
     void nullCredentialsThrowsBusinessException() {
         // 契约是「不可用就抛」，但这是跨模块边界：万一对面改成返回 null，
         // 不判空就会在 credentials.modelName() 上 NPE，错误现场离真正原因很远
@@ -258,7 +254,7 @@ class ModelConnectionAdapterTest {
     @DisplayName("适配器把 VO 转成端口的 ModelConnection，字段不串位")
     void adapterMapsFieldsInOrder() {
         GatewayStub gateway = GatewayStub.returning(new ModelCredentialsVO(
-                "1900000000000002001", "qwen-plus",
+                "1900000000000002001", "qwen-plus", "chat",
                 "https://dashscope.aliyuncs.com/compatible-mode/v1", "sk-abc"));
 
         ModelConnectionProvider.ModelConnection conn =
@@ -271,7 +267,7 @@ class ModelConnectionAdapterTest {
     }
 
     @Test
-    @DisplayName("🔴 基础 D 的网关缺失时必须明确报错，不能伪装成「模型不存在」")
+    @DisplayName("基础 D 的网关缺失时必须明确报错，不能伪装成「模型不存在」")
     void missingGatewayFailsLoudly() {
         // 模拟：未配 MODEL_API_KEY_AES_KEY → ApiKeyCryptoServiceImpl 构造失败
         // → ModelGatewayService 没有装配进容器 → ObjectProvider 拿不到

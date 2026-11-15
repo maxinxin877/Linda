@@ -1,5 +1,7 @@
 // minicoze-web/src/pages/ConversationChatPage.tsx
 import {
+  Fragment,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -36,6 +38,7 @@ import {
   MOCK_AGENTS,
   streamMockChat,
   type ChatMessage,
+  type ChatMessageUsage,
   type ChatReference,
   type ChatSession,
   type ChatToolCall
@@ -44,6 +47,7 @@ import { ConfirmDelete } from '../utils/confirm';
 import { message } from '../utils/message';
 import { readReasoningExpanded } from '../utils/theme';
 import { ChatStreamError, type SseHandlers } from '../utils/sse';
+import { AnswerUsageLine } from '../components/chat/AnswerUsageLine';
 import '../styles/ChatPage.css';
 
 const USE_MOCK_CHAT = import.meta.env.VITE_CHAT_MODE === 'mock';
@@ -502,16 +506,60 @@ function renderMarkdownBlocks(tokens: Token[]): ReactNode[] {
   });
 }
 
-function ChatMarkdown({ content }: { content: string }) {
+/*
+  每个 content 字符串只 Lexer.lex 一次。
+
+  流式输出时 content 每来一个 token 就变一次，Lexer.lex 是 O(全文长度)，
+  整轮下来是 O(n²)。但只要 history 里的消息内容不变，就没必要重新切词——
+  缓存后流式期间只有「正在追写的那一条」真正付出 lex 成本，历史消息零成本。
+
+  用模块级 Map 而不是 useMemo：useMemo 挂在组件实例上，配合 memo 后历史
+  消息根本不会重渲染，useMemo 也就不会被读到；模块级缓存对「切回历史会话」
+  同样有效。容量设上限是因为长会话可能积累成千上万条不同 content 快照。
+*/
+const markdownTokenCache = new Map<string, Token[]>();
+const MARKDOWN_CACHE_LIMIT = 300;
+
+function lexMarkdownCached(content: string): Token[] {
+  const cached = markdownTokenCache.get(content);
+  if (cached) {
+    // 命中即刷新 LRU：Map 保持插入序，删掉再塞回去等于移到队尾。
+    markdownTokenCache.delete(content);
+    markdownTokenCache.set(content, cached);
+    return cached;
+  }
+
+  const tokens = Lexer.lex(content, { gfm: true, breaks: true });
+
+  markdownTokenCache.set(content, tokens);
+  if (markdownTokenCache.size > MARKDOWN_CACHE_LIMIT) {
+    const oldest = markdownTokenCache.keys().next();
+    if (!oldest.done) markdownTokenCache.delete(oldest.value);
+  }
+  return tokens;
+}
+
+/*
+  memo：content 不变就不重渲染。
+
+  流式输出时父组件每来一个 token 存一次 state，历史消息的 item 对象引用不变，
+  但内联 renderItem 会让它们全部走一遍调和。加了 memo 后，历史消息的
+  React 子树整体被跳过，只有正在追写的那一条重新渲染。
+*/
+const ChatMarkdown = memo(function ChatMarkdown({ content }: { content: string }) {
   try {
-    const tokens = Lexer.lex(content, { gfm: true, breaks: true });
+    const tokens = lexMarkdownCached(content);
     return <div className="chat-markdown">{renderMarkdownBlocks(tokens)}</div>;
   } catch {
     return <div className="chat-markdown">{content}</div>;
   }
-}
+});
 
-function AssistantOutput({ item }: { item: ChatMessage }) {
+/*
+  memo + 默认浅比较即可：updateMessage 只对目标消息返回新对象，
+  其余消息保持原引用，所以历史气泡会被整棵跳过。
+*/
+const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMessage }) {
   const streaming = item.status === 'streaming';
   // 每次渲染读一次即可：这是「初始是否展开」的偏好，用户点了 summary 之后
   // 由浏览器的 details 原生状态接管，不需要这里再同步
@@ -537,6 +585,40 @@ function AssistantOutput({ item }: { item: ChatMessage }) {
         </details>
       )}
 
+      {/*
+        工具调用卡片紧跟在思考过程之后、正文之前。
+
+        之前它排在正文下方，问题和答案之间于是隔着一堆过程卡片，
+        用户要先读完正文才看得到「模型调了什么工具」——
+        而这个信息恰恰是判断答案可信度的依据，应该在读答案前就能看到。
+
+        顺序现在是：思考 → 工具（含引用）→ 正文，与真实推理顺序一致。
+      */}
+      {item.toolCalls?.map((tool) =>
+        isKnowledgeTool(tool.toolName) ? (
+          <KnowledgeResultCard
+            key={tool.toolCallId}
+            tool={tool}
+            messageStatus={item.status}
+          />
+        ) : (
+          <ToolResultCard key={tool.toolCallId} tool={tool} messageStatus={item.status} />
+        )
+      )}
+
+      {/* 孤立引用（没有挂在任何工具卡片上的检索结果）与工具卡片同属过程信息，
+          一起留在正文之上，不要夹在正文和状态标签之间。 */}
+      {orphanReferences.length > 0 && (
+        <ResultCard
+          icon="searching"
+          title="知识库检索"
+          meta={`${orphanReferences.length} 条结果`}
+          state="success"
+        >
+          <ReferenceList references={orphanReferences} />
+        </ResultCard>
+      )}
+
       <div className="chat-answer__content">
         <AnimatedStatusIcon status="reasoning" animated={streaming} />
         <div className="chat-answer__text">
@@ -550,34 +632,116 @@ function AssistantOutput({ item }: { item: ChatMessage }) {
         </div>
       </div>
 
-      {item.toolCalls?.map((tool) =>
-        isKnowledgeTool(tool.toolName) ? (
-          <KnowledgeResultCard
-            key={tool.toolCallId}
-            tool={tool}
-            messageStatus={item.status}
-          />
-        ) : (
-          <ToolResultCard key={tool.toolCallId} tool={tool} messageStatus={item.status} />
-        )
-      )}
-
-      {orphanReferences.length > 0 && (
-        <ResultCard
-          icon="searching"
-          title="知识库检索"
-          meta={`${orphanReferences.length} 条结果`}
-          state="success"
-        >
-          <ReferenceList references={orphanReferences} />
-        </ResultCard>
-      )}
+      <AnswerUsageLine usage={item.usage} />
 
       {item.status === 'stopped' && <Tag className="chat-status">已停止生成</Tag>}
       {item.status === 'error' && item.errorMessage && (
         <Tag className="chat-status" color="error">
           {item.errorMessage}
         </Tag>
+      )}
+      {/* 输出被 max_tokens 截断。推理模型会把思考也算进预算，截断时正文可能
+          一个字都没有——不给提示的话用户只看到一个空气泡，会以为页面坏了。 */}
+      {item.status === 'completed' && item.stats?.truncated && (
+        <Tag className="chat-status" color="warning">
+          {item.stats.emptyBody
+            ? '模型思考超出输出上限，未产出正文。请简化问题或更换模型'
+            : '回答已达输出上限，内容可能不完整'}
+        </Tag>
+      )}
+      {item.status === 'completed' &&
+        item.stats?.emptyBody &&
+        !item.stats?.truncated && (
+          <Tag className="chat-status" color="warning">
+            模型未返回任何内容，请重试或更换模型
+          </Tag>
+        )}
+      {/*
+        工具调用轮数触顶（finish_reason = tool_limit）。
+
+        这是与 max_tokens 截断**完全不同**的另一种中断：模型把预算花在了
+        多轮检索上，达到轮数上限后被强制收尾开始写正文，往往只写了一半。
+
+        此前完全不提示，用户看到的就是「回答突然断了」，会以为页面坏了。
+        文案要说清原因 + 给出可操作的出路，而不只是「不完整」。
+      */}
+      {item.status === 'completed' &&
+        item.stats?.finishReason === 'tool_limit' &&
+        !item.stats?.truncated && (
+          <Tag className="chat-status" color="warning">
+            工具调用已达上限，回答可能不完整。可换个更具体的问法，或让 Agent 分次作答
+          </Tag>
+        )}
+    </div>
+  );
+});
+
+/**
+ * 「此前内容已压缩」标记，双形态。
+ *
+ * 长对话的早期内容会被压成摘要送进模型，用户需要知道「我前面说的话并没有
+ * 全部按原文给模型」。不给这个提示的话，用户会以为模型看过全文，
+ * 而它其实只看到了一段摘要——回答不符合预期时也无从判断原因。
+ *
+ * 两种形态服务于两个不同的目的，都要保留：
+ * - divider：插在列表中间，标明「从哪条开始被压掉」这个具体位置
+ * - banner：常驻列表顶部，保证「只要压缩过就一定能看见」。
+ *   只靠 divider 的话，会话越长它被顶得越靠上，用户默认停在最新消息处根本看不到
+ *
+ * 为什么要能展开看摘要：用户早期交代的约束（行业、格式要求）只存在摘要里。
+ * 只提示「已压缩」而不给内容的话，模型后来违反约束时，用户分不清是摘要丢了
+ * 还是模型没遵守，也就无从补救（重说一遍 or 开新会话）。
+ *
+ * 不落库成 message：那会占用 seq、干扰轮数计算，也会被当成真实消息渲染。
+ */
+function CompressionDivider({
+  turns,
+  summary,
+  variant = 'divider'
+}: {
+  turns: number;
+  summary?: string | null;
+  variant?: 'divider' | 'banner';
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const hasSummary = Boolean(summary && summary.trim());
+  const isBanner = variant === 'banner';
+
+  const toggle = () => hasSummary && setExpanded((v) => !v);
+  const label = isBanner
+    ? `本会话早期 ${turns} 轮内容已压缩为摘要，模型只看到摘要而非原文`
+    : `此前 ${turns} 轮对话已压缩为摘要`;
+
+  return (
+    <div
+      className={`chat-compression-divider chat-compression-divider--${variant}`}
+      role={isBanner ? 'status' : 'separator'}
+      aria-label="上下文压缩标记"
+    >
+      <div className="chat-compression-divider__row">
+        {!isBanner && <span className="chat-compression-divider__line" />}
+        <button
+          type="button"
+          className="chat-compression-divider__text"
+          onClick={toggle}
+          disabled={!hasSummary}
+          aria-expanded={hasSummary ? expanded : undefined}
+          title={hasSummary ? (expanded ? '收起摘要' : '查看摘要内容') : undefined}
+        >
+          {label}
+          {hasSummary && (
+            <span
+              className={`chat-compression-divider__caret${expanded ? ' is-open' : ''}`}
+              aria-hidden="true"
+            >
+              ▾
+            </span>
+          )}
+        </button>
+        {!isBanner && <span className="chat-compression-divider__line" />}
+      </div>
+      {hasSummary && expanded && (
+        <div className="chat-compression-divider__summary">{summary}</div>
       )}
     </div>
   );
@@ -627,6 +791,27 @@ function toChatMessages(messages: ConversationMessage[]): ChatMessage[] {
         };
       }
 
+      /*
+        历史会话的统计行数据来源。
+        tokenUsage 可能整体为 null（user 消息、或后端历史版本没透出该字段），
+        此时 usage 里全是 undefined，渲染层据此整行不显示。
+        finishReason 历史接口没有，留空——不能瞎填 'stop'，那会让 UI 错误地
+        声称「正常结束」，而用户恰恰是因为怀疑截断才去翻历史。
+      */
+      const usage: ChatMessageUsage | undefined =
+        message.role === 'USER'
+          ? undefined
+          : {
+              model: message.model ?? null,
+              promptTokens: message.tokenUsage?.promptTokens ?? null,
+              completionTokens: message.tokenUsage?.completionTokens ?? null,
+              reasoningTokens: message.tokenUsage?.reasoningTokens ?? null,
+              totalTokens: message.tokenUsage?.totalTokens ?? null,
+              durationMs: message.latencyMs ?? null, // 历史接口字段叫 latencyMs，统一到共享类型的 durationMs
+              ttftMs: message.ttftMs ?? null,
+              finishReason: null
+            };
+
       return {
         id: message.id,
         role: message.role === 'USER' ? 'user' : 'assistant',
@@ -644,6 +829,7 @@ function toChatMessages(messages: ConversationMessage[]): ChatMessage[] {
         seq: message.seq,
         toolCalls,
         references,
+        usage,
         errorMessage: message.errorMessage ?? undefined
       } satisfies ChatMessage;
     });
@@ -680,6 +866,10 @@ export default function ChatPage() {
   const [messagePage, setMessagePage] = useState<{
     conversationId: string;
     nextCursor: string | null;
+    /** 上下文已压缩到的 seq；null 表示从未压缩 */
+    summaryUntilSeq: number | null;
+    /** 压缩摘要正文，供分隔标记展开查看；未压缩时为 null */
+    summaryContent: string | null;
   } | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
@@ -718,11 +908,42 @@ export default function ChatPage() {
       setAgentPickerOpen(false);
     }
   }, [previewMode, previewAgentId]);
+
+  /*
+    卸载时中止进行中的流。
+
+    为什么必须有：abort() 此前只在「发送新消息」和「点停止」时调用，
+    而用户切换页面 / 切 Agent / 关标签页时组件直接卸载，流却继续跑到自然结束。
+    实测（fetch 桩，50 帧的慢流）：不 abort 会读满 50 帧，有 abort 7 帧就停。
+    真机后果是模型继续烧 token，且后端 streamExecutor（size=32、队列 0）
+    线程被白占——占满后新请求直接 42900。
+
+    🔴 刻意不复用 cancelCurrentRequest()：它内部会 setState（把消息标成 stopped、
+    setRunning(false)），在卸载后的清理里调用会触发「更新已卸载组件」的告警，
+    而且这些状态已经没人看了。这里只做纯中止。
+  */
+  useEffect(
+    () => () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    },
+    []
+  );
+
   const currentMessages = activeSession?.messages;
   const messages = currentMessages ?? EMPTY_MESSAGES;
   const selectedConversationId = activeSession?.conversationId ?? null;
   const nextCursor =
     messagePage?.conversationId === selectedConversationId ? messagePage.nextCursor : null;
+  // 只在当前会话匹配时才用它的摘要边界，避免切换会话瞬间显示上一个会话的标记
+  const summaryUntilSeq =
+    messagePage?.conversationId === selectedConversationId
+      ? messagePage.summaryUntilSeq
+      : null;
+  const summaryContent =
+    messagePage?.conversationId === selectedConversationId
+      ? messagePage.summaryContent
+      : null;
 
   useLayoutEffect(() => {
     const container = messagesContainerRef.current;
@@ -939,7 +1160,9 @@ export default function ChatPage() {
       setText('');
       setMessagePage({
         conversationId: conversation.id,
-        nextCursor: response.nextCursor
+        nextCursor: response.nextCursor,
+        summaryUntilSeq: response.summaryUntilSeq,
+        summaryContent: response.summaryContent ?? null
       });
       setLoadingEarlier(false);
     } catch (requestError) {
@@ -1010,7 +1233,13 @@ export default function ChatPage() {
       );
       setMessagePage((current) =>
         current?.conversationId === conversationId
-          ? { conversationId, nextCursor: response.nextCursor }
+          ? {
+              conversationId,
+              nextCursor: response.nextCursor,
+              // 翻更早的页时摘要边界可能已变化（期间发生过压缩），以最新响应为准
+              summaryUntilSeq: response.summaryUntilSeq ?? current.summaryUntilSeq,
+              summaryContent: response.summaryContent ?? current.summaryContent
+            }
           : current
       );
     } catch (requestError) {
@@ -1214,13 +1443,37 @@ export default function ChatPage() {
       onReference: (data) => {
         updateAssistant(sessionId, assistantMessageId, (message) => {
           const toolCalls = [...(message.toolCalls ?? [])];
-          const knowledgeIndex = findLastKnowledgeToolIndex(toolCalls);
 
-          if (knowledgeIndex >= 0) {
-            toolCalls[knowledgeIndex] = {
-              ...toolCalls[knowledgeIndex],
-              references: [...(toolCalls[knowledgeIndex].references ?? []), data]
+          /*
+            优先按 toolCallId 精确匹配。
+
+            此前只能靠 findLastKnowledgeToolIndex 找「最后一个知识库工具」，
+            那是**按顺序猜归属**：只要历史里有多条引用（或将来工具并行执行），
+            引用就会挂到错误的工具卡片下面，而且没有任何报错。
+
+            现在 Python 会给每条引用打上产出它的 toolCallId；
+            prefetch 来源（模型还没调工具）不带 id，也不该往任何工具卡片上挂，
+            直接进 message.references 由「孤立引用」区块统一渲染。
+          */
+          const targetIndex = data.toolCallId
+            ? toolCalls.findIndex((tool) => tool.toolCallId === data.toolCallId)
+            : -1;
+
+          if (targetIndex >= 0) {
+            toolCalls[targetIndex] = {
+              ...toolCalls[targetIndex],
+              references: [...(toolCalls[targetIndex].references ?? []), data]
             };
+          } else if (!data.toolCallId && data.source !== 'prefetch') {
+            // 老版本 Python 不下发归属字段：退回到按最后一个知识库工具挂载，
+            // 保持兼容（能跑，但多引用场景可能挂错——已由新版字段解决）
+            const legacyIndex = findLastKnowledgeToolIndex(toolCalls);
+            if (legacyIndex >= 0) {
+              toolCalls[legacyIndex] = {
+                ...toolCalls[legacyIndex],
+                references: [...(toolCalls[legacyIndex].references ?? []), data]
+              };
+            }
           }
 
           return {
@@ -1236,19 +1489,40 @@ export default function ChatPage() {
         updateAssistant(sessionId, assistantMessageId, (message) => ({
           ...message,
           status: 'completed',
-          stats: data
+          stats: data,
+          /*
+            usage 与 stats 同时写：stats 是 done 帧原样（含 truncated/degraded 等），
+            usage 是「气泡底部那一行」的统一形状。
+            历史会话走 toChatMessages 得到同形状的 usage，
+            这样渲染统计行时不必再区分「新对话 / 历史」两套数据源。
+          */
+          usage: {
+            model: data.model,
+            promptTokens: data.promptTokens,
+            completionTokens: data.completionTokens,
+            reasoningTokens: data.reasoningTokens,
+            totalTokens: data.totalTokens,
+            durationMs: data.durationMs,
+            ttftMs: data.ttftMs,
+            finishReason: data.finishReason
+          }
         }));
         finishRequest(sessionId);
       },
 
       onError: (requestError) => {
         settled = true;
+        // 错误只挂在出错的那条回答气泡上（Item 的 status=error 分支会渲染）。
+        //
+        // 此前这里还额外 setError 一次，导致同一条信息出现两遍：
+        // 顶部一条 Alert + 气泡内一个红 Tag。而 Alert 在消息区顶部，
+        // 用户流式滚到底部时根本看不到它，反而是气泡内的提示更就位。
+        // 顶部 Alert 因此已从渲染中移除，错误只保留在气泡里。
         updateAssistant(sessionId, assistantMessageId, (message) => ({
           ...message,
           status: 'error',
           errorMessage: requestError.message
         }));
-        setError(requestError.message);
         finishRequest(sessionId);
       }
     };
@@ -1297,8 +1571,8 @@ export default function ChatPage() {
             status: 'stopped'
           }));
         } else {
+          // 与 onError 同一口径：错误只挂在气泡上，不再同时弹顶部 Alert。
           const message = 'SSE 连接已结束，但未收到 done 或 error 事件。';
-          setError(message);
           updateAssistant(sessionId, assistantMessageId, (assistant) => ({
             ...assistant,
             status: 'error',
@@ -1410,6 +1684,21 @@ export default function ChatPage() {
             </div>
           ) : (
             <>
+              {/*
+                会话级压缩提示：常驻在列表顶部。
+
+                只靠列表中间那条分隔标记是不够的 —— 会话越长，标记被顶得越靠上，
+                用户打开会话默认停在最新消息处，几乎永远看不到它。
+                顶部这条保证「只要压缩过就能看见」，中间的标记则保留，
+                因为它标明的是「从哪条开始被压掉」这个具体位置。
+              */}
+              {summaryUntilSeq !== null && (
+                <CompressionDivider
+                  variant="banner"
+                  turns={Math.ceil(summaryUntilSeq / 2)}
+                  summary={summaryContent}
+                />
+              )}
               {nextCursor && (
                 <Button
                   type="text"
@@ -1422,6 +1711,12 @@ export default function ChatPage() {
                 </Button>
               )}
 
+              {/*
+                顶部 Alert 只承载「非消息级」错误：历史加载失败、未选 Agent 等。
+                单轮对话失败刻意不在这里重复展示 —— 错误已经挂在对应气泡上
+                （Item 的 status=error 分支），且气泡就在用户视线内；
+                而这条 Alert 在消息区顶部，流式滚到底部时用户根本看不见。
+              */}
               {error && <Alert className="chat-error" type="error" showIcon message={error} />}
 
               {messages.length === 0 ? (
@@ -1450,29 +1745,43 @@ export default function ChatPage() {
                   split={false}
                   dataSource={messages}
                   renderItem={(item) => (
-                    <List.Item key={item.id} className={`chat-message chat-message--${item.role}`}>
-                      {item.role === 'assistant' && (
-                        <span className="chat-message__avatar" aria-hidden="true">
-                          <RobotOutlined />
-                        </span>
+                    /*
+                      分隔标记必须包在 List.Item **外面**：List.Item 内部是
+                      flex 布局（头像 + 消息体），塞进去会变成同一行的第三个元素，
+                      布局直接坏掉。用 Fragment 让它作为独立的一块排在上方。
+                      用 seq 判断而不是数组下标——跨页翻更早消息时下标不稳定。
+                    */
+                    <Fragment key={item.id}>
+                      {summaryUntilSeq !== null && item.seq === summaryUntilSeq && (
+                        <CompressionDivider
+                          turns={Math.ceil(item.seq / 2)}
+                          summary={summaryContent}
+                        />
                       )}
-                      <div className="chat-message__body">
-                        <div
-                          className="chat-message__role"
-                          title={item.role === 'assistant' ? selectedAgentName || 'AI' : undefined}
-                        >
-                          {item.role === 'user' ? '' : selectedAgentName || 'AI'}
-                        </div>
-
-                        {item.role === 'assistant' ? (
-                          <AssistantOutput item={item} />
-                        ) : (
-                          <div className="chat-message__bubble">
-                            <ChatMarkdown content={item.content} />
-                          </div>
+                      <List.Item className={`chat-message chat-message--${item.role}`}>
+                        {item.role === 'assistant' && (
+                          <span className="chat-message__avatar" aria-hidden="true">
+                            <RobotOutlined />
+                          </span>
                         )}
-                      </div>
-                    </List.Item>
+                        <div className="chat-message__body">
+                          <div
+                            className="chat-message__role"
+                            title={item.role === 'assistant' ? selectedAgentName || 'AI' : undefined}
+                          >
+                            {item.role === 'user' ? '' : selectedAgentName || 'AI'}
+                          </div>
+
+                          {item.role === 'assistant' ? (
+                            <AssistantOutput item={item} />
+                          ) : (
+                            <div className="chat-message__bubble">
+                              <ChatMarkdown content={item.content} />
+                            </div>
+                          )}
+                        </div>
+                      </List.Item>
+                    </Fragment>
                   )}
                 />
               )}

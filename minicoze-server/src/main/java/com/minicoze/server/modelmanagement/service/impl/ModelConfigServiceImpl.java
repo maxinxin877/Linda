@@ -346,7 +346,9 @@ public class ModelConfigServiceImpl implements ModelConfigService {
                         "embedding 模型必须指定 embeddingDim 且大于 0");
             }
         } else if (embeddingDim != null) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "chat 模型不能指定 embeddingDim");
+            // chat / vision / video 都不允许带向量维度：维度是 embedding 的专属契约（核心 B 索引要用）
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    modelType + " 模型不能指定 embeddingDim");
         }
     }
 

@@ -32,20 +32,20 @@ public interface AgentConfigService {
     AgentRuntimeContext.AgentConfig build(AgentInfo info, AgentMetaBundle bundle, Long agentId);
 
     /**
-     * 装配<b>只够落库</b>的最小配置：不解密模型凭据。
+     * 装配只够落库的最小配置：不解密模型凭据。
      *
-     * <p>专供 {@code prepare()} 使用。它跑在 {@code @Transactional(REQUIRES_NEW)} 且
+     * 专供 {@code prepare()} 使用。它跑在 {@code @Transactional(REQUIRES_NEW)} 且
      * 持有会话行锁（{@code SELECT ... FOR UPDATE}）的窗口内，
      * 而 {@link #build} 会走 {@code ModelConnectionProvider#get} ——
      * 那是「基础 D 查库 + AES 解密 apiKey」两跳 IO。在行锁内做这件事，
      * 等于把同会话的所有并发请求一起堵在路上。
      *
-     * <p>prepare 阶段其实<b>不需要</b> baseUrl / apiKey：它只用 {@code versionId}
+     * prepare 阶段其实不需要 baseUrl / apiKey：它只用 {@code versionId}
      * （落 {@code message.agent_version_id}）和 {@code modelId} / {@code modelName}
      * （落 {@code agent_trace.model_id / model_name}）。后两个都能从 {@link AgentInfo}
      * 直接拿到，无需解密。
      *
-     * <p>真正的 {@code baseUrl} / {@code apiKey} 由 {@code streamTo} 阶段的
+     * 真正的 {@code baseUrl} / {@code apiKey} 由 {@code streamTo} 阶段的
      * {@link #buildContext} 解析——那里已经不在事务内，慢一点只是慢一点。
      *
      * @param info    Agent 配置快照；null 时返回带 agentId 的空配置

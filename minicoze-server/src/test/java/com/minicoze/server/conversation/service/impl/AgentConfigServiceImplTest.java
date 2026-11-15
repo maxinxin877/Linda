@@ -113,9 +113,7 @@ class AgentConfigServiceImplTest {
                 providerOf((KnowledgeBasePort) null));
     }
 
-    // ============================================================
-    // 模型连接：三种「拿不到」要分清
-    // ============================================================
+    // ---- 模型连接：三种「拿不到」要分清 ----
 
     @Test
     @DisplayName("核心 A 未接入（info=null）：返回空配置，不抛异常（应用能正常启动）")
@@ -158,7 +156,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 模型不可用（Provider 返回 null）：抛 40401，不静默降级")
+    @DisplayName("模型不可用（Provider 返回 null）：抛 40401，不静默降级")
     void unavailableModelThrows40401() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -187,12 +185,10 @@ class AgentConfigServiceImplTest {
         assertEquals("sk-test", config.apiKey());
     }
 
-    // ============================================================
-    // 配置项来自 AgentInfo（不再写死）
-    // ============================================================
+    // ---- 配置项来自 AgentInfo（不再写死） ----
 
     @Test
-    @DisplayName("🔴 配置项全部来自 AgentInfo：systemPrompt / temperature / topP / versionId")
+    @DisplayName("配置项全部来自 AgentInfo：systemPrompt / temperature / topP / versionId")
     void configComesFromAgentInfo() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -239,12 +235,10 @@ class AgentConfigServiceImplTest {
         assertEquals("d-model", config.modelName());
     }
 
-    // ============================================================
-    // 历史轮数：三段边界
-    // ============================================================
+    // ---- 历史轮数：三段边界 ----
 
     @Test
-    @DisplayName("🔴 history_turns 直接决定上下文轮数")
+    @DisplayName("history_turns 直接决定上下文轮数")
     void historyTurnsComesFromInfo() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -254,7 +248,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 核心 A 未接入（info=null）→ 默认轮数（不返回 0，0 会关闭多轮能力）")
+    @DisplayName("核心 A 未接入（info=null）→ 默认轮数（不返回 0，0 会关闭多轮能力）")
     void coreANotConnectedUsesDefaultTurns() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -264,7 +258,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 history_turns 未配置（null）→ 默认轮数，不能当成 0")
+    @DisplayName("history_turns 未配置（null）→ 默认轮数，不能当成 0")
     void nullTurnsMeansUnconfiguredNotZero() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -274,7 +268,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 history_turns = 0 是合法值（明确表示不带历史）")
+    @DisplayName("history_turns = 0 是合法值（明确表示不带历史）")
     void zeroTurnsIsValid() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -284,7 +278,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 history_turns 为负数（脏数据）→ 默认轮数，不当成 0")
+    @DisplayName("history_turns 为负数（脏数据）→ 默认轮数，不当成 0")
     void negativeTurnsFallsBackToDefault() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -294,7 +288,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 history_turns 超上限 → 截断，防止一条脏配置塞爆 prompt")
+    @DisplayName("history_turns 超上限 → 截断，防止一条脏配置塞爆 prompt")
     void excessiveTurnsIsCapped() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -303,12 +297,10 @@ class AgentConfigServiceImplTest {
         assertEquals(100, service.historyTurns(infoOf(3L, 9999)));
     }
 
-    // ============================================================
-    // 工具装配：命名编码 + refId
-    // ============================================================
+    // ---- 工具装配：命名编码 + refId ----
 
     @Test
-    @DisplayName("🔴 插件工具名 = {pluginCode}__{toolCode}，refId = pluginId")
+    @DisplayName("插件工具名 = {pluginCode}__{toolCode}，refId = pluginId")
     void pluginToolNameIsEncoded() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -329,7 +321,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 buildContext 装配出正确工具名与 refId（两类工具都必须带 refId）")
+    @DisplayName("buildContext 装配出正确工具名与 refId（两类工具都必须带 refId）")
     void buildContextAssemblesTools() {
         PluginToolPort pluginPort = new PluginToolPortStub();
         WorkflowPort workflowPort = new WorkflowPortStub();
@@ -354,17 +346,17 @@ class AgentConfigServiceImplTest {
                 .filter(t -> t.name().startsWith("weather__")).findFirst().orElseThrow();
         assertEquals("weather__get_weather", pluginTool.name());
         assertEquals(200L, pluginTool.refId(),
-                "🔴 插件工具必须带 refId=plugin.id，invoke 路径要它且无法从工具名推导");
+                "插件工具必须带 refId=plugin.id，invoke 路径要它且无法从工具名推导");
 
         AgentRuntimeContext.AgentTool workflowTool = ctx.tools().stream()
                 .filter(t -> t.name().startsWith("__workflow__")).findFirst().orElseThrow();
         assertEquals("__workflow__text_summary", workflowTool.name());
         assertEquals(100L, workflowTool.refId(),
-                "🔴 工作流工具必须带 refId=workflow.id，核心 C 按 id 查不按 code");
+                "工作流工具必须带 refId=workflow.id，核心 C 按 id 查不按 code");
     }
 
     @Test
-    @DisplayName("🔴 下发的 agentConfig.agentId 不能为空，否则插件/工作流必失败")
+    @DisplayName("下发的 agentConfig.agentId 不能为空，否则插件/工作流必失败")
     void agentIdMustReachPython() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -376,14 +368,14 @@ class AgentConfigServiceImplTest {
         AgentRuntimeContext ctx = service.buildContext(
                 infoOf(3L, null), List.of(), "你好", Map.of(), 1L, 2L, AGENT_ID);
 
-        // 🔴 断言「值」不是「键」：序列化时 null 也会输出 agentId 这个键，
+        // 断言「值」不是「键」：序列化时 null 也会输出 agentId 这个键，
         //    contains("agentId") 这种断言对 null 同样成立，属于假绿
         assertEquals(AGENT_ID, ctx.agentConfig().agentId(),
                 "agentId 缺失会让 Python 侧插件/工作流调用 100% 报「agentId 为空」");
     }
 
     @Test
-    @DisplayName("🔴 核心 A 未接入（info=null）时 agentId 也要带出去")
+    @DisplayName("核心 A 未接入（info=null）时 agentId 也要带出去")
     void agentIdSurvivesWhenCoreAMissing() {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
@@ -397,7 +389,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 知识库非空时 extra 带 knowledgeEnabled / kbIds / kbInfos")
+    @DisplayName("知识库非空时 extra 带 knowledgeEnabled / kbIds / kbInfos")
     void knowledgeExtraIsPopulated() {
         KnowledgeBasePort knowledgePort = kbIds -> List.of(
                 new KnowledgeBaseMeta(1L, "规章制度库", "员工手册、考勤、请假制度"));
@@ -423,7 +415,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 三组 id 全空：不走线程池，extra 里 knowledgeEnabled=false")
+    @DisplayName("三组 id 全空：不走线程池，extra 里 knowledgeEnabled=false")
     void emptyBindingsSkipQueries() {
         // 用一个「一调用就炸」的 Executor 证明快路径真的没提交任务
         Executor exploding = task -> {
@@ -446,7 +438,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 单路查询抛异常：只丢这一路，对话不失败")
+    @DisplayName("单路查询抛异常：只丢这一路，对话不失败")
     void singleRouteFailureDegradesOnlyThatRoute() {
         PluginToolPort failingPlugin = new PluginToolPortStub() {
             @Override
@@ -473,11 +465,11 @@ class AgentConfigServiceImplTest {
         assertTrue(ctx.tools().stream().noneMatch(t -> t.name().startsWith("weather__")),
                 "插件路失败，不应有插件工具");
         assertTrue(ctx.tools().stream().anyMatch(t -> t.name().startsWith("__workflow__")),
-                "🔴 插件路失败不能连累工作流路——这正是不能用 allOf().join() 的原因");
+                "插件路失败不能连累工作流路——这正是不能用 allOf().join() 的原因");
     }
 
     @Test
-    @DisplayName("🔴 三路共享 500ms 总预算：三路全慢时总耗时不是三者之和")
+    @DisplayName("三路共享 500ms 总预算：三路全慢时总耗时不是三者之和")
     void threeRoutesShareOneTimeoutBudget() {
         // 三路都故意慢 3 秒，远超 500ms 预算——目的是让「串行等待」这个缺陷真能发生。
         // 旧写法每路各 get(500) 会依次等满三次 ≈ 1500ms；
@@ -534,7 +526,7 @@ class AgentConfigServiceImplTest {
     }
 
     @Test
-    @DisplayName("🔴 降级写进 extra.degraded，且只记真正降级的那一路")
+    @DisplayName("降级写进 extra.degraded，且只记真正降级的那一路")
     void degradedRouteIsObservableInExtra() {
         PluginToolPort failingPlugin = new PluginToolPortStub() {
             @Override
@@ -558,7 +550,7 @@ class AgentConfigServiceImplTest {
         AgentRuntimeContext ctx = service.buildContext(
                 info, List.of(), "你好", Map.of(), 1L, 8888L, AGENT_ID);
 
-        // 🔴 断言「值」而非「键存在」：extra 里 degraded 若写成空列表，
+        // 断言「值」而非「键存在」：extra 里 degraded 若写成空列表，
         //    看起来有键但什么信息都没有，等于没写
         assertEquals(List.of("plugins"), ctx.agentConfig().extra().get("degraded"),
                 "插件路失败必须留下可观测的降级标记，否则用户只会觉得「插件忽然不调了」");
@@ -624,14 +616,13 @@ class AgentConfigServiceImplTest {
                 "错误信息应指向模型配置：" + ErrorCode.MODEL_CONFIG_NOT_FOUND.getMessage());
     }
 
-    // ============================================================
+    // ----  ----
     // 测试替身
     //
-    // 🔴 替身针对的是**本模块自己声明的端口**（PluginToolPort / WorkflowPort /
+    // 替身针对的是**本模块自己声明的端口**（PluginToolPort / WorkflowPort /
     //    KnowledgeBasePort），不是核心 F/C/B 的 Service。这样队友的 Service 怎么改
     //    都不会打挂我们的测试——测试验证的是「装配逻辑」，不是「他们能不能查库」。
-    // ============================================================
-
+    // ----  ----
     /** 最小插件端口实现：固定回一个能拼出合法工具名的工具 */
     private static class PluginToolPortStub implements PluginToolPort {
         @Override

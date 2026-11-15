@@ -20,7 +20,20 @@ export type WorkflowOutputField = {
   value?: string;
 };
 
-export type StartNodeData = {
+/**
+ * 新建画布预置的「引导节点」标记（目前只有开始/结束两个）。
+ *
+ * 这类节点是 DAG 的固定端点：可以拖动调整位置，但不允许删除 ——
+ * 删掉之后画布上就没有输入起点/输出终点，用户再怎么连也拼不出能跑的链路。
+ *
+ * 标记放在 data 里而不是 Node 顶层的 deletable 字段，是因为序列化只保留
+ * data（顶层 deletable 会在「保存 → 重新打开」的往返里丢掉，重开后又能删了）。
+ */
+export type PinnableNodeData = {
+  pinned?: boolean;
+};
+
+export type StartNodeData = PinnableNodeData & {
   label?: string;
   inputs: WorkflowInputField[];
 };
@@ -48,9 +61,11 @@ export type PluginNodeData = {
   toolName: string;
   inputs: WorkflowInputBinding[];
   outputs: WorkflowOutputField[];
+  /** 插件提供图标 URL 时优先展示；当前后端节点定义未默认下发该字段。 */
+  iconUrl?: string;
 };
 
-export type EndNodeData = {
+export type EndNodeData = PinnableNodeData & {
   label?: string;
   outputs: WorkflowOutputField[];
 };
@@ -129,10 +144,15 @@ export type RunWorkflowPayload = {
   inputParams: Record<string, unknown>;
 };
 
+export type WorkflowRunResponse = {
+  data: unknown;
+  traceId?: string;
+};
+
 export type WorkflowRunResultState =
-  | { status: "running" }
-  | { status: "success"; data: unknown }
-  | { status: "error"; error: string };
+  | { status: "running"; data?: unknown; traceId?: string }
+  | { status: "success"; data: unknown; traceId?: string }
+  | { status: "error"; error: string; data?: unknown; traceId?: string };
 
 export type ApiResponse<T> = {
   code: number;

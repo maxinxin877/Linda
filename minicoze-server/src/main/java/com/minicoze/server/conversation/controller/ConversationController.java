@@ -46,7 +46,7 @@ public class ConversationController {
     /** GET /api/conversations 会话列表 */
     @Operation(summary = "会话列表（分页）",
             description = "返回当前用户的会话，按更新时间倒序。可按 agentId 过滤；"
-                    + "归档（软删）的会话不在结果里。preview 会话是否出现由服务端标记决定。")
+                    + "已归档与已删除的会话都不在结果里（归档列表走 GET /conversations/archived）。")
     @GetMapping
     public Result<ConversationListVO> page(
             @Parameter(description = "按 Agent 过滤，不传则返回全部 Agent 的会话")
@@ -85,15 +85,60 @@ public class ConversationController {
         return Result.success(null);
     }
 
-    /** POST /api/conversations/{id}/archive 归档（软删） */
-    @Operation(summary = "归档会话（软删）",
-            description = "归档后不出现在列表里，消息与链路记录保留，可用「恢复」还原。")
+    /**
+     * POST /api/conversations/{id}/archive 归档。
+     *
+     * 归档与回收站是两件事：归档后会话从默认列表消失，但仍可通过
+     * GET /conversations/archived 查到，也不受清理任务影响。
+     * 此前这里写的是 deleted_at，导致归档的会话直接进了回收站。
+     */
+    @Operation(summary = "归档会话",
+            description = "归档后不出现在默认列表，可通过归档列表查询。消息与链路记录保留。"
+                    + "已在回收站的会话不能归档（返回 40400）。")
     @PostMapping("/{id}/archive")
     public Result<Void> archive(
             @Parameter(description = "会话 id", required = true) @PathVariable Long id) {
         Long userId = CurrentUserHolder.requireUserId();
-        conversationService.archive(id, userId);
+        if (!conversationService.archive(id, userId)) {
+            // 能走到这里说明会话存在但已在回收站：统一按 40400 处理，
+            // 不额外暴露「它被删过」这一状态
+            throw new com.minicoze.server.common.exception.BusinessException(
+                    com.minicoze.server.common.ErrorCode.NOT_FOUND);
+        }
         return Result.success(null);
+    }
+
+    /** POST /api/conversations/{id}/unarchive 取消归档。幂等 */
+    @Operation(summary = "取消归档会话",
+            description = "把会话从归档列表放回默认列表。未归档时调用也返回成功。")
+    @PostMapping("/{id}/unarchive")
+    public Result<Void> unarchive(
+            @Parameter(description = "会话 id", required = true) @PathVariable Long id) {
+        Long userId = CurrentUserHolder.requireUserId();
+        conversationService.unarchive(id, userId);
+        return Result.success(null);
+    }
+
+    /**
+     * GET /api/conversations/archived 归档列表。
+     *
+     * agentId 必填：每个用户有自己的 Agent，归档列表按 Agent 组织。
+     * 设计成可选会让「不传 agentId 就返回全部归档」变成一条无过滤的宽查询，
+     * 而前端永远需要先选 Agent 才能展示，可选参数只会带来误用。
+     */
+    @Operation(summary = "归档会话列表（分页）",
+            description = "返回指定 Agent 下、当前用户已归档且未删除的会话，按归档时间倒序。"
+                    + "agentId 必填。")
+    @GetMapping("/archived")
+    public Result<ConversationListVO> archived(
+            @Parameter(description = "Agent id（必填）", required = true)
+            @RequestParam Long agentId,
+            @Parameter(description = "页码，从 1 开始")
+            @RequestParam(required = false) Integer page,
+            @Parameter(description = "每页条数")
+            @RequestParam(required = false) Integer size) {
+        Long userId = CurrentUserHolder.requireUserId();
+        return Result.success(conversationService.archivedPage(userId, agentId, page, size));
     }
 
     /**

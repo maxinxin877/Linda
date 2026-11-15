@@ -57,7 +57,7 @@ class AgentTraceQueryServiceTest {
     }
 
     @Test
-    @DisplayName("🔴 userId 必须来自 DB，Python 传入的任何值都不参与")
+    @DisplayName("userId 必须来自 DB，Python 传入的任何值都不参与")
     void resolve_ignoresAnyUserIdFromCaller() throws NoSuchMethodException {
         // 本方法的签名里根本没有 userId 参数 —— 这就是「Python 无法影响身份」的物理保证。
         // 用反射钉死它：将来若有人「顺手」加个 userId 入参，这条测试立刻红。
@@ -91,7 +91,7 @@ class AgentTraceQueryServiceTest {
     }
 
     @Test
-    @DisplayName("🔴 traceId 缺失时必须拒绝，绝不能像请求入口那样兜底生成")
+    @DisplayName("traceId 缺失时必须拒绝，绝不能像请求入口那样兜底生成")
     void resolve_rejectsNullInsteadOfGenerating() {
         // TraceIdFilter 在入口缺失时会兜底生成（合理，那是给日志用的）；
         // 但反查阶段缺失就是缺失 —— 凭空造一个 traceId 去查，必然查不到，
@@ -134,7 +134,7 @@ class AgentTraceQueryServiceTest {
     }
 
     @Test
-    @DisplayName("🔴 主键查询不得附加任何条件（不加 user_id / 不加 deleted_at）")
+    @DisplayName("主键查询不得附加任何条件（不加 user_id / 不加 deleted_at）")
     void resolve_usesBarePrimaryKeyLookup() throws NoSuchMethodException {
         Select select = AgentTraceMapper.class
                 .getMethod("selectIdentityByTraceId", String.class)

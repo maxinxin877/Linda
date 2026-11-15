@@ -1,8 +1,62 @@
 // minicoze-web/src/types/model.ts
 // 与后端 modelmanagement.vo 对齐的类型（基础 D）
 
-/** 模型类型：对话 / 向量化 */
-export type ModelType = 'chat' | 'embedding';
+/** 模型类型：对话 / 向量化 / 视觉理解 / 视频生成 */
+export type ModelType = 'chat' | 'embedding' | 'vision' | 'video';
+
+/** 类型 → 中文标签（表格、卡片、筛选、探活弹窗统一走这里，避免各处硬编码三元表达式） */
+export const MODEL_TYPE_LABEL: Record<ModelType, string> = {
+  chat: '对话',
+  embedding: '向量',
+  vision: '视觉理解',
+  video: '视频生成'
+};
+
+/** 类型 → antd Tag 颜色 */
+export const MODEL_TYPE_TAG_COLOR: Record<ModelType, string | undefined> = {
+  chat: 'processing',
+  embedding: undefined,
+  vision: 'purple',
+  video: 'orange'
+};
+
+/** 只有向量模型需要维度（后端 ck_model_config_embedding_dim 对另外三类要求维度为 NULL） */
+export function needsEmbeddingDim(type: ModelType): boolean {
+  return type === 'embedding';
+}
+
+/** 类型展示顺序：表单、筛选下拉共用，避免各处自己排 */
+export const MODEL_TYPE_ORDER: ModelType[] = ['chat', 'embedding', 'vision', 'video'];
+
+/**
+ * 各内置服务商**实际接入过**的模型类型。
+ *
+ * <p>作用只是「新建模型时不让人选到该服务商根本没有的类型」——
+ * DeepSeek 没有视觉/视频 API，选了只会得到一个永远调不通的配置。
+ *
+ * <p>是前端提示而非强约束：后端不按这张表拦截；表里没有的自定义服务商一律四类全开
+ * （无法判断，宁可放开也不误伤）。发现某家多接了一类，改这里即可。
+ */
+export const PROVIDER_MODEL_TYPES: Record<string, ModelType[]> = {
+  // 只有对话：deepseek-chat / deepseek-reasoner
+  deepseek: ['chat'],
+  // Moonshot 的 vision-preview 系列同样走 /chat/completions
+  kimi: ['chat', 'vision'],
+  // 百炼兼容模式：qwen-plus / text-embedding-v4 / qwen-vl-*
+  qwen: ['chat', 'embedding', 'vision'],
+  // 硅基流动托管的开源模型：对话 / 向量 / 视觉
+  siliconflow: ['chat', 'embedding', 'vision'],
+  // 火山方舟：对话 / 向量 / 视觉 / 视频（视频走异步任务，只能登记）
+  volcengine: ['chat', 'embedding', 'vision', 'video']
+};
+
+/** 该服务商可选的模型类型；未知服务商返回全部四类 */
+export function allowedModelTypes(providerCode?: string | null): ModelType[] {
+  if (!providerCode) {
+    return MODEL_TYPE_ORDER;
+  }
+  return PROVIDER_MODEL_TYPES[providerCode] ?? MODEL_TYPE_ORDER;
+}
 
 /** 启用状态 */
 export type ModelStatus = 'active' | 'disabled';
@@ -156,5 +210,7 @@ export const PROBE_REASON_LABEL: Record<string, string> = {
   UPSTREAM_ERROR: '上游返回异常',
   KEY_UNREADABLE: 'API Key 无法解密，请重置',
   MODEL_DISABLED: '连接正常，但模型已停用',
-  PROVIDER_DISABLED: '连接正常，但所属服务商已停用'
+  PROVIDER_DISABLED: '连接正常，但所属服务商已停用',
+  /** 该类型没有同步探活端点（目前只有视频生成）：结论是"不支持"，不是"连不上" */
+  UNSUPPORTED: '该类型暂不支持一键探活'
 };

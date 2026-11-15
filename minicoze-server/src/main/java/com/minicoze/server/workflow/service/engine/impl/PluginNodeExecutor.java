@@ -29,7 +29,7 @@ public class PluginNodeExecutor implements NodeExecutor {
     }
 
     @Override
-    public String execute(CanvasGraphDTO.Node node, String inputData, String traceId) {
+    public String execute(CanvasGraphDTO.Node node, String inputData, String traceId, String agentId) {
         try {
             JsonNode data = node.getData();
             if (data == null) {
@@ -61,18 +61,17 @@ public class PluginNodeExecutor implements NodeExecutor {
             }
             JsonNode argsJson = objectMapper.valueToTree(argsMap);
 
-            String agentId = "1001";
-            try {
-                JsonNode input = objectMapper.readTree(inputData);
-                if (input != null && input.hasNonNull("agentId")) {
-                    agentId = input.get("agentId").asText();
-                }
-            } catch (Exception ignored) {}
+            // agentId 只用于插件调用流水的归因，不参与权限判断。
+            // 一期硬编码 "1001"：编辑器里跑一次工作流，流水就挂到一个不存在的 Agent 上，
+            // 统计与排障时完全对不上账。这里改成「运行上下文 > 上游输出 > null」——
+            // 没有 Agent 就老实记 null，记错比不记更难排查。
+            String effectiveAgentId = resolveAgentId(agentId, inputData);
 
             String toolCallId = "call_" + System.currentTimeMillis();
             Long realPluginId = pluginService.getPluginIdByToolCode(toolCode);
 
-            log.info("🔌 插件节点正在通过进程内调用执行工具，ToolName: {}, Args: {}, TraceId: {}", toolCode, argsMap, traceId);
+            log.info("插件节点正在通过进程内调用执行工具，ToolName: {}, Args: {}, agentId: {}, TraceId: {}",
+                    toolCode, argsMap, effectiveAgentId, traceId);
 
             ToolInvokeVO response = pluginService.invokeTool(
                     String.valueOf(realPluginId),
@@ -80,10 +79,10 @@ public class PluginNodeExecutor implements NodeExecutor {
                     argsJson,
                     traceId,
                     toolCallId,
-                    agentId
+                    effectiveAgentId
             );
 
-            // 🔴 插件执行失败（含超时）必须让节点失败，否则 run_node 会记成 success
+            // 插件执行失败（含超时）必须让节点失败，否则 run_node 会记成 success
             if (response == null || !Boolean.TRUE.equals(response.success())) {
                 throw new BusinessException(ErrorCode.INTERNAL_ERROR,
                         "插件执行失败: " + (response == null ? "返回为空" : response.error()));
@@ -99,6 +98,26 @@ public class PluginNodeExecutor implements NodeExecutor {
             log.error("插件节点执行失败, traceId: {}", traceId, e);
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "插件节点执行失败: " + e.getMessage());
         }
+    }
+
+    /**
+     * agentId 取值顺序：运行上下文 > 上游输出。
+     * 不做格式校验：插件调用只把它当归因标签，非法值由 PluginService 自己抛参数错误。
+     */
+    private String resolveAgentId(String agentId, String inputData) {
+        if (agentId != null && !agentId.isBlank()) {
+            return agentId;
+        }
+        try {
+            JsonNode input = objectMapper.readTree(inputData);
+            if (input != null && input.hasNonNull("agentId")) {
+                String fromInput = input.get("agentId").asText();
+                return (fromInput == null || fromInput.isBlank()) ? null : fromInput;
+            }
+        } catch (Exception ignored) {
+            // 上游是纯文本时解析必然失败，按「无 Agent」处理
+        }
+        return null;
     }
 
     @Override

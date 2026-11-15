@@ -4,8 +4,9 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.minicoze.server.common.mybatis.JsonNodeTypeHandler;
+import com.minicoze.server.common.mybatis.JsonbNodeTypeHandler;
 import java.time.LocalDateTime;
 
 /**
@@ -20,9 +21,9 @@ public class WorkflowEntity {
     private String code;
     private String name;
     private String description;
-    @TableField(typeHandler = JacksonTypeHandler.class)
+    @TableField(typeHandler = JsonNodeTypeHandler.class)
     private JsonNode definition;
-    @TableField(typeHandler = JacksonTypeHandler.class)
+    @TableField(typeHandler = JsonbNodeTypeHandler.class)
     private JsonNode inputSchema;
     private String status;
 

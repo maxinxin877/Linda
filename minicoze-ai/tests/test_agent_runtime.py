@@ -436,8 +436,21 @@ async def test_tool_limit_degrades_to_direct_answer():
     assert llm.calls[0].get("tools")
     assert not llm.calls[1].get("tools")
 
-    # 🔴 且必须收尾 —— 不能无限循环。轮数 = 1 次带工具 + 1 次降级
-    assert len(llm.calls) == 2
+    # 🔴 必须收尾 —— 不能无限循环。
+    #
+    # 轮数 = 1 次带工具 + 1 次降级 + 1 次空正文补偿。
+    #
+    # 为什么是 3 而不是 2：本用例的桩让降级轮只返回 tool_calls、没有正文
+    # （轮次用完就重复最后一轮，所以永远吐不出文字）。runtime 见到
+    # 「降级轮正文为空」会补一次强制作答（见 test_degraded_empty_body.py），
+    # 补偿轮依旧不带工具、且只补一次，因此必然终止。
+    #
+    # 补偿用尽后仍为空，靠 done 帧的 emptyBody 让前端给出可读提示。
+    assert len(llm.calls) == 3, (
+        f"应为 带工具1 + 降级1 + 空正文补偿1 = 3 次，实际 {len(llm.calls)} 次"
+    )
+    assert not llm.calls[2].get("tools"), "补偿轮也不能带工具，否则等于绕过上限"
+    assert done["emptyBody"] is True, "补偿后仍无正文，必须标 emptyBody"
 
 
 @pytest.mark.asyncio
@@ -523,7 +536,7 @@ async def test_knowledge_tool_only_exposed_when_bound():
 
 @pytest.mark.asyncio
 async def test_empty_messages_yields_param_error_frame():
-    """messages 为空：必须产出 error 帧（40001），而不是让流裸奔中断。
+    """messages 为空：必须产出 error 帧（40000），而不是让流裸奔中断。
 
     🔴 Java 侧靠 error 帧收尾落库。若这里抛异常断流，
     Java 只看到「流断了」，链路会永远停在 RUNNING。
@@ -539,7 +552,9 @@ async def test_empty_messages_yields_param_error_frame():
 
     assert len(events) == 1
     assert events[0]["type"] == SseEventType.ERROR
-    assert events[0]["data"]["code"] == 40001
+    # 40000 是 Java 侧 PARAM_INVALID 的值。此处曾是 40001，与 Java 不符——
+    # 该错误值被这条断言固化了很久，靠 tests/test_error_code_contract.py 才查出来。
+    assert events[0]["data"]["code"] == 40000
     assert "messages" in events[0]["data"]["message"]
 
 
@@ -1157,3 +1172,106 @@ async def test_reasoning_frames_do_not_pollute_answer_text():
     assert answer_text == "正式答案"
     assert reasoning_text == "思考过程不应该出现在答案里"
     assert "思考过程" not in answer_text
+
+
+@pytest.mark.asyncio
+async def test_length_finish_with_empty_body_is_flagged():
+    """推理模型把 max_tokens 全花在思考上时：正文为空且必须被显式标记。
+
+    背景（2026-11-09 实测）：deepseek-flash 是推理模型，思考过程
+    (reasoning_content) 与正文共用同一个 max_tokens 预算。长思考会把预算吃光，
+    finish_reason 变成 length，正文一个 token 都没输出。
+
+    修复前：done 帧只有 finishReason="length"，状态记 SUCCEEDED，
+            前端渲染一个空气泡，用户看到「页面一片空白且没有任何报错」。
+    修复后：done 帧带 truncated / emptyBody 两个标记，前端据此给可操作提示。
+    """
+    llm = FakeLlm([[
+        # 只有思考，没有正文
+        LlmDelta(reasoning="先分析题意，再拆解成若干步骤……这需要很长的推理"),
+        LlmDelta(finish_reason="length",
+                 usage={"prompt_tokens": 20, "completion_tokens": 1024,
+                        "total_tokens": 1044,
+                        "completion_tokens_details": {"reasoning_tokens": 1024}}),
+    ]])
+    events = await collect(build_request(), llm)
+
+    done = events[-1]["data"]
+    assert done["finishReason"] == "length"
+    assert done["truncated"] is True, "被 max_tokens 截断必须标记 truncated"
+    assert done["emptyBody"] is True, "正文为空必须标记 emptyBody，否则前端只能空气泡"
+    # 思考 token 要如实记账，否则排查时看不出「钱花在思考上」
+    assert done["reasoningTokens"] == 1024
+
+
+@pytest.mark.asyncio
+async def test_length_finish_with_partial_body_is_flagged_but_not_empty():
+    """截断但已有部分正文：标记 truncated，但不能说成「完全没内容」。"""
+    llm = FakeLlm([[
+        LlmDelta(content="这是回答的前半段"),
+        LlmDelta(finish_reason="length",
+                 usage={"prompt_tokens": 10, "completion_tokens": 512,
+                        "total_tokens": 522}),
+    ]])
+    events = await collect(build_request(), llm)
+
+    done = events[-1]["data"]
+    assert done["truncated"] is True
+    assert done["emptyBody"] is False, "有正文时不该报「未产出正文」"
+
+
+@pytest.mark.asyncio
+async def test_normal_stop_is_not_marked_truncated():
+    """对照用例：正常结束不能被误标成截断（防止修复过度，把正常回答也报警）。"""
+    llm = FakeLlm([[
+        LlmDelta(content="完整回答"),
+        LlmDelta(finish_reason="stop",
+                 usage={"prompt_tokens": 10, "completion_tokens": 8, "total_tokens": 18}),
+    ]])
+    events = await collect(build_request(), llm)
+
+    done = events[-1]["data"]
+    assert done["finishReason"] == "stop"
+    assert done["truncated"] is False
+    assert done["emptyBody"] is False
+
+@pytest.mark.asyncio
+async def test_tiny_max_tokens_is_raised_to_protect_body():
+    """推理模型的思考与正文共用预算：配置过小时必须抬到最小预算。
+
+    背景（2026-11-09 实测）：某个 Agent 的 agent_version.max_tokens 被配成 1024，
+    而 deepseek-flash 是推理模型，长推理会把 1024 全花在 reasoning_content 上，
+    finish_reason 变成 length、正文零输出，页面一片空白且系统记 SUCCEEDED。
+    """
+    llm = FakeLlm([[LlmDelta(content="ok", finish_reason="stop")]])
+    req = build_request()
+    req.context.agent_config.max_tokens = 128
+
+    await collect(req, llm)
+
+    # 实际下发给模型的预算必须被抬起
+    assert llm.calls[0]["max_tokens"] == runtime_module.MIN_OUTPUT_BUDGET
+
+
+@pytest.mark.asyncio
+async def test_normal_max_tokens_is_not_changed():
+    """对照：预算足够时不得改动用户配置（防止修复过度）。"""
+    llm = FakeLlm([[LlmDelta(content="ok", finish_reason="stop")]])
+    req = build_request()
+    req.context.agent_config.max_tokens = 8192
+
+    await collect(req, llm)
+
+    assert llm.calls[0]["max_tokens"] == 8192
+
+
+@pytest.mark.asyncio
+async def test_unset_max_tokens_stays_unset():
+    """未配置 max_tokens 时继续沿用上游默认值，不擅自指定。"""
+    llm = FakeLlm([[LlmDelta(content="ok", finish_reason="stop")]])
+    req = build_request()
+    req.context.agent_config.max_tokens = None
+
+    await collect(req, llm)
+
+    assert llm.calls[0]["max_tokens"] is None

@@ -22,13 +22,14 @@ public record ModelProbeResultVO(
         @Schema(description = "实际调用模型标识", example = "deepseek-chat")
         String modelName,
 
-        @Schema(description = "模型类型：chat / embedding", example = "chat")
+        @Schema(description = "模型类型：chat / embedding / vision / video", example = "chat")
         String modelType,
 
         @Schema(description = "探活结论：true 通 / false 不通", example = "false")
         boolean ok,
 
-        @Schema(description = "机器可读原因，见 docs/16 §3.3", example = "UNAUTHORIZED")
+        @Schema(description = "机器可读原因，见 docs/16 §3.3；UNSUPPORTED = 该类型没有同步探活端点（video）",
+                example = "UNAUTHORIZED")
         String reason,
 
         @Schema(description = "人话提示，可直接展示；不含 Key 片段",

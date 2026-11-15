@@ -1,6 +1,6 @@
 // minicoze-web/src/pages/models/ProbeResultModal.tsx
 import { Alert, Button, Descriptions, Modal, Tag } from 'antd';
-import { PROBE_REASON_LABEL, type ModelConfig, type ModelProbeResult } from '@/types/model';
+import { PROBE_REASON_LABEL, MODEL_TYPE_LABEL, MODEL_TYPE_TAG_COLOR, type ModelConfig, type ModelProbeResult } from '@/types/model';
 
 interface Props {
   open: boolean;
@@ -54,8 +54,8 @@ export default function ProbeResultModal({ open, target, result, onClose }: Prop
         <Descriptions.Item label="模型">{target?.name ?? result.modelName}</Descriptions.Item>
         <Descriptions.Item label="模型标识">{result.modelName}</Descriptions.Item>
         <Descriptions.Item label="类型">
-          <Tag color={result.modelType === 'embedding' ? 'default' : 'processing'}>
-            {result.modelType === 'embedding' ? '向量' : '对话'}
+          <Tag color={MODEL_TYPE_TAG_COLOR[result.modelType]}>
+            {MODEL_TYPE_LABEL[result.modelType] ?? result.modelType}
           </Tag>
         </Descriptions.Item>
         <Descriptions.Item label="耗时">{result.latencyMs} ms</Descriptions.Item>

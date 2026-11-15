@@ -24,6 +24,10 @@ public record ModelCredentialsVO(
         @Schema(description = "实际调用模型标识，直接用作上游请求体的 model 字段", example = "deepseek-chat")
         String modelName,
 
+        @Schema(description = "模型类型：chat / embedding / vision / video，供调用方防绕过校验；"
+                + "历史数据可能为 null，按「未知」处理", example = "chat")
+        String modelType,
+
         @Schema(description = "上游 API 根地址（模型覆盖值，为空时已回退为服务商默认地址）；"
                 + "对话请拼 /chat/completions", example = "https://api.deepseek.com/v1")
         String baseUrl,

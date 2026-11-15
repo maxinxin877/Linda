@@ -238,6 +238,39 @@ class ModelProbeServiceImplTest {
         server.verify();
     }
 
+    @Test
+    @DisplayName("video 探活：直接给 UNSUPPORTED，一次上游都不打（避免白烧配额）")
+    void shouldReportUnsupportedForVideo() {
+        when(configMapper.selectAliveById(3L)).thenReturn(videoConfig());
+        when(providerMapper.selectAliveByCode("volcengine")).thenReturn(provider("active"));
+
+        ModelProbeResultVO result = service.probe(3L, 100L);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.reason()).isEqualTo("UNSUPPORTED");
+        assertThat(result.message()).contains("异步任务");
+        assertThat(result.httpStatus()).isNull();
+        // 没有任何预期请求还 verify 通过 = 确实没打上游
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("vision 探活：复用 /chat/completions（多模态模型同样走对话协议）")
+    void shouldProbeVisionViaChatEndpoint() {
+        when(configMapper.selectAliveById(4L)).thenReturn(visionConfig());
+        when(providerMapper.selectAliveByCode("volcengine")).thenReturn(provider("active"));
+        server.expect(requestTo(BASE_URL + "/chat/completions"))
+                .andRespond(withSuccess(
+                        "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"pong\"}}]}",
+                        MediaType.APPLICATION_JSON));
+
+        ModelProbeResultVO result = service.probe(4L, 100L);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.modelType()).isEqualTo("vision");
+        server.verify();
+    }
+
     // ------------------------------------------------------------------
 
     /** 生成 n 维全 0.1 的向量字面量，用于构造足够的响应体 */
@@ -273,6 +306,26 @@ class ModelProbeServiceImplTest {
         config.setModelType("embedding");
         config.setEmbeddingDim(dim);
         config.setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1");
+        return config;
+    }
+
+    /** 视频生成模型：volcengine，没有同步探活端点 */
+    private static ModelConfigEntity videoConfig() {
+        ModelConfigEntity config = chatConfig();
+        config.setId(3L);
+        config.setProviderCode("volcengine");
+        config.setModelName("doubao-seedance-1-0-pro-250528");
+        config.setModelType("video");
+        return config;
+    }
+
+    /** 视觉理解模型：volcengine，协议与 chat 相同（多模态消息） */
+    private static ModelConfigEntity visionConfig() {
+        ModelConfigEntity config = chatConfig();
+        config.setId(4L);
+        config.setProviderCode("volcengine");
+        config.setModelName("doubao-seed-1-6-250615");
+        config.setModelType("vision");
         return config;
     }
 

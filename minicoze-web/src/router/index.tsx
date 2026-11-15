@@ -31,8 +31,10 @@ const FileListPage = lazy(() => import('../pages/FileListPage'));
 // Workflow 页面
 const WorkflowListPage = lazy(() => import('../pages/WorkflowListPage'));
 const WorkflowEditorPage = lazy(() => import('../pages/WorkflowEditorPage'));
+const WorkflowRunListPage = lazy(() => import('../pages/WorkflowRunListPage'));
+const WorkflowRunDetailPage = lazy(() => import('../pages/WorkflowRunDetailPage'));
 
-// ��·׷�٣��б� + ������ȡ���Ի� / ��� / ֪ʶ�� / ��������
+// 链路追踪：列表 + 详情（对话 / 插件 / 知识库 / 工作流）
 const TraceListPage = lazy(() => import('../pages/TraceListPage'));
 const TraceDetailPage = lazy(() => import('../pages/TraceDetailPage'));
 
@@ -100,6 +102,10 @@ const router = createBrowserRouter([
         element: withSuspense(<WorkflowEditorPage />),
       },
       {
+        path: 'workflow-runs/:runId',
+        element: withSuspense(<WorkflowRunDetailPage />),
+      },
+      {
         element: withSuspense(<AppLayout />),
         children: [
           // 默认进入新对话页
@@ -123,6 +129,10 @@ const router = createBrowserRouter([
 
           // Workflow
           { path: 'workflow', element: withSuspense(<WorkflowListPage />) },
+          {
+            path: 'workflow-runs',
+            element: withSuspense(<WorkflowRunListPage />),
+          },
 
           { path: 'plugin', element: withSuspense(<PluginPage />) },
           { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },

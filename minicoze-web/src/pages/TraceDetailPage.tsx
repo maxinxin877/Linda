@@ -19,6 +19,7 @@ import PageLoading from '../components/PageLoading';
 import { errorTextOf } from '../utils/errorType';
 import { buildTraceTimeline } from '../utils/traceSpans';
 import {
+  finishReasonText,
   formatCount,
   formatDateTime,
   formatDuration,
@@ -143,6 +144,18 @@ export default function TraceDetailPage() {
 
   const isCompact = timeline.spans.length <= COMPACT_ROW_LIMIT;
 
+  // 被 max_tokens 截断：finish_reason=length。
+  // 推理模型把思考也算进输出预算，长推理会把预算吃光，正文可能一个字都没有。
+  // 这种情况 status 仍是 SUCCEEDED，光看状态标签完全看不出问题，必须单独提示。
+  const truncated = trace.finishReason === 'length';
+  // 思考占输出预算的比例：一眼看出「预算花在思考上还是正文上」
+  const reasoningShare =
+    trace.reasoningTokens != null &&
+    trace.completionTokens != null &&
+    trace.completionTokens > 0
+      ? Math.round((trace.reasoningTokens / trace.completionTokens) * 100)
+      : null;
+
   return (
     <div className={`trace-page${isCompact ? ' trace-page--compact' : ''}`}>
       <div className="trace-shell">
@@ -154,6 +167,21 @@ export default function TraceDetailPage() {
           <Text className="trace-head__id" copyable={{ text: trace.traceId }}>
             {trace.traceId}
           </Text>
+
+          {truncated && (
+            <Alert
+              type="warning"
+              showIcon
+              className="trace-head__alert"
+              message="本轮回答被 max_tokens 截断"
+              description={
+                reasoningShare != null && reasoningShare >= 50
+                  ? `输出预算的 ${reasoningShare}% 花在了思考过程上，正文可能不完整甚至为空。`
+                    + ' 建议简化问题，或在 Agent 配置里调大 maxTokens。'
+                  : '输出已达上限，正文可能不完整。建议调大 Agent 的 maxTokens。'
+              }
+            />
+          )}
 
           {/*
             两层：总耗时与首 token 是判断"这轮慢不慢"的主证据，
@@ -232,8 +260,27 @@ export default function TraceDetailPage() {
             <span className="trace-meta__value">
               {formatCount(trace.totalTokens)}（入 {formatCount(trace.promptTokens)} / 出{' '}
               {formatCount(trace.completionTokens)}）
+              {/*
+                推理模型把思考也计入输出预算。只显示「出 N」看不出钱花在哪，
+                补一个思考占比才能区分「正文被打断」与「预算被思考吃光」。
+                历史数据 reasoningTokens 为 0 或不存在时不显示，避免噪音。
+              */}
+              {(trace.reasoningTokens ?? 0) > 0 && (
+                <span className="trace-meta__hint">
+                  其中思考 {formatCount(trace.reasoningTokens)}
+                  {reasoningShare != null ? `（${reasoningShare}%）` : ''}
+                </span>
+              )}
             </span>
           </div>
+          {trace.finishReason && (
+            <div className="trace-meta__item">
+              <span className="trace-meta__label">结束原因</span>
+              <span className="trace-meta__value">
+                {finishReasonText(trace.finishReason)}
+              </span>
+            </div>
+          )}
           <div className="trace-meta__item">
             <span className="trace-meta__label">会话</span>
             <span className="trace-meta__value">{trace.conversationId ?? '—'}</span>
