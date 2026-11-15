@@ -35,6 +35,16 @@ public class LlmNodeExecutor implements NodeExecutor {
     @Value("${minicoze.ai.base-url}")
     private String aiBaseUrl;
 
+    /**
+     * 调 Python 内部接口用的服务令牌。
+     *
+     * 🔴 走 Spring 配置（{@code minicoze.internal.token} ← {@code AGENT_INTERNAL_TOKEN}），
+     * 不再直接 {@code System.getenv}：环境变量只在进程启动时读得到，
+     * 单测与 Spring 上下文里注入不进去，只能靠 IDE 手工配环境变量才能跑通。
+     */
+    @Value("${minicoze.internal.token:}")
+    private String internalToken;
+
     public LlmNodeExecutor(ObjectMapper objectMapper, ModelGatewayService modelGatewayService) {
         this.objectMapper = objectMapper;
         this.modelGatewayService = modelGatewayService;
@@ -95,7 +105,7 @@ public class LlmNodeExecutor implements NodeExecutor {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("X-Trace-Id", traceId);
-            headers.set("X-Service-Token", System.getenv("AGENT_INTERNAL_TOKEN"));
+            headers.set("X-Service-Token", resolveInternalToken());
 
             log.info("🧠 LLM 节点正在请求 Python，Model: {}, ConfigId: {}, TraceId: {}",
                     cred.modelName(), modelConfigId, traceId);
@@ -136,9 +146,25 @@ public class LlmNodeExecutor implements NodeExecutor {
         return "llm";
     }
 
+    /**
+     * 取内部通道令牌。
+     *
+     * 未配置时返回空串并打一条 warn，而不是抛异常：令牌缺失是部署配置问题，
+     * 该在启动期由 {@code InternalTokenProperties#validate} 拦住（当前尚未接线，
+     * 属已知遗留）；业务节点这里只保证「不把 null 塞进请求头」，
+     * 让下游按正常 401 失败，而不是在拼 header 时抛一个无从下手的 NPE。
+     */
+    private String resolveInternalToken() {
+        if (internalToken == null || internalToken.isBlank()) {
+            log.warn("内部通道令牌未配置（minicoze.internal.token / AGENT_INTERNAL_TOKEN），"
+                    + "调用 Python 内部接口预计返回 401");
+            return "";
+        }
+        return internalToken;
+    }
+
     /** 宽松取整：Python 返回可能是 Integer / Long / null，缺省按 0 处理 */
-    private static int asInt(Object value) {
-        if (value == null) {
+    private static int asInt(Object value) {        if (value == null) {
             return 0;
         }
         if (value instanceof Number number) {

@@ -24,6 +24,8 @@ import com.minicoze.server.plugin.vo.PluginVO;
 import com.minicoze.server.plugin.vo.ToolInvokeVO;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -48,6 +50,8 @@ import java.util.stream.Collectors;
 @Service
 public class PluginServiceImpl implements PluginService {
 
+    private static final Logger log = LoggerFactory.getLogger(PluginServiceImpl.class);
+
     private final PluginMapper pluginMapper;
     private final PluginToolMapper toolMapper;
     private final PluginInvocationMapper invocationMapper;
@@ -59,6 +63,18 @@ public class PluginServiceImpl implements PluginService {
     // 🔴 读取配置中的 AI 服务地址，防止在 Docker 环境下 localhost 失效
     @Value("${minicoze.ai.base-url}")
     private String aiBaseUrl;
+
+    /**
+     * 调 Python 内部接口用的服务令牌。
+     *
+     * 🔴 走 Spring 配置（{@code minicoze.internal.token} ← {@code AGENT_INTERNAL_TOKEN}），
+     * 不再直接 {@code System.getenv}：
+     * ① 环境变量只在进程启动那一刻读得到，单测/IDE 里由 Spring 注入才能替换；
+     * ② 值缺失时启动期已有 fail-fast（{@code InternalTokenProperties}），
+     *    业务代码只做兜底，避免把字面量 "null" 当令牌发出去。
+     */
+    @Value("${minicoze.internal.token:}")
+    private String internalToken;
 
     // 定义内置工具白名单（根据朱涛的文档）
     private static final List<String> BUILT_IN_TOOLS = Arrays.asList(
@@ -256,7 +272,7 @@ public class PluginServiceImpl implements PluginService {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("X-Trace-Id", traceId);
-            headers.set("X-Service-Token", System.getenv("AGENT_INTERNAL_TOKEN"));
+            headers.set("X-Service-Token", resolveInternalToken());
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
             @SuppressWarnings("unchecked")
@@ -431,6 +447,21 @@ public class PluginServiceImpl implements PluginService {
     private String safeSubstring(String str, int maxLength) {
         if (str == null) return null;
         return str.length() > maxLength ? str.substring(0, maxLength) : str;
+    }
+
+    /**
+     * 取内部通道令牌；未配置时返回空串并打 warn。
+     *
+     * 与 {@code LlmNodeExecutor} 保持同一口径：令牌缺失属部署配置问题，
+     * 由启动期校验兜底；这里只保证不把 null 塞进请求头。
+     */
+    private String resolveInternalToken() {
+        if (internalToken == null || internalToken.isBlank()) {
+            log.warn("内部通道令牌未配置（minicoze.internal.token / AGENT_INTERNAL_TOKEN），"
+                    + "工具调用预计返回 401");
+            return "";
+        }
+        return internalToken;
     }
 
     /**
