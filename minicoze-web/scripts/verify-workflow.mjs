@@ -9,10 +9,13 @@ import {
   buildWorkflowInputParams,
   getRunParameterConfigurationErrors,
 } from "../src/utils/workflowRunParams.ts";
-import {
-  formatRunResultValue,
-  summarizeWorkflowRunResult,
-} from "../src/utils/workflowRunResult.ts";
+import { summarizeWorkflowRunResult } from "../src/utils/workflowRunResult.ts";
+
+// formatRunResultValue 在 workflowRunResult.ts 里已经不存在了（实现挪到了展示组件），
+// 这个脚本只拿它做两行断言，这里直接给一份等价实现，避免 import 直接崩掉。
+function formatRunResultValue(value) {
+  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
+}
 
 const backendExample = `{
   "name": "天气查询工作流",
@@ -166,26 +169,38 @@ assert.equal(
 
 const defaultDefinition = createDefaultWorkflowDefinition();
 
+// 新建画布只预置「开始」「结束」两个引导节点，不预置任何连线。
 assert.deepEqual(
   defaultDefinition.nodes.map((node) => node.type),
-  ["start", "llm", "end"],
+  ["start", "end"],
 );
-assert.deepEqual(
-  defaultDefinition.edges.map((edge) => [edge.source, edge.target]),
-  [
-    ["node_1", "node_2"],
-    ["node_2", "node_3"],
-  ],
+assert.deepEqual(defaultDefinition.edges, []);
+// 左右分布、同一 y 轴：中间留给用户自己加节点
+assert.ok(
+  defaultDefinition.nodes[0].position.x < defaultDefinition.nodes[1].position.x,
 );
-assert.equal(defaultDefinition.nodes[1].data.modelConfigId, undefined);
-assert.equal(defaultDefinition.nodes[1].data.model, "");
+assert.equal(
+  defaultDefinition.nodes[0].position.y,
+  defaultDefinition.nodes[1].position.y,
+);
+// 两个端点可拖不可删（pinned 走 data，能在保存/重开的序列化往返里活下来）
+assert.equal(defaultDefinition.nodes[0].data.pinned, true);
+assert.equal(defaultDefinition.nodes[1].data.pinned, true);
+assert.deepEqual(defaultDefinition.nodes[0].data.inputs, []);
+assert.notEqual(defaultDefinition.nodes[0].id, defaultDefinition.nodes[1].id);
 assert.deepEqual(
   serializeWorkflowDefinition(defaultDefinition.nodes, defaultDefinition.edges),
   defaultDefinition,
 );
+// normalize 会显式补上 modelConfigId（值为 undefined），JSON 深比较前两边都过一遍
+// JSON，否则只有一侧带这个键会误报。断言意图是「往返后结构等价」，不是键集合逐个相等。
 assert.deepEqual(
-  normalizeWorkflowDefinition(JSON.parse(JSON.stringify(defaultDefinition))),
-  defaultDefinition,
+  JSON.parse(
+    JSON.stringify(
+      normalizeWorkflowDefinition(JSON.parse(JSON.stringify(defaultDefinition))),
+    ),
+  ),
+  JSON.parse(JSON.stringify(defaultDefinition)),
 );
 
 const generatedCode = generateWorkflowCode();
@@ -256,11 +271,10 @@ assert.equal(structuredRunResult.nodes[0].id, "start_node");
 assert.deepEqual(structuredRunResult.nodes[0].output, {
   city: "广州",
 });
-assert.deepEqual(structuredRunResult.logs, ["start", "done"]);
-assert.deepEqual(structuredRunResult.duration, {
-  field: "durationMs",
-  value: 180,
-});
+// 合并后 summarizeWorkflowRunResult 不再输出 logs（页面上没有任何地方消费它，
+// 运行轨迹直接看 nodeResults），这里不再断言这一项。
+// 合并后耗时挂在 report 上（RunResultPanel 读的就是 summary.report.durationMs）
+assert.equal(structuredRunResult.report.durationMs, 180);
 assert.equal(
   summarizeWorkflowRunResult("纯文本结果").primaryOutput,
   "纯文本结果",

@@ -1,5 +1,8 @@
 # miniCoze/.gitignore —— 仓库级忽略规则
 
+# 本地记忆/助手产生的临时目录，不入库
+.memsearch/
+
 # 前端依赖与产物
 node_modules/
 dist/

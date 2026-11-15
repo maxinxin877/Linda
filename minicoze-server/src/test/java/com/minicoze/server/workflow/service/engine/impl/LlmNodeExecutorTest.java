@@ -50,7 +50,8 @@ class LlmNodeExecutorTest {
         data.put("userPrompt", "hello");
         node.setData(data);
 
-        String output = executor.execute(node, "{}", "trace-test");
+        // agentId 是 NodeExecutor.execute 新增的第四参（知识库节点鉴权用），LLM 节点用不到，传 null
+        String output = executor.execute(node, "{}", "trace-test", null);
 
         verify(modelGateway).credentials(1900000000000002001L);
         @SuppressWarnings("unchecked")
