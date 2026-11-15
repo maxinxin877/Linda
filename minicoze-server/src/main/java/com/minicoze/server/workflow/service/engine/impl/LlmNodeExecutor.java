@@ -81,7 +81,7 @@ public class LlmNodeExecutor implements NodeExecutor {
                 throw new BusinessException(ErrorCode.PARAM_INVALID, "LLM节点未配置模型ID (modelConfigId)");
             }
 
-            Long modelConfigId = Long.parseLong(modelConfigIdStr);
+            Long modelConfigId = parseModelConfigId(modelConfigIdStr);
             ModelCredentialsVO cred = modelGatewayService.credentials(modelConfigId);
 
             if (cred == null || cred.apiKey() == null) {
@@ -161,6 +161,28 @@ public class LlmNodeExecutor implements NodeExecutor {
             return "";
         }
         return internalToken;
+    }
+
+    /**
+     * 解析画布上的 modelConfigId。
+     *
+     * 节点配置是前端传上来的 JSON，{@code modelConfigId} 完全可能是
+     * "abc"、"" 之外的空格串、甚至对象（{@code asText()} 拿到 "null"）。
+     * 直接 {@code Long.parseLong} 会抛 NumberFormatException，被本类的
+     * 兜底 catch 翻译成 50000「服务内部错误」—— 明明是用户配置错了，
+     * 却报成服务端故障，前端也拿不到可操作的提示。
+     * 这里显式转成 40000 参数错误。
+     */
+    private static Long parseModelConfigId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "LLM节点未配置模型ID (modelConfigId)");
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException e) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "LLM节点 modelConfigId 格式非法（应为整数）: " + raw);
+        }
     }
 
     /** 宽松取整：Python 返回可能是 Integer / Long / null，缺省按 0 处理 */
