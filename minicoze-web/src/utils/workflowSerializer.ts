@@ -23,61 +23,47 @@ export function generateWorkflowCode(): string {
   return code;
 }
 
+/*
+ * 新建画布预置的两个引导节点用固定 id。
+ * 用固定值而不是 node-<时间戳>：这样「重新打开 / 重置」都能按 id 认出来，
+ * 也避免和 addNode() 生成的 node-<时间戳> 撞车（撞了会造成同 id 双节点）。
+ */
+export const DEFAULT_START_NODE_ID = "node-start";
+export const DEFAULT_END_NODE_ID = "node-end";
+
+/* 画布坐标：节点宽 308px（editor.css），两者左右分开、同一 y 轴，中间留白给用户放节点 */
+const DEFAULT_START_POSITION = { x: 140, y: 260 };
+const DEFAULT_END_POSITION = { x: 900, y: 260 };
+
 export function createDefaultWorkflowDefinition(): WorkflowDefinition {
+  /*
+   * 新建画布预置「开始」「结束」两个端点，不预置连线。
+   *
+   * 目的只是给一个视觉骨架：左边是输入起点、右边是输出终点，
+   * 用户自己往中间拖 LLM / 插件 / 知识库 / 分支节点，再手动连线。
+   *
+   * 刻意不预置中间节点、不自动连线：预置链路会把 node_1/node_2/node_3 这类 id
+   * 写死进 definition，用户按剧本再拖同名节点就会画出两个开始节点，运行直接被 40000 拦下。
+   *
+   * pinned: true 表示「可拖动、不可删除」——两个端点删掉画布就失去输入/输出，
+   * 详见 types/workflow.ts 的 PinnableNodeData 注释。
+   */
   return {
     nodes: [
       {
-        id: "node_1",
+        id: DEFAULT_START_NODE_ID,
         type: "start",
-        position: { x: 100, y: 200 },
-        data: {
-          inputs: [
-            {
-              name: "input",
-              type: "string",
-              required: true,
-              description: "用户输入",
-            },
-          ],
-        },
-      },
+        position: { ...DEFAULT_START_POSITION },
+        data: { inputs: [], pinned: true },
+      } as WorkflowNode,
       {
-        id: "node_2",
-        type: "llm",
-        position: { x: 350, y: 200 },
-        data: {
-          model: "",
-          systemPrompt: "你是一个工作流助手",
-          userPrompt: "{{node_1.input}}",
-          outputs: [{ name: "output", type: "string" }],
-        },
-      },
-      {
-        id: "node_3",
+        id: DEFAULT_END_NODE_ID,
         type: "end",
-        position: { x: 600, y: 200 },
-        data: {
-          outputs: [
-            {
-              name: "result",
-              value: "{{node_2.output}}",
-            },
-          ],
-        },
-      },
+        position: { ...DEFAULT_END_POSITION },
+        data: { outputs: [{ name: "result", value: "" }], pinned: true },
+      } as WorkflowNode,
     ],
-    edges: [
-      {
-        id: "edge_1",
-        source: "node_1",
-        target: "node_2",
-      },
-      {
-        id: "edge_2",
-        source: "node_2",
-        target: "node_3",
-      },
-    ],
+    edges: [],
   };
 }
 
@@ -353,10 +339,36 @@ function normalizeEdge(value: unknown, index: number): WorkflowEdge {
     throw new Error(`${context} 必须是对象`);
   }
 
+  /*
+   * sourceHandle / targetHandle 必须保留：condition 节点的出口分支
+   * （"true"/"false"）全靠它，读回时丢掉会让条件分支静默退化为无条件边。
+   */
   return {
     id: readString(value.id, "id", context),
     source: readString(value.source, "source", context),
     target: readString(value.target, "target", context),
+    ...(value.sourceHandle === undefined ||
+    value.sourceHandle === null ||
+    value.sourceHandle === ""
+      ? {}
+      : {
+          sourceHandle: readString(
+            value.sourceHandle,
+            "sourceHandle",
+            context,
+          ),
+        }),
+    ...(value.targetHandle === undefined ||
+    value.targetHandle === null ||
+    value.targetHandle === ""
+      ? {}
+      : {
+          targetHandle: readString(
+            value.targetHandle,
+            "targetHandle",
+            context,
+          ),
+        }),
   };
 }
 
@@ -393,10 +405,17 @@ export function serializeWorkflowDefinition(
       },
       data,
     })) as WorkflowNode[],
-    edges: edges.map(({ id, source, target }) => ({
+    /*
+     * edge 序列化保留 sourceHandle / targetHandle（React Flow 原生字段，
+     * 与后端 CanvasGraphDTO.Edge 同名）：condition 节点的分支出口依赖
+     * sourceHandle，序列化时丢掉会让后端把条件分支当无条件边执行。
+     */
+    edges: edges.map(({ id, source, target, sourceHandle, targetHandle }) => ({
       id,
       source,
       target,
+      ...(sourceHandle ? { sourceHandle } : {}),
+      ...(targetHandle ? { targetHandle } : {}),
     })),
   };
 }

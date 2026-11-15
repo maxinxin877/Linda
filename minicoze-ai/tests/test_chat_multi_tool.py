@@ -108,8 +108,13 @@ def _patch_client(monkeypatch, scripted: list) -> _FakeClient:
     return client
 
 
-def _request() -> "chat_routes.ChatRequest":
-    return chat_routes.ChatRequest(message="你好", model="fake-model")
+def _request(enable_tools: bool = True) -> "chat_routes.ChatRequest":
+    """默认开启工具：本文件全部用例都在测工具回填逻辑。
+
+    ``/ai/chat`` 现在默认不注入工具（工作流 LLM 节点是纯补全场景），
+    所以测工具链路的用例必须显式打开开关。
+    """
+    return chat_routes.ChatRequest(message="你好", model="fake-model", enable_tools=enable_tools)
 
 
 def _tool_message_ids(messages: list) -> list[str]:

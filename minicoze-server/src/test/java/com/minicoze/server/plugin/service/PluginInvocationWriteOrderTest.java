@@ -4,12 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,7 +26,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import org.springframework.web.client.RestTemplate;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.plugin.entity.PluginInvocationEntity;
 import com.minicoze.server.plugin.entity.PluginToolEntity;
@@ -30,6 +37,7 @@ import com.minicoze.server.plugin.mapper.PluginInvocationMapper;
 import com.minicoze.server.plugin.mapper.PluginMapper;
 import com.minicoze.server.plugin.mapper.PluginToolMapper;
 import com.minicoze.server.plugin.service.impl.PluginServiceImpl;
+import com.minicoze.server.plugin.vo.ToolInvokeVO;
 
 /**
  * 工具执行流水的写入位置测试。
@@ -55,11 +63,14 @@ class PluginInvocationWriteOrderTest {
     @Mock
     private PluginInvocationMapper invocationMapper;
 
+    @Mock
+    private AgentMapper agentMapper;
+
     private PluginServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper,
+        service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper, agentMapper,
                 new ObjectMapper());
     }
 
@@ -124,15 +135,51 @@ class PluginInvocationWriteOrderTest {
     }
 
     @Test
+    @DisplayName("工具返回 success=false 时，流水必须落 failed 而不是 success")
+    void marksInvocationFailedWhenToolReturnsFailure() throws Exception {
+        PluginToolEntity tool = new PluginToolEntity();
+        tool.setId(1L);
+        tool.setPluginId(2000000000000000005L);
+        tool.setCode("math_calculator");
+        when(toolMapper.selectOne(any())).thenReturn(tool);
+
+        RestTemplate restTemplate = mock(RestTemplate.class);
+        Map<String, Object> pythonResponse = new HashMap<>();
+        pythonResponse.put("success", false);
+        pythonResponse.put("error", "工具执行失败: 分母不能为 0");
+        when(restTemplate.postForObject(anyString(), any(), eq(Map.class))).thenReturn(pythonResponse);
+
+        // restTemplate 在构造器里 new 出来，单测用反射换掉，避免起真实 HTTP
+        java.lang.reflect.Field field = PluginServiceImpl.class.getDeclaredField("restTemplate");
+        field.setAccessible(true);
+        field.set(service, restTemplate);
+
+        ToolInvokeVO vo = service.invokeTool("2000000000000000005", "math_calculator",
+                new ObjectMapper().createObjectNode(), "trace123", "call_1", null);
+
+        // 对外返回 success=false
+        assertThat(vo.success()).isFalse();
+
+        // 流水也必须记 failed，且错误原因来自工具自身而不是「调用成功」
+        ArgumentCaptor<PluginInvocationEntity> captor =
+                ArgumentCaptor.forClass(PluginInvocationEntity.class);
+        verify(invocationMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getStatus()).isEqualTo("failed");
+        assertThat(captor.getValue().getErrorSummary()).contains("工具执行失败");
+    }
+
+    @Test
     @DisplayName("内置工具白名单与 plugin_tool.code 的真实取值一致")
     void builtInWhitelistMatchesRealToolCodes() {
-        // BUILT_IN_TOOLS 是用来校验「要写入 plugin_tool.code 的值」的，
-        // 所以它必须逐字等于真实数据里的 tool.code，不能写 plugin.code。
-        //
-        // 原断言写的是 http_request / math_calculator（单下划线），
-        // 而那两条是 plugin.code 的值；真实 tool.code 是
-        // http__request / math__calculator（双下划线）。
-        // 按原断言改白名单，会让真正的内置工具被判成"非内置自定义工具"而拒绝创建。
+        /*
+          BUILT_IN_TOOLS 校验的是「要写入 plugin_tool.code 的值」，
+          所以必须逐字等于真实数据里的 tool.code，不能写 plugin.code。
+
+          这两个值极易写错：plugin.code 是 http_request / math_calculator（单下划线），
+          真实 tool.code 是 http__request / math__calculator（双下划线）。
+          按单下划线改白名单，会让真正的内置工具被判成「非内置自定义工具」而拒绝创建 ——
+          而这条路径不会抛异常，只是工具静默失效，排查起来非常绕。
+        */
         try {
             var field = PluginServiceImpl.class.getDeclaredField("BUILT_IN_TOOLS");
             field.setAccessible(true);

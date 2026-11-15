@@ -80,6 +80,14 @@ type WorkflowEditorProps = {
   onDelete: () => Promise<void>;
 };
 
+/**
+ * 新建画布预置的开始/结束节点带 data.pinned：可拖动，但不可删除。
+ * 它们是链路唯一的输入起点与输出终点，删掉画布就没有骨架了。
+ */
+function isPinnedNode(node: WorkflowNodeType): boolean {
+  return 'pinned' in node.data && node.data.pinned === true;
+}
+
 function createSnapshot(
   name: string,
   description: string,
@@ -154,6 +162,9 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
   }
   const renderNodes = nodes.map((node) => ({
     ...node,
+    // 预置端点只允许拖动，不允许删除：deletable 是 React Flow 原生字段，
+    // 置 false 后 Backspace/Delete 选中删除也会被拦下（拖拽不受影响）。
+    ...(isPinnedNode(node) ? { deletable: false } : {}),
     data: {
       ...node.data,
       __workflowRuntime: nodeRunStates[node.id]
@@ -256,6 +267,11 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
 
   const deleteNode = useCallback(
     (nodeId: string) => {
+      // 兜底：即使按钮/快捷键漏网，也不允许删掉预置的开始/结束节点
+      if (nodes.some((node) => node.id === nodeId && isPinnedNode(node))) {
+        return;
+      }
+
       setNodes((currentNodes) => currentNodes.filter((node) => node.id !== nodeId));
       setEdges((currentEdges) =>
         currentEdges.filter((edge) => edge.source !== nodeId && edge.target !== nodeId)
@@ -264,7 +280,7 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
         currentNode?.id === nodeId ? null : currentNode
       );
     },
-    [setEdges, setNodes]
+    [nodes, setEdges, setNodes]
   );
 
   const handleSave = async (): Promise<boolean> => {

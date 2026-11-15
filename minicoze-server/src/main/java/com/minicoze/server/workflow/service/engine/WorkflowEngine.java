@@ -32,6 +32,21 @@ import java.util.Set;
  * <p>跳过语义：条件节点执行后，把「未命中出口」下游、且不在「命中出口」下游的节点
  * 全部记为 skipped，并从后续拓扑排序中摘掉。v2 约定每条分支各自走到自己的 end，
  * 因此不做跨分支汇聚的数据合并；将来引入汇聚节点时需要在这里扩展。
+ *
+ * <h3>已知隐患（本轮只记录，不改实现）</h3>
+ *
+ * <p><b>1. run_node 落库没有事务边界。</b>
+ * 本方法直接注入 {@link WorkflowRunNodeMapper} 逐条 insert/update，每个节点行都是
+ * 独立提交（自动提交事务）。后果：进程在节点执行中途被 kill、容器被重启、
+ * 数据库连接闪断时，已经插入的行会停在 {@code running}，既不会被回滚，
+ * 也不会被本类补成 failed —— 前端看到的是「运行中」永远转圈。
+ * 注意<b>不能</b>简单加 {@code @Transactional}：一次工作流可能跑几十秒到几分钟，
+ * 长事务会长时间占住连接与行锁，把连接池拖死，比留下脏行更严重。
+ * 正确方向是「补偿而非回滚」：启动时/定时任务扫描超过阈值仍为 running 的
+ * workflow_run 与 run_node，统一标记为 failed（原因写「执行中断」）。
+ *
+ * <p><b>2. 拓扑排序按节点重复全量重算，复杂度 O(V·(V+E))。</b>
+ * 见下方 while 循环里的说明。
  */
 @Component
 public class WorkflowEngine {
@@ -67,6 +82,14 @@ public class WorkflowEngine {
         String currentInput = initialInput != null ? initialInput.toString() : "{}";
 
         while (true) {
+            // ⚠️ 性能隐患（已知，暂不改）：每执行一个节点就把整张图的入度表、邻接表
+            // 重建一遍再跑一次 Kahn 拓扑排序。单次排序是 O(V+E)，循环 V 次后总开销
+            // O(V·(V+E))；V=100、E=200 时约 3 万次操作，当前规模无感。
+            // 之所以没有提前算好一份顺序反复用：条件分支会按 skipped 集合裁剪子图，
+            // 裁剪后的可执行集合每次都可能不同，缓存一份顺序会算错。
+            // 图规模上去（例如上千节点）时的正确做法是：
+            // ① 运行前算一次拓扑序并缓存到 run 上下文；② 每轮只按 skipped 过滤该序列，
+            // 而不是重新构图；③ 或用增量入度表（节点执行完只减其后继的入度）。
             List<String> order = DagParser.getExecutionOrder(graph, skipped);
 
             String nextNodeId = null;
@@ -85,6 +108,8 @@ public class WorkflowEngine {
 
             log.info("工作流节点开始执行 nodeId={} nodeType={} traceId={}", nextNodeId, currentNode.getType(), traceId);
 
+            // ⚠️ 这一 insert 与后面的 updateById 各自独立提交（引擎未包事务）：
+            // 进程若在执行中途退出，本行会永远停在 running。补齐手段见类注释「已知隐患 1」。
             WorkflowRunNodeEntity nodeEntity = new WorkflowRunNodeEntity();
             nodeEntity.setRunId(runId);
             nodeEntity.setNodeId(nextNodeId);
