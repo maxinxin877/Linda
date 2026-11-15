@@ -57,6 +57,16 @@ class ChatRequest(BaseModel):
     #: 明文 API Key，由 Java 从模型配置下发。
     #: 🔴 绝不打印、绝不写日志、绝不落库。
     api_key: str | None = None
+    #: 是否允许注入内置工具 schema，默认关闭。
+    #:
+    #: 工作流 LLM 节点是「纯提示词补全」场景：调用方只想要一段按 prompt
+    #: 生成的内容。无条件挂上全部工具 schema 有两个实测副作用：
+    #: 1. 工具定义本身要计费（6 个工具 schema 约 500 prompt tokens，
+    #:    同一句话从 26 token 涨到 550 token，约 21 倍）；
+    #: 2. 模型会被工具列表带偏角色 —— 传「你是翻译助手」的 system prompt
+    #:    时不再翻译，而是回一句工具助手式的寒暄。
+    #: 所以只有确实需要工具的场景才显式传 ``enable_tools=true``。
+    enable_tools: bool = False
 
 
 class ChatResponse(BaseModel):
@@ -119,9 +129,12 @@ def chat_with_tools(request: ChatRequest):
     print(f"🧠 接收到的 Model: {request.model}, SystemPrompt: {request.system_prompt}")
 
     client = _build_client(request)
-    
-    tools = [tool.to_openai_schema() for tool in AVAILABLE_TOOLS.values()]
-    
+
+    # 工具 schema 只在调用方显式开启时才注入。
+    # 注意用「空列表 + 不传 tools 参数」而不是传 tools=[]：部分服务商
+    # 对空数组会报 400，缺省不传才是合法的「无工具」请求。
+    tools = [tool.to_openai_schema() for tool in AVAILABLE_TOOLS.values()] if request.enable_tools else []
+
     messages = []
     if request.system_prompt:
         messages.append({"role": "system", "content": request.system_prompt})
@@ -137,13 +150,13 @@ def chat_with_tools(request: ChatRequest):
     def tool_used() -> str | None:
         return ",".join(used_names) if used_names else None
 
-    def call_model(tool_choice: str):
-        response = client.chat.completions.create(
-            model=request.model,
-            messages=messages,
-            tools=tools,
-            tool_choice=tool_choice,
-        )
+    def call_model(tool_choice: str | None = None):
+        payload: dict[str, Any] = {"model": request.model, "messages": messages}
+        if tools:
+            payload["tools"] = tools
+        if tools and tool_choice:
+            payload["tool_choice"] = tool_choice
+        response = client.chat.completions.create(**payload)
         _accumulate_usage(response, usage_totals)
         return response.choices[0].message
 
@@ -159,6 +172,11 @@ def chat_with_tools(request: ChatRequest):
     # 注意循环上限就是 MAX_TOOL_ROUNDS，不能再 +1：多给一轮会让
     # 「最后一轮之后的续问」提前消费掉收尾响应，收尾请求反而不执行。
     response_message = call_model("auto")
+
+    # 未开启工具：一次成型的纯补全，直接返回。
+    # 既不走工具回填循环，也不多发一次 tool_choice="none" 的收尾请求。
+    if not tools:
+        return ChatResponse(reply=response_message.content, **usage_totals)
 
     for round_index in range(MAX_TOOL_ROUNDS):
         tool_calls = response_message.tool_calls or []
