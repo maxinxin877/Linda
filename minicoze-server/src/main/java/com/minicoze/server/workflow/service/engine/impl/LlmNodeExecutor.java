@@ -121,7 +121,15 @@ public class LlmNodeExecutor implements NodeExecutor {
             }
 
             String reply = (String) response.get("reply");
-            log.info("🤖 大模型返回: {}", reply);
+
+            // 🔴 模型输出是「用户内容」：可能含业务数据、个人信息，长度可达数万字符。
+            // info 级别只记长度和 traceId（够定位是哪次运行），
+            // 完整内容降到 debug —— 默认 INFO 配置下不落盘，排查时按需打开。
+            log.info("🤖 大模型返回完成: {} 字符, TraceId: {}",
+                    reply == null ? 0 : reply.length(), traceId);
+            if (log.isDebugEnabled()) {
+                log.debug("🤖 大模型返回内容: {}", reply);
+            }
 
             // token 用量随节点输出一起返回：服务层按节点流水汇总到 workflow_run 的统计列。
             // Python 侧没返回（旧容器）时给 0，不阻断节点执行。
