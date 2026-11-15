@@ -9,61 +9,80 @@ import java.util.*;
 public class DagParser {
 
     /**
-     * 校验并生成执行顺序
-     * @return 返回排序好的节点 ID 列表
-     * @throws BusinessException 如果图有环或结构错误，抛出 40000 异常
+     * 校验并生成执行顺序（完整图，不做分支裁剪）。
+     *
+     * <p>保留这个入口是给「运行前一次性校验」用的：单起点、无环、边不指向不存在节点。
+     * 运行期逐节点取下一个可执行节点时用 {@link #getExecutionOrder(CanvasGraphDTO, Set)}。
      */
     public static List<String> getExecutionOrder(CanvasGraphDTO graph) {
+        assertSingleStart(graph);
+        return getExecutionOrder(graph, Set.of());
+    }
+
+    /**
+     * 计算可执行顺序，<b>剔除已判定跳过的节点及其所有出边</b>。
+     *
+     * <p>为什么用「从图里摘掉」而不是「在循环里判断该不该跑」：条件分支未命中的是一整段
+     * 下游子图，摘掉之后剩下的是一张干净的 DAG，拓扑排序仍然成立；放在循环里判断，
+     * 每个节点都要自己反推「我上游是不是被跳过了」，容易漏。
+     *
+     * <p>只排序，不做「单起点」校验 —— 摘掉已执行/跳过的节点后，入度为 0 的节点可能不止一个，
+     * 这是正常现象，不是错误。
+     *
+     * @param skipped 已确定跳过的节点 id（可为 null）
+     * @throws BusinessException 画布为空、连线指向不存在的节点、剩余子图有环
+     */
+    public static List<String> getExecutionOrder(CanvasGraphDTO graph, Set<String> skipped) {
         if (graph.getNodes() == null || graph.getNodes().isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "画布不能为空");
         }
+        Set<String> excluded = (skipped == null) ? Set.of() : skipped;
 
         Map<String, Integer> inDegree = new HashMap<>();
         Map<String, List<String>> adjList = new HashMap<>();
-        List<String> allNodeIds = new ArrayList<>();
+        Set<String> allNodeIds = new HashSet<>();
+        List<String> activeNodeIds = new ArrayList<>();
 
-        // 1. 初始化节点
         for (CanvasGraphDTO.Node node : graph.getNodes()) {
             String id = node.getId();
             if (id == null || id.trim().isEmpty()) {
                 throw new BusinessException(ErrorCode.PARAM_INVALID, "存在没有 ID 的节点");
             }
             allNodeIds.add(id);
+            if (excluded.contains(id)) {
+                continue;
+            }
+            activeNodeIds.add(id);
             inDegree.put(id, 0);
             adjList.put(id, new ArrayList<>());
         }
 
-        // 2. 处理边，构建邻接表和入度表
         if (graph.getEdges() != null) {
             for (CanvasGraphDTO.Edge edge : graph.getEdges()) {
                 String source = edge.getSource();
                 String target = edge.getTarget();
 
+                if (!allNodeIds.contains(source) || !allNodeIds.contains(target)) {
+                    throw new BusinessException(ErrorCode.PARAM_INVALID,
+                            "连线指向了不存在的节点: " + source + " -> " + target);
+                }
+                // 一端被跳过 → 这条边在本次运行里不存在，直接忽略（不算错误）
                 if (!inDegree.containsKey(source) || !inDegree.containsKey(target)) {
-                    throw new BusinessException(ErrorCode.PARAM_INVALID, "连线指向了不存在的节点: " + source + " -> " + target);
+                    continue;
                 }
 
                 adjList.get(source).add(target);
-                inDegree.put(target, inDegree.get(target) + 1); // 目标节点入度 +1
+                inDegree.put(target, inDegree.get(target) + 1);
             }
         }
 
-        // 3. 找起点（入度为 0 的节点）
         Queue<String> queue = new LinkedList<>();
-        int startCount = 0;
         for (Map.Entry<String, Integer> entry : inDegree.entrySet()) {
             if (entry.getValue() == 0) {
                 queue.offer(entry.getKey());
-                startCount++;
             }
         }
 
-        // 验证规则：必须只有一个起点（防止两个毫无关联的开始节点）
-        if (startCount != 1) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "工作流必须有且仅有一个开始节点");
-        }
-
-        // 4. 拓扑排序（BFS）
         List<String> executionOrder = new ArrayList<>();
         while (!queue.isEmpty()) {
             String current = queue.poll();
@@ -77,11 +96,50 @@ public class DagParser {
             }
         }
 
-        // 5. 环检测
-        if (executionOrder.size() != allNodeIds.size()) {
+        if (executionOrder.size() != activeNodeIds.size()) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "工作流存在循环依赖（有环），无法执行");
         }
-
         return executionOrder;
+    }
+
+    /**
+     * 全图必须「有且仅有一个开始节点」——入度为 0 的节点恰好一个。
+     *
+     * <p>只在运行开始时校验一次：分支裁剪后再算入度，出现多个入度为 0 的节点是正常的，
+     * 不能拿这条规则去卡裁剪后的子图。
+     */
+    public static void assertSingleStart(CanvasGraphDTO graph) {
+        if (graph.getNodes() == null || graph.getNodes().isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "画布不能为空");
+        }
+
+        Map<String, Integer> inDegree = new HashMap<>();
+        for (CanvasGraphDTO.Node node : graph.getNodes()) {
+            String id = node.getId();
+            if (id == null || id.trim().isEmpty()) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "存在没有 ID 的节点");
+            }
+            inDegree.put(id, 0);
+        }
+
+        if (graph.getEdges() != null) {
+            for (CanvasGraphDTO.Edge edge : graph.getEdges()) {
+                if (!inDegree.containsKey(edge.getSource()) || !inDegree.containsKey(edge.getTarget())) {
+                    throw new BusinessException(ErrorCode.PARAM_INVALID,
+                            "连线指向了不存在的节点: " + edge.getSource() + " -> " + edge.getTarget());
+                }
+                inDegree.put(edge.getTarget(), inDegree.get(edge.getTarget()) + 1);
+            }
+        }
+
+        int startCount = 0;
+        for (Integer degree : inDegree.values()) {
+            if (degree == 0) {
+                startCount++;
+            }
+        }
+        if (startCount != 1) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "工作流必须有且仅有一个开始节点");
+        }
     }
 }

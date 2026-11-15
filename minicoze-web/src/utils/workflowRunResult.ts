@@ -1,7 +1,21 @@
+export type WorkflowVisualStatus =
+  | "idle"
+  | "pending"
+  | "running"
+  | "success"
+  | "failed"
+  | "skipped";
+
 export type WorkflowRunNodeResult = {
   id: string;
-  name?: string;
+  nodeId: string;
+  nodeType?: string;
+  seq?: number;
+  from: string[];
   status?: string;
+  durationMs?: number;
+  startedAt?: string;
+  endedAt?: string;
   hasInput: boolean;
   input?: unknown;
   hasOutput: boolean;
@@ -10,16 +24,29 @@ export type WorkflowRunNodeResult = {
   raw: unknown;
 };
 
+export type WorkflowRunReport = {
+  status?: string;
+  durationMs?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  modelCalls?: number;
+  nodeCount?: number;
+  successNodes?: number;
+  failedNodes?: number;
+  skippedNodes?: number;
+};
+
 export type WorkflowRunResultView = {
+  success?: boolean;
+  errorMessage?: string;
+  runId?: string;
+  traceId?: string;
+  failedNodeId?: string;
   primaryOutput: unknown;
   primaryField?: string;
   nodes: WorkflowRunNodeResult[];
-  logs?: unknown;
-  logsField?: string;
-  duration?: {
-    field: string;
-    value: unknown;
-  };
+  report: WorkflowRunReport;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -39,6 +66,100 @@ function findField(
   return undefined;
 }
 
+function readNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function unwrapPrimaryOutput(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+
+  const keys = Object.keys(value);
+  if (keys.length === 1) {
+    const key = keys[0];
+    if (
+      (key === "text" || key === "result") &&
+      typeof value[key] === "string"
+    ) {
+      return value[key];
+    }
+  }
+
+  return value;
+}
+
+export function normalizeWorkflowNodeStatus(
+  status: string | null | undefined,
+): WorkflowVisualStatus {
+  const normalized = status?.toLowerCase();
+  if (normalized === "pending") return "pending";
+  if (normalized === "running" || normalized === "processing") return "running";
+  if (normalized === "success" || normalized === "succeeded" || normalized === "completed") {
+    return "success";
+  }
+  if (normalized === "failed" || normalized === "error") return "failed";
+  if (normalized === "skipped") return "skipped";
+  return "idle";
+}
+
+function readNodeResults(value: unknown): WorkflowRunNodeResult[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.map((item, index): WorkflowRunNodeResult => {
+    if (!isRecord(item)) {
+      return {
+        id: `node-${index + 1}`,
+        nodeId: `node-${index + 1}`,
+        from: [],
+        hasInput: false,
+        hasOutput: false,
+        raw: item,
+      };
+    }
+
+    const nodeId = findField(item, ["nodeId", "id"]);
+    const nodeType = findField(item, ["nodeType", "type"]);
+    const status = findField(item, ["status"]);
+    const input = findField(item, ["input", "inputs"]);
+    const output = findField(item, ["output", "outputs", "result"]);
+    const error = findField(item, ["error", "errorMessage"]);
+    const seq = findField(item, ["seq"]);
+    const from = findField(item, ["from"]);
+    const duration = findField(item, ["durationMs", "elapsedMs"]);
+    const startedAt = findField(item, ["startedAt"]);
+    const endedAt = findField(item, ["endedAt"]);
+    const id = nodeId === undefined ? `node-${index + 1}` : String(nodeId.value);
+
+    return {
+      id,
+      nodeId: id,
+      nodeType: nodeType === undefined ? undefined : String(nodeType.value),
+      seq: seq === undefined ? undefined : readNumber(seq.value),
+      from: Array.isArray(from?.value)
+        ? from.value.filter((source): source is string => typeof source === "string")
+        : [],
+      status: status === undefined ? undefined : String(status.value),
+      durationMs: duration === undefined ? undefined : readNumber(duration.value),
+      startedAt: startedAt === undefined ? undefined : readString(startedAt.value),
+      endedAt: endedAt === undefined ? undefined : readString(endedAt.value),
+      hasInput: input !== undefined,
+      input: input?.value,
+      hasOutput: output !== undefined,
+      output: output?.value,
+      error: error?.value,
+      raw: item,
+    };
+  });
+}
+
 export function summarizeWorkflowRunResult(
   data: unknown,
 ): WorkflowRunResultView {
@@ -46,11 +167,11 @@ export function summarizeWorkflowRunResult(
     return {
       primaryOutput: data,
       nodes: [],
+      report: {},
     };
   }
 
   const primary = findField(data, [
-    "output",
     "result",
     "finalOutput",
     "finalResult",
@@ -62,70 +183,63 @@ export function summarizeWorkflowRunResult(
     "executions",
     "nodeStatuses",
   ]);
-  const logField = findField(data, ["logs", "executionLogs", "log"]);
   const duration = findField(data, [
     "durationMs",
     "elapsedMs",
     "duration",
     "executionTime",
   ]);
-
-  const nodes = Array.isArray(nodeField?.value)
-    ? nodeField.value.map((item, index): WorkflowRunNodeResult => {
-        if (!isRecord(item)) {
-          return {
-            id: `node-${index + 1}`,
-            hasInput: false,
-            hasOutput: false,
-            raw: item,
-          };
-        }
-
-        const id = findField(item, ["nodeId", "id"]);
-        const name = findField(item, ["name"]);
-        const status = findField(item, ["status"]);
-        const input = findField(item, ["input", "inputs"]);
-        const output = findField(item, ["output", "outputs", "result"]);
-        const error = findField(item, ["error", "errorMessage"]);
-
-        return {
-          id: id === undefined ? `node-${index + 1}` : String(id.value),
-          name: name === undefined ? undefined : String(name.value),
-          status: status === undefined ? undefined : String(status.value),
-          hasInput: input !== undefined,
-          input: input?.value,
-          hasOutput: output !== undefined,
-          output: output?.value,
-          error: error?.value,
-          raw: item,
-        };
-      })
-    : [];
+  const usageField = findField(data, ["usage", "tokenUsage", "tokens"]);
+  const usage = isRecord(usageField?.value) ? usageField.value : {};
+  const nodes = readNodeResults(nodeField?.value).sort(
+    (left, right) =>
+      (left.seq ?? Number.MAX_SAFE_INTEGER) -
+      (right.seq ?? Number.MAX_SAFE_INTEGER),
+  );
+  const hasNodeResults = Array.isArray(nodeField?.value);
+  const nodeResultCount = Array.isArray(nodeField?.value)
+    ? nodeField.value.length
+    : undefined;
+  const successNodes = nodes.filter(
+    (node) => normalizeWorkflowNodeStatus(node.status) === "success",
+  ).length;
+  const failedNodes = nodes.filter(
+    (node) => normalizeWorkflowNodeStatus(node.status) === "failed",
+  ).length;
+  const skippedNodes = nodes.filter(
+    (node) => normalizeWorkflowNodeStatus(node.status) === "skipped",
+  ).length;
+  const runId = findField(data, ["runId"]);
+  const status = findField(data, ["status"]);
+  const failedNodeId = findField(data, ["failedNodeId"]);
 
   return {
-    primaryOutput: primary?.value ?? data,
+    success: typeof data.success === "boolean" ? data.success : undefined,
+    errorMessage: readString(data.errorMessage),
+    runId: runId === undefined ? undefined : String(runId.value),
+    traceId: readString(data.traceId),
+    failedNodeId:
+      failedNodeId === undefined || failedNodeId.value === null
+        ? undefined
+        : String(failedNodeId.value),
+    primaryOutput: unwrapPrimaryOutput(primary?.value),
     primaryField: primary?.key,
     nodes,
-    logs: logField?.value,
-    logsField: logField?.key,
-    ...(duration === undefined
-      ? {}
-      : { duration: { field: duration.key, value: duration.value } }),
+    report: {
+      status: status === undefined ? undefined : String(status.value),
+      durationMs: duration === undefined ? undefined : readNumber(duration.value),
+      promptTokens: readNumber(
+        findField(usage, ["promptTokens", "inputTokens"])?.value,
+      ),
+      completionTokens: readNumber(
+        findField(usage, ["completionTokens", "outputTokens"])?.value,
+      ),
+      totalTokens: readNumber(findField(usage, ["totalTokens"])?.value),
+      modelCalls: readNumber(findField(usage, ["modelCalls"])?.value),
+      nodeCount: nodeResultCount,
+      successNodes: hasNodeResults ? successNodes : undefined,
+      failedNodes: hasNodeResults ? failedNodes : undefined,
+      skippedNodes: hasNodeResults ? skippedNodes : undefined,
+    },
   };
-}
-
-export function formatRunResultValue(value: unknown): string {
-  if (typeof value === "string") {
-    return value;
-  }
-
-  if (value === undefined) {
-    return "undefined";
-  }
-
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
 }

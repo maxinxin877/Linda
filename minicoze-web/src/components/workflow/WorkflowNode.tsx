@@ -1,8 +1,41 @@
+import { createContext, useContext, useState, type ReactNode } from "react";
+import {
+  AppstoreOutlined,
+  CheckCircleFilled,
+  ClockCircleOutlined,
+  CloseCircleFilled,
+  DatabaseOutlined,
+  FlagOutlined,
+  LoadingOutlined,
+  MinusCircleOutlined,
+  MinusOutlined,
+  PlayCircleOutlined,
+  RobotOutlined,
+  StopOutlined,
+} from "@ant-design/icons";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type {
+  EndNodeData,
+  KnowledgeNodeData,
+  LlmNodeData,
+  PluginNodeData,
+  StartNodeData,
   WorkflowNode as WorkflowNodeType,
+  WorkflowNodeData,
   WorkflowNodeType as WorkflowNodeKind,
 } from "../../types/workflow";
+import type { WorkflowVisualStatus } from "../../utils/workflowRunResult";
+import { pluginIcon } from "../plugin/pluginIcons";
+
+export type WorkflowNodeRunState = {
+  status: WorkflowVisualStatus;
+  durationMs?: number;
+  errorMessage?: unknown;
+};
+
+export const WorkflowNodeActionsContext = createContext<
+  ((nodeId: string) => void) | null
+>(null);
 
 const nodeTitles: Record<WorkflowNodeKind, string> = {
   start: "开始",
@@ -12,19 +45,213 @@ const nodeTitles: Record<WorkflowNodeKind, string> = {
   end: "结束",
 };
 
+const statusLabels: Record<WorkflowVisualStatus, string> = {
+  idle: "未开始",
+  pending: "等待执行",
+  running: "运行中",
+  success: "已完成",
+  failed: "执行失败",
+  skipped: "未执行",
+};
+
+function getNodeIcon(type: WorkflowNodeKind, data: WorkflowNodeData): ReactNode {
+  if (type === "start") return <PlayCircleOutlined />;
+  if (type === "llm") return <RobotOutlined />;
+  if (type === "knowledge") return <DatabaseOutlined />;
+  if (type === "plugin") {
+    return pluginIcon({
+      name: "toolName" in data ? data.toolName : undefined,
+    });
+  }
+  if (type === "end") return <FlagOutlined />;
+  return <AppstoreOutlined />;
+}
+
+function getNodeSummary(
+  type: WorkflowNodeKind,
+  data: WorkflowNodeData,
+): { inputs: string[]; outputs: string[]; detail?: string } {
+  if (type === "start") {
+    const startData = data as StartNodeData;
+    return {
+      inputs: [],
+      outputs: startData.inputs.map((field) => field.name).slice(0, 3),
+    };
+  }
+
+  if (type === "llm") {
+    const llmData = data as LlmNodeData;
+    return {
+      inputs:
+        llmData.inputs?.map((field) => field.name).slice(0, 3) ??
+        (llmData.userPrompt ? ["用户提示词"] : []),
+      outputs: llmData.outputs.map((field) => field.name).slice(0, 3),
+      detail: llmData.model || undefined,
+    };
+  }
+
+  if (type === "knowledge") {
+    const knowledgeData = data as KnowledgeNodeData;
+    return {
+      inputs: [
+        ...(knowledgeData.query ? [`查询：${knowledgeData.query}`] : []),
+        ...(knowledgeData.inputs?.map((field) => field.name).slice(0, 2) ?? []),
+      ].slice(0, 3),
+      outputs: (knowledgeData.outputs ?? [])
+        .map((field) => field.name)
+        .slice(0, 3),
+      detail: knowledgeData.topK ? `Top ${knowledgeData.topK}` : undefined,
+    };
+  }
+
+  if (type === "plugin") {
+    const pluginData = data as PluginNodeData;
+    return {
+      inputs: pluginData.inputs.map((field) => field.name).slice(0, 3),
+      outputs: pluginData.outputs.map((field) => field.name).slice(0, 3),
+      detail: pluginData.toolName || undefined,
+    };
+  }
+
+  if (type === "end") {
+    const endData = data as EndNodeData;
+    return {
+      inputs: [],
+      outputs: endData.outputs.map((field) => field.name).slice(0, 3),
+    };
+  }
+
+  return { inputs: [], outputs: [] };
+}
+
 export default function WorkflowNode({
+  id,
   data,
   type,
 }: NodeProps<WorkflowNodeType>) {
-  return (
-    <div className="workflow-node">
-      <Handle type="target" position={Position.Left} />
+  const runState =
+    (data as WorkflowNodeData & { __workflowRuntime?: WorkflowNodeRunState })
+      .__workflowRuntime ?? { status: "idle" };
+  const onDelete = useContext(WorkflowNodeActionsContext);
+  const [iconFailed, setIconFailed] = useState(false);
+  const summary = getNodeSummary(type, data);
+  const iconUrl =
+    type === "plugin" && "iconUrl" in data && typeof data.iconUrl === "string"
+      ? data.iconUrl
+      : undefined;
 
-      <div className="workflow-node__title">
-        {data.label ?? nodeTitles[type]}
+  return (
+    <article
+      className={`workflow-node workflow-node--${type} workflow-node--${runState.status}`}
+      aria-label={`${data.label ?? nodeTitles[type]}，${statusLabels[runState.status]}`}
+    >
+      <Handle
+        type="target"
+        position={Position.Left}
+        className="workflow-node__handle"
+      />
+
+      <header className="workflow-node__header">
+        <div className="workflow-node__avatar" aria-hidden="true">
+          {iconUrl && !iconFailed ? (
+            <img src={iconUrl} alt="" onError={() => setIconFailed(true)} />
+          ) : (
+            getNodeIcon(type, data)
+          )}
+        </div>
+
+        <div className="workflow-node__heading">
+          <strong>{data.label ?? nodeTitles[type]}</strong>
+          <span>{nodeTitles[type]}</span>
+        </div>
+
+        <div className="workflow-node__actions">
+          {onDelete && (
+            <button
+              type="button"
+              className="workflow-node__delete nodrag nopan"
+              aria-label="删除节点"
+              title="删除节点"
+              onPointerDown={(event) => event.stopPropagation()}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDelete(id);
+              }}
+            >
+              <MinusOutlined />
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="workflow-node__meta">
+        <span
+          className="workflow-node__status"
+          title={statusLabels[runState.status]}
+          aria-label={statusLabels[runState.status]}
+        >
+          <span className="workflow-node__status-icon">
+            {runState.status === "running" ? (
+              <LoadingOutlined spin />
+            ) : runState.status === "success" ? (
+              <CheckCircleFilled />
+            ) : runState.status === "failed" ? (
+              <CloseCircleFilled />
+            ) : runState.status === "pending" ? (
+              <ClockCircleOutlined />
+            ) : runState.status === "skipped" ? (
+              <StopOutlined />
+            ) : (
+              <MinusCircleOutlined />
+            )}
+          </span>
+          {statusLabels[runState.status]}
+        </span>
+        {summary.detail && <span title={summary.detail}>{summary.detail}</span>}
+        {runState.durationMs !== undefined && (
+          <span>{formatDuration(runState.durationMs)}</span>
+        )}
       </div>
 
-      <Handle type="source" position={Position.Right} />
-    </div>
+      {(summary.inputs.length > 0 || summary.outputs.length > 0) && (
+        <div className="workflow-node__io">
+          {summary.inputs.length > 0 && (
+            <div className="workflow-node__io-group">
+              <span className="workflow-node__io-label">输入</span>
+              <div className="workflow-node__io-items">
+                {summary.inputs.map((item) => (
+                  <span key={item} title={item}>
+                    {item}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {summary.outputs.length > 0 && (
+            <div className="workflow-node__io-group">
+              <span className="workflow-node__io-label">输出</span>
+              <div className="workflow-node__io-items">
+                {summary.outputs.map((item) => (
+                  <span key={item} title={item}>
+                    {item}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="workflow-node__handle"
+      />
+    </article>
   );
+}
+
+function formatDuration(value: number): string {
+  return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${value}ms`;
 }
