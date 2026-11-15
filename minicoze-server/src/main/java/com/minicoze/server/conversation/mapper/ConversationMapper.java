@@ -36,10 +36,11 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
      */
     @Select("""
             SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
-                   last_trace_id, deleted_at
+                   last_trace_id, deleted_at, archived_at
             FROM conversation c
             WHERE c.user_id = #{userId}
               AND c.deleted_at IS NULL
+              AND c.archived_at IS NULL
               AND c.is_preview = FALSE
               AND (CAST(#{agentId} AS BIGINT) IS NULL OR c.agent_id = CAST(#{agentId} AS BIGINT))
               AND EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id)
@@ -63,6 +64,7 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
             SELECT COUNT(*) FROM conversation c
             WHERE c.user_id = #{userId}
               AND c.deleted_at IS NULL
+              AND c.archived_at IS NULL
               AND c.is_preview = FALSE
               AND (CAST(#{agentId} AS BIGINT) IS NULL OR c.agent_id = CAST(#{agentId} AS BIGINT))
               AND EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id)
@@ -77,7 +79,7 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
      */
     @Select("""
             SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
-                   last_trace_id, deleted_at
+                   last_trace_id, deleted_at, archived_at
             FROM conversation
             WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NULL
             """)
@@ -98,7 +100,7 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
      */
     @Select("""
             SELECT id, agent_id, user_id, title, is_preview, created_at, updated_at,
-                   last_trace_id, deleted_at
+                   last_trace_id, deleted_at, archived_at
             FROM conversation
             WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NULL
             FOR UPDATE
@@ -120,9 +122,59 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
               @Param("traceId") String traceId,
               @Param("now") java.time.LocalDateTime now);
 
-    /** 软删（归档）。幂等：已软删的再删一次仍返回 1 */
-    @Update("UPDATE conversation SET deleted_at = #{now} WHERE id = #{id} AND deleted_at IS NULL")
-    int softDelete(@Param("id") Long id, @Param("now") java.time.LocalDateTime now);
+    /**
+     * 归档：写 archived_at，**不动 deleted_at**。
+     *
+     * 此前这里是软删（写 deleted_at），与回收站共用一个字段 —— 后果是用户点「归档」，
+     * 会话直接出现在回收站里，两个入口指向同一批数据。
+     *
+     * 幂等：已归档的会话再归档一次不刷新时间戳（archived_at IS NULL 是条件），
+     * 否则用户反复点击会把「归档时间」一直往后推，按时间排序就乱了。
+     */
+    @Update("""
+            UPDATE conversation
+            SET archived_at = #{now}
+            WHERE id = #{id} AND archived_at IS NULL AND deleted_at IS NULL
+            """)
+    int archive(@Param("id") Long id, @Param("now") java.time.LocalDateTime now);
+
+    /** 取消归档。幂等：未归档的取消一次返回 0，由上层当作成功 */
+    @Update("""
+            UPDATE conversation
+            SET archived_at = NULL
+            WHERE id = #{id} AND archived_at IS NOT NULL
+            """)
+    int unarchive(@Param("id") Long id);
+
+    /**
+     * 归档列表。必须带 agentId —— 按需求方口径，每个用户有自己的 Agent，
+     * 归档列表是「某个 Agent 下的归档会话」，不提供跨 Agent 的全量查询。
+     *
+     * 同时排除已删除的：会话先归档后删除时，它属于回收站而不是归档列表。
+     */
+    @Select("""
+            SELECT * FROM conversation
+            WHERE user_id = #{userId} AND agent_id = #{agentId}
+              AND archived_at IS NOT NULL
+              AND deleted_at IS NULL
+              AND is_preview = FALSE
+            ORDER BY archived_at DESC, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<ConversationEntity> selectArchived(@Param("userId") Long userId,
+                                            @Param("agentId") Long agentId,
+                                            @Param("limit") int limit,
+                                            @Param("offset") long offset);
+
+    /** 归档总数。条件必须与 {@link #selectArchived} 逐条一致，否则分页页数会漂 */
+    @Select("""
+            SELECT COUNT(*) FROM conversation
+            WHERE user_id = #{userId} AND agent_id = #{agentId}
+              AND archived_at IS NOT NULL
+              AND deleted_at IS NULL
+              AND is_preview = FALSE
+            """)
+    long countArchived(@Param("userId") Long userId, @Param("agentId") Long agentId);
 
     /**
      * 移入回收站：写删除时间与删除人。

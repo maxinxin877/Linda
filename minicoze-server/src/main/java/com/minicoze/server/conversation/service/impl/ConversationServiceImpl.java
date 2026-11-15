@@ -87,9 +87,47 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public boolean archive(Long id, Long userId) {
-        // 先校验归属再软删：softDelete SQL 不带 user_id，防越权删他人会话
+        // 先校验归属：archive SQL 里虽有 deleted_at IS NULL 但不带 user_id，
+        // 直接调用会归档别人的会话
         detail(id, userId);
-        return conversationMapper.softDelete(id, LocalDateTime.now()) > 0;
+
+        if (conversationMapper.archive(id, LocalDateTime.now()) > 0) {
+            return true;
+        }
+        /*
+          更新 0 行的两种情况，语义不同：
+
+          - 已归档：幂等成功。用户连点两次、或前端重复提交，都不该报错
+          - 已删除：不能归档一条在回收站里的会话。此时 detail() 已经放行过了
+            （它只排除 deleted_at），所以这里必须显式判一次，
+            否则会返回 true 让前端以为归档成功，而实际什么也没发生
+        */
+        ConversationEntity current = conversationMapper.selectActiveByIdAndUser(id, userId);
+        return current != null && current.isArchived();
+    }
+
+    @Override
+    public boolean unarchive(Long id, Long userId) {
+        detail(id, userId);
+        // 未归档时取消一次返回 0，按幂等成功处理（与 archive 同一口径）
+        conversationMapper.unarchive(id);
+        return true;
+    }
+
+    @Override
+    public ConversationListVO archivedPage(Long userId, Long agentId, Integer page, Integer size) {
+        int p = (page == null || page < 1) ? 1 : page;
+        int s = (size == null || size < 1) ? 20 : Math.min(size, 100);
+
+        long total = conversationMapper.countArchived(userId, agentId);
+        // 最后一页不必再查：offset 已超总数时返回空列表即可
+        if ((long) (p - 1) * s >= total) {
+            return new ConversationListVO(java.util.List.of(), total, p, s);
+        }
+        return new ConversationListVO(
+                conversationMapper.selectArchived(userId, agentId, s, (long) (p - 1) * s)
+                        .stream().map(ConversationVO::from).toList(),
+                total, p, s);
     }
 
     @Override

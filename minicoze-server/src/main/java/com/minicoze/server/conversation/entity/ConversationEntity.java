@@ -51,6 +51,14 @@ public class ConversationEntity {
     private LocalDateTime purgeScheduledAt;
 
     /**
+     * 归档时间（V2.4.2）；null = 未归档。
+     *
+     * 与 deletedAt 是两件事，刻意分开：归档是「还留着但先收起来」，
+     * 回收站是「不要了」。此前两者共用 deletedAt，导致归档的会话直接出现在回收站里。
+     */
+    private LocalDateTime archivedAt;
+
+    /**
      * 早期对话的压缩摘要（V2.4.1）。为 null 表示从未压缩过。
      *
      * 与 summaryUntilSeq 配套：组装上下文时 seq <= summaryUntilSeq 的部分
@@ -150,6 +158,19 @@ public class ConversationEntity {
 
     public void setPurgeScheduledAt(LocalDateTime purgeScheduledAt) {
         this.purgeScheduledAt = purgeScheduledAt;
+    }
+
+    public LocalDateTime getArchivedAt() {
+        return archivedAt;
+    }
+
+    public void setArchivedAt(LocalDateTime archivedAt) {
+        this.archivedAt = archivedAt;
+    }
+
+    /** 是否已归档 */
+    public boolean isArchived() {
+        return archivedAt != null;
     }
 
     /** 是否处于预览态；null 按false 处理 */
