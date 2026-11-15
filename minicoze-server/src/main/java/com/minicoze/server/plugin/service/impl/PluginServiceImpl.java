@@ -53,7 +53,8 @@ public class PluginServiceImpl implements PluginService {
     private final PluginInvocationMapper invocationMapper;
     private final AgentMapper agentMapper;
     private final ObjectMapper objectMapper;
-    private final RestTemplate restTemplate;
+    /** 非 final：单测需要注入可控的 RestTemplate 来模拟 Python 侧的各种返回。 */
+    private RestTemplate restTemplate;
 
     // 🔴 读取配置中的 AI 服务地址，防止在 Docker 环境下 localhost 失效
     @Value("${minicoze.ai.base-url}")
@@ -262,17 +263,30 @@ public class PluginServiceImpl implements PluginService {
             Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
 
             long duration = System.currentTimeMillis() - startTime;
-            invocation.setStatus("success");
+
+            // 🔴 流水状态由「工具是否真的成功」决定，而不是「HTTP 有没有回来」。
+            // Python 侧工具执行失败时仍然回 200 + {success:false, error:...}，
+            // 旧实现无条件先写 success 再返回 success=false，导致所有失败调用
+            // 在链路追踪/统计里都是「成功」，排障时完全看不出工具挂过。
+            ToolInvokeVO vo = (response == null)
+                    ? null
+                    : objectMapper.convertValue(response, ToolInvokeVO.class);
+            boolean succeeded = vo != null && Boolean.TRUE.equals(vo.success());
+
+            invocation.setStatus(succeeded ? "success" : "failed");
             invocation.setDurationMs((int) duration);
             if (response != null) invocation.setOutputSummary(objectMapper.valueToTree(response));
+            if (!succeeded) {
+                String error = (vo == null) ? "Python 返回为空" : String.valueOf(vo.error());
+                invocation.setErrorSummary(safeSubstring(error, 1000));
+            }
             invocation.setFinishedAt(LocalDateTime.now());
             invocationMapper.updateById(invocation);
 
-            if (response != null) {
-                ToolInvokeVO vo = objectMapper.convertValue(response, ToolInvokeVO.class);
-                return new ToolInvokeVO(toolCallId, vo.success(), vo.data(), vo.error(), (int) duration);
+            if (vo == null) {
+                return new ToolInvokeVO(toolCallId, false, null, "Python 返回为空", (int) duration);
             }
-            return new ToolInvokeVO(toolCallId, false, null, "Python 返回为空", 0);
+            return new ToolInvokeVO(toolCallId, vo.success(), vo.data(), vo.error(), (int) duration);
         } catch (BusinessException e) {
             long duration = System.currentTimeMillis() - startTime;
             invocation.setStatus("failed");
