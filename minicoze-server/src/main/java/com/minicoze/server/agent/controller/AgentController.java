@@ -19,6 +19,7 @@ import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
 import com.minicoze.server.agent.dto.PublishAgentRequestDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
+import com.minicoze.server.agent.dto.SaveAgentConfigurationRequestDTO;
 import com.minicoze.server.agent.service.AgentService;
 import com.minicoze.server.agent.vo.AgentDetailVO;
 import com.minicoze.server.agent.vo.AgentDraftVO;
@@ -27,6 +28,7 @@ import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
 import com.minicoze.server.agent.vo.PluginBindingVO;
 import com.minicoze.server.agent.vo.PublishAgentVO;
+import com.minicoze.server.agent.vo.AgentConfigurationVO;
 import java.util.List;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
@@ -87,6 +89,14 @@ public class AgentController {
             @PathVariable String agentId,
             @RequestBody @Valid SaveDraftRequestDTO request) {
         return Result.success(agentService.saveDraft(CurrentUserHolder.requireUserId(), parseId(agentId), request));
+    }
+
+    @Operation(summary = "保存 Agent 完整配置")
+    @PutMapping("/{agentId}/configuration")
+    public Result<AgentConfigurationVO> saveConfiguration(
+            @PathVariable String agentId,
+            @RequestBody @Valid SaveAgentConfigurationRequestDTO request) {
+        return Result.success(agentService.saveConfiguration(CurrentUserHolder.requireUserId(), parseId(agentId), request));
     }
 
     @Operation(summary = "全量保存 Agent 知识库绑定",

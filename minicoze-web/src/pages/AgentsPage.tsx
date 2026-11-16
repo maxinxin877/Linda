@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Card, Input, List, Popconfirm, Segmented, Space, Tag, Tooltip, Typography, message } from 'antd';
-import { DeleteOutlined } from '@ant-design/icons';
+import { Button, Card, Input, Popconfirm, Segmented, Space, Tag, Tooltip, Typography, message } from 'antd';
+import { AppstoreOutlined, DeleteOutlined } from '@ant-design/icons';
 import { createAgent, deleteAgent, getAgents, type AgentItem } from '../api/agents';
 
 export default function AgentsPage() {
   const [agents, setAgents] = useState<AgentItem[]>([]);
   const [agentName, setAgentName] = useState('');
   const [description, setDescription] = useState('');
-  const [namePlaceholder, setNamePlaceholder] = useState('📚 公司制度问答助手');
+  const [namePlaceholder, setNamePlaceholder] = useState('公司制度问答助手');
   const [loading, setLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'DRAFT'>('ALL');
   const navigate = useNavigate();
@@ -25,7 +25,7 @@ export default function AgentsPage() {
   }, []);
   useEffect(() => {
     if (agentName) return;
-    const examples = ['📚 公司制度问答助手', '💬 客服回复助手', '🔎 知识库检索助手', '⚙️ 自动化工作流助手'];
+    const examples = ['公司制度问答助手', '客服回复助手', '知识库检索助手', '自动化工作流助手'];
     let index = 0;
     const timer = window.setInterval(() => {
       index = (index + 1) % examples.length;
@@ -83,7 +83,7 @@ export default function AgentsPage() {
             maxLength={500}
           />
           <div className="composer-footer">
-            <Typography.Text type="secondary">创建后可以继续配置模型、Prompt、知识库和工作流 ✨</Typography.Text>
+            <Typography.Text type="secondary">创建后可以继续配置模型、Prompt、知识库和工作流</Typography.Text>
             <Button
               type="primary"
               shape="round"
@@ -114,33 +114,39 @@ export default function AgentsPage() {
             <Button type="link" onClick={() => void load()}>刷新</Button>
           </Space>
         </div>
-        <List
-          grid={{ gutter: 16, xs: 1, sm: 2, lg: 3 }}
-          dataSource={filteredAgents}
-          locale={{ emptyText: statusFilter === 'ALL' ? '还没有 Agent，先从上面的对话开始' : '没有符合条件的 Agent' }}
-          renderItem={(item) => (
-            <List.Item>
-              <Card hoverable onClick={() => navigate(`/app/agents/${item.id}/edit`)}>
-                <Space direction="vertical" size={4}>
-                  <Typography.Text strong>{item.name}</Typography.Text>
-                  <Typography.Text type="secondary" ellipsis>
+        {filteredAgents.length > 0 ? (
+          <div className="agent-card-grid">
+            {filteredAgents.map((item) => (
+              <Card className="agent-card" hoverable key={item.id} onClick={() => navigate(`/app/agents/${item.id}/edit`)}>
+                <div className="agent-card-main">
+                  <div className="agent-card-title-row">
+                    <span className="agent-card-icon"><AppstoreOutlined /></span>
+                    <Tooltip title={item.name}>
+                      <Typography.Text className="agent-card-name" ellipsis>{item.name}</Typography.Text>
+                    </Tooltip>
+                  </div>
+                  <Typography.Paragraph className="agent-card-description" ellipsis={{ rows: 2 }}>
                     {item.description || '暂无描述'}
-                  </Typography.Text>
-                  <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-                    <Tag color={item.status === 'PUBLISHED' ? 'green' : 'blue'}>{item.status}</Tag>
+                  </Typography.Paragraph>
+                  <div className="agent-card-footer">
+                    <Tag className={`agent-card-status agent-card-status-${item.status.toLowerCase()}`}>
+                      {item.status === 'PUBLISHED' ? '已发布' : '草稿'}
+                    </Tag>
                     <span onClick={(event) => event.stopPropagation()}>
                       <Popconfirm title="确定删除这个 Agent 吗？" onConfirm={() => void removeAgent(item.id)}>
                         <Tooltip title="删除 Agent">
-                          <Button type="text" danger icon={<DeleteOutlined />} aria-label="删除 Agent" />
+                          <Button className="agent-card-delete" type="text" icon={<DeleteOutlined />} aria-label="删除 Agent" />
                         </Tooltip>
                       </Popconfirm>
                     </span>
-                  </Space>
-                </Space>
+                  </div>
+                </div>
               </Card>
-            </List.Item>
-          )}
-        />
+            ))}
+          </div>
+        ) : (
+          <div className="agent-list-empty">{statusFilter === 'ALL' ? '还没有 Agent，先从上面的创建区域开始' : '没有符合条件的 Agent'}</div>
+        )}
       </div>
     </div>
   );

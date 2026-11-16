@@ -7,9 +7,9 @@ WORKDIR /app
 ARG VITE_API_BASE_URL=/api
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 
-# 说明：仓库当前不含 package-lock.json，先用 npm install；本地生成 lock 后可改为 npm ci
-COPY package.json ./
-RUN npm install --no-audit --no-fund
+# 使用提交的 lockfile 固定构建依赖，避免 Docker 复用旧依赖层或解析到不一致版本。
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 
 COPY . .
 RUN npm run build

@@ -7,6 +7,8 @@ services:
   frontend:
     build:
       context: ./minicoze-web
+      # 前端代码变更必须触发新的镜像构建，运行时由 nginx 代理 frontend 容器。
+      target: runtime
       args:
         # VITE_* 是构建期注入，必须经 build.args -> Dockerfile ARG 传入
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}

@@ -12,10 +12,12 @@ import {
   Tooltip,
   Row,
   Select,
+  Slider,
   Space,
   Tag,
   Typography
 } from 'antd';
+import { ApiOutlined, AppstoreOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, HddOutlined, PartitionOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { streamChat } from '../api/chat';
 import { message } from '@/utils/message';
@@ -36,10 +38,9 @@ import {
   getPlugins,
   getWorkflows,
   publishAgent,
-  saveDraft,
+  saveAgentConfiguration,
   savePluginBindings,
   saveWorkflowBindings,
-  updateAgent,
   type AgentDraft,
   type AgentInput,
   type AgentItem,
@@ -52,13 +53,13 @@ export default function AgentEditPage() {
   const { agentId = '' } = useParams();
   const navigate = useNavigate();
   const [agent, setAgent] = useState<AgentItem>();
-  const [draft, setDraft] = useState<AgentDraft>();
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [bindingOpen, setBindingOpen] = useState(false);
   const [resourceNames, setResourceNames] = useState({ plugins: [] as string[], 'knowledge-bases': [] as string[], workflows: [] as string[] });
   const [resourceType, setResourceType] = useState<'plugins' | 'workflows'>();
   const [resourceOptions, setResourceOptions] = useState<Array<PluginOption | WorkflowOption>>([]);
   const [selectedResources, setSelectedResources] = useState<string[]>([]);
+  const [resourceSaving, setResourceSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -78,6 +79,8 @@ export default function AgentEditPage() {
   /** 正在按本地记录的 conversationId 拉历史；期间面板显示加载态而不是空状态 */
   const [previewRestoring, setPreviewRestoring] = useState(false);
   const [form] = Form.useForm();
+  const systemPrompt = Form.useWatch('systemPrompt', form);
+  const welcomeMessage = Form.useWatch('welcomeMessage', form);
   /** 拉取各类资源绑定的展示名称（知识库/插件/工作流） */
   const loadResourceNames = useCallback(async () => {
     const [p, k, w] = await Promise.all([
@@ -101,15 +104,16 @@ export default function AgentEditPage() {
   }, [agentId]);
 
   const renderResourceNames = (names: string[]) => names.length > 0 ? (
-    <Space wrap size={[4, 4]} className="agent-resource-tags">
-      {names.slice(0, 3).map((name) => <Tag key={name}>{name}</Tag>)}
-      {names.length > 3 && (
-        <Tooltip title={names.slice(3).join('、')}>
-          <Tag>+{names.length - 3}</Tag>
-        </Tooltip>
-      )}
-    </Space>
-  ) : <Typography.Text type="secondary">暂未绑定</Typography.Text>;
+    <div className="agent-resource-list">
+      {names.map((name) => (
+        <div className="agent-resource-item" key={name}>
+          <span className="agent-resource-item-icon"><AppstoreOutlined /></span>
+          <Typography.Text className="agent-resource-item-name" ellipsis={{ tooltip: name }}>{name}</Typography.Text>
+          <Tag className="agent-resource-bound">已绑定</Tag>
+        </div>
+      ))}
+    </div>
+  ) : <div className="agent-resource-empty">暂未绑定</div>;
   useEffect(() => {
     void Promise.all([
       getAgent(agentId),
@@ -117,8 +121,8 @@ export default function AgentEditPage() {
       getModelConfigs()
     ])
       .then(([a, d, modelPage]) => {
-        setAgent(a);
-        setDraft(d);
+        // 草稿接口返回的是同一份 Agent revision；以它作为表单保存的版本基准。
+        setAgent({ ...a, revision: d.revision });
         // 已有草稿（含模型与提示词）才允许直接预览
         setPreviewReady(Boolean(d && (d.modelConfigId !== undefined || d.systemPrompt !== undefined)));
         setModels(modelPage.items ?? modelPage.list ?? []);
@@ -177,16 +181,15 @@ export default function AgentEditPage() {
   }, [agentId, loading]);
 
   const save = async (values: AgentInput & AgentDraft) => {
+    if (saving) return;
     setSaving(true);
     try {
-      const updated = await updateAgent(agentId, {
+      if (!agent) return;
+      const result = await saveAgentConfiguration(agentId, {
+        revision: agent.revision,
         name: values.name,
         description: values.description,
         avatarUrl: values.avatarUrl,
-        revision: agent?.revision ?? '0'
-      });
-      const result = await saveDraft(agentId, {
-        revision: updated.revision,
         systemPrompt: values.systemPrompt,
         welcomeMessage: values.welcomeMessage,
         modelConfigId: values.modelConfigId || null,
@@ -195,10 +198,8 @@ export default function AgentEditPage() {
         maxTokens: values.maxTokens,
         historyTurns: values.historyTurns
       });
-      setAgent(updated);
-      setDraft({ ...draft, ...result });
+      setAgent(result.agent);
       setPreviewReady(true);
-      form.setFieldsValue({ revision: result.revision });
       message.success('配置已保存');
     } finally {
       setSaving(false);
@@ -216,6 +217,7 @@ export default function AgentEditPage() {
   };
   const saveResources = async () => {
     if (!resourceType) return;
+    setResourceSaving(true);
     try {
       if (resourceType === 'plugins') {
         await savePluginBindings(agentId, selectedResources.map((pluginId, sortOrder) => ({ pluginId, enabled: true, sortOrder })));
@@ -230,6 +232,8 @@ export default function AgentEditPage() {
       message.success('资源绑定已保存');
     } catch {
       message.error('资源绑定保存失败，请检查资源状态后重试');
+    } finally {
+      setResourceSaving(false);
     }
   };
   const publish = async () => {
@@ -391,7 +395,7 @@ export default function AgentEditPage() {
   if (loading) return <LoadingState mode="page" />;
   return (
     <Layout.Content className={`agent-edit${previewOpen ? ' agent-edit-preview-open' : ''}`}>
-      <Space direction="vertical" size={22} style={{ width: '100%' }}>
+      <Space className="agent-edit-shell" direction="vertical" size={22} style={{ width: '100%' }}>
         <Space>
           <Button onClick={() => navigate('/app/agents')}>返回</Button>
           <Typography.Title level={2} style={{ margin: 0 }}>
@@ -405,90 +409,117 @@ export default function AgentEditPage() {
           </Radio.Group>
           {agent?.status === 'PUBLISHED' && <Tag color="green">已发布</Tag>}
           {agent?.status !== 'PUBLISHED' && <Tag>草稿</Tag>}
+          {agent?.status === 'PUBLISHED' && (
+            <Typography.Text type="secondary" className="agent-draft-hint">
+              修改会先保存为草稿，发布后才会更新正式版本
+            </Typography.Text>
+          )}
           <Button onClick={() => setPreviewOpen((current) => !current)}>
             预览调试
           </Button>
         </Space>
-        <Form form={form} layout="vertical" onFinish={save}>
-          <Row className={previewOpen ? 'agent-edit-grid-preview' : undefined} gutter={[20, 20]}>
-            <Col xs={24} lg={14}>
-              <Card title="基础设置">
-                <Form.Item name="name" label="名称" rules={[{ required: true }]}>
-                  <Input maxLength={100} />
-                </Form.Item>
-                <Form.Item name="description" label="描述">
-                  <Input.TextArea rows={3} />
-                </Form.Item>
-                <Form.Item name="systemPrompt" label="System Prompt">
-                  <Input.TextArea rows={8} placeholder="定义 Agent 的角色、语气和行为边界" />
-                </Form.Item>
-                <Form.Item name="welcomeMessage" label="欢迎语">
-                  <Input.TextArea rows={3} />
-                </Form.Item>
+        <Form className="agent-edit-form" form={form} layout="vertical" onFinish={save}>
+          <Row className={`agent-edit-workspace${previewOpen ? '' : ' agent-edit-workspace-full'}`} gutter={0}>
+            <Col className="agent-config-column" xs={24} lg={15}>
+              <Card className="agent-basic-card" title={<div className="model-config-heading"><span className="model-config-icon"><SettingOutlined /></span><span><strong>基础设置</strong><small>定义 Agent 的身份、角色与对话方式</small></span></div>}>
+                <section className="basic-settings-group">
+                  <div className="basic-settings-group-heading"><span className="model-config-bar" /><span><strong>基本信息</strong><small>设置 Agent 的基本身份信息</small></span></div>
+                  <Form.Item name="name" label="名称" rules={[{ required: true }]}>
+                    <Input maxLength={100} />
+                  </Form.Item>
+                  <Form.Item name="description" label="描述">
+                    <Input.TextArea rows={3} />
+                  </Form.Item>
+                </section>
+                <section className="basic-settings-group basic-settings-dialogue">
+                  <div className="basic-settings-group-heading"><span className="model-config-bar" /><span><strong>对话设定</strong><small>定义 Agent 的行为和交互方式</small></span></div>
+                  <Form.Item name="systemPrompt" label="System Prompt">
+                    <Input.TextArea rows={8} placeholder="定义 Agent 的角色、语气和行为边界" />
+                  </Form.Item>
+                  <Form.Item name="welcomeMessage" label="欢迎语">
+                    <Input.TextArea autoSize={{ minRows: 3, maxRows: 7 }} />
+                  </Form.Item>
+                </section>
               </Card>
-            </Col>
-            <Col xs={24} lg={10}>
-              <Card className="agent-model-card" title="模型参数">
-                <Form.Item name="modelConfigId" label="模型配置">
-                  <Select
-                    allowClear
-                    placeholder="选择已启用的模型配置"
-                    options={models.filter((model) => model.modelType === 'chat').map((model) => ({
-                      value: model.id,
-                      label: `${model.name} · ${model.modelName}`
-                    }))}
-                  />
-                </Form.Item>
-                <Row gutter={12}>
-                  <Col span={12}>
-                    <Form.Item name="temperature" label="Temperature">
-                      <InputNumber min={0} max={2} step={0.1} style={{ width: '100%' }} />
+              <Card className="agent-model-card" title={<div className="model-config-heading"><span className="model-config-icon"><RobotOutlined /></span><span><strong>模型配置</strong><small>配置 Agent 的模型与生成行为</small></span><span className="model-config-badge">LLM Settings</span></div>}>
+                <section className="model-config-section">
+                  <h3><span className="model-config-bar" />基础模型</h3>
+                  <div className="model-select-shell">
+                    <span className="model-select-icon"><HddOutlined /></span>
+                    <Form.Item name="modelConfigId" noStyle>
+                      <Select
+                        className="model-select"
+                        allowClear={{ clearIcon: <CloseOutlined /> }}
+                        placeholder="选择已启用的模型配置"
+                        suffixIcon={null}
+                        options={models.filter((model) => model.modelType === 'chat').map((model) => ({
+                          value: model.id,
+                          label: <span className="model-option"><strong>{model.name}</strong><small>{model.modelName}</small></span>
+                        }))}
+                      />
                     </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item name="topP" label="Top P">
-                      <InputNumber min={0.01} max={1} step={0.05} style={{ width: '100%' }} />
-                    </Form.Item>
-                  </Col>
-                </Row>
-                <Row gutter={12}>
-                  <Col span={12}>
-                    <Form.Item name="maxTokens" label="最大 Token">
-                      <InputNumber min={1} style={{ width: '100%' }} />
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item name="historyTurns" label="历史轮数">
-                      <InputNumber min={0} style={{ width: '100%' }} />
-                    </Form.Item>
-                  </Col>
-                </Row>
+                  </div>
+                </section>
+                <div className="model-config-divider" />
+                <section className="model-config-section model-sampling-section">
+                  <h3><span className="model-config-bar" />采样参数</h3>
+                  <div className="model-slider-field">
+                    <div className="model-slider-label"><span>Temperature <Tooltip title="控制输出的随机性"><QuestionCircleOutlined /></Tooltip></span><Form.Item name="temperature" noStyle><InputNumber min={0} max={2} step={0.1} /></Form.Item></div>
+                    <Form.Item name="temperature" noStyle><Slider min={0} max={2} step={0.1} tooltip={{ open: false }} /></Form.Item>
+                    <div className="model-slider-hints"><span>稳定</span><span>多样</span></div>
+                  </div>
+                  <div className="model-slider-field">
+                    <div className="model-slider-label"><span>Top P <Tooltip title="控制候选词的集中程度"><QuestionCircleOutlined /></Tooltip></span><Form.Item name="topP" noStyle><InputNumber min={0.01} max={1} step={0.05} /></Form.Item></div>
+                    <Form.Item name="topP" noStyle><Slider min={0.01} max={1} step={0.05} tooltip={{ open: false }} /></Form.Item>
+                    <div className="model-slider-hints"><span>更集中</span><span>更多样</span></div>
+                  </div>
+                </section>
+                <div className="model-config-divider" />
+                <section className="model-config-section">
+                  <h3><span className="model-config-bar" />输出与上下文</h3>
+                  <Row gutter={12} className="model-output-grid">
+                    <Col span={12}><Form.Item name="maxTokens" label={<span>最大 Token <Tooltip title="输出长度上限"><QuestionCircleOutlined /></Tooltip></span>} extra="输出长度上限"><InputNumber min={1} style={{ width: '100%' }} /></Form.Item></Col>
+                    <Col span={12}><Form.Item name="historyTurns" label={<span>历史轮数 <Tooltip title="多轮对话上下文"><QuestionCircleOutlined /></Tooltip></span>} extra="多轮对话上下文"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item></Col>
+                  </Row>
+                </section>
               </Card>
-              <div className="resource-grid">
-                <Card size="small" className="agent-resource-card" title={<span className="agent-resource-title"><span>知识库</span><Typography.Text type="secondary">已绑定 {resourceNames['knowledge-bases'].length} 个</Typography.Text></span>}>
-                  {renderResourceNames(resourceNames['knowledge-bases'])}
-                  <Button type="link" onClick={() => setBindingOpen(true)}>
-                    管理绑定
-                  </Button>
-                </Card>
-                <Card size="small" className="agent-resource-card" title={<span className="agent-resource-title"><span>插件</span><Typography.Text type="secondary">已绑定 {resourceNames.plugins.length} 个</Typography.Text></span>}>
-                  {renderResourceNames(resourceNames.plugins)}
-                  <Button type="link" onClick={() => void openResources('plugins')}>
-                    管理绑定
-                  </Button>
-                </Card>
-                <Card size="small" className="agent-resource-card" title={<span className="agent-resource-title"><span>工作流</span><Typography.Text type="secondary">已绑定 {resourceNames.workflows.length} 个</Typography.Text></span>}>
-                  {renderResourceNames(resourceNames.workflows)}
-                  <Button type="link" onClick={() => void openResources('workflows')}>
-                    管理绑定
-                  </Button>
-                </Card>
-              </div>
+              <section className="resource-panel">
+                <div className="resource-panel-heading">
+                  <span className="model-config-icon"><AppstoreOutlined /></span>
+                  <span><strong>能力与资源</strong><small>为 Agent 配置可调用的知识与能力</small></span>
+                  <span className="resource-total">共 {resourceNames['knowledge-bases'].length + resourceNames.plugins.length + resourceNames.workflows.length} 项绑定</span>
+                </div>
+                <div className="resource-categories">
+                  <section className="resource-category">
+                    <div className="resource-category-heading">
+                      <span className="resource-category-name"><span className="agent-resource-icon"><DatabaseOutlined /></span><strong>知识库</strong><span className="resource-count">{resourceNames['knowledge-bases'].length}</span></span>
+                      <Button type="link" onClick={() => setBindingOpen(true)}>管理绑定</Button>
+                    </div>
+                    {renderResourceNames(resourceNames['knowledge-bases'])}
+                  </section>
+                  <section className="resource-category">
+                    <div className="resource-category-heading">
+                      <span className="resource-category-name"><span className="agent-resource-icon"><AppstoreOutlined /></span><strong>插件</strong><span className="resource-count">{resourceNames.plugins.length}</span></span>
+                      <Button type="link" onClick={() => void openResources('plugins')}>管理绑定</Button>
+                    </div>
+                    {renderResourceNames(resourceNames.plugins)}
+                  </section>
+                  <section className="resource-category">
+                    <div className="resource-category-heading">
+                      <span className="resource-category-name"><span className="agent-resource-icon"><PartitionOutlined /></span><strong>工作流</strong><span className="resource-count">{resourceNames.workflows.length}</span></span>
+                      <Button type="link" onClick={() => void openResources('workflows')}>管理绑定</Button>
+                    </div>
+                    {renderResourceNames(resourceNames.workflows)}
+                  </section>
+                </div>
+              </section>
             </Col>
             {previewOpen && (
-              <Col className="agent-preview-column" xs={24} lg={7}>
+              <Col className="agent-preview-column" xs={24} lg={9}>
                 <AgentPreviewPanel
                   agentName={agent?.name}
+                  systemPrompt={systemPrompt}
+                  welcomeMessage={welcomeMessage}
                   messages={previewMessages}
                   input={previewText}
                   running={previewRunning}
@@ -520,9 +551,9 @@ export default function AgentEditPage() {
               <Button
                 onClick={() => void publish()}
                 loading={publishing}
-                disabled={!agent || agent.status === 'PUBLISHED'}
+                disabled={!agent}
               >
-                发布 Agent
+                {agent?.status === 'PUBLISHED' ? '发布更新' : '发布 Agent'}
               </Button>
             </Space>
           </div>
@@ -539,24 +570,73 @@ export default function AgentEditPage() {
         />
       </Space>
       <Modal
-        title={resourceType === 'plugins' ? '绑定插件' : '绑定工作流'}
+        className={resourceType ? 'plugin-binding-modal' : undefined}
+        title={resourceType ? (
+          <div className="plugin-binding-modal-title">
+            <span className="plugin-binding-modal-icon">{resourceType === 'plugins' ? <ApiOutlined /> : <PartitionOutlined />}</span>
+            <span><strong>{resourceType === 'plugins' ? '插件绑定' : '工作流绑定'}</strong><small>{resourceType === 'plugins' ? '管理当前 Agent 可调用的插件' : '管理当前 Agent 可调用的工作流'}</small></span>
+          </div>
+        ) : '绑定工作流'}
         open={Boolean(resourceType)}
         onCancel={() => setResourceType(undefined)}
-        onOk={() => void saveResources()}
+        onOk={undefined}
         okText="保存绑定"
         cancelText="取消"
+        width={resourceType ? 760 : undefined}
+        centered
+        styles={resourceType ? { body: { padding: 0 } } : undefined}
+        footer={resourceType ? (
+          <div className="plugin-binding-modal-footer">
+            <Typography.Text type="secondary">已选择 {selectedResources.length} 个{resourceType === 'plugins' ? '插件' : '工作流'}，保存后生效</Typography.Text>
+            <Space>
+              <Button onClick={() => setResourceType(undefined)}>取消</Button>
+              <Button type="primary" loading={resourceSaving} onClick={() => void saveResources()}>保存绑定</Button>
+            </Space>
+          </div>
+        ) : undefined}
       >
-        <Select
-          mode="multiple"
-          value={selectedResources}
-          onChange={setSelectedResources}
-          options={resourceOptions.map((item) => 'id' in item
-            ? { value: String(item.id), label: `${item.name} · ${item.code}` }
-            : { value: String(item.workflowId), label: `${item.name} · ${item.code}` })}
-          placeholder="选择可用资源"
-          style={{ width: '100%' }}
-          optionFilterProp="label"
-        />
+        {resourceType ? (
+          <div className="plugin-binding-modal-content">
+            <section className="plugin-binding-section">
+              <div className="plugin-binding-section-title"><strong>选择{resourceType === 'plugins' ? '插件' : '工作流'}</strong><small>选择需要授权给当前 Agent 使用的{resourceType === 'plugins' ? '插件' : '工作流'}。</small></div>
+              <Select
+                className="plugin-binding-select"
+                mode="multiple"
+                showSearch
+                value={selectedResources}
+                onChange={setSelectedResources}
+                options={resourceOptions.map((item) => ({
+                  value: resourceType === 'plugins' ? String((item as PluginOption).id) : String((item as WorkflowOption).workflowId),
+                  label: `${item.name} · ${item.code}`
+                }))}
+                placeholder={resourceType === 'plugins' ? '搜索并选择可用插件' : '搜索并选择可用工作流'}
+                optionFilterProp="label"
+                maxTagCount="responsive"
+              />
+            </section>
+            <section className="plugin-binding-section plugin-binding-selected-section">
+              <div className="plugin-binding-list-heading"><strong>已选择{resourceType === 'plugins' ? '插件' : '工作流'}</strong><span>{selectedResources.length} 个</span></div>
+              {selectedResources.length > 0 ? (
+                <div className="plugin-binding-list">
+                  {selectedResources.map((pluginId) => {
+                    const resource = resourceOptions.find((item) => (resourceType === 'plugins' ? String((item as PluginOption).id) : String((item as WorkflowOption).workflowId)) === pluginId);
+                    return (
+                      <div className="plugin-binding-item" key={pluginId}>
+                        <span className="plugin-binding-item-icon">{resourceType === 'plugins' ? <ApiOutlined /> : <PartitionOutlined />}</span>
+                        <span className="plugin-binding-item-main">
+                          <Typography.Text className="plugin-binding-item-name" ellipsis>{resource?.name ?? pluginId}</Typography.Text>
+                          <span className="plugin-binding-item-code">{resource?.code ?? '当前资源'}</span>
+                        </span>
+                        <Tag className="plugin-binding-status">已选择</Tag>
+                        <Button type="text" danger className="plugin-binding-remove" icon={<DeleteOutlined />} onClick={() => setSelectedResources((current) => current.filter((id) => id !== pluginId))}>移除</Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : <div className="plugin-binding-empty">{resourceType === 'plugins' ? <ApiOutlined /> : <PartitionOutlined />}<span>暂未选择{resourceType === 'plugins' ? '插件' : '工作流'}</span><small>从上方选择后，资源会显示在这里。</small></div>}
+            </section>
+          </div>
+        ) : null}
       </Modal>
     </Layout.Content>
   );
