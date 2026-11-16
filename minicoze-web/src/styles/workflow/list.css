@@ -65,7 +65,7 @@
   align-items: center; /* 标题和按钮垂直居中对齐 */
   justify-content: space-between;
   gap: 24px;
-  margin-bottom: 24px;
+  margin-bottom: 18px;
 }
 
 .workflow-list-heading .ant-typography {
@@ -80,10 +80,15 @@
   font-size: 14px;
 }
 
+.workflow-list-search {
+  width: min(360px, 100%);
+  margin-bottom: 12px;
+}
+
 .workflow-card-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .workflow-card.ant-card {
@@ -109,26 +114,26 @@
 }
 
 .workflow-card .ant-card-body {
-  padding: 18px 20px;
+  padding: 12px 16px;
 }
 
 .workflow-card__inner {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 14px;
 }
 
 .workflow-card__icon {
   display: inline-flex;
-  flex: 0 0 44px;
+  flex: 0 0 40px;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   border-radius: 12px;
   background: #fce8f0;
   color: #c35c8a;
-  font-size: 22px;
+  font-size: 20px;
 }
 
 .workflow-card__content {
@@ -141,8 +146,8 @@
 }
 
 .workflow-card__content .ant-typography + .ant-typography {
-  margin-top: 5px;
-  margin-bottom: 8px;
+  margin-top: 3px;
+  margin-bottom: 5px;
   color: rgba(0, 0, 0, 0.45);
 }
 
@@ -207,6 +212,6 @@
   }
 
   .workflow-card .ant-card-body {
-    padding: 16px;
+    padding: 12px;
   }
 }

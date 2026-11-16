@@ -22,12 +22,31 @@ import {
   NodeIndexOutlined
 } from '@ant-design/icons';
 import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
-import { useResetRoute } from '@/utils/resetRoute';
 import { setModalApi } from '@/utils/confirm';
 import { useAuthStore } from '../store';
 
 
 const { Header, Content, Sider } = Layout;
+
+function PanelLeftToggleIcon({ collapsed }: { collapsed: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 3v18" />
+      {collapsed ? <path d="m14 9 3 3-3 3" /> : <path d="m17 9-3 3 3 3" />}
+    </svg>
+  );
+}
 
 /**
  * 后台布局框架
@@ -46,6 +65,11 @@ function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout, fetchCurrentUser } = useAuthStore();
+  const isChatRoute =
+    location.pathname === '/app' ||
+    location.pathname === '/app/conversation' ||
+    location.pathname === '/app/chat' ||
+    location.pathname.startsWith('/app/chat/');
 
   useEffect(() => {
     setMessageApi(message);
@@ -208,126 +232,173 @@ function AppLayout() {
     return [{ title: '首页' }];
   }
 
-  // 重置路由
-  const resetRoute = useResetRoute()
-  
-  return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Sider trigger={null} collapsible collapsed={collapsed} style={{ background: '#F7F8FA' }}>
-        <div style={{ height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          {/* 展开态放完整横版（脸 + miniCoze 文字），按原图 240×80 的 3:1 比例给 168×56；
-              折叠态 Sider 只有 80px 宽，横版放不下，才用 viewBox 裁出左侧 80×80 的纽扣脸 */}
-          {collapsed ? (
-            <MiniCozeLogo viewBox="0 0 80 80" width={44} height={44} />
-          ) : (
-            <MiniCozeLogo width={168} height={56} />
-          )}
+  const userDropdown = (
+    <ConfigProvider
+      theme={{
+        components: {
+          Dropdown: {
+            // 菜单项 hover 时背景色 = 樱花粉
+            controlItemBgHover: '#ed9ac6'
+          }
+        }
+      }}
+    >
+      <Dropdown
+        menu={{
+          items: [
+            {
+              key: 'profile',
+              icon: <UserOutlined />,
+              label: '个人中心'
+            },
+            {
+              type: 'divider'
+            },
+            {
+              key: 'logout',
+              icon: <LogoutOutlined />,
+              label: '退出登录'
+            }
+          ],
+          onClick: async ({ key }) => {
+            if (key === 'profile') {
+              navigate('/app/profile');
+            } else if (key === 'logout') {
+              await logout();
+              navigate('/login');
+            }
+          }
+        }}
+        placement="bottomRight"
+      >
+        <div
+          className="app-layout__user-trigger"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            cursor: 'pointer',
+            padding: '0 8px'
+          }}
+        >
+          <Avatar
+            size="small"
+            src={user?.avatar}
+            icon={<UserOutlined />}
+          />
+          <span className="app-layout__user-name">
+            {user?.nickname || user?.username || user?.email || '未登录'}
+          </span>
         </div>
-        <Menu
-          mode="inline"
-          selectedKeys={[
-            // /app/plugin/detail 没有独立菜单项，回落到一级模块，否则点进详情侧边栏会整栏取消选中
-            location.pathname.startsWith('/app/plugin/') ? '/app/plugin' : location.pathname
-          ]}
-          items={menuItems}
-          style={{ background: 'transparent', borderInlineEnd: 'none' }}
-        />
+      </Dropdown>
+    </ConfigProvider>
+  );
+
+  return (
+    <Layout
+      className={isChatRoute ? 'app-layout app-layout--chat' : 'app-layout'}
+      style={{ minHeight: '100vh' }}
+    >
+      <Sider
+        trigger={null}
+        collapsible
+        collapsed={collapsed}
+        className={isChatRoute ? 'app-layout__sider--chat' : undefined}
+        style={{ background: isChatRoute ? 'var(--surface-sunken)' : '#F7F8FA' }}
+      >
+        <div className={isChatRoute ? 'app-layout__sider-inner--chat' : undefined}>
+          <div
+            className={isChatRoute ? 'app-layout__brand--chat' : undefined}
+            style={
+              isChatRoute
+                ? undefined
+                : {
+                    height: 64,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }
+            }
+          >
+            {/* 展开态放完整横版（脸 + miniCoze 文字），按原图 240×80 的 3:1 比例给 168×56；
+                折叠态 Sider 只有 80px 宽，横版放不下，才用 viewBox 裁出左侧 80×80 的纽扣脸 */}
+            {collapsed ? (
+              <MiniCozeLogo viewBox="0 0 80 80" width={44} height={44} />
+            ) : (
+              <MiniCozeLogo width={168} height={56} />
+            )}
+            {isChatRoute && (
+              <Button
+                type="text"
+                className="app-layout__panel-toggle"
+                icon={<PanelLeftToggleIcon collapsed={collapsed} />}
+                onClick={() => setCollapsed(!collapsed)}
+                aria-label={collapsed ? '展开功能栏' : '收起功能栏'}
+                title={collapsed ? '展开功能栏' : '收起功能栏'}
+              />
+            )}
+          </div>
+
+          <Menu
+            mode="inline"
+            selectedKeys={[
+              // /app/plugin/detail 没有独立菜单项，回落到一级模块，否则点进详情侧边栏会整栏取消选中
+              location.pathname.startsWith('/app/plugin/') ? '/app/plugin' : location.pathname
+            ]}
+            items={menuItems}
+            className={isChatRoute ? 'app-layout__navigation--chat' : undefined}
+            style={{ background: 'transparent', borderInlineEnd: 'none' }}
+          />
+
+          {isChatRoute && <div className="app-layout__user-entry">{userDropdown}</div>}
+        </div>
       </Sider>
 
       {/* 右侧主区域（包括顶栏和内容区） */}
-      <Layout>
-        {/* 顶部顶栏 */}
-        <Header style={{ padding: 0, background: colorBgContainer, display:'flex', alignItems:'center', justifyContent:'space-between' }}>
-          {/* 左侧：折叠按钮和面包屑 */}
-          <div style={{display:'flex', alignItems:'center',justifyContent:'space-between'}}>
-            {/* 折叠按钮 */}
-            <Button
-              type="text"
-              icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-              onClick={() => setCollapsed(!collapsed)}
-              style={{
-                fontSize: '16px',
-                width: 64,
-                height: 64,
-              }}
-            />
-
-            {/* 面包屑 */}
-            <Breadcrumb items={
-              getBreadcrumbItems(location.pathname)
-            }/>
-          </div>
-
-          {/* 右侧：用户信息下拉菜单 */}
-          <div style={{display:'flex',alignItems:'center', paddingRight: 16}}>
-            <ConfigProvider
-              theme={{
-                components: {
-                  Dropdown: {
-                    // 菜单项 hover 时背景色 = 樱花粉
-                    controlItemBgHover: '#ed9ac6'
-                  }
-                }
-              }}
-            >
-            <Dropdown
-              menu={{
-                items: [
-                  {
-                    key: 'profile',
-                    icon: <UserOutlined />,
-                    label: '个人中心'
-                  },
-                  {
-                    type: 'divider'
-                  },
-                  {
-                    key: 'logout',
-                    icon: <LogoutOutlined />,
-                    label: '退出登录'
-                  }
-                ],
-                onClick: async ({ key }) => {
-                  if (key === 'profile') {
-                    navigate('/app/profile');
-                  } else if (key === 'logout') {
-                    await logout();
-                    navigate('/login');
-                  }
-                }
-              }}
-              placement="bottomRight"
-            >
-              <div
+      <Layout style={isChatRoute ? { height: '100vh', minHeight: 0 } : undefined}>
+        {!isChatRoute && (
+          <Header style={{ padding: 0, background: colorBgContainer, display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+            {/* 左侧：折叠按钮和面包屑 */}
+            <div style={{display:'flex', alignItems:'center',justifyContent:'space-between'}}>
+              {/* 折叠按钮 */}
+              <Button
+                type="text"
+                icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+                onClick={() => setCollapsed(!collapsed)}
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  cursor: 'pointer',
-                  padding: '0 8px'
+                  fontSize: '16px',
+                  width: 64,
+                  height: 64,
                 }}
-              >
-                <Avatar
-                  size="small"
-                  src={user?.avatar}
-                  icon={<UserOutlined />}
-                />
-                <span>{user?.nickname || user?.username || user?.email || '未登录'}</span>
+              />
 
+              <Breadcrumb items={getBreadcrumbItems(location.pathname)} />
+            </div>
 
-              </div>
-            </Dropdown>
-            </ConfigProvider>
-          </div>
-        </Header>
+            {/* 右侧：用户信息下拉菜单 */}
+            <div style={{display:'flex',alignItems:'center', paddingRight: 16}}>
+              {userDropdown}
+            </div>
+          </Header>
+        )}
 
         <Content
-          style={{
-            margin: '24px 16px',
-            padding: 24,
-            background: colorBgContainer,
-            borderRadius: borderRadiusLG,
-          }}
+          style={
+            isChatRoute
+              ? {
+                  margin: 0,
+                  padding: 0,
+                  background: 'transparent',
+                  borderRadius: 0,
+                  overflow: 'hidden',
+                }
+              : {
+                  margin: '24px 16px',
+                  padding: 24,
+                  background: colorBgContainer,
+                  borderRadius: borderRadiusLG,
+                }
+          }
         >
           <Outlet/>
         </Content>

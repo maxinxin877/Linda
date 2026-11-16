@@ -34,6 +34,26 @@ export function sourceText(source?: string | null): string {
   return source;
 }
 
+/**
+ * 模型结束原因的展示文案。
+ *
+ * 只翻译已知取值，未知的**原样显示**——上层还在扩展取值时，
+ * 硬编码成「未知」会把真实原因一起吞掉，排障时反而更难。
+ */
+export function finishReasonText(reason?: string | null): string {
+  if (!reason) return '—';
+  switch (reason) {
+    case 'stop':
+      return '正常结束';
+    case 'length':
+      return '达到输出上限被截断';
+    case 'tool_limit':
+      return '工具轮数触顶';
+    default:
+      return reason;
+  }
+}
+
 /** 耗时：小于 1 秒用毫秒，否则用秒保留两位；null 表示未产出（进行中） */
 export function formatDuration(ms?: number | null): string {
   if (ms == null) return '—';

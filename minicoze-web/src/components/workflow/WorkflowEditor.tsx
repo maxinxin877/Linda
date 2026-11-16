@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
+  ApiOutlined,
+  AppstoreOutlined,
   ArrowLeftOutlined,
   CheckOutlined,
+  DatabaseOutlined,
   DeleteOutlined,
   EditOutlined,
+  FlagOutlined,
   HistoryOutlined,
+  NodeIndexOutlined,
   PlayCircleOutlined,
   PlusOutlined,
+  RobotOutlined,
+  SearchOutlined,
   SaveOutlined
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
@@ -57,6 +64,9 @@ const nodeTitles: Record<WorkflowNodeKind, string> = {
   llm: '大模型',
   knowledge: '知识库',
   plugin: '插件',
+  condition: '条件判断',
+  http: 'HTTP 请求',
+  assign: '变量赋值',
   end: '结束'
 };
 
@@ -65,8 +75,52 @@ const nodeTypes: NodeTypes = {
   llm: WorkflowNode,
   knowledge: WorkflowNode,
   plugin: WorkflowNode,
-  end: WorkflowNode
+  condition: WorkflowNode,
+  http: WorkflowNode,
+  assign: WorkflowNode,
+  end: WorkflowNode,
+  default: WorkflowNode
 };
+
+type NodeLibraryCategory = 'all' | 'basic' | 'ai' | 'logic' | 'tool' | 'data';
+
+const NODE_LIBRARY_CATEGORIES: Array<{ key: NodeLibraryCategory; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'basic', label: '基础' },
+  { key: 'ai', label: 'AI' },
+  { key: 'logic', label: '逻辑' },
+  { key: 'tool', label: '工具' },
+  { key: 'data', label: '数据' }
+];
+
+const NODE_LIBRARY_ITEMS: Array<{
+  type: WorkflowNodeKind;
+  name: string;
+  description: string;
+  category: Exclude<NodeLibraryCategory, 'all'>;
+  enabled: boolean;
+  icon: 'start' | 'llm' | 'knowledge' | 'condition' | 'http' | 'plugin' | 'assign' | 'end';
+}> = [
+  { type: 'start', name: '开始', description: '定义工作流输入参数', category: 'basic', enabled: true, icon: 'start' },
+  { type: 'end', name: '结束', description: '组装并输出最终结果', category: 'basic', enabled: true, icon: 'end' },
+  { type: 'llm', name: '大模型', description: '调用已配置的大模型生成回答', category: 'ai', enabled: true, icon: 'llm' },
+  { type: 'knowledge', name: '知识库检索', description: '从已绑定知识库检索相关内容', category: 'ai', enabled: true, icon: 'knowledge' },
+  { type: 'condition', name: '条件判断', description: '按比较结果进入“是”或“否”分支', category: 'logic', enabled: true, icon: 'condition' },
+  { type: 'http', name: 'HTTP 请求', description: '调用外部 HTTP 接口（暂未开放）', category: 'tool', enabled: false, icon: 'http' },
+  { type: 'plugin', name: '插件调用', description: '调用已安装插件中的工具', category: 'tool', enabled: true, icon: 'plugin' },
+  { type: 'assign', name: '变量赋值', description: '写入工作流变量（暂未开放）', category: 'data', enabled: false, icon: 'assign' }
+];
+
+function nodeLibraryIcon(icon: (typeof NODE_LIBRARY_ITEMS)[number]['icon']) {
+  if (icon === 'start') return <PlayCircleOutlined />;
+  if (icon === 'llm') return <RobotOutlined />;
+  if (icon === 'knowledge') return <DatabaseOutlined />;
+  if (icon === 'condition') return <NodeIndexOutlined />;
+  if (icon === 'http') return <ApiOutlined />;
+  if (icon === 'plugin') return <AppstoreOutlined />;
+  if (icon === 'assign') return <EditOutlined />;
+  return <FlagOutlined />;
+}
 
 type WorkflowEditorProps = {
   workflow: WorkflowRecord;
@@ -102,6 +156,26 @@ function createSnapshot(
   });
 }
 
+function getRunOutcome(summary: ReturnType<typeof summarizeWorkflowRunResult>) {
+  const status = summary.report.status?.toLowerCase();
+  if (
+    summary.success === false ||
+    status === 'failed' ||
+    status === 'error'
+  ) {
+    return 'failed' as const;
+  }
+  if (
+    summary.success === true ||
+    status === 'success' ||
+    status === 'succeeded' ||
+    summary.primaryOutput !== undefined
+  ) {
+    return 'success' as const;
+  }
+  return 'running' as const;
+}
+
 function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowEditorProps) {
   const { token } = theme.useToken();
   const navigate = useNavigate();
@@ -109,6 +183,8 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
 
   // 控制添加节点菜单显示
   const [showNodeMenu, setShowNodeMenu] = useState(false);
+  const [nodeSearch, setNodeSearch] = useState('');
+  const [nodeCategory, setNodeCategory] = useState<NodeLibraryCategory>('all');
   const [showMiniMap, setShowMiniMap] = useState(false);
 
   const [workflowName, setWorkflowName] = useState(workflow.name);
@@ -141,6 +217,16 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
     currentDefinition
   );
   const isDirty = currentSnapshot !== savedSnapshot;
+  const normalizedNodeSearch = nodeSearch.trim().toLowerCase();
+  const visibleNodeLibraryItems = NODE_LIBRARY_ITEMS.filter((item) => {
+    const inCategory =
+      nodeCategory === 'all' || item.category === nodeCategory;
+    const inSearch =
+      !normalizedNodeSearch ||
+      item.name.toLowerCase().includes(normalizedNodeSearch) ||
+      item.description.toLowerCase().includes(normalizedNodeSearch);
+    return inCategory && inSearch;
+  });
   const runData =
     runResult && 'data' in runResult ? runResult.data : undefined;
   const runSummary =
@@ -404,33 +490,64 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
         },
         (snapshot) => {
           if (runSequenceRef.current !== sequence) return;
-          setRunResult({
-            status: 'running',
-            data: snapshot.data,
-            traceId: snapshot.traceId
-          });
+          const snapshotSummary = summarizeWorkflowRunResult(snapshot.data);
+          const outcome = getRunOutcome(snapshotSummary);
+          if (outcome === 'failed') {
+            const error = snapshotSummary.errorMessage || '工作流执行失败';
+            setRunResult({
+              status: 'error',
+              error,
+              data: snapshot.data,
+              traceId: snapshot.traceId,
+              detailError: snapshot.detailError
+            });
+          } else {
+            setRunResult({
+              status: outcome,
+              data: snapshot.data,
+              traceId: snapshot.traceId,
+              detailError: snapshot.detailError
+            });
+          }
         },
         controller.signal
       );
       if (runSequenceRef.current !== sequence) return;
       const summary = summarizeWorkflowRunResult(result.data);
+      const outcome = getRunOutcome(summary);
 
-      if (summary.success === false) {
+      if (outcome === 'failed') {
         const error = summary.errorMessage || '工作流执行失败';
         setRunResult({
           status: 'error',
           error,
           data: result.data,
-          traceId: result.traceId
+          traceId: result.traceId,
+          detailError: result.detailError
         });
         setActionError(error);
-      } else {
+      } else if (outcome === 'success') {
         setRunResult({
           status: 'success',
           data: result.data,
-          traceId: result.traceId
+          traceId: result.traceId,
+          detailError: result.detailError
         });
-        setActionMessage('工作流运行完成');
+        setActionMessage(
+          result.detailError
+            ? '工作流执行完成，运行详情暂不可用'
+            : '工作流运行完成'
+        );
+      } else {
+        setRunResult({
+          status: 'running',
+          data: result.data,
+          traceId: result.traceId,
+          detailError: result.detailError
+        });
+        if (result.detailError) {
+          setActionMessage('运行详情暂不可用，暂时无法获取节点状态');
+        }
       }
     } catch (error) {
       if (controller.signal.aborted || runSequenceRef.current !== sequence) return;
@@ -515,6 +632,17 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
             type: 'object'
           }
         ]
+      },
+      condition: {
+        left: '',
+        op: 'notEmpty',
+        right: ''
+      },
+      http: {
+        label: 'HTTP 请求'
+      },
+      assign: {
+        label: '变量赋值'
       },
       end: {
         outputs: [
@@ -668,7 +796,11 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
         {selectedNode && (
           <NodeConfigPanel
             node={selectedNode}
-            title={selectedNode.data.label ?? nodeTitles[selectedNode.type]}
+            title={
+              selectedNode.data.label ??
+              nodeTitles[selectedNode.type] ??
+              selectedNode.type
+            }
             onUpdate={updateNodeData}
             onClose={() => setSelectedNode(null)}
           />
@@ -678,30 +810,64 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
         <div className="workflow-toolbar" role="toolbar" aria-label="画布工具">
           {showNodeMenu && (
             <div className="workflow-node-menu">
-              <button className="workflow-node-menu__item" onClick={() => addNode('start')}>
-                <span className="node-menu-icon">S</span>
-                <span>开始节点</span>
-              </button>
+              <Input
+                className="workflow-node-menu__search"
+                value={nodeSearch}
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="搜索节点名称或功能"
+                onChange={(event) => setNodeSearch(event.target.value)}
+              />
 
-              <button className="workflow-node-menu__item" onClick={() => addNode('llm')}>
-                <span className="node-menu-icon">L</span>
-                <span>LLM节点</span>
-              </button>
+              <div
+                className="workflow-node-menu__categories"
+                role="tablist"
+                aria-label="节点分类"
+              >
+                {NODE_LIBRARY_CATEGORIES.map((category) => (
+                  <button
+                    key={category.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={nodeCategory === category.key}
+                    className={`workflow-node-menu__category${
+                      nodeCategory === category.key
+                        ? ' workflow-node-menu__category--active'
+                        : ''
+                    }`}
+                    onClick={() => setNodeCategory(category.key)}
+                  >
+                    {category.label}
+                  </button>
+                ))}
+              </div>
 
-              <button className="workflow-node-menu__item" onClick={() => addNode('knowledge')}>
-                <span className="node-menu-icon">K</span>
-                <span>知识库节点</span>
-              </button>
+              <div className="workflow-node-menu__list">
+                {visibleNodeLibraryItems.map((item) => (
+                  <button
+                    key={item.type}
+                    type="button"
+                    className="workflow-node-menu__item"
+                    disabled={!item.enabled}
+                    title={item.enabled ? item.description : '后端执行能力暂未开放'}
+                    onClick={() => {
+                      if (item.enabled) addNode(item.type);
+                    }}
+                  >
+                    <span className="node-menu-icon">{nodeLibraryIcon(item.icon)}</span>
+                    <span className="workflow-node-menu__content">
+                      <strong>{item.name}</strong>
+                      <span>{item.description}</span>
+                    </span>
+                  </button>
+                ))}
 
-              <button className="workflow-node-menu__item" onClick={() => addNode('plugin')}>
-                <span className="node-menu-icon">P</span>
-                <span>插件节点</span>
-              </button>
-
-              <button className="workflow-node-menu__item" onClick={() => addNode('end')}>
-                <span className="node-menu-icon">E</span>
-                <span>结束节点</span>
-              </button>
+                {visibleNodeLibraryItems.length === 0 && (
+                  <div className="workflow-node-menu__empty">
+                    没有匹配的节点
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

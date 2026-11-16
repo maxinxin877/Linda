@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import WorkflowOutputFields from "./WorkflowOutputFields";
-import type { WorkflowNode as WorkflowNodeType } from "../../types/workflow";
+import type {
+  ConditionNodeData,
+  PluginNodeData,
+  WorkflowNode as WorkflowNodeType,
+} from "../../types/workflow";
 import { getModelConfigs, type ModelConfig } from "../../api/agents";
+import { getPluginDetail, listPlugins } from "../../api/plugin";
+import type { PluginDetailVO, PluginToolVO } from "../../types/plugin";
 
 type NodeConfigPanelProps = {
   node: WorkflowNodeType;
@@ -10,7 +17,16 @@ type NodeConfigPanelProps = {
   onClose: () => void;
 };
 
+const VARIABLE_REFERENCE_HINT =
+  "引用其他节点的数据时，请使用 {{节点ID.字段名}} 格式。节点 ID 可在画布对应节点标题下方查看并复制。";
+
 let chatModelCache: ModelConfig[] | null = null;
+let pluginToolCache: PluginToolOption[] | null = null;
+
+type PluginToolOption = {
+  plugin: PluginDetailVO;
+  tool: PluginToolVO;
+};
 
 function useChatModels() {
   const [models, setModels] = useState<ModelConfig[]>(chatModelCache ?? []);
@@ -41,6 +57,272 @@ function useChatModels() {
   return { models, loading };
 }
 
+async function loadPluginTools(): Promise<PluginToolOption[]> {
+  if (pluginToolCache) return pluginToolCache;
+
+  const list = await listPlugins();
+  const activePlugins = (list.list ?? []).filter(
+    (plugin) => plugin.status === "active",
+  );
+  const details = await Promise.all(
+    activePlugins.map((plugin) => getPluginDetail(plugin.id)),
+  );
+  pluginToolCache = details.flatMap((plugin) =>
+    (plugin.tools ?? [])
+      .filter((tool) => tool.status === "active")
+      .map((tool) => ({ plugin, tool })),
+  );
+  return pluginToolCache;
+}
+
+function usePluginTools() {
+  const [tools, setTools] = useState<PluginToolOption[]>(pluginToolCache ?? []);
+  const [loading, setLoading] = useState(pluginToolCache === null);
+  const [error, setError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    if (reloadKey > 0) pluginToolCache = null;
+    setLoading(true);
+    setError("");
+
+    loadPluginTools()
+      .then((items) => {
+        if (active) setTools(items);
+      })
+      .catch((requestError: unknown) => {
+        if (active) {
+          setTools([]);
+          setError(
+            requestError instanceof Error
+              ? requestError.message
+              : "插件工具加载失败",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [reloadKey]);
+
+  return {
+    tools,
+    loading,
+    error,
+    refresh: () => setReloadKey((key) => key + 1),
+  };
+}
+
+function getParameterNames(parameters: Record<string, unknown>): string[] {
+  const properties = parameters.properties;
+  return properties !== null &&
+    typeof properties === "object" &&
+    !Array.isArray(properties)
+    ? Object.keys(properties)
+    : [];
+}
+
+function PluginNodeConfig({
+  node,
+  onUpdate,
+}: {
+  node: WorkflowNodeType;
+  onUpdate: NodeConfigPanelProps["onUpdate"];
+}) {
+  const navigate = useNavigate();
+  const pluginData = node.data as PluginNodeData;
+  const { tools, loading, error, refresh } = usePluginTools();
+  const [search, setSearch] = useState("");
+  const normalizedSearch = search.trim().toLowerCase();
+  const filteredTools = tools.filter(({ plugin, tool }) => {
+    if (!normalizedSearch) return true;
+    return (
+      plugin.name.toLowerCase().includes(normalizedSearch) ||
+      tool.name.toLowerCase().includes(normalizedSearch) ||
+      tool.description.toLowerCase().includes(normalizedSearch)
+    );
+  });
+
+  const selectTool = ({ tool }: PluginToolOption) => {
+    const parameterNames = getParameterNames(tool.parameters);
+    onUpdate(node.id, "toolName", tool.code);
+    onUpdate(
+      node.id,
+      "inputs",
+      parameterNames.map((name) => ({ name, value: "" })),
+    );
+  };
+
+  return (
+    <>
+      <h4>插件配置</h4>
+
+      <label>搜索已安装插件工具</label>
+      <input
+        type="text"
+        value={search}
+        placeholder="搜索插件名称、工具名称或描述"
+        onChange={(event) => setSearch(event.target.value)}
+      />
+
+      <div className="plugin-tool-picker">
+        <div className="plugin-tool-picker__header">
+          <span>
+            {loading
+              ? "正在加载插件工具…"
+              : `共 ${tools.length} 个可用工具`}
+          </span>
+          <button
+            type="button"
+            className="plugin-tool-picker__refresh"
+            onClick={refresh}
+            disabled={loading}
+          >
+            刷新
+          </button>
+        </div>
+
+        {error && <p className="node-drawer__hint node-drawer__hint--warn">{error}</p>}
+
+        {!loading && filteredTools.length > 0 && (
+          <div className="plugin-tool-picker__list">
+            {filteredTools.map(({ plugin, tool }) => {
+              return (
+                <button
+                  key={`${plugin.id}-${tool.id}`}
+                  type="button"
+                  className={`plugin-tool-option${
+                    pluginData.toolName === tool.code
+                      ? " plugin-tool-option--selected"
+                      : ""
+                  }`}
+                  onClick={() => selectTool({ plugin, tool })}
+                >
+                  <strong>{tool.name}</strong>
+                  <span>{plugin.name}</span>
+                  <p>{tool.description || "暂无工具描述"}</p>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {!loading && filteredTools.length === 0 && (
+          <div className="plugin-tool-picker__empty">
+            <span>{search ? "没有匹配的工具" : "暂无可用的插件工具"}</span>
+            <button type="button" onClick={() => navigate("/app/plugin")}>
+              前往插件市场
+            </button>
+          </div>
+        )}
+      </div>
+
+      {pluginData.toolName && (
+        <p className="node-drawer__hint">
+          当前工具：{pluginData.toolName}
+        </p>
+      )}
+
+      <label>插件工具名称</label>
+      <input
+        type="text"
+        value={pluginData.toolName ?? ""}
+        placeholder="例如：get_weather"
+        onChange={(event) =>
+          onUpdate(node.id, "toolName", event.target.value)
+        }
+      />
+
+      <h4>输入参数</h4>
+      <p className="workflow-variable-hint">{VARIABLE_REFERENCE_HINT}</p>
+
+      <button
+        type="button"
+        className="start-add-input-button"
+        onClick={() => {
+          const inputs = pluginData.inputs ?? [];
+          let number = 1;
+          let newName = `param_${number}`;
+
+          while (inputs.some((input) => input.name === newName)) {
+            number++;
+            newName = `param_${number}`;
+          }
+
+          onUpdate(node.id, "inputs", [
+            ...inputs,
+            { name: newName, value: "" },
+          ]);
+        }}
+      >
+        + 添加输入参数
+      </button>
+
+      {(pluginData.inputs ?? []).map((input, index, inputs) => (
+        <div
+          className="start-input-item"
+          key={`${node.id}-plugin-input-${index}`}
+        >
+          <label>参数名称</label>
+          <input
+            type="text"
+            value={input.name}
+            onChange={(event) => {
+              const updatedInputs = [...inputs];
+              updatedInputs[index] = {
+                ...input,
+                name: event.target.value,
+              };
+              onUpdate(node.id, "inputs", updatedInputs);
+            }}
+          />
+
+          <label>参数值 / 变量引用</label>
+          <textarea
+            value={input.value ?? ""}
+            placeholder="例如：{{上游节点ID.city}}"
+            onChange={(event) => {
+              const updatedInputs = [...inputs];
+              updatedInputs[index] = {
+                ...input,
+                value: event.target.value,
+              };
+              onUpdate(node.id, "inputs", updatedInputs);
+            }}
+          />
+
+          <button
+            type="button"
+            className="start-delete-input-button"
+            onClick={() => {
+              onUpdate(
+                node.id,
+                "inputs",
+                inputs.filter((_, currentIndex) => currentIndex !== index),
+              );
+            }}
+          >
+            删除参数
+          </button>
+        </div>
+      ))}
+
+      <h4>输出定义</h4>
+      <WorkflowOutputFields
+        nodeId={node.id}
+        outputs={pluginData.outputs}
+        showType
+        onChange={(outputs) => onUpdate(node.id, "outputs", outputs)}
+      />
+    </>
+  );
+}
+
 export default function NodeConfigPanel({
   node,
   title,
@@ -49,7 +331,10 @@ export default function NodeConfigPanel({
 }: NodeConfigPanelProps) {
   const { models, loading } = useChatModels();
   const selectedModelId =
-    "modelConfigId" in node.data ? (node.data.modelConfigId ?? "") : "";
+    "modelConfigId" in node.data &&
+    typeof node.data.modelConfigId === "string"
+      ? node.data.modelConfigId
+      : "";
 
   return (
     <aside className="node-drawer">
@@ -114,11 +399,12 @@ export default function NodeConfigPanel({
             <label>User Prompt</label>
             <textarea
               value={node.data.userPrompt ?? ""}
-              placeholder="请输入 User Prompt"
+              placeholder="例如：请总结 {{上游节点ID.output}}"
               onChange={(event) =>
                 onUpdate(node.id, "userPrompt", event.target.value)
               }
             />
+            <p className="workflow-variable-hint">{VARIABLE_REFERENCE_HINT}</p>
 
             <h4>输出定义</h4>
             <WorkflowOutputFields
@@ -151,11 +437,12 @@ export default function NodeConfigPanel({
             <label>检索问题</label>
             <textarea
               value={node.data.query ?? ""}
-              placeholder="请输入检索问题，可使用变量引用"
+              placeholder="例如：查询 {{上游节点ID.output}} 的相关资料"
               onChange={(event) =>
                 onUpdate(node.id, "query", event.target.value)
               }
             />
+            <p className="workflow-variable-hint">{VARIABLE_REFERENCE_HINT}</p>
 
             <label>返回结果数量（Top K）</label>
             <input
@@ -187,102 +474,51 @@ export default function NodeConfigPanel({
           </>
         )}
 
-        {node.type === "plugin" && (
+        {node.type === "condition" && (
           <>
-            <h4>插件配置</h4>
-
-            <label>插件工具名称</label>
-            <input
-              type="text"
-              value={node.data.toolName ?? ""}
-              placeholder="例如：weather__get_weather"
+            <label>左侧值 / 变量引用</label>
+            <textarea
+              value={(node.data as ConditionNodeData).left ?? ""}
+              placeholder="例如：{{上游节点ID.output}}"
               onChange={(event) =>
-                onUpdate(node.id, "toolName", event.target.value)
+                onUpdate(node.id, "left", event.target.value)
               }
             />
 
-            <h4>输入参数</h4>
-
-            <button
-              type="button"
-              className="start-add-input-button"
-              onClick={() => {
-                const inputs = node.data.inputs ?? [];
-
-                let number = 1;
-                let newName = `param_${number}`;
-
-                while (inputs.some((input) => input.name === newName)) {
-                  number++;
-                  newName = `param_${number}`;
-                }
-
-                onUpdate(node.id, "inputs", [
-                  ...inputs,
-                  { name: newName, value: "" },
-                ]);
-              }}
+            <label>比较方式</label>
+            <select
+              value={(node.data as ConditionNodeData).op ?? "notEmpty"}
+              onChange={(event) =>
+                onUpdate(node.id, "op", event.target.value)
+              }
             >
-              + 添加输入参数
-            </button>
+              <option value="notEmpty">非空</option>
+              <option value="equals">等于</option>
+              <option value="contains">包含</option>
+              <option value="gt">大于</option>
+              <option value="lt">小于</option>
+            </select>
 
-            {(node.data.inputs ?? []).map((input, index, inputs) => (
-              <div
-                className="start-input-item"
-                key={`${node.id}-plugin-input-${index}`}
-              >
-                <label>参数名称</label>
-                <input
-                  type="text"
-                  value={input.name}
-                  onChange={(event) => {
-                    const updatedInputs = [...inputs];
-                    updatedInputs[index] = {
-                      ...input,
-                      name: event.target.value,
-                    };
-                    onUpdate(node.id, "inputs", updatedInputs);
-                  }}
-                />
-
-                <label>参数值 / 变量引用</label>
-                <textarea
-                  value={input.value ?? ""}
-                  placeholder="例如：{{node_1.city}}"
-                  onChange={(event) => {
-                    const updatedInputs = [...inputs];
-                    updatedInputs[index] = {
-                      ...input,
-                      value: event.target.value,
-                    };
-                    onUpdate(node.id, "inputs", updatedInputs);
-                  }}
-                />
-
-                <button
-                  type="button"
-                  className="start-delete-input-button"
-                  onClick={() => {
-                    onUpdate(
-                      node.id,
-                      "inputs",
-                      inputs.filter((_, i) => i !== index),
-                    );
-                  }}
-                >
-                  删除参数
-                </button>
-              </div>
-            ))}
-
-            <h4>输出定义</h4>
-            <WorkflowOutputFields
-              nodeId={node.id}
-              outputs={node.data.outputs}
-              showType
-              onChange={(outputs) => onUpdate(node.id, "outputs", outputs)}
+            <label>右侧比较值</label>
+            <input
+              type="text"
+              value={(node.data as ConditionNodeData).right ?? ""}
+              disabled={(node.data as ConditionNodeData).op === "notEmpty"}
+              placeholder="按字面量比较，不使用变量引用"
+              onChange={(event) =>
+                onUpdate(node.id, "right", event.target.value)
+              }
             />
+
+            <p className="workflow-variable-hint">{VARIABLE_REFERENCE_HINT}</p>
+            <p className="node-drawer__hint">
+              条件节点固定输出“是/否”分支，连线时请选择对应出口。
+            </p>
           </>
+        )}
+
+        {node.type === "plugin" && (
+          <PluginNodeConfig node={node} onUpdate={onUpdate} />
         )}
 
         {node.type === "end" && (

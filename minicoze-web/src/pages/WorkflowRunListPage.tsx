@@ -12,7 +12,7 @@ export default function WorkflowRunListPage() {
         工作流运行记录
       </Title>
       <Text type="secondary">
-        用于查看工作流自身的运行历史，与对话页链路列表相互独立。
+        查看工作流自身运行历史
       </Text>
       <Alert
         style={{ marginTop: 20 }}
