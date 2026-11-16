@@ -1,6 +1,14 @@
 import type { Edge, Node } from "@xyflow/react";
 
-export type WorkflowNodeType = "start" | "llm" | "knowledge" | "plugin" | "end";
+export type WorkflowNodeType =
+  | "start"
+  | "llm"
+  | "knowledge"
+  | "plugin"
+  | "condition"
+  | "http"
+  | "assign"
+  | "end";
 
 export type WorkflowInputField = {
   name: string;
@@ -80,17 +88,38 @@ export type KnowledgeNodeData = {
   outputs?: WorkflowOutputField[];
 };
 
+export type ConditionOperator = "contains" | "equals" | "notEmpty" | "gt" | "lt";
+
+export type ConditionNodeData = {
+  label?: string;
+  left: string;
+  op: ConditionOperator;
+  right: string;
+};
+
+/** 尚未开放配置契约的节点仅保留原始数据。 */
+export type PlaceholderNodeData = {
+  label?: string;
+  [key: string]: unknown;
+};
+
 export type WorkflowStartNode = Node<StartNodeData, "start">;
 export type WorkflowLlmNode = Node<LlmNodeData, "llm">;
 export type WorkflowPluginNode = Node<PluginNodeData, "plugin">;
 export type WorkflowEndNode = Node<EndNodeData, "end">;
 export type WorkflowKnowledgeNode = Node<KnowledgeNodeData, "knowledge">;
+export type WorkflowConditionNode = Node<ConditionNodeData, "condition">;
+export type WorkflowHttpNode = Node<PlaceholderNodeData, "http">;
+export type WorkflowAssignNode = Node<PlaceholderNodeData, "assign">;
 
 export type WorkflowNode =
   | WorkflowStartNode
   | WorkflowLlmNode
   | WorkflowKnowledgeNode
   | WorkflowPluginNode
+  | WorkflowConditionNode
+  | WorkflowHttpNode
+  | WorkflowAssignNode
   | WorkflowEndNode;
 
 export type WorkflowNodeData = WorkflowNode["data"];
@@ -147,12 +176,20 @@ export type RunWorkflowPayload = {
 export type WorkflowRunResponse = {
   data: unknown;
   traceId?: string;
+  /** 运行详情接口不可用时保留 POST 执行结果，仅标记详情缺失。 */
+  detailError?: string;
 };
 
 export type WorkflowRunResultState =
-  | { status: "running"; data?: unknown; traceId?: string }
-  | { status: "success"; data: unknown; traceId?: string }
-  | { status: "error"; error: string; data?: unknown; traceId?: string };
+  | { status: "running"; data?: unknown; traceId?: string; detailError?: string }
+  | { status: "success"; data: unknown; traceId?: string; detailError?: string }
+  | {
+      status: "error";
+      error: string;
+      data?: unknown;
+      traceId?: string;
+      detailError?: string;
+    };
 
 export type ApiResponse<T> = {
   code: number;

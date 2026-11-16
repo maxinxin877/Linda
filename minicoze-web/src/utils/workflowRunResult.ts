@@ -86,7 +86,7 @@ function unwrapPrimaryOutput(value: unknown): unknown {
   if (keys.length === 1) {
     const key = keys[0];
     if (
-      (key === "text" || key === "result") &&
+      (key === "text" || key === "result" || key === "output") &&
       typeof value[key] === "string"
     ) {
       return value[key];
