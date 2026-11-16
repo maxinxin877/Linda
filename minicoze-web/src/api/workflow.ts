@@ -288,10 +288,20 @@ export async function runWorkflow(
   // POST 的 success 只表示异步任务已受理，不能据此跳过详情查询。
   // 拿到 runId 后必须先查询一次，再由详情响应的 status 判断是否终态。
   while (true) {
-    const snapshot = await requestEnvelope<unknown>(
-      `/workflow-runs/${encodeURIComponent(runId)}`,
-      { signal },
-    );
+    let snapshot: ApiResponse<unknown>;
+    try {
+      snapshot = await requestEnvelope<unknown>(
+        `/workflow-runs/${encodeURIComponent(runId)}`,
+        { signal },
+      );
+    } catch (error) {
+      if (error instanceof WorkflowApiError && error.httpStatus === 404) {
+        const detailError = "运行详情暂不可用（HTTP 404）";
+        onSnapshot?.({ data, traceId: finalTraceId, detailError });
+        return { data, traceId: finalTraceId, detailError };
+      }
+      throw error;
+    }
     data = snapshot.data;
     finalTraceId = traceId ?? snapshot.traceId;
     onSnapshot?.({ data, traceId: finalTraceId });

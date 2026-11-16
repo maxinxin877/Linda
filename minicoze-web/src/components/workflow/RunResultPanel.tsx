@@ -367,6 +367,15 @@ export default function RunResultPanel({
       </div>
 
       <div className="workflow-run-result-panel__body">
+        {result.detailError && (
+          <div className="workflow-run-result-panel__detail-unavailable" role="status">
+            <strong>运行详情暂不可用</strong>
+            <span>
+              {result.detailError}。已保留工作流执行返回的结果，节点实时状态和统计暂不可用。
+            </span>
+          </div>
+        )}
+
         {result.status === "running" && (
           <div className="workflow-run-result-panel__loading">
             <span className="workflow-run-result-panel__spinner" />

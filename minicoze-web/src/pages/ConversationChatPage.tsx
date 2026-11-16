@@ -11,18 +11,22 @@ import {
 } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  DeleteOutlined,
   DownOutlined,
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
+  HistoryOutlined,
+  InboxOutlined,
+  NodeIndexOutlined,
   PlusOutlined,
-  RobotOutlined
+  RobotOutlined,
+  ToolOutlined
 } from '@ant-design/icons';
 import { Orb } from '@yogesharc/thinking-orbs';
-import { Alert, Button, Input, List, Spin, Tag } from 'antd';
+import { Alert, Button, Dropdown, Input, List, Spin, Tag, Tooltip } from 'antd';
 import { Lexer, type Token, type Tokens } from 'marked';
 import { getAgents, type AgentItem } from '../api/agents';
 import { streamChat } from '../api/chat';
 import {
+  archiveConversation,
   deleteConversationToRecycleBin,
   getConversationMessages,
   getConversations,
@@ -30,6 +34,7 @@ import {
   type ConversationSummary
 } from '../api/conversations';
 import AgentPickerModal from '../components/AgentPickerModal';
+import ArchivedConversationsModal from '../components/ArchivedConversationsModal';
 import RecycleBinDrawer from '../components/RecycleBinDrawer';
 import ConversationHistory from '../components/ConversationHistory';
 import { CodeBlock } from '../components/chat/CodeBlock';
@@ -44,10 +49,11 @@ import {
   type ChatToolCall
 } from '../mocks/chatMock';
 import { ConfirmDelete } from '../utils/confirm';
+import { errorTextOf } from '../utils/errorType';
 import { message } from '../utils/message';
 import { readReasoningExpanded } from '../utils/theme';
 import { ChatStreamError, type SseHandlers } from '../utils/sse';
-import { AnswerUsageLine } from '../components/chat/AnswerUsageLine';
+import { formatCount } from '../utils/traceFormat';
 import '../styles/ChatPage.css';
 
 const USE_MOCK_CHAT = import.meta.env.VITE_CHAT_MODE === 'mock';
@@ -574,7 +580,7 @@ const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMess
   );
 
   return (
-    <div className={`chat-message__bubble chat-answer${streaming ? ' chat-answer--streaming' : ''}`}>
+    <div className={`chat-answer${streaming ? ' chat-answer--streaming' : ''}`}>
       {/* 思考过程在气泡最上方：它是回答的来路，读者先看到「怎么想的」再读结论。
           默认是否展开由设置页的偏好决定（readReasoningExpanded）。
           用 defaultOpen 而不是受控 open：用户仍可手动点开/收起，偏好只影响初始状态。 */}
@@ -632,8 +638,6 @@ const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMess
         </div>
       </div>
 
-      <AnswerUsageLine usage={item.usage} />
-
       {item.status === 'stopped' && <Tag className="chat-status">已停止生成</Tag>}
       {item.status === 'error' && item.errorMessage && (
         <Tag className="chat-status" color="error">
@@ -672,77 +676,69 @@ const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMess
             工具调用已达上限，回答可能不完整。可换个更具体的问法，或让 Agent 分次作答
           </Tag>
         )}
+
+      {!streaming && <AnswerUsageLine usage={item.usage} />}
     </div>
   );
 });
 
 /**
- * 「此前内容已压缩」标记，双形态。
+ * 回答气泡底部的链路统计行（模型 / token / 耗时）。
+ *
+ * 需求来源：用户要能在对话页直接看到「这一轮到底花了多少 token」，
+ * 而不是每次都点「查看链路」跳出去查。
+ *
+ * 几个刻意的取舍：
+ * - 全为 0 或缺失时整行不渲染。user 消息、老数据、失败轮都没有统计，
+ *   渲染成一片 0 比不显示更误导。
+ * - 明确标「累计」：promptTokens 是 llm_call_count 次调用的和，
+ *   工具轮次多时会远大于单次数值。不标清楚，用户会以为配置没生效。
+ * - 思考 token 为 0 时不显示，避免非推理模型上一片噪音。
+ */
+const AnswerUsageLine = memo(({ usage }: { usage?: ChatMessageUsage }) => {
+  const formatTokens = (value?: number | null) =>
+    value === null || value === undefined ? '—' : formatCount(value);
+  const formatDuration = (value?: number | null) => {
+    if (value === null || value === undefined) return '—';
+    return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${value}ms`;
+  };
+  const parts = [
+    { key: 'model', label: '模型', value: usage?.model || '—' },
+    { key: 'prompt', label: '输入 Token', value: formatTokens(usage?.promptTokens) },
+    { key: 'completion', label: '输出 Token', value: formatTokens(usage?.completionTokens) },
+    { key: 'total', label: '合计 Token', value: formatTokens(usage?.totalTokens) },
+    { key: 'latency', label: '耗时', value: formatDuration(usage?.latencyMs) }
+  ];
+
+  return (
+    <div className="chat-answer__usage" aria-label="本轮链路统计">
+      {parts.map((part) => (
+        <span key={part.key} className="chat-answer__usage-item">
+          <span className="chat-answer__usage-label">{part.label}</span>
+          <span className="chat-answer__usage-value">{part.value}</span>
+        </span>
+      ))}
+    </div>
+  );
+});
+
+/**
+ * 「此前内容已压缩」分隔标记。
  *
  * 长对话的早期内容会被压成摘要送进模型，用户需要知道「我前面说的话并没有
  * 全部按原文给模型」。不给这个提示的话，用户会以为模型看过全文，
  * 而它其实只看到了一段摘要——回答不符合预期时也无从判断原因。
  *
- * 两种形态服务于两个不同的目的，都要保留：
- * - divider：插在列表中间，标明「从哪条开始被压掉」这个具体位置
- * - banner：常驻列表顶部，保证「只要压缩过就一定能看见」。
- *   只靠 divider 的话，会话越长它被顶得越靠上，用户默认停在最新消息处根本看不到
- *
- * 为什么要能展开看摘要：用户早期交代的约束（行业、格式要求）只存在摘要里。
- * 只提示「已压缩」而不给内容的话，模型后来违反约束时，用户分不清是摘要丢了
- * 还是模型没遵守，也就无从补救（重说一遍 or 开新会话）。
- *
  * 不落库成 message：那会占用 seq、干扰轮数计算，也会被当成真实消息渲染。
  */
-function CompressionDivider({
-  turns,
-  summary,
-  variant = 'divider'
-}: {
-  turns: number;
-  summary?: string | null;
-  variant?: 'divider' | 'banner';
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const hasSummary = Boolean(summary && summary.trim());
-  const isBanner = variant === 'banner';
-
-  const toggle = () => hasSummary && setExpanded((v) => !v);
-  const label = isBanner
-    ? `本会话早期 ${turns} 轮内容已压缩为摘要，模型只看到摘要而非原文`
-    : `此前 ${turns} 轮对话已压缩为摘要`;
-
+function CompressionDivider({ turns }: { turns: number }) {
   return (
-    <div
-      className={`chat-compression-divider chat-compression-divider--${variant}`}
-      role={isBanner ? 'status' : 'separator'}
-      aria-label="上下文压缩标记"
-    >
-      <div className="chat-compression-divider__row">
-        {!isBanner && <span className="chat-compression-divider__line" />}
-        <button
-          type="button"
-          className="chat-compression-divider__text"
-          onClick={toggle}
-          disabled={!hasSummary}
-          aria-expanded={hasSummary ? expanded : undefined}
-          title={hasSummary ? (expanded ? '收起摘要' : '查看摘要内容') : undefined}
-        >
-          {label}
-          {hasSummary && (
-            <span
-              className={`chat-compression-divider__caret${expanded ? ' is-open' : ''}`}
-              aria-hidden="true"
-            >
-              ▾
-            </span>
-          )}
-        </button>
-        {!isBanner && <span className="chat-compression-divider__line" />}
-      </div>
-      {hasSummary && expanded && (
-        <div className="chat-compression-divider__summary">{summary}</div>
-      )}
+    <div className="chat-compression-divider" role="separator" aria-label="上下文压缩标记">
+      <span className="chat-compression-divider__line" />
+      <span className="chat-compression-divider__text">
+        此前 {turns} 轮对话已压缩为摘要
+      </span>
+      <span className="chat-compression-divider__line" />
     </div>
   );
 }
@@ -807,7 +803,7 @@ function toChatMessages(messages: ConversationMessage[]): ChatMessage[] {
               completionTokens: message.tokenUsage?.completionTokens ?? null,
               reasoningTokens: message.tokenUsage?.reasoningTokens ?? null,
               totalTokens: message.tokenUsage?.totalTokens ?? null,
-              durationMs: message.latencyMs ?? null, // 历史接口字段叫 latencyMs，统一到共享类型的 durationMs
+              latencyMs: message.latencyMs ?? null,
               ttftMs: message.ttftMs ?? null,
               finishReason: null
             };
@@ -861,15 +857,13 @@ export default function ChatPage() {
   const [historyLoading, setHistoryLoading] = useState(!USE_MOCK_CHAT);
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
-  const [historyCollapsed, setHistoryCollapsed] = useState(true);
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
   const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
   const [messagePage, setMessagePage] = useState<{
     conversationId: string;
     nextCursor: string | null;
     /** 上下文已压缩到的 seq；null 表示从未压缩 */
     summaryUntilSeq: number | null;
-    /** 压缩摘要正文，供分隔标记展开查看；未压缩时为 null */
-    summaryContent: string | null;
   } | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
@@ -879,6 +873,8 @@ export default function ChatPage() {
   const [error, setError] = useState<string | null>(null);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [recycleBinOpen, setRecycleBinOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [toolboxOpen, setToolboxOpen] = useState(false);
   const [agents, setAgents] = useState<AgentItem[]>(() =>
     USE_MOCK_CHAT ? [...MOCK_AGENTS] : []
   );
@@ -939,10 +935,6 @@ export default function ChatPage() {
   const summaryUntilSeq =
     messagePage?.conversationId === selectedConversationId
       ? messagePage.summaryUntilSeq
-      : null;
-  const summaryContent =
-    messagePage?.conversationId === selectedConversationId
-      ? messagePage.summaryContent
       : null;
 
   useLayoutEffect(() => {
@@ -1161,8 +1153,7 @@ export default function ChatPage() {
       setMessagePage({
         conversationId: conversation.id,
         nextCursor: response.nextCursor,
-        summaryUntilSeq: response.summaryUntilSeq,
-        summaryContent: response.summaryContent ?? null
+        summaryUntilSeq: response.summaryUntilSeq
       });
       setLoadingEarlier(false);
     } catch (requestError) {
@@ -1173,6 +1164,24 @@ export default function ChatPage() {
       if (requestId === historyRequestRef.current) {
         setLoadingConversationId(null);
       }
+    }
+  };
+
+  const archiveConversationFromList = async (
+    conversation: ConversationSummary
+  ): Promise<void> => {
+    try {
+      await archiveConversation(conversation.id, true);
+      setConversations((current) =>
+        current.filter((item) => item.id !== conversation.id)
+      );
+      setConversationsTotal((current) => Math.max(0, current - 1));
+      if (selectedConversationId === conversation.id) {
+        resetConversation();
+      }
+      message.success('会话已归档');
+    } catch (requestError) {
+      message.error(errorTextOf(requestError, '归档会话失败'));
     }
   };
 
@@ -1188,15 +1197,13 @@ export default function ChatPage() {
           if (selectedConversationId === conversation.id) {
             resetConversation();
           }
-          message.success('已移入回收站，30 天内可在回收站恢复');
+          message.success('会话已移入回收站');
         } catch (requestError) {
-          message.error(
-            requestError instanceof Error ? requestError.message : '删除会话失败'
-          );
+          message.error(errorTextOf(requestError, '删除会话失败'));
         }
       },
       '删除会话',
-      '删除后可在回收站恢复，是否继续？'
+      '删除后会话会进入回收站，是否继续？'
     );
   };
 
@@ -1237,8 +1244,7 @@ export default function ChatPage() {
               conversationId,
               nextCursor: response.nextCursor,
               // 翻更早的页时摘要边界可能已变化（期间发生过压缩），以最新响应为准
-              summaryUntilSeq: response.summaryUntilSeq ?? current.summaryUntilSeq,
-              summaryContent: response.summaryContent ?? current.summaryContent
+              summaryUntilSeq: response.summaryUntilSeq ?? current.summaryUntilSeq
             }
           : current
       );
@@ -1502,7 +1508,7 @@ export default function ChatPage() {
             completionTokens: data.completionTokens,
             reasoningTokens: data.reasoningTokens,
             totalTokens: data.totalTokens,
-            durationMs: data.durationMs,
+            latencyMs: data.durationMs,
             ttftMs: data.ttftMs,
             finishReason: data.finishReason
           }
@@ -1598,6 +1604,7 @@ export default function ChatPage() {
           error={historyError}
           onToggle={() => setHistoryCollapsed(true)}
           onSelect={(conversation) => void openConversation(conversation)}
+          onArchive={(conversation) => void archiveConversationFromList(conversation)}
           onDelete={deleteConversation}
           onLoadMore={loadMoreConversations}
           onRetry={() => {
@@ -1606,17 +1613,36 @@ export default function ChatPage() {
         />
       )}
 
+      <RecycleBinDrawer
+        open={recycleBinOpen}
+        onClose={() => setRecycleBinOpen(false)}
+        onRestored={() => {
+          if (selectedAgentId) void loadConversations(1, true, selectedAgentId);
+        }}
+      />
+
+      <ArchivedConversationsModal
+        open={archiveOpen}
+        agentId={selectedAgentId}
+        onClose={() => setArchiveOpen(false)}
+        onChanged={() => {
+          if (selectedAgentId) void loadConversations(1, true, selectedAgentId);
+        }}
+      />
+
       <main className="chat-main">
         <div className="chat-topbar">
           <div className="chat-topbar__left">
-            <Button
-              type="text"
-              className="chat-history-toggle"
-              icon={historyCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-              onClick={() => setHistoryCollapsed((current) => !current)}
-              aria-label={historyCollapsed ? '展开对话历史' : '收起对话历史'}
-              title={historyCollapsed ? '展开对话历史' : '收起对话历史'}
-            />
+            {historyCollapsed && (
+              <Button
+                type="text"
+                className="chat-history-toggle"
+                icon={<HistoryOutlined />}
+                onClick={() => setHistoryCollapsed(false)}
+                aria-label="展开对话历史"
+                title="展开对话历史"
+              />
+            )}
 
             <Button
               className="chat-agent-button"
@@ -1637,24 +1663,6 @@ export default function ChatPage() {
 
           <div className="chat-topbar__actions">
             <Button
-              className="chat-trace-button"
-              onClick={() => setRecycleBinOpen(true)}
-            >
-              回收站
-            </Button>
-            <Button
-              className="chat-trace-button"
-              onClick={() =>
-                navigate(
-                  selectedConversationId
-                    ? `/app/traces?conversationId=${selectedConversationId}`
-                    : '/app/traces'
-                )
-              }
-            >
-              查看链路
-            </Button>
-            <Button
               type="primary"
               className="chat-new-button"
               icon={<PlusOutlined />}
@@ -1663,7 +1671,112 @@ export default function ChatPage() {
             >
               新建对话
             </Button>
-          </div>
+            
+        <span className="chat-toolbox-trigger">
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            open={toolboxOpen}
+            onOpenChange={setToolboxOpen}
+            dropdownRender={() => (
+              <div className="chat-toolbox-menu" role="menu" aria-label="工具箱">
+                <Tooltip
+                  title="归档列表"
+                  placement="left"
+                  zIndex={1300}
+                  arrowPointAtCenter
+                  destroyTooltipOnHide
+                >
+                  <button
+                    type="button"
+                    className="chat-toolbox-menu__item"
+                    aria-label="归档列表"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      setRecycleBinOpen(false);
+                      setArchiveOpen(true);
+                    }}
+                  >
+                    <InboxOutlined />
+                  </button>
+                </Tooltip>
+
+                <Tooltip
+                  title="回收站"
+                  placement="left"
+                  zIndex={1300}
+                  arrowPointAtCenter
+                  destroyTooltipOnHide
+                >
+                  <button
+                    type="button"
+                    className="chat-toolbox-menu__item"
+                    aria-label="回收站"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      setArchiveOpen(false);
+                      setRecycleBinOpen(true);
+                    }}
+                  >
+                    <DeleteOutlined />
+                  </button>
+                </Tooltip>
+
+                <Tooltip
+                  title="链路追踪"
+                  placement="left"
+                  zIndex={1300}
+                  arrowPointAtCenter
+                  destroyTooltipOnHide
+                >
+                  <button
+                    type="button"
+                    className="chat-toolbox-menu__item"
+                    aria-label="链路追踪"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolboxOpen(false);
+                      setArchiveOpen(false);
+                      setRecycleBinOpen(false);
+                      navigate(
+                        selectedConversationId
+                          ? `/app/traces?conversationId=${selectedConversationId}`
+                          : '/app/traces'
+                      );
+                    }}
+                  >
+                    <NodeIndexOutlined />
+                  </button>
+                </Tooltip>
+              </div>
+            )}
+          >
+            <Tooltip
+              title="工具箱"
+              placement="bottom"
+              open={toolboxOpen ? false : undefined}
+              mouseLeaveDelay={0}
+            >
+              <Button
+                className={`chat-trace-button chat-toolbox-button${
+                  toolboxOpen ? ' chat-trace-button--active' : ''
+                }`}
+                icon={
+                  <ToolOutlined
+                    className={`chat-toolbox-button__icon${
+                      toolboxOpen ? ' chat-toolbox-button__icon--open' : ''
+                    }`}
+                  />
+                }
+                aria-label="工具箱"
+                aria-haspopup="menu"
+                aria-expanded={toolboxOpen}
+              />
+            </Tooltip>
+          </Dropdown>
+        </span>
         </div>
 
         <div
@@ -1684,21 +1797,6 @@ export default function ChatPage() {
             </div>
           ) : (
             <>
-              {/*
-                会话级压缩提示：常驻在列表顶部。
-
-                只靠列表中间那条分隔标记是不够的 —— 会话越长，标记被顶得越靠上，
-                用户打开会话默认停在最新消息处，几乎永远看不到它。
-                顶部这条保证「只要压缩过就能看见」，中间的标记则保留，
-                因为它标明的是「从哪条开始被压掉」这个具体位置。
-              */}
-              {summaryUntilSeq !== null && (
-                <CompressionDivider
-                  variant="banner"
-                  turns={Math.ceil(summaryUntilSeq / 2)}
-                  summary={summaryContent}
-                />
-              )}
               {nextCursor && (
                 <Button
                   type="text"
@@ -1753,17 +1851,9 @@ export default function ChatPage() {
                     */
                     <Fragment key={item.id}>
                       {summaryUntilSeq !== null && item.seq === summaryUntilSeq && (
-                        <CompressionDivider
-                          turns={Math.ceil(item.seq / 2)}
-                          summary={summaryContent}
-                        />
+                        <CompressionDivider turns={Math.ceil(item.seq / 2)} />
                       )}
                       <List.Item className={`chat-message chat-message--${item.role}`}>
-                        {item.role === 'assistant' && (
-                          <span className="chat-message__avatar" aria-hidden="true">
-                            <RobotOutlined />
-                          </span>
-                        )}
                         <div className="chat-message__body">
                           <div
                             className="chat-message__role"
@@ -1788,6 +1878,7 @@ export default function ChatPage() {
 
             </>
           )}
+          </div>
         </div>
 
         <div className="chat-composer">
@@ -1847,16 +1938,6 @@ export default function ChatPage() {
         onCancel={() => setAgentPickerOpen(false)}
         onConfirm={handleAgentSelected}
         onRetry={() => void loadAgents()}
-      />
-
-      <RecycleBinDrawer
-        open={recycleBinOpen}
-        onClose={() => setRecycleBinOpen(false)}
-        onRestored={() => {
-          // 恢复后刷新列表，否则用户要退出再进才看到会话回来。
-          // 按当前 Agent 筛选口径重新拉，避免把别的 Agent 的会话混进来
-          void loadConversations(1, true, selectedAgentId ?? '');
-        }}
       />
 
     </div>

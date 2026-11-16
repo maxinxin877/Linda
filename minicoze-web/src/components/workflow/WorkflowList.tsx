@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ApartmentOutlined,
   ArrowRightOutlined,
@@ -33,6 +33,9 @@ const nodeLabels: Record<WorkflowNodeType, string> = {
   llm: "大模型",
   knowledge: "知识库",
   plugin: "插件",
+  condition: "条件判断",
+  http: "HTTP",
+  assign: "变量赋值",
   end: "结束",
 };
 
@@ -71,6 +74,7 @@ export default function WorkflowList({
   const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
+  const [search, setSearch] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -112,6 +116,14 @@ export default function WorkflowList({
     setCreateOpen(false);
     setCreateError("");
   };
+
+  const filteredWorkflows = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    if (!keyword) return workflows;
+    return workflows.filter((workflow) =>
+      workflow.name.toLowerCase().includes(keyword),
+    );
+  }, [search, workflows]);
 
   const handleCreate = async () => {
     if (creating) {
@@ -177,6 +189,17 @@ export default function WorkflowList({
           </Button>
         </div>
 
+        {!loading && !error && workflows.length > 0 && (
+          <div className="workflow-list-search">
+            <Input
+              value={search}
+              allowClear
+              placeholder="搜索工作流名称"
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        )}
+
         {loading && <LoadingState mode="card" />}
 
         {!loading && error && (
@@ -205,9 +228,17 @@ export default function WorkflowList({
           />
         )}
 
-        {!loading && !error && workflows.length > 0 && (
+        {!loading && !error && workflows.length > 0 && filteredWorkflows.length === 0 && (
+          <EmptyState
+            type="custom"
+            title="没有匹配的工作流"
+            description={`未找到名称包含“${search.trim()}”的工作流`}
+          />
+        )}
+
+        {!loading && !error && filteredWorkflows.length > 0 && (
           <div className="workflow-card-list">
-            {workflows.map((workflow) => {
+            {filteredWorkflows.map((workflow) => {
               const stats = getNodeStats(workflow.definition);
 
               return (
@@ -238,7 +269,7 @@ export default function WorkflowList({
                         <Space size={[6, 6]} wrap>
                           {stats.map((stat) => (
                             <Tag key={stat.type} color="magenta">
-                              {stat.label} ×{stat.count}
+                              {nodeLabels[stat.type] ?? stat.type} ×{stat.count}
                             </Tag>
                           ))}
                         </Space>
