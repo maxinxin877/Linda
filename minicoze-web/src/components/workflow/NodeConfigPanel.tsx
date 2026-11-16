@@ -17,18 +17,14 @@ type NodeConfigPanelProps = {
   onClose: () => void;
 };
 
-<<<<<<< HEAD
 /**
  * 可用的对话模型列表。
  *
  * 只在面板第一次打开时拉一次，模块级缓存：节点配置面板会被反复挂载，
  * 每次都请求一遍纯属浪费，而模型配置在一次编辑过程中极少变化。
  */
-=======
 const VARIABLE_REFERENCE_HINT =
   "引用其他节点的数据时，请使用 {{节点ID.字段名}} 格式。节点 ID 可在画布对应节点标题下方查看并复制。";
-
->>>>>>> origin/feature/v0.2/lx
 let chatModelCache: ModelConfig[] | null = null;
 let pluginToolCache: PluginToolOption[] | null = null;
 

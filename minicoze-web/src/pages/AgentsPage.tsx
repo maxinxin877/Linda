@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Card, Input, Popconfirm, Segmented, Space, Tag, Tooltip, Typography, message } from 'antd';
-import { AppstoreOutlined, DeleteOutlined } from '@ant-design/icons';
+import { Button, Card, Input, Popconfirm, Tag, Tooltip, Typography, message } from 'antd';
+import { AppstoreOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
 import { createAgent, deleteAgent, getAgents, type AgentItem } from '../api/agents';
 
 export default function AgentsPage() {
@@ -10,19 +10,40 @@ export default function AgentsPage() {
   const [description, setDescription] = useState('');
   const [namePlaceholder, setNamePlaceholder] = useState('公司制度问答助手');
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'DRAFT'>('ALL');
+  const filterRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [indicator, setIndicator] = useState({ left: 0, width: 0 });
   const navigate = useNavigate();
   const load = async () => {
+    setRefreshing(true);
     try {
       const data = await getAgents({ page: 1, pageSize: 20 });
       setAgents(data.items ?? []);
     } catch {
       /* interceptor displays errors */
+    } finally {
+      setRefreshing(false);
     }
   };
   useEffect(() => {
     void load();
   }, []);
+  useLayoutEffect(() => {
+    const updateIndicator = () => {
+      const container = filterRef.current;
+      const tab = tabRefs.current[statusFilter];
+      if (!container || !tab) return;
+      const containerRect = container.getBoundingClientRect();
+      const tabRect = tab.getBoundingClientRect();
+      setIndicator({ left: tabRect.left - containerRect.left, width: tabRect.width });
+    };
+    updateIndicator();
+    const observer = new ResizeObserver(updateIndicator);
+    if (filterRef.current) observer.observe(filterRef.current);
+    return () => observer.disconnect();
+  }, [statusFilter]);
   useEffect(() => {
     if (agentName) return;
     const examples = ['公司制度问答助手', '客服回复助手', '知识库检索助手', '自动化工作流助手'];
@@ -99,20 +120,31 @@ export default function AgentsPage() {
       <div className="agent-recent">
         <div className="section-title">
           <Typography.Title level={4}>最近创建的 Agent</Typography.Title>
-          <Space>
-            <Segmented
-              className="agent-status-filter"
-              size="small"
-              value={statusFilter}
-              onChange={(value) => setStatusFilter(value as 'ALL' | 'PUBLISHED' | 'DRAFT')}
-              options={[
-                { label: '全部', value: 'ALL' },
-                { label: '已发布', value: 'PUBLISHED' },
-                { label: '草稿', value: 'DRAFT' }
-              ]}
-            />
-            <Button type="link" onClick={() => void load()}>刷新</Button>
-          </Space>
+          <div className="agent-recent-tools">
+            <div className="agent-status-tabs" ref={filterRef} role="tablist" aria-label="Agent 状态筛选">
+              {[
+                { label: '全部', value: 'ALL' as const },
+                { label: '已发布', value: 'PUBLISHED' as const },
+                { label: '草稿', value: 'DRAFT' as const }
+              ].map((tab) => (
+                <button
+                  key={tab.value}
+                  ref={(node) => { tabRefs.current[tab.value] = node; }}
+                  className={`agent-status-tab${statusFilter === tab.value ? ' is-active' : ''}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === tab.value}
+                  onClick={() => setStatusFilter(tab.value)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+              <span className="agent-status-indicator" style={{ transform: `translateX(${indicator.left}px)`, width: indicator.width }} />
+            </div>
+            <Tooltip title="刷新列表">
+              <Button className={`agent-refresh-button${refreshing ? ' is-refreshing' : ''}`} type="text" icon={<ReloadOutlined />} loading={refreshing} onClick={() => void load()} aria-label="刷新列表" />
+            </Tooltip>
+          </div>
         </div>
         {filteredAgents.length > 0 ? (
           <div className="agent-card-grid">
