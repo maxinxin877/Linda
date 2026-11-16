@@ -33,6 +33,8 @@ export const createAgent = (data: AgentInput) => http.post<AgentItem>('/agents',
 export const deleteAgent = (id: string) => http.delete<void>(`/agents/${id}`);
 export const updateAgent = (id: string, data: AgentInput & { revision: string }) =>
   http.put<AgentItem>(`/agents/${id}`, data);
+export const saveAgentConfiguration = (id: string, data: AgentInput & Omit<AgentDraft, 'agentId' | 'draftVersionId'>) =>
+  http.put<{ agent: AgentItem; draft: AgentDraft }>(`/agents/${id}/configuration`, data);
 export interface AgentDraft {
   agentId: string;
   draftVersionId: string;

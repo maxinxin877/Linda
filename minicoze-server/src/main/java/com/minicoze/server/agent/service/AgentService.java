@@ -7,6 +7,7 @@ import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
 import com.minicoze.server.agent.dto.UpdateAgentRequestDTO;
+import com.minicoze.server.agent.dto.SaveAgentConfigurationRequestDTO;
 import com.minicoze.server.agent.vo.AgentDetailVO;
 import com.minicoze.server.agent.vo.AgentDraftVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
@@ -16,6 +17,7 @@ import com.minicoze.server.agent.vo.PublishAgentVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
 import com.minicoze.server.agent.vo.PluginBindingVO;
 import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
+import com.minicoze.server.agent.vo.AgentConfigurationVO;
 import java.util.List;
 
 public interface AgentService extends AgentResourceBindingQueryService {
@@ -31,6 +33,7 @@ public interface AgentService extends AgentResourceBindingQueryService {
     AgentDraftVO getDraft(Long userId, Long agentId);
 
     SaveDraftVO saveDraft(Long userId, Long agentId, SaveDraftRequestDTO request);
+    AgentConfigurationVO saveConfiguration(Long userId, Long agentId, SaveAgentConfigurationRequestDTO request);
 
     /** 判断模型是否被未删除 Agent 的任一版本引用，不查询配置快照表。 */
     boolean existsModelConfigReference(Long modelConfigId);

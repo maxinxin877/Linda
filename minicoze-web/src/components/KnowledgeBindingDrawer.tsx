@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Drawer,
+  Modal,
   Button,
   Space,
   Typography,
@@ -10,9 +10,9 @@ import {
   Tag,
   Tooltip,
   Divider,
-  theme,
+  Collapse,
 } from 'antd';
-import { DeleteOutlined } from '@ant-design/icons';
+import { DatabaseOutlined, DeleteOutlined } from '@ant-design/icons';
 import { message } from '@/utils/message';
 import { ConfirmDelete } from '@/utils/confirm';
 import EmptyState from '@/components/status/EmptyState';
@@ -66,8 +66,6 @@ function KnowledgeBindingDrawer({
   onClose,
   onSaved,
 }: KnowledgeBindingDrawerProps) {
-  const { token } = theme.useToken();
-
   const [allKbs, setAllKbs] = useState<KnowledgeBaseItem[]>([]);
   const [bindings, setBindings] = useState<EditableBinding[]>([]);
   const [loading, setLoading] = useState(true);
@@ -232,59 +230,7 @@ function KnowledgeBindingDrawer({
   const renderBinding = (b: EditableBinding) => {
     const meta = bindingMeta(b.knowledgeBaseId);
     return (
-      <div
-        key={b.knowledgeBaseId}
-        style={{
-          border: `1px solid ${token.colorBorderSecondary}`,
-          borderRadius: 12,
-          padding: 16,
-          marginBottom: 12,
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 12,
-          }}
-        >
-          <Space size={8} style={{ minWidth: 0 }}>
-            <Text strong ellipsis style={{ maxWidth: 260 }} title={meta.name}>
-              {meta.name}
-            </Text>
-            {meta.missing ? (
-              <Tag color="error">库已删除</Tag>
-            ) : meta.empty ? (
-              <Tag color="warning">无文档</Tag>
-            ) : (
-              <Tag>{meta.docCount} 文档</Tag>
-            )}
-            {b.enabled === false && <Tag color="error">已停用</Tag>}
-          </Space>
-          <Space size={4}>
-            <Tooltip title={meta.missing ? '知识库已删除，无法参与召回' : '停用后不参与召回'}>
-              <Switch
-                size="small"
-                disabled={meta.missing}
-                checked={b.enabled !== false}
-                onChange={(checked) =>
-                  updateBinding(b.knowledgeBaseId, { enabled: checked })
-                }
-              />
-            </Tooltip>
-            <Button
-              type="link"
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-              onClick={() => removeBinding(b.knowledgeBaseId)}
-            >
-              移除
-            </Button>
-          </Space>
-        </div>
-
+      <div className="knowledge-binding-panel-body">
         <div
           style={{
             display: 'flex',
@@ -352,45 +298,32 @@ function KnowledgeBindingDrawer({
   };
 
   return (
-    <Drawer
-      title="知识库绑定"
-      width={720}
+    <Modal
+      className="knowledge-binding-modal"
+      title={<div className="knowledge-binding-modal-title"><span className="knowledge-binding-modal-icon"><DatabaseOutlined /></span><span><strong>知识库绑定</strong><small>管理当前 Agent 关联的知识库及检索参数</small></span></div>}
+      width={860}
+      centered
+      maskClosable={false}
+      styles={{ body: { padding: 0 } }}
       open={open}
       onClose={onClose}
       destroyOnClose
-      extra={
-        <Space>
-          <Button onClick={onClose}>取消</Button>
-          <Button
-            type="primary"
-            loading={saving}
-            onClick={() => void handleSave()}
-          >
-            保存
-          </Button>
-        </Space>
-      }
+      onCancel={onClose}
+      footer={<div className="knowledge-binding-modal-footer"><Text type="secondary">已选择 {bindings.length} 个知识库，保存后生效</Text><Space><Button onClick={onClose}>取消</Button><Button type="primary" loading={saving} onClick={() => void handleSave()}>保存</Button></Space></div>}
     >
+      <div className="knowledge-binding-modal-content">
       {loading ? (
         <LoadingState mode="card" />
       ) : loadFailed ? (
         <ErrorState type="network" onRetry={() => void load()} />
       ) : (
         <>
-          <div style={{ marginBottom: 16 }}>
+          <div className="knowledge-binding-add">
+            <Text strong>添加知识库</Text>
             <Text type="secondary" style={{ fontSize: 13, display: 'block' }}>
               选择要绑定到该 Agent 的知识库，并为每个库单独配置召回参数
             </Text>
-            <Select
-              showSearch
-              placeholder="请选择要绑定的知识库"
-              options={availableOptions}
-              onChange={addBinding}
-              value={null}
-              style={{ width: '100%', marginTop: 8 }}
-              notFoundContent="没有可绑定的知识库"
-              optionFilterProp="label"
-            />
+            <Space.Compact className="knowledge-binding-add-row"><Select showSearch placeholder="请选择要绑定的知识库" options={availableOptions} onChange={addBinding} value={null} notFoundContent="没有可绑定的知识库" optionFilterProp="label" /><Button type="primary" disabled={availableOptions.length === 0}>添加</Button></Space.Compact>
           </div>
 
           <Divider style={{ margin: '4px 0 16px' }} />
@@ -402,7 +335,7 @@ function KnowledgeBindingDrawer({
               description="还没有绑定任何知识库"
             />
           ) : (
-            <div>{bindings.map(renderBinding)}</div>
+            <Collapse className="knowledge-binding-collapse" defaultActiveKey={bindings[0] ? [bindings[0].knowledgeBaseId] : []} items={bindings.map((b) => { const meta = bindingMeta(b.knowledgeBaseId); return { key: b.knowledgeBaseId, label: <span className="knowledge-binding-collapse-label"><DatabaseOutlined /><Text ellipsis={{ tooltip: meta.name }}>{meta.name}</Text>{!meta.missing && <Tag>{meta.docCount} 文档</Tag>}</span>, extra: <span onClick={(event) => event.stopPropagation()}><Space size={8}><Tooltip title={meta.missing ? '知识库已删除，无法参与召回' : '停用后不参与召回'}><Switch size="small" disabled={meta.missing} checked={b.enabled !== false} onChange={(checked) => updateBinding(b.knowledgeBaseId, { enabled: checked })} /></Tooltip><Button type="link" danger size="small" icon={<DeleteOutlined />} onClick={() => removeBinding(b.knowledgeBaseId)}>移除</Button></Space></span>, children: renderBinding(b) }; })} />
           )}
 
           {bindings.length > 0 && (
@@ -412,7 +345,8 @@ function KnowledgeBindingDrawer({
           )}
         </>
       )}
-    </Drawer>
+      </div>
+    </Modal>
   );
 }
 

@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.minicoze.server.agent.dto.AgentQueryDTO;
 import com.minicoze.server.agent.dto.CreateAgentRequestDTO;
 import com.minicoze.server.agent.dto.SaveDraftRequestDTO;
+import com.minicoze.server.agent.dto.SaveAgentConfigurationRequestDTO;
 import com.minicoze.server.agent.dto.SaveKnowledgeBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SaveWorkflowBindingsRequestDTO;
 import com.minicoze.server.agent.dto.SavePluginBindingsRequestDTO;
@@ -33,6 +34,7 @@ import com.minicoze.server.agent.vo.AgentDraftVO;
 import com.minicoze.server.agent.vo.AgentListItemVO;
 import com.minicoze.server.agent.vo.AgentPageVO;
 import com.minicoze.server.agent.vo.SaveDraftVO;
+import com.minicoze.server.agent.vo.AgentConfigurationVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
 import com.minicoze.server.agent.vo.AgentRuntimeConfigVO;
 import com.minicoze.server.agent.vo.PluginBindingVO;
@@ -218,6 +220,49 @@ public class AgentServiceImpl implements AgentService {
         agentVersionMapper.updateById(draft);
         if (agentMapper.bumpRevision(userId, agentId, request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
         return new SaveDraftVO(agentId.toString(), draft.getId().toString(), Long.toString(request.revision() + 1));
+    }
+
+    @Override
+    @Transactional
+    public AgentConfigurationVO saveConfiguration(Long userId, Long agentId, SaveAgentConfigurationRequestDTO request) {
+        AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+        if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        if (!agent.getRevision().equals(request.revision())) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        AgentVersionEntity draft = agentVersionMapper.selectDraft(agent.getCurrentDraftId(), agentId);
+        if (draft == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+
+        int updated = agentMapper.updateBasics(userId, agentId, request.revision(), request.name().trim(),
+                trimToNull(request.description()), trimToNull(request.avatarUrl()));
+        if (updated != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        draft.setSystemPrompt(trimToNull(request.systemPrompt()));
+        draft.setWelcomeMessage(trimToNull(request.welcomeMessage()));
+        draft.setModelConfigId(request.modelConfigId());
+        if (request.modelConfigId() != null) {
+            ModelConfigVO model = requireActiveModel(request.modelConfigId(), userId);
+            draft.setModelProvider(model.providerCode());
+            draft.setModelName(model.modelName());
+        } else {
+            draft.setModelProvider(null);
+            draft.setModelName(null);
+        }
+        draft.setTemperature(request.temperature());
+        draft.setTopP(request.topP());
+        draft.setMaxTokens(request.maxTokens());
+        draft.setHistoryTurns(request.historyTurns());
+        agentVersionMapper.updateById(draft);
+        // 基础信息更新和草稿保存共用一次版本递增，避免前端在两个接口之间丢失 revision。
+        // updateBasics 已递增 revision，因此这里不再调用 bumpRevision。
+        AgentEntity latest = agentMapper.selectOwnedActive(userId, agentId);
+        if (latest == null || !Long.toString(request.revision() + 1).equals(Long.toString(latest.getRevision()))) {
+            throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
+        }
+        AgentDraftVO latestDraft = new AgentDraftVO(
+                agentId.toString(), draft.getId().toString(), latest.getRevision().toString(),
+                draft.getSystemPrompt(), draft.getWelcomeMessage(),
+                draft.getModelConfigId() == null ? null : draft.getModelConfigId().toString(),
+                draft.getModelProvider(), draft.getModelName(), draft.getTemperature(), draft.getTopP(),
+                draft.getMaxTokens(), draft.getHistoryTurns());
+        return new AgentConfigurationVO(toDetail(latest), latestDraft);
     }
 
     @Override
