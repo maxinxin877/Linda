@@ -124,7 +124,7 @@ class ChatControllerStreamTerminalTest {
     }
 
     private ChatRequestDTO req() {
-        return new ChatRequestDTO(null, 1L, "你好", Map.of(), Boolean.FALSE);
+        return new ChatRequestDTO(null, 1L, "你好", Map.of(), Boolean.FALSE, null);
     }
 
     /**

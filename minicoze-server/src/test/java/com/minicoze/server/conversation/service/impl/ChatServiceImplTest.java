@@ -60,7 +60,7 @@ class ChatServiceImplTest {
     private ChatServiceImpl service;
 
     private ChatRequestDTO req(Boolean isPreview) {
-        return new ChatRequestDTO(null, 1L, "你好", Map.of(), isPreview);
+        return new ChatRequestDTO(null, 1L, "你好", Map.of(), isPreview, null);
     }
 
     private void stubPrepareDeps() {
@@ -132,7 +132,7 @@ class ChatServiceImplTest {
     @Test
     @DisplayName("content 为空 → 40000")
     void blankContentRejected() {
-        ChatRequestDTO bad = new ChatRequestDTO(null, 1L, "   ", Map.of(), Boolean.FALSE);
+        ChatRequestDTO bad = new ChatRequestDTO(null, 1L, "   ", Map.of(), Boolean.FALSE, null);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.prepare(bad, "e".repeat(32), 1L));
@@ -158,7 +158,7 @@ class ChatServiceImplTest {
         stubPrepareDeps();
         String long40 = "一".repeat(40);
 
-        service.prepare(new ChatRequestDTO(null, 1L, long40, Map.of(), Boolean.FALSE),
+        service.prepare(new ChatRequestDTO(null, 1L, long40, Map.of(), Boolean.FALSE, null),
                 "a".repeat(32), 1L);
 
         ArgumentCaptor<ConversationEntity> captor =
@@ -175,7 +175,7 @@ class ChatServiceImplTest {
         String longText = "一".repeat(200);
 
         var prep = service.prepare(
-                new ChatRequestDTO(null, 1L, longText, Map.of(), Boolean.FALSE),
+                new ChatRequestDTO(null, 1L, longText, Map.of(), Boolean.FALSE, null),
                 "a".repeat(32), 1L);
 
         // 断言「两者长度不同」而不是「userContent 非空」——
@@ -196,7 +196,7 @@ class ChatServiceImplTest {
         stubPrepareDeps();
 
         ChatRequestDTO withConv =
-                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE);
+                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE, null);
         var prep = service.prepare(withConv, "a".repeat(32), 1L);
 
         assertEquals(123L, prep.conversationId());
@@ -213,7 +213,7 @@ class ChatServiceImplTest {
         when(conversationService.requireActiveForUpdate(123L, 1L)).thenReturn(existing);
 
         ChatRequestDTO withConv =
-                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE);
+                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE, null);
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.prepare(withConv, "a".repeat(32), 1L));
         assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
@@ -226,7 +226,7 @@ class ChatServiceImplTest {
                 .thenThrow(new BusinessException(ErrorCode.NOT_FOUND));
 
         ChatRequestDTO withConv =
-                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE);
+                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE, null);
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.prepare(withConv, "a".repeat(32), 1L));
         assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
@@ -235,7 +235,7 @@ class ChatServiceImplTest {
     @Test
     @DisplayName("agentId 为 null → 40000")
     void nullAgentIdRejected() {
-        ChatRequestDTO bad = new ChatRequestDTO(null, null, "你好", Map.of(), Boolean.FALSE);
+        ChatRequestDTO bad = new ChatRequestDTO(null, null, "你好", Map.of(), Boolean.FALSE, null);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.prepare(bad, "a".repeat(32), 1L));

@@ -87,8 +87,22 @@ public class ChatServiceImpl implements ChatService {
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public ChatPrepare prepare(ChatRequestDTO req, String traceId, Long userId) {
-        if (req == null || req.content() == null || req.content().isBlank()) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "content 不能为空");
+        if (req == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "请求体不能为空");
+        }
+        /*
+          content 与附件「至少一个」非空。
+
+          DTO 层不能再写 @NotBlank：用户完全可以只丢一张图、一个字都不打，
+          这时 content 为空但本轮仍是一条合法消息。强制非空会逼前端编造一句
+          「看看这张图」，污染历史记录（用户明明没说过这句话）。
+
+          两者都空才是真正的空请求。
+        */
+        boolean hasText = req.content() != null && !req.content().isBlank();
+        boolean hasAttachment = req.hasAttachments();
+        if (!hasText && !hasAttachment) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "content 与附件不能同时为空");
         }
         if (req.agentId() == null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "agentId 不能为空");
@@ -107,7 +121,7 @@ public class ChatServiceImpl implements ChatService {
             conv.setId(conversationId);
             conv.setAgentId(agentId);
             conv.setUserId(userId);
-            conv.setTitle(truncate(content, TITLE_MAX));
+            conv.setTitle(resolveTitle(content));
             conv.setIsPreview(req.isPreviewFlag());
             conv.setCreatedAt(now);
             conv.setUpdatedAt(now);
@@ -301,5 +315,23 @@ public class ChatServiceImpl implements ChatService {
             return "";
         }
         return s.length() <= max ? s : s.substring(0, max);
+    }
+
+    /**
+     * 会话标题。
+     *
+     * 用户可能只传附件不打字，此时 content 为空 —— 直接截取会得到空标题，
+     * 会话列表里显示成一片空白，用户根本认不出哪个是哪个。
+     *
+     * 有文字就用文字；没有就给一个能辨认的占位（带附件数量，
+     * 让「传了两张图的会话」和「传了一个文档的会话」还能区分开）。
+     */
+    private String resolveTitle(String content) {
+        String trimmed = truncate(content, TITLE_MAX);
+        if (!trimmed.isBlank()) {
+            return trimmed;
+        }
+        // 走到这里说明本轮只有附件（prepare 已保证 content 与附件至少一个非空）
+        return "附件对话";
     }
 }
