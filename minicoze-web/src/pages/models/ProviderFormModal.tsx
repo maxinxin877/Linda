@@ -1,7 +1,9 @@
 // minicoze-web/src/pages/models/ProviderFormModal.tsx
 import { useEffect, useState } from 'react';
-import { Button, Form, Input, Modal, Select } from 'antd';
+import { Button, Form, Input, Modal, Select, Space } from 'antd';
 import { modelApi } from '@/api/model';
+import FileUploader from '@/components/FileUploader';
+import { providerIconSrc } from '@/components/ProviderLogo';
 import { showSuccess } from '@/utils/message';
 import type { ModelProvider, ModelStatus } from '@/types/model';
 
@@ -132,8 +134,23 @@ export default function ProviderFormModal({ open, mode, record, onClose, onSaved
           <Input placeholder="例如 MiniMax" />
         </Form.Item>
 
-        <Form.Item name="protocol" label="接入协议" initialValue="openai">
-          <Input disabled />
+        <Form.Item
+          name="protocol"
+          label="接入协议"
+          initialValue="openai"
+          extra={
+            isEdit
+              ? '创建后不可修改（跨模块按创建时的协议解析调用方式）'
+              : 'openai = OpenAI 兼容（/chat/completions）；anthropic = Anthropic Messages（/messages，x-api-key）'
+          }
+        >
+          <Select
+            disabled={isEdit}
+            options={[
+              { value: 'openai', label: 'openai（OpenAI 兼容）' },
+              { value: 'anthropic', label: 'anthropic（Anthropic Messages）' }
+            ]}
+          />
         </Form.Item>
 
         <Form.Item
@@ -156,8 +173,12 @@ export default function ProviderFormModal({ open, mode, record, onClose, onSaved
           </Form.Item>
         ) : null}
 
-        <Form.Item name="icon" label="图标 URL" rules={[{ max: 255, message: '最长 255 字符' }]}>
-          <Input placeholder="选填" />
+        <Form.Item
+          name="icon"
+          label="图标"
+          extra="上传图片作为图标（存 fileId，走 /upload/files/{id}/raw 渲染）；留空则用内置品牌图标"
+        >
+          <IconUploader />
         </Form.Item>
 
         <Form.Item
@@ -169,5 +190,68 @@ export default function ProviderFormModal({ open, mode, record, onClose, onSaved
         </Form.Item>
       </Form>
     </Modal>
+  );
+}
+
+/**
+ * 图标上传（受 antd Form 控制的受控组件：由 Form.Item 注入 value / onChange）。
+ *
+ * <p>存的是上传接口返回的 **fileId**，不是 OSS 裸 URL —— 桶是私有的，
+ * 裸 URL 在浏览器里只会 403；fileId 走 `/upload/files/{id}/raw`，由服务端带凭据读并设 inline。
+ */
+function IconUploader({
+  value,
+  onChange
+}: {
+  value?: string;
+  onChange?: (value?: string) => void;
+}) {
+  const src = providerIconSrc(value);
+
+  return (
+    <Space size={12} align="center" wrap>
+      {src ? (
+        <img
+          src={src}
+          alt="图标预览"
+          style={{
+            width: 40,
+            height: 40,
+            borderRadius: 10,
+            objectFit: 'cover',
+            border: '1px solid var(--line-default, #edeff3)'
+          }}
+        />
+      ) : (
+        <span
+          style={{
+            width: 40,
+            height: 40,
+            borderRadius: 10,
+            border: '1px dashed var(--line-default, #edeff3)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 12,
+            color: 'var(--text-secondary, #7c6f77)'
+          }}
+        >
+          无
+        </span>
+      )}
+
+      <FileUploader
+        type="image"
+        maxSizeMB={2}
+        buttonText={value ? '重新上传' : '上传图标'}
+        onSuccess={(info) => onChange?.(info.fileId)}
+      />
+
+      {value ? (
+        <Button type="link" size="small" onClick={() => onChange?.(undefined)}>
+          移除
+        </Button>
+      ) : null}
+    </Space>
   );
 }

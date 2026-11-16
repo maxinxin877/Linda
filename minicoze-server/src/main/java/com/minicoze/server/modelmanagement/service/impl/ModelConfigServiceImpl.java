@@ -69,6 +69,12 @@ public class ModelConfigServiceImpl implements ModelConfigService {
         String modelType = dto.modelType() == null || dto.modelType().isBlank()
                 ? TYPE_CHAT : dto.modelType().trim();
         validateTypeAndDim(modelType, dto.embeddingDim());
+        // Anthropic 协议没有向量化接口：允许建出来只会得到一个必然失败的配置，
+        // 在创建时就拦掉，比等到建知识库那一步报 502 更好排查
+        if (TYPE_EMBEDDING.equals(modelType) && "anthropic".equalsIgnoreCase(provider.getProtocol())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "Anthropic 协议不提供向量化接口，Embedding 模型请选择 OpenAI 兼容服务商");
+        }
         String baseUrl = baseUrlValidator.validate(dto.baseUrl(), "baseUrl");
 
         String name = dto.name().trim();

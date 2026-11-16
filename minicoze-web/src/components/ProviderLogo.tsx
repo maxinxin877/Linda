@@ -1,14 +1,36 @@
 // minicoze-web/src/components/ProviderLogo.tsx
 import type { CSSProperties } from 'react';
+import { fileRawUrl } from '@/api/file';
 import siliconflowLogo from '@/assets/providers/siliconflow.png';
 import volcengineLogo from '@/assets/providers/volcengine.png';
 
 interface Props {
   /** 服务商编码（model_provider.code） */
   code: string;
+  /**
+   * 服务商自带的图标字段（model_provider.icon）。
+   * 有值时优先用它，没有才回落到下面的内置品牌图标。
+   */
+  icon?: string | null;
   /** 徽标边长（px） */
   size?: number;
   style?: CSSProperties;
+}
+
+/**
+ * 把 `model_provider.icon` 解析成可直接当 `<img src>` 用的地址。
+ *
+ * <p>两种形态都要兼容：
+ * - 非 http 串 → 上传接口返回的 **fileId**，走 `/upload/files/{id}/raw`
+ *   （桶是私有的，裸 URL 在浏览器里打不开）；
+ * - `http(s)://` 开头 → 早期手填的裸 URL，原样用（可能打不开，但别把老数据弄丢）。
+ */
+export function providerIconSrc(icon?: string | null): string | null {
+  const value = icon?.trim();
+  if (!value) {
+    return null;
+  }
+  return /^https?:\/\//i.test(value) ? value : fileRawUrl(value);
 }
 
 interface ImageBrand {
@@ -93,7 +115,41 @@ const VECTOR_BRANDS: Record<string, VectorBrand> = {
   }
 };
 
-export default function ProviderLogo({ code, size = 28, style }: Props) {
+export default function ProviderLogo({ code, icon, size = 28, style }: Props) {
+  // 服务商自带的图标优先（自定义服务商上传的图，或早期手填的 URL）
+  const customSrc = providerIconSrc(icon);
+  if (customSrc) {
+    return (
+      <span
+        role="img"
+        aria-label={`${code} 图标`}
+        style={{
+          width: size,
+          height: size,
+          flex: 'none',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          ...style
+        }}
+      >
+        <img
+          src={customSrc}
+          alt=""
+          width={size}
+          height={size}
+          style={{
+            display: 'block',
+            width: size,
+            height: size,
+            objectFit: 'cover',
+            borderRadius: Math.round(size * 0.3)
+          }}
+        />
+      </span>
+    );
+  }
+
   const image = IMAGE_BRANDS[code];
   if (image) {
     return (

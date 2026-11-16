@@ -171,6 +171,22 @@ class ModelConfigServiceImplTest {
     }
 
     @Test
+    @DisplayName("新建：anthropic 服务商下不能建 embedding（该协议没有向量接口）→ 40000")
+    void createShouldRejectEmbeddingUnderAnthropicProvider() {
+        ModelProviderEntity anthropic = provider("anthropic", "Anthropic", "active");
+        anthropic.setProtocol("anthropic");
+        when(modelProviderMapper.selectAliveByCode("anthropic")).thenReturn(anthropic);
+
+        ModelConfigCreateDTO dto = new ModelConfigCreateDTO("anthropic", "向量模型", "voyage-3",
+                "embedding", 1024, null, null, "sk-12345678", null);
+
+        assertThatThrownBy(() -> service.create(dto, USER_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
+    }
+
+    @Test
     @DisplayName("新建：重名 → 44006")
     void createShouldRejectDuplicateName() {
         when(modelProviderMapper.selectAliveByCode("deepseek")).thenReturn(provider("deepseek", "DeepSeek", "active"));

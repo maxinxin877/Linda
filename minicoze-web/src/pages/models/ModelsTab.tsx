@@ -135,11 +135,11 @@ export default function ModelsTab({ providers }: Props) {
       }
     });
 
-    const result: { code: string; name: string; items: ModelConfig[] }[] = [];
+    const result: { code: string; name: string; icon?: string | null; items: ModelConfig[] }[] = [];
     providers.forEach((provider) => {
       const items = byCode.get(provider.code);
       if (items?.length) {
-        result.push({ code: provider.code, name: provider.name, items });
+        result.push({ code: provider.code, name: provider.name, icon: provider.icon, items });
         byCode.delete(provider.code);
       }
     });
@@ -274,7 +274,11 @@ export default function ModelsTab({ providers }: Props) {
       width: 190,
       render: (providerName: string | null, record) => (
         <Space size={8}>
-          <ProviderLogo code={record.providerCode} size={18} />
+          <ProviderLogo
+            code={record.providerCode}
+            icon={providers.find((item) => item.code === record.providerCode)?.icon}
+            size={18}
+          />
           <Tooltip title={record.providerCode}>
             <span>{providerName || record.providerCode}</span>
           </Tooltip>
@@ -465,7 +469,7 @@ export default function ModelsTab({ providers }: Props) {
                   {/* 三栏网格（1fr auto 1fr）：中间那栏才是几何中心，左右两栏等宽 */}
                   <span className="model-group__side" />
                   <span className="model-group__center">
-                    <ProviderLogo code={group.code} size={20} />
+                    <ProviderLogo code={group.code} icon={group.icon} size={20} />
                     <span className="model-group__name">{group.name}</span>
                   </span>
                   <span className="model-group__side">

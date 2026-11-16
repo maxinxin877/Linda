@@ -28,6 +28,11 @@ public record ModelCredentialsVO(
                 + "历史数据可能为 null，按「未知」处理", example = "chat")
         String modelType,
 
+        @Schema(description = "接入协议：openai = 拼 /chat/completions + Authorization: Bearer；"
+                + "anthropic = 拼 /messages + x-api-key + anthropic-version。"
+                + "为 null 时按 openai 兼容处理（历史数据）", example = "openai")
+        String protocol,
+
         @Schema(description = "上游 API 根地址（模型覆盖值，为空时已回退为服务商默认地址）；"
                 + "对话请拼 /chat/completions", example = "https://api.deepseek.com/v1")
         String baseUrl,

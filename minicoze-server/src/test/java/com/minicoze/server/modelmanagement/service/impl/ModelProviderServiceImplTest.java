@@ -51,7 +51,7 @@ class ModelProviderServiceImplTest {
     }
 
     @Test
-    @DisplayName("新建：非 openai 协议 → 40000")
+    @DisplayName("新建：不支持的协议（azure）→ 40000")
     void createShouldRejectOtherProtocol() {
         ModelProviderCreateDTO dto = new ModelProviderCreateDTO("minimax", "MiniMax", "azure",
                 "https://api.minimax.com/v1", null, null);
@@ -60,6 +60,24 @@ class ModelProviderServiceImplTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getCode())
                 .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
+    }
+
+    @Test
+    @DisplayName("新建：anthropic 协议可入库（二期接入 /messages）")
+    void createShouldAcceptAnthropicProtocol() {
+        when(modelProviderMapper.countByCodeIncludeDeleted("anthropic")).thenReturn(0L);
+        when(baseUrlValidator.validate(any(), any())).thenReturn("https://api.anthropic.com/v1");
+        when(modelProviderMapper.insert(any(ModelProviderEntity.class))).thenAnswer(inv -> {
+            ModelProviderEntity entity = inv.getArgument(0);
+            entity.setId(PROVIDER_ID);
+            assertThat(entity.getProtocol()).isEqualTo("anthropic");
+            return 1;
+        });
+
+        ModelProviderVO vo = service.create(new ModelProviderCreateDTO("anthropic", "Anthropic",
+                "Anthropic", "https://api.anthropic.com/v1", null, null), USER_ID);
+
+        assertThat(vo.protocol()).isEqualTo("anthropic");
     }
 
     @Test

@@ -273,6 +273,43 @@ class ModelProbeServiceImplTest {
 
     // ------------------------------------------------------------------
 
+    /** Anthropic 协议：POST /messages，头是 x-api-key + anthropic-version（没有 Bearer） */
+    @Test
+    @DisplayName("anthropic 探活：打 /messages，带 x-api-key 与 anthropic-version")
+    void shouldProbeAnthropicMessages() {
+        when(configMapper.selectAliveById(5L)).thenReturn(anthropicConfig());
+        when(providerMapper.selectAliveByCode("deepseek")).thenReturn(anthropicProvider("active"));
+        server.expect(requestTo(BASE_URL + "/messages"))
+                .andExpect(header("x-api-key", "sk-test-key"))
+                .andExpect(header("anthropic-version", "2023-06-01"))
+                .andExpect(jsonPath("$.max_tokens").value(1))
+                .andRespond(withSuccess(
+                        "{\"content\":[{\"type\":\"text\",\"text\":\"pong\"}]}",
+                        MediaType.APPLICATION_JSON));
+
+        ModelProbeResultVO result = service.probe(5L, 100L);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.reason()).isEqualTo("OK");
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("anthropic + embedding：直接 UNSUPPORTED，不打上游（该协议没有向量接口）")
+    void shouldReportUnsupportedForAnthropicEmbedding() {
+        when(configMapper.selectAliveById(6L)).thenReturn(anthropicEmbeddingConfig());
+        when(providerMapper.selectAliveByCode("deepseek")).thenReturn(anthropicProvider("active"));
+
+        ModelProbeResultVO result = service.probe(6L, 100L);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.reason()).isEqualTo("UNSUPPORTED");
+        assertThat(result.message()).contains("向量");
+        server.verify();
+    }
+
+    // ------------------------------------------------------------------
+
     /** 生成 n 维全 0.1 的向量字面量，用于构造足够的响应体 */
     private static String vectorOf(int n) {
         StringBuilder sb = new StringBuilder();
@@ -334,7 +371,29 @@ class ModelProbeServiceImplTest {
         provider.setCode("deepseek");
         provider.setName("DeepSeek（深度求索）");
         provider.setBaseUrl(BASE_URL);
+        provider.setProtocol("openai");
         provider.setStatus(status);
         return provider;
+    }
+
+    /** Anthropic 协议：baseUrl 里含 /v1，探活拼 /messages */
+    private static ModelProviderEntity anthropicProvider(String status) {
+        ModelProviderEntity provider = provider(status);
+        provider.setProtocol("anthropic");
+        return provider;
+    }
+
+    private static ModelConfigEntity anthropicConfig() {
+        ModelConfigEntity config = chatConfig();
+        config.setId(5L);
+        config.setModelName("claude-sonnet-4-5");
+        return config;
+    }
+
+    private static ModelConfigEntity anthropicEmbeddingConfig() {
+        ModelConfigEntity config = embeddingConfig(1024);
+        config.setId(6L);
+        config.setProviderCode("deepseek");
+        return config;
     }
 }

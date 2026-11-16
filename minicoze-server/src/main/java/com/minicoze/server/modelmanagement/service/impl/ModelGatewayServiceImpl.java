@@ -62,6 +62,7 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
                 String.valueOf(config.getId()),
                 config.getModelName(),
                 config.getModelType(),
+                provider.getProtocol(),
                 baseUrl,
                 apiKey);
     }

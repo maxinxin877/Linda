@@ -47,7 +47,7 @@ class DevLlmConfigConditionalTest {
     /** 假装是基础 D 的 Bean */
     private static ModelConnectionAdapter realAdapterBean() {
         ModelGatewayService gateway = modelConfigId -> new ModelCredentialsVO(
-                String.valueOf(modelConfigId), "real-model", "chat",
+                String.valueOf(modelConfigId), "real-model", "chat", "openai",
                 "https://api.real.com/v1", "sk-real");
         return new ModelConnectionAdapter(providerOf(gateway));
     }

@@ -77,7 +77,7 @@ export default function ProvidersTab({ providers, loading, failed, reloadProvide
       render: (name: string, record) => (
         <Space direction="vertical" size={0}>
           <Space size={8}>
-            <ProviderLogo code={record.code} size={20} />
+            <ProviderLogo code={record.code} icon={record.icon} size={20} />
             <Typography.Text strong>{name}</Typography.Text>
           </Space>
           {record.description ? (

@@ -3,6 +3,7 @@ package com.minicoze.server.modelmanagement.service.impl;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -36,6 +37,8 @@ import com.minicoze.server.modelmanagement.vo.ModelProviderVO;
 public class ModelProviderServiceImpl implements ModelProviderService {
 
     private static final String DEFAULT_PROTOCOL = "openai";
+    /** 已支持的接入协议。新增协议时还要同步 ck_model_provider_protocol 与探活分支 */
+    private static final Set<String> ALLOWED_PROTOCOLS = Set.of("openai", "anthropic");
     private static final String STATUS_ACTIVE = "active";
 
     private final ModelProviderMapper modelProviderMapper;
@@ -82,10 +85,14 @@ public class ModelProviderServiceImpl implements ModelProviderService {
         if (protocol == null) {
             protocol = DEFAULT_PROTOCOL;
         }
-        if (!DEFAULT_PROTOCOL.equals(protocol)) {
-            // 业务规则 1：非 openai 协议一律拒绝入库
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "当前仅支持 openai 协议");
+        // 业务规则 1：协议必须落在已支持集合内。放开 anthropic 是因为二期要接
+        // Anthropic Messages（/messages + x-api-key + anthropic-version），
+        // 与 OpenAI 兼容协议在调用方式上完全不同，不能"存了当 openai 用"。
+        if (!ALLOWED_PROTOCOLS.contains(protocol.toLowerCase(Locale.ROOT))) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "仅支持 openai / anthropic 协议，当前为：" + protocol);
         }
+        protocol = protocol.toLowerCase(Locale.ROOT);
 
         String code = dto.code().trim().toLowerCase(Locale.ROOT);
         if (modelProviderMapper.countByCodeIncludeDeleted(code) > 0) {

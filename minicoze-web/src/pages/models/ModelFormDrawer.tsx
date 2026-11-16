@@ -201,15 +201,24 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
               label: item.status === 'active' ? item.name : `${item.name}（已停用）`
             }))}
             // 选中项与下拉项都带品牌徽标；label 保持字符串，搜索才能按名称过滤
+            // 图标优先用服务商自己上传的（icon 为 fileId），没有才回落内置品牌图
             labelRender={(option) => (
               <Space size={8}>
-                <ProviderLogo code={String(option.value ?? '')} size={18} />
+                <ProviderLogo
+                  code={String(option.value ?? '')}
+                  icon={providers.find((item) => item.code === option.value)?.icon}
+                  size={18}
+                />
                 <span>{option.label}</span>
               </Space>
             )}
             optionRender={(option) => (
               <Space size={8}>
-                <ProviderLogo code={String(option.value ?? '')} size={20} />
+                <ProviderLogo
+                  code={String(option.value ?? '')}
+                  icon={providers.find((item) => item.code === option.value)?.icon}
+                  size={20}
+                />
                 <span>{option.label}</span>
               </Space>
             )}

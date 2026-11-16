@@ -52,6 +52,10 @@ public class ModelProbeServiceImpl implements ModelProbeService {
 
     private static final String TYPE_EMBEDDING = "embedding";
     private static final String TYPE_VIDEO = "video";
+    /** 服务商协议：anthropic = Anthropic Messages，其余一律按 OpenAI 兼容处理 */
+    private static final String PROTOCOL_ANTHROPIC = "anthropic";
+    /** Anthropic 要求显式版本头，2023-06-01 是当前稳定版本 */
+    private static final String ANTHROPIC_VERSION = "2023-06-01";
     private static final String PROBE_INPUT = "ping";
 
     private static final String REASON_OK = "OK";
@@ -128,6 +132,14 @@ public class ModelProbeServiceImpl implements ModelProbeService {
                     "视频生成走异步任务接口，暂不支持一键探活", 0L, null);
         }
 
+        // Anthropic 协议没有 embeddings 接口（向量化得走 Voyage 之类），
+        // 这种组合探活一定失败，直接给结论，省一次必然 404 的上游调用
+        boolean anthropic = PROTOCOL_ANTHROPIC.equalsIgnoreCase(provider.getProtocol());
+        if (anthropic && TYPE_EMBEDDING.equals(config.getModelType())) {
+            return build(config, provider, false, REASON_UNSUPPORTED,
+                    "Anthropic 协议不提供向量化接口，Embedding 模型请改用 OpenAI 兼容服务商", 0L, null);
+        }
+
         String apiKey;
         try {
             apiKey = apiKeyCryptoService.decrypt(config.getApiKeyCipher(), config.getApiKeyIv());
@@ -140,13 +152,19 @@ public class ModelProbeServiceImpl implements ModelProbeService {
         String baseUrl = resolveBaseUrl(config, provider);
         long startedAt = System.currentTimeMillis();
         try {
-            JsonNode body = TYPE_EMBEDDING.equals(config.getModelType())
-                    ? callEmbeddings(baseUrl, apiKey, config)
-                    : callChat(baseUrl, apiKey, config);
+            JsonNode body;
+            Outcome outcome;
+            if (TYPE_EMBEDDING.equals(config.getModelType())) {
+                body = callEmbeddings(baseUrl, apiKey, config);
+                outcome = validateEmbedding(body, config);
+            } else if (anthropic) {
+                body = callAnthropic(baseUrl, apiKey, config);
+                outcome = validateAnthropicChat(body);
+            } else {
+                body = callChat(baseUrl, apiKey, config);
+                outcome = validateChat(body);
+            }
             long latency = System.currentTimeMillis() - startedAt;
-            Outcome outcome = TYPE_EMBEDDING.equals(config.getModelType())
-                    ? validateEmbedding(body, config)
-                    : validateChat(body);
             log.info("[model-probe] id={} type={} ok={} reason={} latency={}ms",
                     modelConfigId, config.getModelType(), outcome.ok(), outcome.reason(), latency);
             return build(config, provider, outcome.ok(), outcome.reason(),
@@ -184,6 +202,20 @@ public class ModelProbeServiceImpl implements ModelProbeService {
         return post(baseUrl + "/chat/completions", apiKey, body);
     }
 
+    /**
+     * Anthropic Messages 探活：与 OpenAI 兼容协议是两套东西。
+     * - 路径 {@code /messages}（baseUrl 需含版本段，如 https://api.anthropic.com/v1）
+     * - 鉴权用 {@code x-api-key}，不是 Authorization: Bearer
+     * - 必须带 {@code anthropic-version}；{@code max_tokens} 也是必填
+     */
+    private JsonNode callAnthropic(String baseUrl, String apiKey, ModelConfigEntity config) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", config.getModelName());
+        body.put("max_tokens", 1);
+        body.put("messages", List.of(Map.of("role", "user", "content", PROBE_INPUT)));
+        return postAnthropic(baseUrl + "/messages", apiKey, body);
+    }
+
     private JsonNode callEmbeddings(String baseUrl, String apiKey, ModelConfigEntity config) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", config.getModelName());
@@ -214,6 +246,20 @@ public class ModelProbeServiceImpl implements ModelProbeService {
     // 结果判定
     // ------------------------------------------------------------------
 
+    private JsonNode postAnthropic(String url, String apiKey, Map<String, Object> body) {
+        RestClient.RequestBodySpec spec = probeClient.post()
+                .uri(URI.create(url))
+                .header("x-api-key", apiKey)
+                .header("anthropic-version", ANTHROPIC_VERSION)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON);
+        String traceId = TraceIdContext.get();
+        if (traceId != null && !traceId.isBlank()) {
+            spec = spec.header(TraceConstants.HEADER, traceId);
+        }
+        return spec.body(body).retrieve().body(JsonNode.class);
+    }
+
     private static Outcome validateChat(JsonNode body) {
         if (body == null) {
             return Outcome.fail(REASON_BAD_RESPONSE, "上游返回为空");
@@ -221,6 +267,18 @@ public class ModelProbeServiceImpl implements ModelProbeService {
         JsonNode choices = body.path("choices");
         if (!choices.isArray() || choices.isEmpty()) {
             return Outcome.fail(REASON_BAD_RESPONSE, "上游响应缺少 choices");
+        }
+        return Outcome.success();
+    }
+
+    /** Anthropic 的响应结构是 {@code content[]}（可能有 thinking / text 多个块），没有 choices */
+    private static Outcome validateAnthropicChat(JsonNode body) {
+        if (body == null) {
+            return Outcome.fail(REASON_BAD_RESPONSE, "上游返回为空");
+        }
+        JsonNode content = body.path("content");
+        if (!content.isArray() || content.isEmpty()) {
+            return Outcome.fail(REASON_BAD_RESPONSE, "上游响应缺少 content");
         }
         return Outcome.success();
     }
