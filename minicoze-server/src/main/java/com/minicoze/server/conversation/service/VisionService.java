@@ -1,0 +1,34 @@
+package com.minicoze.server.conversation.service;
+
+/**
+ * 图片内容理解：把一张图片转成文字描述。
+ *
+ * 为什么需要它：主对话链路只认文本（{@code AgentMessage.content} 是字符串），
+ * 而视觉模型能读懂图片。本服务是两者之间的桥 —— 图片进来，文字描述出去，
+ * 之后走的就是普通文本链路，对话核心一行不用改。
+ *
+ * 设计取舍：
+ * - 失败一律返回 null，绝不抛。视觉理解是增强能力，不能因为它把整轮对话挂掉。
+ *   与 {@code ContextCompressionService} 同一口径。
+ * - 只描述内容，不做问答。用户的具体问题由主模型在这段描述上继续推理，
+ *   把两者混在一起会让「同一张图 + 不同问法」无法复用。
+ */
+public interface VisionService {
+
+    /**
+     * 描述图片内容。
+     *
+     * @param imageBytes 图片原始字节
+     * @param mimeType   如 image/png、image/jpeg
+     * @param traceId    仅用于日志，便于把一次视觉调用与整轮链路对上
+     * @return 中文描述；未配置视觉模型、调用失败、超时一律返回 null
+     */
+    String describe(byte[] imageBytes, String mimeType, String traceId);
+
+    /**
+     * 视觉能力是否可用。
+     *
+     * 未配置 VISION_API_KEY 时返回 false，调用方据此跳过图片处理而不用真的去调一次。
+     */
+    boolean available();
+}

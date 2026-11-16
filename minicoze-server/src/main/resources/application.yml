@@ -173,6 +173,22 @@ minicoze:
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT:3000}
     read-timeout-ms: ${AI_READ_TIMEOUT:60000}
+  # 视觉理解（对话图片上传）：把图片转成文字描述，再走普通文本链路。
+  #
+  # 为什么用 GLM-4.6V-FlashX 而不用免费的 GLM-4.6V-Flash：
+  # 2026-11-15 实测免费档连续 4 次返回 1305「访问量过大」（同一时间免费文本模型也如此），
+  # 用户白天传图正好撞高峰会随机失败。FlashX 输入 0.15 元/M，
+  # 实测一张 400x200 图片仅 117 prompt tokens，单张约 0.0001 元，成本可忽略。
+  #
+  # 🔴 模型名必须精确写 glm-4.6v-flashx：实测 glm-4.6v-flash-x 返回 1211 模型不存在。
+  # 未配置 api-key 时该能力自动关闭，图片不会被理解但对话照常进行。
+  vision:
+    api-key: ${VISION_API_KEY:}
+    base-url: ${VISION_BASE_URL:https://open.bigmodel.cn/api/paas/v4}
+    model: ${VISION_MODEL:glm-4.6v-flashx}
+    # 超时必须给：视觉模型卡住时会把对话线程一起挂住，
+    # 表现为「发完消息页面一直转圈」，比报错更难排查
+    timeout-ms: ${VISION_TIMEOUT_MS:15000}
   # 模型管理（基础D）专用 HTTP 客户端。
   # 🔴 禁止复用 aiRestClient（其 base-url 指向 Python AI 服务）
   # 🔴 配置键前缀必须是 model-service 而不是 model：
