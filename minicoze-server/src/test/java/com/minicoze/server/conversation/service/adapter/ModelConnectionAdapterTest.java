@@ -155,7 +155,7 @@ class ModelConnectionAdapterTest {
     @DisplayName("基础 D 的凭据必须原样装进 AgentConfig（baseUrl / apiKey / modelName）")
     void credentialsAreWiredIntoAgentConfig() {
         GatewayStub gateway = GatewayStub.returning(new ModelCredentialsVO(
-                "1900000000000002001", "deepseek-chat",
+                "1900000000000002001", "deepseek-chat", "chat",
                 "https://api.deepseek.com/v1", "sk-real-key-from-D"));
 
         AgentConfigServiceImpl service = serviceWith(gateway);
@@ -175,7 +175,7 @@ class ModelConnectionAdapterTest {
     @DisplayName("A 侧 modelName 非空时以 A 为准（它要落 agent_trace）")
     void agentModelNameWinsOverGateway() {
         GatewayStub gateway = GatewayStub.returning(new ModelCredentialsVO(
-                "1", "model-from-D", "https://api.example.com/v1", "sk-x"));
+                "1", "model-from-D", "chat", "https://api.example.com/v1", "sk-x"));
 
         AgentInfo info = new AgentInfo(
                 7L, "p", 1L, "deepseek", "model-from-A",
@@ -210,7 +210,7 @@ class ModelConnectionAdapterTest {
     @DisplayName("modelConfigId 为 null 返回 null（草稿态合法，不是错误）")
     void nullModelConfigIdYieldsNullWithoutError() {
         GatewayStub gateway = GatewayStub.returning(new ModelCredentialsVO(
-                "1", "m", "u", "k"));
+                "1", "m", "chat", "u", "k"));
 
         AgentConfigServiceImpl service = serviceWith(gateway);
         AgentRuntimeContextOf ctx = new AgentRuntimeContextOf(
@@ -226,7 +226,7 @@ class ModelConnectionAdapterTest {
     @DisplayName("适配器自身对 null id 直接返回 null（不依赖上层判空）")
     void adapterReturnsNullForNullId() {
         GatewayStub gateway = GatewayStub.returning(new ModelCredentialsVO(
-                "1", "m", "u", "k"));
+                "1", "m", "chat", "u", "k"));
 
         ModelConnectionAdapter adapter = adapterWith(gateway);
 
@@ -254,7 +254,7 @@ class ModelConnectionAdapterTest {
     @DisplayName("适配器把 VO 转成端口的 ModelConnection，字段不串位")
     void adapterMapsFieldsInOrder() {
         GatewayStub gateway = GatewayStub.returning(new ModelCredentialsVO(
-                "1900000000000002001", "qwen-plus",
+                "1900000000000002001", "qwen-plus", "chat",
                 "https://dashscope.aliyuncs.com/compatible-mode/v1", "sk-abc"));
 
         ModelConnectionProvider.ModelConnection conn =

@@ -61,6 +61,7 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
         return new ModelCredentialsVO(
                 String.valueOf(config.getId()),
                 config.getModelName(),
+                config.getModelType(),
                 baseUrl,
                 apiKey);
     }
