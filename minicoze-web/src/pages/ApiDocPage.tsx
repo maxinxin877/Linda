@@ -1,38 +1,55 @@
-// minicoze-web/src/pages/ApiDocPage.tsx
-// 对外 API 文档页：给调用方读的文档站，不是内部调试台。
+﻿// minicoze-web/src/pages/ApiDocPage.tsx
+// 开放平台 API 文档：对外调用方看的文档站。
 //
-// 与 Knife4j（/api/doc.html）的分工：
-//   本页 = 使用者视角：怎么拿 Key、怎么发第一个请求、参数与返回长什么样、错误码是什么
-//   Knife4j = 开发者视角：自测与联调，右上角「在线调试」跳过去
+// 版式对标 DeepSeek 的 API 文档站：顶部横幅 + 左侧二级导航 + 正文 + 右侧本页目录，
+// 右上角带搜索、复制 Markdown、语言切换。
+//
+// 为什么不再引 Knife4j：Knife4j 是给内部开发自测的 Swagger 页，
+// 路径参数都写死在框架里，外部调用方看不懂也不需要。文档归文档，调试归调试
+// （调试在「API 试用」页，平台内的原生 HTTP 调试器）。
 //
 // 遵循《MiniCoze UI 设计规范》：颜色、圆角、间距一律取 theme token，不写死。
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Space, Table, Tag, Typography, theme } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Input, Space, Table, Tag, Typography, theme } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ApiOutlined,
-  BugOutlined,
   CodeOutlined,
-  KeyOutlined,
+  CopyOutlined,
   RocketOutlined,
+  SearchOutlined,
   ThunderboltOutlined,
   WarningOutlined
 } from '@ant-design/icons';
 
 const { Title, Paragraph, Text } = Typography;
 
-/** 左侧导航；顺序即阅读顺序 */
-const NAV = [
-  { id: 'quickstart', label: '快速开始' },
-  { id: 'auth', label: '鉴权' },
-  { id: 'agent', label: 'Agent 调用' },
-  { id: 'sse', label: 'SSE 事件' },
-  { id: 'keys', label: 'API Key 管理' },
-  { id: 'sdk', label: 'Java SDK' },
-  { id: 'errors', label: '错误码与限流' }
-] as const;
-
 const BASE_URL = 'http://localhost:8080/api';
+
+/** 文档里出现的全部小节，按阅读顺序 */
+interface DocSection {
+  id: string;
+  title: string;
+  titleEn: string;
+  /** 左侧导航里归属的一级分组 */
+  group: string;
+  groupEn: string;
+}
+
+const SECTIONS: DocSection[] = [
+  { id: 'quickstart', title: '首次调用 API', titleEn: 'First API call', group: '快速开始', groupEn: 'Quickstart' },
+  { id: 'clients', title: '接入方式', titleEn: 'Client libraries', group: '快速开始', groupEn: 'Quickstart' },
+  { id: 'auth', title: '鉴权', titleEn: 'Authentication', group: 'API 指南', groupEn: 'API guide' },
+  { id: 'base', title: '基础信息', titleEn: 'Base URL', group: 'API 指南', groupEn: 'API guide' },
+  { id: 'agent-tools', title: '接入 Agent 工具', titleEn: 'Agent tools', group: 'API 指南', groupEn: 'API guide' },
+  { id: 'run', title: '同步调用', titleEn: 'Create a run', group: 'API 文档', groupEn: 'API reference' },
+  { id: 'stream', title: '流式调用', titleEn: 'Stream a run', group: 'API 文档', groupEn: 'API reference' },
+  { id: 'sse', title: 'SSE 事件', titleEn: 'SSE events', group: 'API 文档', groupEn: 'API reference' },
+  { id: 'errors', title: '错误码', titleEn: 'Error codes', group: '错误码', groupEn: 'Errors' },
+  { id: 'ratelimit', title: '限速规则', titleEn: 'Rate limits', group: '限速规则', groupEn: 'Rate limits' },
+  { id: 'usage', title: '用量统计', titleEn: 'Usage', group: '用量统计', groupEn: 'Usage' },
+  { id: 'pricing', title: '模型价格', titleEn: 'Pricing', group: '模型价格', groupEn: 'Pricing' }
+];
 
 /** 代码块：等宽字体 + 一键复制 */
 function CodeBlock({ code, caption }: { code: string; caption?: string }) {
@@ -88,6 +105,32 @@ function CodeBlock({ code, caption }: { code: string; caption?: string }) {
   );
 }
 
+/** 多语言示例：顶部 tab 切换 curl / Python / Node.js / Java */
+function MultiCodeBlock({ items }: { items: { lang: string; code: string }[] }) {
+  const { token } = theme.useToken();
+  const [active, setActive] = useState(items[0]?.lang ?? '');
+  const current = items.find((i) => i.lang === active) ?? items[0];
+
+  return (
+    <div style={{ margin: `${token.marginXS}px 0 ${token.marginMD}px` }}>
+      <Space size={0} style={{ marginBottom: 6 }}>
+        {items.map((item) => (
+          <Button
+            key={item.lang}
+            size="small"
+            type={item.lang === active ? 'primary' : 'text'}
+            onClick={() => setActive(item.lang)}
+            style={{ borderRadius: 0 }}
+          >
+            {item.lang}
+          </Button>
+        ))}
+      </Space>
+      {current && <CodeBlock code={current.code} />}
+    </div>
+  );
+}
+
 /** 参数表 */
 interface ParamRow {
   name: string;
@@ -98,9 +141,9 @@ interface ParamRow {
 
 function ParamTable({ rows }: { rows: ParamRow[] }) {
   const columns: ColumnsType<ParamRow> = [
-    { title: '参数', dataIndex: 'name', width: 150 },
+    { title: '参数', dataIndex: 'name', width: 160 },
     { title: '类型', dataIndex: 'type', width: 110 },
-    { title: '必填', dataIndex: 'required', width: 70 },
+    { title: '必填', dataIndex: 'required', width: 80 },
     { title: '说明', dataIndex: 'desc' }
   ];
   return (
@@ -117,17 +160,23 @@ function ParamTable({ rows }: { rows: ParamRow[] }) {
 }
 
 /** 接口标题行：方法 + 路径 */
-function Endpoint({ method, path }: { method: string; path: string }) {
+function Endpoint({ method, path, note }: { method: string; path: string; note?: string }) {
   const { token } = theme.useToken();
-  const color = method === 'GET' ? token.colorInfo : method === 'DELETE' ? token.colorError : token.colorSuccess;
+  const color =
+    method === 'GET' ? token.colorInfo : method === 'DELETE' ? token.colorError : token.colorSuccess;
   return (
-    <Space size={8} style={{ marginBottom: token.marginXS }}>
+    <Space size={8} wrap style={{ marginBottom: token.marginXS }}>
       <Tag color={color} style={{ fontFamily: 'monospace', fontWeight: 600 }}>
         {method}
       </Tag>
       <Text code style={{ fontSize: token.fontSize }}>
         {path}
       </Text>
+      {note && (
+        <Tag color="warning" style={{ fontWeight: 400 }}>
+          {note}
+        </Tag>
+      )}
     </Space>
   );
 }
@@ -158,178 +207,219 @@ function Section({
   );
 }
 
-export default function ApiDocPage() {
-  const { token } = theme.useToken();
-  const [active, setActive] = useState<string>(NAV[0].id);
-  const contentRef = useRef<HTMLDivElement>(null);
+/**
+ * 「复制 Markdown」按钮复制的内容。
+ *
+ * 与页面上的 React 渲染是两份独立文本：前者是给编辑器与 LLM 用的纯文本，
+ * 后者是给人看的排版版本。改动接口时两处都要同步。
+ */
+const DOC_MARKDOWN = `# 开放 API 文档
 
-  // 滚动跟随：哪个章节的上边缘越过滚动容器顶部，就算当前章节。
-  // 监听的是内容区自己的滚动事件 —— 整页滚动时左侧导航会跟着窗口跑，
-  // 滑到底部还会被父容器一起带走，看起来像「菜单不见了」。
-  useEffect(() => {
-    const container = contentRef.current;
-    if (!container) {
-      return;
-    }
-    const onScroll = () => {
-      let current = NAV[0].id as string;
-      const containerTop = container.getBoundingClientRect().top;
-      for (const item of NAV) {
-        const el = document.getElementById(item.id);
-        if (el && el.getBoundingClientRect().top - containerTop <= 24) {
-          current = item.id;
-        }
-      }
-      setActive(current);
-    };
-    onScroll();
-    container.addEventListener('scroll', onScroll, { passive: true });
-    return () => container.removeEventListener('scroll', onScroll);
-  }, []);
+通过 HTTP 或 SDK 调用已发布的智能体，支持同步返回与流式输出。
 
-  const jump = (id: string) => {
-    const container = contentRef.current;
-    const el = document.getElementById(id);
-    if (!container || !el) {
-      return;
-    }
-    // 在内容区内滚动，而不是整页滚：scrollIntoView 会连带把外层窗口一起滚。
-    // 用两个 rect 的差值算相对位置，比 offsetTop 可靠（offsetParent 不确定）
-    const delta = el.getBoundingClientRect().top - container.getBoundingClientRect().top;
-    container.scrollTo({ top: container.scrollTop + delta - 12, behavior: 'smooth' });
-  };
+## 首次调用 API
 
-  const runParams = useMemo<ParamRow[]>(
-    () => [
-      { name: 'messages', type: 'array', required: '是', desc: '对话消息数组，最多 50 条（含 system），总字符不超过 32000' },
-      { name: 'messages[].role', type: 'string', required: '是', desc: 'user / assistant / system' },
-      { name: 'messages[].content', type: 'string', required: '是', desc: '消息正文' },
-      { name: 'stream', type: 'boolean', required: '否', desc: '保留字段，/run 与 /stream 由路径区分，传了也不生效' },
-      { name: 'maxTokens', type: 'integer', required: '否', desc: '本次回复的最大 token 数' },
-      { name: 'agentId', type: 'path', required: '是', desc: '智能体 ID，必须是数字；非数字返回 40000' }
-    ],
-    []
-  );
+1. 在「API Key」页创建 Key，绑定一个已发布的智能体，复制明文（只显示一次）。
+2. 发第一个请求：
 
-  const errorRows: ParamRow[] = [
-    { name: '40000', type: '参数校验失败', required: 'HTTP 200', desc: 'messages 超 50 条、内容超 32000 字符、agentId 非数字。注意：HTTP 状态是 200，必须先判 body.code' },
-    { name: '40100', type: '缺少或格式错误', required: 'HTTP 401', desc: '没有 Authorization 头，或不是 Bearer sk-xxx 格式' },
-    { name: '40101', type: 'Key 无效或已撤销', required: 'HTTP 401', desc: '查不到这把 Key，或它已被撤销。两种情况不给区分，避免探测' },
-    { name: '40400', type: '资源不存在', required: 'HTTP 404', desc: 'Agent 不存在，或 Key 不属于当前用户' },
-    { name: '42900', type: '超出限流', required: 'HTTP 429', desc: 'QPS 或日配额超限，响应头带 Retry-After（建议重试的秒数）' },
-    { name: '50201', type: 'Agent 服务不可用', required: 'HTTP 502', desc: '上游故障，可重试' },
-    { name: '50401', type: 'Agent 服务超时', required: 'HTTP 504', desc: '上游 60 秒未返回完整结果，可重试' },
-    { name: '50000', type: '服务内部错误', required: 'HTTP 500', desc: '未预期的异常，带 traceId 提交问题' }
-  ];
-
-  const keyApiRows: ParamRow[] = [
-    { name: 'GET /v1/api-keys', type: '列表', required: 'page, pageSize', desc: '分页查询（pageSize 上限 100）。已撤销的 Key 不在列表里' },
-    { name: 'POST /v1/api-keys', type: '创建', required: 'name', desc: '明文只在本次响应返回一次。可带 Idempotency-Key 头做重放保护' },
-    { name: 'GET /v1/api-keys/{id}', type: '详情', required: 'id', desc: '脱敏详情，不含明文' },
-    { name: 'PATCH /v1/api-keys/{id}', type: '改名/改配额', required: 'id', desc: '只更新传入的字段，不传的保持不变' },
-    { name: 'DELETE /v1/api-keys/{id}', type: '撤销', required: 'id', desc: '立即失效且不可逆，撤销后不再出现在列表里' },
-    { name: 'POST /v1/api-keys/{id}/rotate', type: '轮换', required: 'id', desc: '生成新明文，旧 Key 立即失效' }
-  ];
-
-  const navStyle = (id: string): React.CSSProperties => ({
-    display: 'block',
-    padding: '6px 12px',
-    marginBottom: 2,
-    borderRadius: token.borderRadius,
-    cursor: 'pointer',
-    fontSize: token.fontSizeSM,
-    color: active === id ? token.colorPrimary : token.colorTextSecondary,
-    background: active === id ? token.colorPrimaryBg : 'transparent',
-    borderLeft: `2px solid ${active === id ? token.colorPrimary : 'transparent'}`
-  });
-
-  return (
-    <div>
-      {/* 页头 */}
-      <div style={{ marginBottom: token.marginLG }}>
-        <Space align="center" size={8} style={{ marginBottom: 4 }}>
-          <ApiOutlined style={{ fontSize: token.fontSizeHeading4, color: token.colorPrimary }} />
-          <Title level={4} style={{ margin: 0 }}>
-            API 文档
-          </Title>
-          <Button
-            type="link"
-            size="small"
-            icon={<BugOutlined />}
-            onClick={() => window.open('/api/doc.html', '_blank', 'noopener')}
-          >
-            在线调试
-          </Button>
-        </Space>
-        <Paragraph type="secondary" style={{ margin: 0 }}>
-          通过 HTTP 或 Java SDK 调用已发布的智能体，支持同步返回与流式输出，回答可带知识库引用与工具调用记录。
-        </Paragraph>
-      </div>
-
-      {/* 文档区固定高度、内部各自滚动：左侧导航常驻，右侧正文独立滚动 */}
-      <div
-        style={{
-          display: 'flex',
-          gap: token.marginXL,
-          alignItems: 'stretch',
-          height: 'calc(100vh - 190px)',
-          minHeight: 420
-        }}
-      >
-        {/* 左侧导航（不随正文滚动） */}
-        <nav
-          style={{
-            width: 168,
-            flex: '0 0 auto',
-            height: '100%',
-            overflowY: 'auto',
-            borderRight: `1px solid ${token.colorBorderSecondary}`,
-            paddingRight: token.paddingXS
-          }}
-        >
-          {NAV.map((item) => (
-            <a key={item.id} style={navStyle(item.id)} onClick={() => jump(item.id)}>
-              {item.label}
-            </a>
-          ))}
-        </nav>
-
-        {/* 正文（自己的滚动容器，宽度占满，与其他页面一致） */}
-        <div
-          ref={contentRef}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            height: '100%',
-            overflowY: 'auto',
-            paddingRight: token.paddingSM
-          }}
-        >
-          <Section id="quickstart" title="快速开始" icon={<RocketOutlined />}>
-            <Paragraph>
-              两步就能发起第一次调用：先在
-              <Text strong> 「API Key」 </Text>
-              页创建一把 Key，然后按下面的示例发请求。
-            </Paragraph>
-
-            <Title level={5}>1. 获取 API Key</Title>
-            <Paragraph>
-              进入 <Text code>/app/keys</Text> → 点「新建 Key」→ 复制弹窗里的明文。
-              <Text type="danger"> 明文只显示这一次 </Text>
-              ，关闭后无法再次查看；丢了只能轮换。
-            </Paragraph>
-
-            <Title level={5}>2. 发第一个请求</Title>
-            <CodeBlock
-              caption="curl"
-              code={`curl -X POST '${BASE_URL}/v1/agents/{agentId}/run' \\
+\`\`\`bash
+curl -X POST 'http://localhost:8080/api/v1/agents/run' \\
   -H "Authorization: Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \\
   -H "Content-Type: application/json" \\
-  -d '{"messages":[{"role":"user","content":"你们的退货政策是什么"}]}'`}
-            />
-            <CodeBlock
-              caption="返回（data 里是结果，code 为 0 表示成功）"
-              code={`{
+  -d '{"messages":[{"role":"user","content":"你们的退货政策是什么"}]}'
+\`\`\`
+
+返回 \`{code, message, data, traceId}\`，code 为 0 表示成功。
+data 里含 content、references、toolCalls、usage。
+
+## 鉴权
+
+\`\`\`
+Authorization: Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+\`\`\`
+
+sk- 加 32 位字符，Bearer 后有一个空格。明文只在创建或轮换时返回一次。
+
+## 同步调用
+
+POST /v1/agents/run —— 智能体由 Key 的绑定关系决定，地址不带 agentId。
+
+请求参数：
+- messages: array，必填，最多 50 条（含 system），总字符不超过 32000
+- messages[].role: string，必填，user / assistant / system
+- messages[].content: string，必填，消息正文
+- maxTokens: integer，选填
+- temperature: number，选填
+
+老地址 POST /v1/agents/{agentId}/run 仍然可用。
+
+## 流式调用
+
+POST /v1/agents/stream —— SSE 逐帧推送，请求体与同步调用一致。
+
+帧类型：start / token / tool_call / tool_result / reference / done / error。
+收到 done 才算成功；上游超时是静默断连，不会有 error 帧。
+
+## 错误码
+
+- 40000 参数校验失败（HTTP 400）
+- 40100 缺少或格式错误（HTTP 401）
+- 40101 Key 无效或已撤销（HTTP 401）
+- 40400 资源不存在或无权访问（HTTP 404）
+- 42900 超出限流（HTTP 429，附 Retry-After）
+- 50201 Agent 服务不可用（HTTP 502）
+- 50401 Agent 服务超时（HTTP 504）
+- 50000 服务内部错误（HTTP 500）
+
+## 限速规则
+
+- qps_limit：每秒请求上限，默认 10。超限 Retry-After 为 1
+- daily_limit：每日调用量上限，默认 1000。超限 Retry-After 是距次日零点的秒数
+
+## 用量统计
+
+usage.totalTokens / usage.ttftMs / usage.durationMs / requestId / traceId。
+每次调用都会落账本，可按 Key 查看累计用量。
+
+## 模型价格
+
+按模型服务商的价格计费，以对应服务商官方定价为准。平台不加价，
+响应里不返回金额，按 usage 的 token 数自行核算。
+`;
+
+const RUN_PARAMS: ParamRow[] = [
+  { name: 'messages', type: 'array', required: '是', desc: '对话消息数组，最多 50 条（含 system），总字符不超过 32000' },
+  { name: 'messages[].role', type: 'string', required: '是', desc: 'user / assistant / system' },
+  { name: 'messages[].content', type: 'string', required: '是', desc: '消息正文' },
+  { name: 'maxTokens', type: 'integer', required: '否', desc: '本次回复的最大 token 数' },
+  { name: 'temperature', type: 'number', required: '否', desc: '采样温度' },
+  { name: 'stream', type: 'boolean', required: '否', desc: '保留字段；/run 与 /stream 由路径区分，传了也不生效' }
+];
+
+const ERROR_ROWS: ParamRow[] = [
+  { name: '40000', type: '参数校验失败', required: 'HTTP 400', desc: 'messages 超 50 条、内容超 32000 字符、agentId 非数字、请求体不是合法 JSON' },
+  { name: '40100', type: '缺少或格式错误', required: 'HTTP 401', desc: '没有 Authorization 头，或不是 Bearer sk-xxx 格式' },
+  { name: '40101', type: 'Key 无效或已撤销', required: 'HTTP 401', desc: '查不到这把 Key，或它已被撤销。两种情况不给区分，避免探测' },
+  { name: '40400', type: '资源不存在', required: 'HTTP 404', desc: '智能体不存在，或该 API Key 无权访问它' },
+  { name: '42900', type: '超出限流', required: 'HTTP 429', desc: 'QPS 或日配额超限，响应头带 Retry-After（建议重试的秒数）' },
+  { name: '50201', type: 'Agent 服务不可用', required: 'HTTP 502', desc: '上游故障，可重试' },
+  { name: '50401', type: 'Agent 服务超时', required: 'HTTP 504', desc: '上游 60 秒未返回完整结果，可重试' },
+  { name: '50000', type: '服务内部错误', required: 'HTTP 500', desc: '未预期的异常，带 traceId 提交问题' }
+];
+
+const SSE_ROWS: ParamRow[] = [
+  { name: 'start', type: '首帧', required: '', desc: '链路已建立，带 traceId' },
+  { name: 'token', type: '正文', required: '', desc: '增量文本，按序拼接即得完整回答。思维链不会出现在这里' },
+  { name: 'tool_call', type: '工具', required: '', desc: '开始调用某个工具' },
+  { name: 'tool_result', type: '工具', required: '', desc: '工具返回，按 toolCallId 与上一条配对' },
+  { name: 'reference', type: '引用', required: '', desc: '命中的知识库片段' },
+  { name: 'done', type: '结束', required: '', desc: '正常结束，带 token 用量与耗时' },
+  { name: 'error', type: '结束', required: '', desc: '异常结束，data 里带 code 与 message' }
+];
+
+const CURL_RUN = `curl -X POST '${BASE_URL}/v1/agents/run' \\
+  -H "Authorization: Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \\
+  -H "Content-Type: application/json" \\
+  -d '{"messages":[{"role":"user","content":"你们的退货政策是什么"}]}'`;
+
+const PYTHON_RUN = `import requests
+
+response = requests.post(
+    "http://localhost:8080/api/v1/agents/run",
+    headers={
+        "Authorization": "Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "Content-Type": "application/json",
+    },
+    json={"messages": [{"role": "user", "content": "你们的退货政策是什么"}]},
+    timeout=120,
+)
+
+data = response.json()["data"]
+print(data["content"])
+for ref in data.get("references", []):
+    print(f"[{ref['score']:.4f}] {ref['docName']}")`;
+
+const NODE_RUN = `const res = await fetch('http://localhost:8080/api/v1/agents/run', {
+  method: 'POST',
+  headers: {
+    Authorization: 'Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    messages: [{ role: 'user', content: '你们的退货政策是什么' }]
+  })
+});
+
+const body = await res.json();
+console.log(body.data.content);
+(body.data.references ?? []).forEach((r) =>
+  console.log(\`[\${r.score.toFixed(4)}] \${r.docName}\`)
+);`;
+
+const JAVA_RUN = `MinicozeClient client = MinicozeClient.builder()
+    .baseUrl("http://localhost:8080/api")
+    .apiKey(System.getenv("MINICOZE_API_KEY"))
+    .build();
+
+RunResponse resp = client.run(RunRequest.of("你们的退货政策是什么"));
+System.out.println(resp.content());
+resp.references().forEach(r -> System.out.println(r.score() + " " + r.docName()));`;
+
+const CURL_STREAM = `curl -N -X POST '${BASE_URL}/v1/agents/stream' \\
+  -H "Authorization: Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \\
+  -H "Content-Type: application/json" \\
+  -H "Accept: text/event-stream" \\
+  -d '{"messages":[{"role":"user","content":"你们的退货政策是什么"}]}'`;
+
+const PYTHON_STREAM = `import requests
+
+with requests.post(
+    "http://localhost:8080/api/v1/agents/stream",
+    headers={
+        "Authorization": "Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "Accept": "text/event-stream",
+    },
+    json={"messages": [{"role": "user", "content": "你们的退货政策是什么"}]},
+    stream=True,
+    timeout=300,
+) as response:
+    for line in response.iter_lines():
+        if line.startswith("data:"):
+            print(line[5:].strip())`;
+
+const NODE_STREAM = `const res = await fetch('http://localhost:8080/api/v1/agents/stream', {
+  method: 'POST',
+  headers: {
+    Authorization: 'Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+    Accept: 'text/event-stream',
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    messages: [{ role: 'user', content: '你们的退货政策是什么' }]
+  })
+});
+
+const reader = res.body.getReader();
+const decoder = new TextDecoder();
+while (true) {
+  const { done, value } = await reader.read();
+  if (done) break;
+  process.stdout.write(decoder.decode(value, { stream: true }));
+}`;
+
+const JAVA_STREAM = `client.stream(RunRequest.of("你好"), new StreamHandler() {
+    @Override public void onDelta(JsonNode data) {
+        System.out.print(data.path("delta").asText());
+    }
+    @Override public void onReference(JsonNode data) {
+        System.out.println("\\n[引用] " + data.path("docName").asText());
+    }
+    @Override public void onError(JsonNode data) {
+        System.err.println("失败 code=" + data.path("code").asInt());
+    }
+});`;
+
+const RESPONSE_SAMPLE = `{
   "code": 0,
   "message": "ok",
   "data": {
@@ -343,59 +433,9 @@ export default function ApiDocPage() {
     "requestId": "6fc5bb62c8e14b0c9a2f1d3e4b5a6c7d"
   },
   "traceId": "6fc5bb62c8e14b0c9a2f1d3e4b5a6c7d"
-}`}
-            />
-            <Alert
-              type="info"
-              showIcon
-              message="先判 code，再看 HTTP 状态码"
-              description="参数校验失败时 HTTP 是 200、code 是 40000。只看状态码会把失败当成成功。"
-            />
-          </Section>
+}`;
 
-          <Section id="auth" title="鉴权" icon={<KeyOutlined />}>
-            <Paragraph>
-              所有 <Text code>/v1/**</Text> 接口都需要在请求头里带 API Key：
-            </Paragraph>
-            <CodeBlock code={`Authorization: Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`} />
-            <Paragraph>
-              格式固定为 <Text code>sk-</Text> 加 32 位字符，<Text strong>Bearer 后面必须有一个空格</Text>。
-            </Paragraph>
-            <Alert
-              type="warning"
-              showIcon
-              message="明文只在创建或轮换时返回一次"
-              description="服务端只存哈希，无法反查。Key 泄漏时到「API Key」页点「轮换」，旧值立即失效。"
-            />
-          </Section>
-
-          <Section id="agent" title="Agent 调用" icon={<CodeOutlined />}>
-            <Endpoint method="POST" path="/v1/agents/{agentId}/run" />
-            <Paragraph>同步调用：服务端把整段回答流聚合完，一次性返回 JSON。适合后端服务直接调用。</Paragraph>
-            <ParamTable rows={runParams} />
-
-            <Endpoint method="POST" path="/v1/agents/{agentId}/stream" />
-            <Paragraph>
-              流式调用：以 SSE 逐帧推送，首字延迟明显低于同步调用。请求体与 <Text code>/run</Text> 完全一致。
-            </Paragraph>
-            <CodeBlock
-              caption="curl（-N 关闭缓冲，否则看不到流式效果）"
-              code={`curl -N -X POST '${BASE_URL}/v1/agents/{agentId}/stream' \\
-  -H "Authorization: Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \\
-  -H "Content-Type: application/json" \\
-  -H "Accept: text/event-stream" \\
-  -d '{"messages":[{"role":"user","content":"你们的退货政策是什么"}]}'`}
-            />
-          </Section>
-
-          <Section id="sse" title="SSE 事件" icon={<ThunderboltOutlined />}>
-            <Paragraph>
-              流以 <Text code>start</Text> 开始、以 <Text code>done</Text> 或{' '}
-              <Text code>error</Text> 结束。收到 <Text code>done</Text> 才算成功 ——
-              上游超时是静默断连，不会有 error 帧。
-            </Paragraph>
-            <CodeBlock
-              code={`event:start
+const SSE_SAMPLE = `event:start
 data:{"traceId":"...","messageId":null,"seq":1}
 
 event:token
@@ -411,130 +451,468 @@ event:reference
 data:{"index":0,"docName":"demo-refund.txt","chunkId":"1024","score":0.82,"snippet":null}
 
 event:done
-data:{"messageId":null,"promptTokens":812,"completionTokens":156,"totalTokens":968,"ttftMs":320,"durationMs":2100}`}
+data:{"messageId":null,"promptTokens":812,"completionTokens":156,"totalTokens":968,"ttftMs":320,"durationMs":2100}`;
+
+export default function ApiDocPage() {
+  const { token } = theme.useToken();
+  const [active, setActive] = useState<string>(SECTIONS[0].id);
+  const [lang, setLang] = useState<'zh' | 'en'>('zh');
+  const [keyword, setKeyword] = useState('');
+
+  /** 中文 or 英文标题 */
+  const t = (zh: string, en: string): string => (lang === 'zh' ? zh : en);
+
+  // 滚动跟随：整页滚动时，判断哪个章节是「当前正在看的那一节」。
+  // 监听 window 而不是某个内部容器：页面改成整页滚动后，
+  // 内部容器不再滚动，监听它会永远不触发。
+  useEffect(() => {
+    const onScroll = () => {
+      let current = SECTIONS[0].id as string;
+      for (const item of SECTIONS) {
+        const el = document.getElementById(item.id);
+        // 标题越过这条线就算进入该章节。
+        // 只按「标题在视口顶部之上」判断的话，滚到页面底部时
+        // 最后一节的标题还在屏幕中间，永远高亮不到。
+        if (el && el.getBoundingClientRect().top <= 100) {
+          current = item.id;
+        }
+      }
+      // 已经滚到底：最后一节就是当前节，不看它的标题位置
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
+        current = SECTIONS[SECTIONS.length - 1].id;
+      }
+      setActive(current);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const jump = (id: string) => {
+    const el = document.getElementById(id);
+    if (!el) {
+      return;
+    }
+    // 目标顶部离视口留 84px，避开吸顶的顶栏（60）与导航（72）
+    const top = el.getBoundingClientRect().top + window.scrollY - 84;
+    window.scrollTo({ top, behavior: 'smooth' });
+  };
+
+  /** 导航按关键词过滤（DeepSeek 文档站右上角那个搜索框） */
+  const visibleSections = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    if (!kw) {
+      return SECTIONS;
+    }
+    return SECTIONS.filter(
+      (s) =>
+        s.title.toLowerCase().includes(kw) ||
+        s.titleEn.toLowerCase().includes(kw) ||
+        s.group.toLowerCase().includes(kw) ||
+        s.groupEn.toLowerCase().includes(kw)
+    );
+  }, [keyword]);
+
+  /** 按分组整理导航 */
+  const groups = useMemo(() => {
+    const map = new Map<string, DocSection[]>();
+    for (const s of visibleSections) {
+      const list = map.get(s.group) ?? [];
+      list.push(s);
+      map.set(s.group, list);
+    }
+    return [...map.entries()];
+  }, [visibleSections]);
+
+  const copyMarkdown = async () => {
+    try {
+      await navigator.clipboard.writeText(DOC_MARKDOWN);
+    } catch {
+      // 剪贴板不可用时静默失败
+    }
+  };
+
+  const navLinkStyle = (id: string): React.CSSProperties => ({
+    display: 'block',
+    padding: '5px 10px',
+    marginBottom: 1,
+    borderRadius: token.borderRadius,
+    cursor: 'pointer',
+    fontSize: token.fontSizeSM,
+    color: active === id ? token.colorPrimary : token.colorTextSecondary,
+    background: active === id ? token.colorPrimaryBg : 'transparent',
+    borderLeft: `2px solid ${active === id ? token.colorPrimary : 'transparent'}`
+  });
+
+  return (
+    <div>
+      {/* 左侧导航内部可滚，但滚动条隐藏：屏幕矮时底部的章节项也得点得到，
+          页面上又不该出现一条竖条。 */}
+      <style>{`.doc-nav::-webkit-scrollbar { width: 0; height: 0; display: none; }`}</style>
+
+      {/* 标题区：与其他页面保持一致，不加额外底色 */}
+      <div style={{ marginBottom: token.marginMD }}>
+        <Space align="center" size={8} style={{ marginBottom: 4 }}>
+          <ApiOutlined style={{ fontSize: token.fontSizeHeading4, color: token.colorPrimary }} />
+          <Title level={4} style={{ margin: 0 }}>
+            {t('开放 API 文档', 'Open API Documentation')}
+          </Title>
+        </Space>
+        <Paragraph type="secondary" style={{ marginBottom: token.marginSM }}>
+          {t(
+            '通过 HTTP 或 SDK 调用已发布的智能体，支持同步返回与流式输出，回答可带知识库引用与工具调用记录。',
+            'Call published agents over HTTP or SDK, with synchronous or streaming responses, knowledge references and tool-call records.'
+          )}
+        </Paragraph>
+        <Space wrap>
+          <Input
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder={t('搜索文档内容', 'Search docs')}
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            style={{ width: 220 }}
+          />
+          <Button icon={<CopyOutlined />} onClick={() => void copyMarkdown()}>
+            {t('复制 Markdown', 'Copy Markdown')}
+          </Button>
+          <Button.Group size="small">
+            <Button type={lang === 'zh' ? 'primary' : 'default'} onClick={() => setLang('zh')}>
+              中文
+            </Button>
+            <Button type={lang === 'en' ? 'primary' : 'default'} onClick={() => setLang('en')}>
+              EN
+            </Button>
+          </Button.Group>
+        </Space>
+      </div>
+
+      {/* 三栏：整页滚动，导航吸顶跟随，不出现内部滚动条 */}
+      <div style={{ display: 'flex', gap: token.marginXL, alignItems: 'flex-start' }}>
+        {/* 左侧导航：分组 + 二级 */}
+        <nav
+          className="doc-nav"
+          style={{
+            width: 190,
+            flex: '0 0 auto',
+            // 吸顶跟随：顶栏 60px 高，导航停在它下面
+            position: 'sticky',
+            top: 72,
+            // 导航比视口高时（屏幕矮 / 分组多），底部的项会够不着点不到。
+            // 给个上限让它自己内部滚动，但滚动条藏起来 —— 页面上不出现竖条。
+            maxHeight: 'calc(100vh - 88px)',
+            overflowY: 'auto',
+            borderRight: `1px solid ${token.colorBorderSecondary}`,
+            paddingRight: token.paddingXS
+          }}
+        >
+          {groups.map(([group, items]) => (
+            <div key={group} style={{ marginBottom: token.marginSM }}>
+              <div
+                style={{
+                  fontSize: token.fontSizeSM,
+                  fontWeight: 600,
+                  color: token.colorText,
+                  padding: '4px 10px',
+                  marginBottom: 2
+                }}
+              >
+                {lang === 'zh' ? group : (items[0]?.groupEn ?? group)}
+              </div>
+              {items.map((item) => (
+                <a
+                  key={item.id}
+                  style={navLinkStyle(item.id)}
+                  onClick={() => jump(item.id)}
+                >
+                  {lang === 'zh' ? item.title : item.titleEn}
+                </a>
+              ))}
+            </div>
+          ))}
+          {groups.length === 0 && (
+            <Text type="secondary" style={{ padding: '0 10px' }}>
+              {t('没有匹配的章节', 'No matching section')}
+            </Text>
+          )}
+        </nav>
+
+        {/* 正文 */}
+        <div style={{ flex: 1, minWidth: 0, paddingRight: token.paddingSM }}>
+          <Section id="quickstart" title={t('首次调用 API', 'First API call')} icon={<RocketOutlined />}>
+            <Paragraph>
+              {t(
+                '两步就能发起第一次调用：先在「API Key」页创建一把 Key 并绑定智能体，然后按下面的示例发请求。',
+                'Two steps: create an API key bound to a published agent on the API Key page, then send the request below.'
+              )}
+            </Paragraph>
+            <Title level={5}>{t('1. 获取 API Key', '1. Get an API key')}</Title>
+            <Paragraph>
+              {t(
+                '进入「API Key」页，点「新建 Key」，选一个已发布的智能体，复制弹窗里的明文。',
+                'Open the API Key page, click New Key, pick a published agent, and copy the plaintext.'
+              )}
+              <Text type="danger"> {t('明文只显示这一次', 'The plaintext is shown only once')}</Text>
+              {t('，关闭后无法再次查看；丢了只能轮换。', ', it cannot be retrieved later; rotate instead.')}
+            </Paragraph>
+            <Title level={5}>{t('2. 发第一个请求', '2. Send the first request')}</Title>
+            <MultiCodeBlock
+              items={[
+                { lang: 'curl', code: CURL_RUN },
+                { lang: 'Python', code: PYTHON_RUN },
+                { lang: 'Node.js', code: NODE_RUN },
+                { lang: 'Java', code: JAVA_RUN }
+              ]}
             />
-            <Table<ParamRow>
-              columns={[
-                { title: '事件', dataIndex: 'name', width: 130 },
-                { title: '时机', dataIndex: 'type', width: 120 },
-                { title: '说明', dataIndex: 'desc' }
-              ]}
-              dataSource={[
-                { name: 'start', type: '首帧', required: '', desc: '链路已建立，带 traceId' },
-                { name: 'token', type: '正文', required: '', desc: '增量文本，按序拼接即得完整回答。思维链不会出现在这里' },
-                { name: 'tool_call', type: '工具', required: '', desc: '开始调用某个工具' },
-                { name: 'tool_result', type: '工具', required: '', desc: '工具返回，按 toolCallId 与上一条配对' },
-                { name: 'reference', type: '引用', required: '', desc: '命中的知识库片段' },
-                { name: 'done', type: '结束', required: '', desc: '正常结束，带 token 用量与耗时' },
-                { name: 'error', type: '结束', required: '', desc: '异常结束，data 里带 code 与 message' }
-              ]}
-              rowKey={(r) => r.name}
-              pagination={false}
-              size="small"
-              bordered
+            <CodeBlock caption={t('返回（data 里是结果，code 为 0 表示成功）', 'Response (code 0 means success)')} code={RESPONSE_SAMPLE} />
+            <Alert
+              type="info"
+              showIcon
+              message={t('先判 code，再看 HTTP 状态码', 'Check code first, then HTTP status')}
+              description={t(
+                '对外调用域的参数错误是 HTTP 400 + code 40000；控制台管理接口沿用内部约定，参数错误仍是 HTTP 200 + code 40000。两边都必须以 body.code 判断成败。',
+                'On the public domain, parameter errors are HTTP 400 with code 40000. Console management APIs keep the internal convention of HTTP 200 with code 40000. Always branch on body.code.'
+              )}
             />
           </Section>
 
-          <Section id="keys" title="API Key 管理" icon={<KeyOutlined />}>
-            <Paragraph>Key 的生命周期完全由下面 6 个接口管理，明文只在创建与轮换时出现。</Paragraph>
-            <Table<ParamRow>
-              columns={[
-                { title: '接口', dataIndex: 'name', width: 220 },
-                { title: '动作', dataIndex: 'type', width: 100 },
-                { title: '必填参数', dataIndex: 'required', width: 130 },
-                { title: '说明', dataIndex: 'desc' }
+          <Section id="clients" title={t('接入方式', 'Client libraries')} icon={<CodeOutlined />}>
+            <Paragraph>
+              {t(
+                '四种方式都调用同一套接口，示例代码可以整段复制。Java SDK 自带重试，HTTP 方式需要自己处理重试。',
+                'All four talk to the same endpoints; copy any snippet as is. The Java SDK retries automatically, plain HTTP does not.'
+              )}
+            </Paragraph>
+            <MultiCodeBlock
+              items={[
+                { lang: 'curl', code: CURL_RUN },
+                { lang: 'Python', code: PYTHON_RUN },
+                { lang: 'Node.js', code: NODE_RUN },
+                { lang: 'Java', code: JAVA_RUN }
               ]}
-              dataSource={keyApiRows}
-              rowKey={(r) => r.name}
-              pagination={false}
-              size="small"
-              bordered
-              style={{ marginBottom: 16 }}
-            />
-            <CodeBlock
-              caption="创建时带 Idempotency-Key：网络超时重发不会多造一把 Key"
-              code={`curl -X POST '${BASE_URL}/v1/api-keys' \\
-  -H "Authorization: Bearer sk-..." \\
-  -H "Content-Type: application/json" \\
-  -H "Idempotency-Key: 6f1b9c2e-8a4d-4f6b-9c3e-2d1a0b7c5e4f" \\
-  -d '{"name":"生产调用","qpsLimit":10,"dailyLimit":1000}'`}
             />
           </Section>
 
-          <Section id="sdk" title="Java SDK" icon={<CodeOutlined />}>
-            <CodeBlock
-              caption="Maven"
-              code={`<dependency>
-  <groupId>com.minicoze</groupId>
-  <artifactId>minicoze-sdk-java</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
-</dependency>`}
+          <Section id="auth" title={t('鉴权', 'Authentication')} icon={<ApiOutlined />}>
+            <Paragraph>
+              {t(
+                '所有 /v1/** 接口都需要在请求头里带 API Key：',
+                'Every /v1/** endpoint expects the key in the request header:'
+              )}
+            </Paragraph>
+            <CodeBlock code={`Authorization: Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`} />
+            <Paragraph>
+              {t(
+                '格式固定为 sk- 加 32 位字符，',
+                'The format is sk- followed by 32 characters; '
+              )}
+              <Text strong>{t('Bearer 后面必须有一个空格', 'there must be exactly one space after Bearer')}</Text>
+              {t('。', '.')}
+            </Paragraph>
+            <Alert
+              type="warning"
+              showIcon
+              message={t('明文只在创建或轮换时返回一次', 'The plaintext is returned only on create or rotate')}
+              description={t(
+                '服务端只存哈希，无法反查。Key 泄漏时到「API Key」页点「轮换」，旧值立即失效。',
+                'The server stores only a hash. On leak, rotate the key on the API Key page; the old value dies immediately.'
+              )}
             />
-            <CodeBlock
-              caption="同步调用"
-              code={`MinicozeClient client = MinicozeClient.builder()
-        .baseUrl("${BASE_URL}")
-        .apiKey(System.getenv("MINICOZE_API_KEY"))
-        .build();
+          </Section>
 
-RunResponse resp = client.run("123", RunRequest.of("你们的退货政策是什么"));
-System.out.println(resp.content());
-System.out.println(resp.references().size() + " 条引用");`}
+          <Section id="base" title={t('基础信息', 'Base URL')} icon={<ApiOutlined />}>
+            <ParamTable
+              rows={[
+                { name: 'base_url', type: 'string', required: '是', desc: '服务地址。本地开发是 http://localhost:8080/api，生产环境替换成你的域名' },
+                { name: '路径前缀', type: 'string', required: '是', desc: '对外接口统一在 /v1 下，如 /v1/agents/run' },
+                { name: '鉴权', type: 'header', required: '是', desc: 'Authorization: Bearer sk-xxx' },
+                { name: '编码', type: 'string', required: '是', desc: '请求与响应均为 UTF-8' },
+                { name: '超时建议', type: 'integer', required: '否', desc: '同步 60s 封顶，建议客户端设 120s；流式最长 300s' }
+              ]}
             />
-            <CodeBlock
-              caption="流式调用（7 个回调全是 default，只实现关心的那几个）"
-              code={`client.stream("123", RunRequest.of("你好"), new StreamHandler() {
-    @Override public void onDelta(JsonNode data) {
-        System.out.print(data.path("delta").asText());
-    }
-    @Override public void onReference(JsonNode data) {
-        System.out.println("\\n[引用] " + data.path("docName").asText());
-    }
-    @Override public void onError(JsonNode data) {
-        System.err.println("失败 code=" + data.path("code").asInt());
-    }
-});`}
+          </Section>
+
+          <Section id="agent-tools" title={t('接入 Agent 工具', 'Agent tools')} icon={<ThunderboltOutlined />}>
+            <Paragraph>
+              {t(
+                '智能体可以挂工具与知识库。调用时不需要额外配置，工具由智能体自己决定何时调用；命中的知识库片段会出现在 references 里。',
+                'An agent may carry tools and knowledge bases. Nothing extra is needed at call time: the agent decides when to use a tool, and matched knowledge fragments come back in references.'
+              )}
+            </Paragraph>
+            <ParamTable
+              rows={[
+                { name: 'references', type: 'array', required: '否', desc: '命中的知识库片段，含文档名、片段 ID 与相似度 score' },
+                { name: 'toolCalls', type: 'array', required: '否', desc: '工具调用记录，含工具名、状态、耗时与结果预览' },
+                { name: 'usage', type: 'object', required: '否', desc: 'token 用量与耗时：promptTokens / completionTokens / totalTokens / ttftMs / durationMs' }
+              ]}
             />
             <Alert
               type="info"
               showIcon
-              message="SDK 自带重试，但只对可重试错误生效"
-              description="429 与 5xx 会按指数退避重试（默认 3 次），401 / 400 / 业务码错误不重试。可用 RetryPolicy.disabled() 关闭。"
+              message={t('references 为空说明没命中知识库', 'Empty references mean nothing was matched')}
+              description={t(
+                '如果智能体绑了知识库却没有引用，通常是切片或向量维度不匹配，可到「知识库」页用同一智能体做一次检索测试。',
+                'If the agent has a knowledge base but returns no references, chunking or embedding dimensions likely differ; test retrieval on the Knowledge page with the same agent.'
+              )}
             />
           </Section>
 
-          <Section id="errors" title="错误码与限流" icon={<WarningOutlined />}>
-            <Table<ParamRow>
-              columns={[
-                { title: 'code', dataIndex: 'name', width: 90 },
-                { title: '含义', dataIndex: 'type', width: 150 },
-                { title: 'HTTP', dataIndex: 'required', width: 90 },
-                { title: '说明', dataIndex: 'desc' }
-              ]}
-              dataSource={errorRows}
-              rowKey={(r) => r.name}
-              pagination={false}
-              size="small"
-              bordered
-              style={{ marginBottom: 16 }}
-            />
+          <Section id="run" title={t('同步调用', 'Create a run')} icon={<CodeOutlined />}>
+            <Endpoint method="POST" path="/v1/agents/run" />
             <Paragraph>
-              限流分两层：<Text strong>每秒请求数（QPS）</Text> 与 <Text strong>每日调用量</Text>，
-              都在创建 Key 时设置。超限返回 <Text code>429</Text> 并附带{' '}
-              <Text code>Retry-After</Text> 头：
+              {t(
+                '智能体由 API Key 的绑定关系决定，地址里不带 agentId。服务端把整段回答聚合成 JSON 一次性返回，适合后端服务直接调用。',
+                'The agent comes from the key binding, so the URL carries no agentId. The whole answer is aggregated into one JSON response.'
+              )}
             </Paragraph>
+            <ParamTable rows={RUN_PARAMS} />
+            <Alert
+              type="info"
+              showIcon
+              message={t('老地址仍可用', 'The old URL still works')}
+              description={t(
+                'POST /v1/agents/{agentId}/run 保持兼容，已上线的调用方不必改。新接入建议用不带 ID 的写法。',
+                'POST /v1/agents/{agentId}/run stays compatible so existing callers need no change. New integrations should use the URL without the ID.'
+              )}
+            />
+          </Section>
+
+          <Section id="stream" title={t('流式调用', 'Stream a run')} icon={<ThunderboltOutlined />}>
+            <Endpoint method="POST" path="/v1/agents/stream" />
+            <Paragraph>
+              {t(
+                '以 SSE 逐帧推送，首字延迟明显低于同步调用。请求体与同步调用完全一致。',
+                'Frames are pushed over SSE with much lower first-token latency. The request body is identical to the synchronous call.'
+              )}
+            </Paragraph>
+            <MultiCodeBlock
+              items={[
+                { lang: 'curl', code: CURL_STREAM },
+                { lang: 'Python', code: PYTHON_STREAM },
+                { lang: 'Node.js', code: NODE_STREAM },
+                { lang: 'Java', code: JAVA_STREAM }
+              ]}
+            />
+            <Alert
+              type="warning"
+              showIcon
+              message={t('curl 要加 -N', 'curl needs -N')}
+              description={t(
+                '不加 -N 会关掉缓冲，看起来像服务端没返回。客户端也要逐行读，不要等整个 body 结束。',
+                'Without -N curl buffers the response and it looks like the server never replied. Read line by line instead of waiting for the whole body.'
+              )}
+            />
+          </Section>
+
+          <Section id="sse" title={t('SSE 事件', 'SSE events')} icon={<CodeOutlined />}>
+            <Paragraph>
+              {t(
+                '流以 start 开始、以 done 或 error 结束。收到 done 才算成功 —— 上游超时是静默断连，不会有 error 帧。',
+                'A stream starts with start and ends with done or error. Only done means success: an upstream timeout is a silent disconnect with no error frame.'
+              )}
+            </Paragraph>
+            <CodeBlock code={SSE_SAMPLE} />
+            <ParamTable rows={SSE_ROWS} />
+          </Section>
+
+          <Section id="errors" title={t('错误码', 'Error codes')} icon={<WarningOutlined />}>
+            <Paragraph>
+              {t(
+                '所有响应体都是 {code, message, data, traceId}，code 为 0 表示成功。HTTP 状态码与 code 对齐，排查时优先看 code 与 traceId。',
+                'Every response body is {code, message, data, traceId}; code 0 means success. HTTP status aligns with code; for debugging look at code and traceId first.'
+              )}
+            </Paragraph>
+            <ParamTable rows={ERROR_ROWS} />
+            <Alert
+              type="info"
+              showIcon
+              message={t('40400 与「不存在」不区分', '40400 covers both missing and forbidden')}
+              description={t(
+                '智能体不存在与该 Key 无权访问它都返回 40400，外部无法据此探测某个 ID 是否存在。',
+                'A missing agent and a forbidden agent both return 40400, so callers cannot probe whether an ID exists.'
+              )}
+            />
+          </Section>
+
+          <Section id="ratelimit" title={t('限速规则', 'Rate limits')} icon={<ThunderboltOutlined />}>
+            <Paragraph>
+              {t(
+                '限流分两层：每秒请求数（QPS）与每日调用量，都在创建 Key 时设置。',
+                'Two layers: requests per second and daily calls, both set when the key is created.'
+              )}
+            </Paragraph>
+            <ParamTable
+              rows={[
+                { name: 'qps_limit', type: 'integer', required: '否', desc: '每秒请求上限，默认 10。超限返回 429，Retry-After 为 1' },
+                { name: 'daily_limit', type: 'integer', required: '否', desc: '每日调用量上限，默认 1000。超限返回 429，Retry-After 是距次日零点的秒数' }
+              ]}
+            />
             <CodeBlock
               code={`HTTP/1.1 429
 Retry-After: 5587
 
 {"code":42900,"message":"日调用量已用尽","data":null,"traceId":"..."}`}
             />
-            <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-              QPS 超限时 Retry-After 为 1（1 秒后就有名额）；日配额用尽是距次日零点的秒数，此时立即重试没有意义。
+            <Alert
+              type="warning"
+              showIcon
+              message={t('按 Retry-After 退避', 'Back off per Retry-After')}
+              description={t(
+                'QPS 超限时 Retry-After 为 1，1 秒后就有名额；日配额用尽时 Retry-After 是距零点的秒数，此时立即重试没有意义。',
+                'A QPS breach sets Retry-After to 1. A daily exhaustion sets it to the seconds until midnight, when an immediate retry is pointless.'
+              )}
+            />
+          </Section>
+
+          <Section id="usage" title={t('用量统计', 'Usage')} icon={<CodeOutlined />}>
+            <Paragraph>
+              {t(
+                '每次调用都会落一条账本，记录状态码、错误码、token 用量与耗时，并带上上游的 traceId 便于对账。',
+                'Every call is written to the ledger with status, error code, token usage and duration, plus the upstream traceId for reconciliation.'
+              )}
+            </Paragraph>
+            <ParamTable
+              rows={[
+                { name: 'usage.totalTokens', type: 'integer', required: '否', desc: '本次消耗的 token 总数（prompt + completion）' },
+                { name: 'usage.ttftMs', type: 'integer', required: '否', desc: '首字延迟，流式调用尤为关注' },
+                { name: 'usage.durationMs', type: 'integer', required: '否', desc: '端到端耗时' },
+                { name: 'requestId', type: 'string', required: '否', desc: '本次请求的业务 ID，排查时与 traceId 一起提供' },
+                { name: 'traceId', type: 'string', required: '否', desc: '链路追踪 ID，提交问题时一并附上' }
+              ]}
+            />
+            <Paragraph type="secondary">
+              {t(
+                '按 Key 维度的累计用量可以在平台的「用量统计」页查看。',
+                'Per-key totals are available on the Usage page of the console.'
+              )}
             </Paragraph>
           </Section>
+
+          <Section id="pricing" title={t('模型价格', 'Pricing')} icon={<ApiOutlined />}>
+            <Paragraph>
+              {t(
+                '本平台按模型服务商的价格计费，智能体实际使用的模型由智能体配置决定，价格以对应服务商的官方定价为准。',
+                'Calls are billed at the model provider rates. Which model an agent uses is decided by its configuration; refer to the provider official pricing.'
+              )}
+            </Paragraph>
+            <Alert
+              type="info"
+              showIcon
+              message={t('价格随模型而定', 'Price depends on the model')}
+              description={t(
+                '平台侧不额外加价，也不会在响应里返回金额。需要精确成本时，按 usage 里的 token 数乘以对应模型的单价自行核算。',
+                'The platform adds no markup and does not return an amount in the response. Compute cost from the token counts in usage and your provider unit price.'
+              )}
+            />
+          </Section>
+
+
         </div>
       </div>
     </div>
   );
 }
+
+
+
+

@@ -70,8 +70,6 @@ export interface ConversationMessagesPage {
    * 后端刻意不把它落成一条 message —— 那会占用 seq 并干扰轮数计算。
    */
   summaryUntilSeq: number | null;
-  /** 压缩摘要正文，供分隔标记展开查看；未压缩时为 null */
-  summaryContent?: string | null;
 }
 
 interface ConversationMessagesResponse {
@@ -79,7 +77,6 @@ interface ConversationMessagesResponse {
   messages?: ConversationMessage[];
   nextCursor?: string | number | null;
   summaryUntilSeq?: number | string | null;
-  summaryContent?: string | null;
 }
 
 export function getConversations(params: {
@@ -90,15 +87,31 @@ export function getConversations(params: {
   return http.get<ConversationListPage>('/conversations', { params });
 }
 
-export const archiveConversation = (conversationId: string) =>
-  http.post<void>(`/conversations/${encodeURIComponent(conversationId)}/archive`);
+export const archiveConversation = (conversationId: string, silent = false) =>
+  http.post<void>(
+    `/conversations/${encodeURIComponent(conversationId)}/archive`,
+    undefined,
+    { silent }
+  );
 
 /** 移入回收站。保留期内可用 restoreConversation 恢复 */
 export const deleteConversationToRecycleBin = (conversationId: string) =>
   http.delete<void>(`/conversations/${encodeURIComponent(conversationId)}`);
 
-export const restoreConversation = (conversationId: string) =>
-  http.post<void>(`/conversations/${encodeURIComponent(conversationId)}/restore`);
+export const restoreConversation = (conversationId: string, silent = false) =>
+  http.post<void>(`/conversations/${encodeURIComponent(conversationId)}/restore`, undefined, {
+    silent
+  });
+
+export const unarchiveConversation = (conversationId: string, silent = false) =>
+  http.post<void>(
+    `/conversations/${encodeURIComponent(conversationId)}/unarchive`,
+    undefined,
+    { silent }
+  );
+
+export const RECYCLE_BIN_LIST_PATH = '/conversations/recycle-bin';
+export const ARCHIVED_LIST_PATH = '/conversations/archived';
 
 export interface RecycleBinItem {
   id: string;
@@ -106,7 +119,6 @@ export interface RecycleBinItem {
   title: string | null;
   deletedAt: string;
   deletedBy: string | null;
-  /** 剩余可恢复天数；0 表示已到期，下次清理会删除 */
   remainingDays: number;
 }
 
@@ -115,12 +127,17 @@ export interface RecycleBinPage {
   total: number;
   page: number;
   size: number;
-  /** 保留期天数，用于「删除后 N 天内可恢复」文案 */
   retentionDays: number;
 }
 
 export const getRecycleBin = (params: { page: number; size: number }) =>
-  http.get<RecycleBinPage>('/conversations/recycle-bin', { params });
+  http.get<RecycleBinPage>(RECYCLE_BIN_LIST_PATH, { params, silent: true });
+
+export const getArchivedConversations = (params: {
+  agentId: string;
+  page: number;
+  size: number;
+}) => http.get<ConversationListPage>(ARCHIVED_LIST_PATH, { params });
 
 export async function getConversationMessages(
   conversationId: string,
@@ -139,12 +156,7 @@ export async function getConversationMessages(
         : String(response.nextCursor),
     // 宽容解析：后端可能是数字或字符串（BIGINT 出参习惯转字符串），
     // 拿不到就不显示压缩标记，不能让整页历史加载失败
-    summaryUntilSeq: toSeq(response.summaryUntilSeq),
-    // 摘要是可选的展示增强，老版本后端不下发该字段，缺失时按 null 处理
-    summaryContent:
-      typeof response.summaryContent === 'string' && response.summaryContent.trim()
-        ? response.summaryContent
-        : null
+    summaryUntilSeq: toSeq(response.summaryUntilSeq)
   };
 }
 

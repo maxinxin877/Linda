@@ -70,7 +70,36 @@ public final class MinicozeClient {
     // ==================== 同步 ====================
 
     /**
+     * 同步调用（推荐写法）：智能体由 API Key 的绑定关系决定，不用传 agentId。
+     *
+     * <p>地址是 {@code POST /v1/agents/run}。调用方不必知道智能体 ID，
+     * 换智能体只需换一把 Key。
+     *
+     * @throws MinicozeException 任何失败（网络 / 非 2xx / 业务 code != 0）
+     */
+    public RunResponse run(RunRequest request) {
+        return run(request, null);
+    }
+
+    /**
+     * 带自定义 traceId 的同步调用（智能体由 API Key 绑定决定）。
+     *
+     * @param traceId 32 位小写十六进制，或 null
+     */
+    public RunResponse run(RunRequest request, String traceId) {
+        traceId = resolveTraceId(traceId);
+        HttpRequest httpRequest = newRequest(null, "run", request, traceId)
+                .header("Accept", "application/json")
+                .timeout(runTimeout)
+                .build();
+
+        return sendRun(httpRequest, traceId);
+    }
+
+    /**
      * 同步调用，等服务端把整条流聚合成 JSON 后一次返回。
+     *
+     * <p>这是带 agentId 的旧写法，仍可用；新接入建议用 {@link #run(RunRequest)}。
      *
      * @throws MinicozeException 任何失败（网络 / 非 2xx / 业务 code != 0）
      */
@@ -92,6 +121,15 @@ public final class MinicozeClient {
                 .timeout(runTimeout)          // ① /run 可以设超时
                 .build();
 
+        return sendRun(httpRequest, traceId);
+    }
+
+    /**
+     * 同步请求的重试与响应解析。
+     *
+     * <p>带 agentId 与不带 agentId 的两个入口共用，避免两份重试逻辑走偏。
+     */
+    private RunResponse sendRun(HttpRequest httpRequest, String traceId) {
         int attempt = 0;
         while (true) {
             attempt++;
@@ -149,6 +187,38 @@ public final class MinicozeClient {
                 // ① 这里刻意不设 timeout：设了会把长流掐断
                 .build();
 
+        sendStream(httpRequest, handler, traceId);
+    }
+
+    /**
+     * 流式调用（推荐写法）：智能体由 API Key 的绑定关系决定，不用传 agentId。
+     *
+     * <p>地址是 {@code POST /v1/agents/stream}。
+     */
+    public void stream(RunRequest request, StreamHandler handler) {
+        stream(request, handler, null);
+    }
+
+    /**
+     * 带自定义 traceId 的流式调用（智能体由 API Key 绑定决定）。
+     */
+    public void stream(RunRequest request, StreamHandler handler, String traceId) {
+        Objects.requireNonNull(handler, "handler 不能为空");
+        traceId = resolveTraceId(traceId);
+
+        HttpRequest httpRequest = newRequest(null, "stream", request, traceId)
+                .header("Accept", "text/event-stream")
+                .build();
+
+        sendStream(httpRequest, handler, traceId);
+    }
+
+    /**
+     * 流式请求的重试与帧分发。
+     *
+     * <p>带 agentId 与不带 agentId 的两个入口共用。
+     */
+    private void sendStream(HttpRequest httpRequest, StreamHandler handler, String traceId) {
         int attempt = 0;
         while (true) {
             attempt++;
@@ -208,7 +278,10 @@ public final class MinicozeClient {
     // ==================== 内部 ====================
 
     private HttpRequest.Builder newRequest(String agentId, String action, RunRequest request, String traceId) {
-        String uri = baseUrl + "/v1/agents/" + agentId + "/" + action;
+        // agentId 为空时用不带 ID 的地址：智能体由 API Key 的绑定关系决定
+        String uri = agentId == null || agentId.isBlank()
+                ? baseUrl + "/v1/agents/" + action
+                : baseUrl + "/v1/agents/" + agentId + "/" + action;
         String body;
         try {
             body = Json.MAPPER.writeValueAsString(request);

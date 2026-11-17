@@ -1,5 +1,4 @@
 import type { AgentItem } from '../api/agents';
-import type { AnswerUsage } from '../components/chat/AnswerUsageLine';
 import {
   ChatStreamError,
   dispatchSseEnvelope,
@@ -32,14 +31,16 @@ export interface ChatToolCall {
  * - 新对话：来自 done 帧（stats，SseDoneData）
  * - 历史会话：来自 GET /conversations/{id}/messages 的 tokenUsage 等字段
  *
- * 直接复用渲染组件的入参类型而不是另起一份：
- * 对话页与预览面板共用同一个 AnswerUsageLine，字段名各写一套迟早对不上
- * （先前就出现过一边 latencyMs、一边 durationMs）。
- *
- * 不直接复用整个 SseDoneData 是因为历史接口给不出 finishReason/degraded，
- * 硬塞进去会造出一堆「假装存在」的值，渲染时也分不清「真的 stop」和「不知道」。
+ * 不直接复用 SseDoneData 是因为历史接口给不出 finishReason/degraded 这些字段，
+ * 硬塞进去会造出一堆「假装存在」的值；渲染时也就分不清「真的 stop」和「不知道」。
  */
-export type ChatMessageUsage = AnswerUsage & {
+export type ChatMessageUsage = {
+  model?: string | null;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  reasoningTokens?: number | null;
+  totalTokens?: number | null;
+  latencyMs?: number | null;
   ttftMs?: number | null;
   finishReason?: string | null;
 };

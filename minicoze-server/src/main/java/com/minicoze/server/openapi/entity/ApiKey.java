@@ -1,6 +1,7 @@
 package com.minicoze.server.openapi.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 
 import java.io.Serializable;
 import java.time.LocalDateTime;
@@ -11,12 +12,13 @@ import java.time.LocalDateTime;
  *  {@code id} 是雪花 ID、应用层生成（DDL 中该列无 default），
  * 必须用 {@link IdType#ASSIGN_ID}；写成 {@code AUTO} 会因拿不到自增值而插入失败。
  *
- *  刻意不映射 {@code scope} 列：它是 JSONB，本期不实现逻辑（db 文档「二期预埋」）。
- * 不映射时插入走数据库默认值，查询也不会 select 到它，绕开 JSONB 与 String 的类型转换问题。
+ *  {@code scope} 列是 JSONB，用 {@link JacksonTypeHandler} 映射成 {@link ApiKeyScope}；
+ *  实体上必须带 {@code autoResultMap = true}，否则查询时不会走 TypeHandler，
+ *  会把 jsonb 直接塞进对象导致类型转换异常。
  *
  *  明文永不进入本实体：库内只有 {@code key_hash}，明文只在创建 / 轮换响应里返回一次。
  */
-@TableName("api_key")
+@TableName(value = "api_key", autoResultMap = true)
 public class ApiKey implements Serializable {
 
     private static final long serialVersionUID = 1L;
@@ -82,6 +84,14 @@ public class ApiKey implements Serializable {
      * 创建接口的幂等键，24h 内去重
      */
     private String idempotencyKey;
+
+    /**
+     * 授权范围：可调用的智能体（agents）与工具（tools）。
+     *
+     * <p>agents = ["*"] 表示不限；存了具体 ID 则只有这把 Key 能调对应智能体。
+     */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private ApiKeyScope scope;
 
     public Long getId() {
         return id;
@@ -185,5 +195,13 @@ public class ApiKey implements Serializable {
 
     public void setIdempotencyKey(String idempotencyKey) {
         this.idempotencyKey = idempotencyKey;
+    }
+
+    public ApiKeyScope getScope() {
+        return scope;
+    }
+
+    public void setScope(ApiKeyScope scope) {
+        this.scope = scope;
     }
 }

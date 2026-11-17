@@ -2,6 +2,7 @@ import { Button, Empty, Spin } from 'antd';
 import {
   DeleteOutlined,
   HistoryOutlined,
+  InboxOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined
 } from '@ant-design/icons';
@@ -18,6 +19,7 @@ type ConversationHistoryProps = {
   error: string | null;
   onToggle: () => void;
   onSelect: (conversation: ConversationSummary) => void;
+  onArchive: (conversation: ConversationSummary) => void;
   onDelete: (conversation: ConversationSummary) => void;
   onLoadMore: () => void;
   onRetry: () => void;
@@ -46,6 +48,7 @@ export default function ConversationHistory({
   error,
   onToggle,
   onSelect,
+  onArchive,
   onDelete,
   onLoadMore,
   onRetry
@@ -122,6 +125,17 @@ export default function ConversationHistory({
                         {itemLoading ? '正在加载消息...' : formatUpdatedAt(conversation.updatedAt)}
                       </span>
                     </button>
+                    <Button
+                      type="text"
+                      className="conversation-history__archive"
+                      icon={<InboxOutlined />}
+                      aria-label="归档会话"
+                      title="归档会话"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onArchive(conversation);
+                      }}
+                    />
                     <Button
                       type="text"
                       className="conversation-history__delete"

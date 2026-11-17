@@ -282,6 +282,23 @@ function normalizeNodeData(
               ),
             }),
       };
+
+    case "condition": {
+      const op = readOptionalString(value.op, "op", `${context}.data`) ?? "notEmpty";
+      if (!["contains", "equals", "notEmpty", "gt", "lt"].includes(op)) {
+        throw new Error(`${context}.data.op 不支持 "${op}"`);
+      }
+      return {
+        ...value,
+        left: readOptionalString(value.left, "left", `${context}.data`) ?? "",
+        op: op as "contains" | "equals" | "notEmpty" | "gt" | "lt",
+        right: readOptionalString(value.right, "right", `${context}.data`) ?? "",
+      };
+    }
+
+    case "http":
+    case "assign":
+      return { ...value };
   }
 }
 
@@ -291,7 +308,10 @@ function isWorkflowNodeType(value: string): value is WorkflowNodeType {
     value === "llm" ||
     value === "plugin" ||
     value === "end" ||
-    value === "knowledge"
+    value === "knowledge" ||
+    value === "condition" ||
+    value === "http" ||
+    value === "assign"
   );
 }
 
@@ -304,10 +324,6 @@ function normalizeNode(value: unknown, index: number): WorkflowNode {
 
   const id = readString(value.id, "id", context);
   const rawType = readString(value.type, "type", context);
-
-  if (!isWorkflowNodeType(rawType)) {
-    throw new Error(`${context}.type 不支持节点类型 "${rawType}"`);
-  }
 
   if (!isRecord(value.position)) {
     throw new Error(`${context}.position 必须是对象`);
@@ -322,6 +338,15 @@ function normalizeNode(value: unknown, index: number): WorkflowNode {
     !Number.isFinite(y)
   ) {
     throw new Error(`${context}.position 必须包含数字 x 和 y`);
+  }
+
+  if (!isWorkflowNodeType(rawType)) {
+    return {
+      id,
+      type: rawType,
+      position: { x, y },
+      data: isRecord(value.data) ? { ...value.data } : {},
+    } as unknown as WorkflowNode;
   }
 
   return {

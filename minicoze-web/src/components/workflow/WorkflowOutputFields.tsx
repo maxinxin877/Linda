@@ -1,5 +1,8 @@
 import type { WorkflowOutputField } from "../../types/workflow";
 
+const VARIABLE_REFERENCE_HINT =
+  "引用其他节点的数据时，请使用 {{节点ID.字段名}} 格式。节点 ID 可在画布对应节点标题下方查看并复制。";
+
 type WorkflowOutputFieldsProps = {
   nodeId: string;
   outputs: WorkflowOutputField[];
@@ -43,6 +46,10 @@ export default function WorkflowOutputFields({
       >
         + 添加输出
       </button>
+
+      {showValue && (
+        <p className="workflow-variable-hint">{VARIABLE_REFERENCE_HINT}</p>
+      )}
 
       {outputs.map((output, index) => (
         <div className="start-input-item" key={`${nodeId}-output-${index}`}>
@@ -88,7 +95,7 @@ export default function WorkflowOutputFields({
               <label>输出值 / 变量引用</label>
               <textarea
                 value={output.value ?? ""}
-                placeholder="例如：{{plugin_node.output}}"
+                placeholder="例如：{{上游节点ID.output}}"
                 onChange={(event) => {
                   const updatedOutputs = [...outputs];
                   updatedOutputs[index] = {

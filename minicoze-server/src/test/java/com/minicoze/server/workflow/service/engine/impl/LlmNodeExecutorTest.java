@@ -38,9 +38,8 @@ class LlmNodeExecutorTest {
                         // modelType：基础 D 在 V2.9 后新增的第三参，供调用方做类型防绕过校验。
                         // 本用例走的是 LLM 节点，类型必须是 chat
                         "chat",
-                        // protocol：f366c07 接入 Anthropic 后新增的第四参。
-                        // null 表示按 openai 兼容处理（历史数据口径），本用例只验 URL 拼接
-                        null,
+                        // protocol：接入协议（openai / anthropic），本用例走 OpenAI 兼容协议
+                        "openai",
                         "https://configured.example/v1",
                         "test-api-key"));
         when(restTemplate.postForObject(

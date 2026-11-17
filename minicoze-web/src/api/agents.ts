@@ -28,11 +28,22 @@ export interface AgentInput {
 
 export const getAgents = (params?: Record<string, string | number>) =>
   http.get<AgentPage>('/agents', { params });
+
+/**
+ * 已发布的智能体列表。
+ *
+ * API Key 绑定智能体时只能选已发布的 —— 没发布的没有可运行的版本，
+ * 绑了等于给一把调不通的 Key。
+ */
+export const getPublishedAgents = (pageSize = 100): Promise<AgentPage> =>
+  http.get<AgentPage>('/agents', { params: { status: 'PUBLISHED', page: 1, pageSize } });
 export const getAgent = (id: string) => http.get<AgentItem>(`/agents/${id}`);
 export const createAgent = (data: AgentInput) => http.post<AgentItem>('/agents', data);
 export const deleteAgent = (id: string) => http.delete<void>(`/agents/${id}`);
 export const updateAgent = (id: string, data: AgentInput & { revision: string }) =>
   http.put<AgentItem>(`/agents/${id}`, data);
+export const saveAgentConfiguration = (id: string, data: AgentInput & Omit<AgentDraft, 'agentId' | 'draftVersionId'>) =>
+  http.put<{ agent: AgentItem; draft: AgentDraft }>(`/agents/${id}/configuration`, data);
 export interface AgentDraft {
   agentId: string;
   draftVersionId: string;

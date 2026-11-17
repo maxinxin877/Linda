@@ -8,6 +8,8 @@ import { isKnowledgeTool, type PreviewMessage } from './previewTypes';
 interface AgentPreviewPanelProps {
   /** 正在调试的 Agent 名称，显示在头部与气泡上，让「我在测哪个」始终可读 */
   agentName?: string;
+  systemPrompt?: string;
+  welcomeMessage?: string;
   messages: PreviewMessage[];
   input: string;
   running: boolean;
@@ -30,6 +32,8 @@ interface AgentPreviewPanelProps {
  */
 export default function AgentPreviewPanel({
   agentName,
+  systemPrompt,
+  welcomeMessage,
   messages,
   input,
   running,
@@ -78,6 +82,13 @@ export default function AgentPreviewPanel({
         </div>
       </header>
 
+      {systemPrompt?.trim() && (
+        <details className="agent-preview__prompt">
+          <summary>当前行为设定</summary>
+          <div>{systemPrompt}</div>
+        </details>
+      )}
+
       <div className="agent-preview__scroll" ref={scrollRef}>
         {restoring ? (
           // 明确告诉用户「在找历史」，而不是先闪一下空白再跳出来
@@ -99,6 +110,12 @@ export default function AgentPreviewPanel({
                 ? '每条消息都会以草稿配置真实调用一次模型，用的就是你现在的参数。'
                 : '预览会按当前草稿调用模型，还没保存过就没有可以试的配置。'}
             </p>
+            {saved && welcomeMessage?.trim() && (
+              <div className="agent-preview__welcome">
+                <span className="agent-preview__role">{agentName || 'Agent'}</span>
+                <div className="agent-preview__bubble"><MarkdownBlock content={welcomeMessage} /></div>
+              </div>
+            )}
             {agentName && <span className="agent-preview__empty-agent">{agentName}</span>}
           </div>
         ) : (
