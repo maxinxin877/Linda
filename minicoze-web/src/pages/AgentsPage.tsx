@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Card, Input, Popconfirm, Tag, Tooltip, Typography, message } from 'antd';
-import { AppstoreOutlined, DeleteOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, ArrowRightOutlined, DeleteOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { createAgent, deleteAgent, getAgents, type AgentItem } from '../api/agents';
 
 export default function AgentsPage() {
@@ -11,8 +11,10 @@ export default function AgentsPage() {
   const [namePlaceholder, setNamePlaceholder] = useState('公司制度问答助手');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [searchInput, setSearchInput] = useState('');
   const [searchKeyword, setSearchKeyword] = useState('');
-  const [debouncedSearchKeyword, setDebouncedSearchKeyword] = useState('');
+  const searchTimerRef = useRef<number>();
+  const isComposingRef = useRef(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'DRAFT'>('ALL');
   const filterRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -32,15 +34,26 @@ export default function AgentsPage() {
   useEffect(() => {
     void load();
   }, []);
-  useEffect(() => {
-    const keyword = searchKeyword.trim();
+  useEffect(() => () => {
+    if (searchTimerRef.current !== undefined) window.clearTimeout(searchTimerRef.current);
+  }, []);
+  const applySearch = (value: string) => {
+    const keyword = value.trim();
+    if (searchTimerRef.current !== undefined) window.clearTimeout(searchTimerRef.current);
+    setSearchKeyword(keyword);
+  };
+  const scheduleSearch = (value: string) => {
+    if (searchTimerRef.current !== undefined) window.clearTimeout(searchTimerRef.current);
+    const keyword = value.trim();
     if (!keyword) {
-      setDebouncedSearchKeyword('');
+      setSearchKeyword('');
       return;
     }
-    const timer = window.setTimeout(() => setDebouncedSearchKeyword(keyword), 350);
-    return () => window.clearTimeout(timer);
-  }, [searchKeyword]);
+    searchTimerRef.current = window.setTimeout(() => {
+      setSearchKeyword(keyword);
+      searchTimerRef.current = undefined;
+    }, 300);
+  };
   useLayoutEffect(() => {
     const updateIndicator = () => {
       const container = filterRef.current;
@@ -89,13 +102,13 @@ export default function AgentsPage() {
     await load();
   };
   const filteredAgents = useMemo(() => {
-    const keyword = debouncedSearchKeyword.toLowerCase();
+    const keyword = searchKeyword.toLocaleLowerCase();
     return agents.filter((item) => {
       const matchesStatus = statusFilter === 'ALL' || item.status === statusFilter;
-      const matchesName = !keyword || item.name.toLowerCase().includes(keyword);
+      const matchesName = !keyword || (item.name ?? '').toLocaleLowerCase().includes(keyword);
       return matchesStatus && matchesName;
     });
-  }, [agents, debouncedSearchKeyword, statusFilter]);
+  }, [agents, searchKeyword, statusFilter]);
   return (
     <div className="agent-studio">
       <div className="agent-hero agent-hero-animated">
@@ -128,7 +141,7 @@ export default function AgentsPage() {
               loading={loading}
               onClick={() => void createFromPrompt()}
             >
-              创建 Agent →
+              创建 Agent <span className="agent-create-arrow" aria-hidden="true">→</span>
             </Button>
           </div>
         </div>
@@ -141,11 +154,30 @@ export default function AgentsPage() {
               className="agent-search-field"
               allowClear
               prefix={<SearchOutlined />}
-              value={searchKeyword}
+              value={searchInput}
               onChange={(event) => {
                 const value = event.target.value;
-                setSearchKeyword(value);
-                if (!value.trim()) setDebouncedSearchKeyword('');
+                setSearchInput(value);
+                if (!isComposingRef.current) scheduleSearch(value);
+              }}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+                if (searchTimerRef.current !== undefined) window.clearTimeout(searchTimerRef.current);
+              }}
+              onCompositionEnd={(event) => {
+                isComposingRef.current = false;
+                const value = event.currentTarget.value;
+                setSearchInput(value);
+                scheduleSearch(value);
+              }}
+              onPressEnter={(event) => {
+                const nativeEvent = event.nativeEvent as KeyboardEvent;
+                if (isComposingRef.current || nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+                applySearch(searchInput);
+              }}
+              onClear={() => {
+                setSearchInput('');
+                applySearch('');
               }}
               placeholder="搜索 Agent 名称"
               aria-label="按 Agent 名称搜索"
@@ -185,6 +217,7 @@ export default function AgentsPage() {
                     <Tooltip title={item.name}>
                       <Typography.Text className="agent-card-name" ellipsis>{item.name}</Typography.Text>
                     </Tooltip>
+                    <ArrowRightOutlined className="agent-card-open-icon" aria-hidden="true" />
                   </div>
                   <Typography.Paragraph className="agent-card-description">
                     {item.description || '暂无描述'}
