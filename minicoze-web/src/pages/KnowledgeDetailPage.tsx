@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Typography, Button, Table, Tag, Space, Select, Progress, Tooltip,
-  theme, Modal, InputNumber, Row, Col, Input,
+  theme, Modal, Row, Col, Input, Checkbox,
 } from 'antd';
 import {
   ArrowLeftOutlined,
@@ -24,6 +24,18 @@ import {
   type DocumentImpact,
 } from '@/api/document';
 import FileUploader from '@/components/FileUploader';
+import ChunkConfigForm, {
+  CHUNK_CONFIG_DEFAULTS,
+  chunkConfigForRequest,
+  type ChunkConfigValue,
+} from '@/components/knowledge/ChunkConfigForm';
+import ParseConfigForm, {
+  PARSE_CONFIG_DEFAULTS,
+  type ParseConfigValue,
+} from '@/components/knowledge/ParseConfigForm';
+import RetrievalConfigPanel, {
+  type RetrievalConfigValue,
+} from '@/components/knowledge/RetrievalConfigPanel';
 import EmptyState from '@/components/status/EmptyState';
 import LoadingState from '@/components/status/LoadingState';
 import ErrorState from '@/components/status/ErrorState';
@@ -43,6 +55,14 @@ interface KbInfo {
   documentCount: number;
   defaultTopK?: number | null;
   defaultScoreThreshold?: number | null;
+  /** 库级默认切片配置；null = 未设置，新登记文档走全局默认档 */
+  chunkConfig?: ChunkConfigValue | null;
+  /** 库级解析配置；null = 全关（与上线前一致） */
+  parseConfig?: ParseConfigValue | null;
+  /** 混合检索权重；null = 继承全局默认 0（纯向量） */
+  hybridAlpha?: number | null;
+  /** 当前生效的混合检索权重 */
+  effectiveHybridAlpha?: number | null;
   iconType?: string | null;
   iconValue?: string | null;
   effectiveTopK?: number | null;
@@ -85,6 +105,8 @@ interface DocItem {
   parsedChars?: number | null;
   totalChunks: number;
   totalChars?: number | null;
+  /** 切片配置快照：这份文档当时是按什么切的 */
+  chunkConfig?: ChunkConfigValue | null;
   createdAt: string;
   updatedAt?: string | null;
 }
@@ -113,8 +135,36 @@ const DOC_STATUS: Record<string, { label: string; color?: string }> = {
   FAILED: { label: '失败', color: 'error' },
 };
 
+const STRATEGY_LABEL: Record<string, string> = {
+  default: '默认（按字符）',
+  markdown: '结构感知',
+  custom: '自定义',
+};
+
+/** 解析配置里已开启的项数（详情页概览用） */
+function parseConfigEnabledCount(config?: ParseConfigValue | null): number {
+  if (!config) return 0;
+  return Object.values(config).filter(Boolean).length;
+}
+
 const PROCESSING_STATES = ['UPLOADED', 'PARSING', 'CHUNKING', 'EMBEDDING'];
-const MAX_DOCS = 100;
+
+/**
+ * 可以重建索引的文档状态。
+ *
+ * - FAILED：本来就没有可用切片，重建不丢东西，直接做；
+ * - READY：切片可能被人手工编辑过，重建会覆盖 → 前端弹二次确认，
+ *   并带 confirmOverwrite=true（后端不确认就拒）。
+ *
+ * 四个中间态不行：Job 在途，手工插入会撞唯一索引。
+ */
+const REPARSEABLE_STATES = ['FAILED', 'READY'];
+
+/** 文档列表默认每页条数（服务端分页，上限 100） */
+const DEFAULT_DOC_PAGE_SIZE = 10;
+
+/** 搜索词防抖：每敲一个字都打一次后端会把库拖垮 */
+const KEYWORD_DEBOUNCE_MS = 350;
 
 function formatSize(bytes: number) {
   if (!bytes) return '0 B';
@@ -144,10 +194,34 @@ function KnowledgeDetailPage() {
   const [modelInfo, setModelInfo] = useState<EmbeddingModelInfo | null>(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [keyword, setKeyword] = useState('');
+  /** 真正发给后端的关键词（防抖后的值） */
+  const [keywordQuery, setKeywordQuery] = useState('');
+  /** 文档列表服务端分页：页码与页大小都受控，不再一次拉全量再本地分页 */
+  const [docPage, setDocPage] = useState(1);
+  const [docPageSize, setDocPageSize] = useState(DEFAULT_DOC_PAGE_SIZE);
   const [retrieveConfigOpen, setRetrieveConfigOpen] = useState(false);
-  const [retrieveTopK, setRetrieveTopK] = useState(5);
-  const [retrieveThreshold, setRetrieveThreshold] = useState(0.35);
+  /**
+   * 库级检索参数草稿：null = 继承全局默认。
+   *
+   * ⚠️ 用**库级值**（defaultTopK）填草稿，不能用生效值（effectiveTopK）——
+   * 生效值是「库级 ?? 全局」算出来的，拿它回填再保存，就把「继承」
+   * 默默变成了「写死一个具体值」，以后改全局默认它不跟了。
+   */
+  const [retrieveDraft, setRetrieveDraft] = useState<RetrievalConfigValue>({
+    topK: null,
+    scoreThreshold: null,
+    hybridAlpha: null,
+  });
   const [retrieveSaving, setRetrieveSaving] = useState(false);
+
+  /** 库级解析配置的编辑弹窗 */
+  const [parseConfigOpen, setParseConfigOpen] = useState(false);
+  const [parseConfigDraft, setParseConfigDraft] = useState<ParseConfigValue>(PARSE_CONFIG_DEFAULTS);
+  const [parseConfigSaving, setParseConfigSaving] = useState(false);
+  /** 库级默认切片配置的编辑弹窗 */
+  const [chunkConfigOpen, setChunkConfigOpen] = useState(false);
+  const [chunkConfigDraft, setChunkConfigDraft] = useState<ChunkConfigValue>(CHUNK_CONFIG_DEFAULTS);
+  const [chunkConfigSaving, setChunkConfigSaving] = useState(false);
   const [progressMap, setProgressMap] = useState<Record<string, IndexStatus>>({});
   const [expandedRowKeys, setExpandedRowKeys] = useState<React.Key[]>([]);
   const [selectedDocIds, setSelectedDocIds] = useState<React.Key[]>([]);
@@ -161,7 +235,19 @@ function KnowledgeDetailPage() {
         http.get<KbInfo>(`/knowledge-bases/${id}`),
         http.get<{ list: DocItem[]; total: number }>(
           `/knowledge-bases/${id}/documents`,
-          { params: { page: 1, pageSize: MAX_DOCS } }
+          {
+            // 真分页：页码、页大小、状态筛选、关键词全部下推服务端。
+            // 原来「一次拉 100 条再本地过滤+分页」有两个错：
+            //   1. 超过 100 篇的库，第 101 篇起根本看不到；
+            //   2. 状态/关键词筛选在前端做，只过滤当前页，
+            //      筛选结果的条数与页码都是假的。
+            params: {
+              page: docPage,
+              pageSize: docPageSize,
+              status: statusFilter === 'ALL' ? undefined : statusFilter,
+              keyword: keywordQuery || undefined,
+            },
+          }
         ),
       ]);
 
@@ -201,11 +287,22 @@ function KnowledgeDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, docPage, docPageSize, statusFilter, keywordQuery]);
 
   useEffect(() => {
     void fetchData();
   }, [fetchData]);
+
+  // 搜索词防抖：停手 350ms 才发请求
+  useEffect(() => {
+    const timer = window.setTimeout(() => setKeywordQuery(keyword.trim()), KEYWORD_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
+
+  // 筛选条件变了就回到第一页：停在第 5 页看筛选结果会直接是空页
+  useEffect(() => {
+    setDocPage(1);
+  }, [statusFilter, keywordQuery, docPageSize]);
 
   const processingIds = useMemo(
     () => data.filter((d) => PROCESSING_STATES.includes(d.status)).map((d) => d.docId),
@@ -250,28 +347,12 @@ function KnowledgeDetailPage() {
   const failedCount = kbStats?.failedDocs ?? data.filter((d) => d.status === 'FAILED').length;
   const processingCount =
     kbStats?.processingDocs ?? data.filter((d) => PROCESSING_STATES.includes(d.status)).length;
-  const totalDocs = kbStats?.totalDocs ?? total;
+  // 全库口径优先用 stats 端点；拿不到时只有在「无筛选」下才能用列表总数充当
+  const totalDocs = kbStats?.totalDocs ?? (statusFilter === 'ALL' ? total : null);
   const hasFailed = failedCount > 0;
-  const truncated = !kbStats && total > data.length;
 
-  const filtered = useMemo(() => {
-    let result = data;
-
-    if (statusFilter === 'PROCESSING') {
-      result = result.filter((d) => PROCESSING_STATES.includes(d.status));
-    } else if (statusFilter !== 'ALL') {
-      result = result.filter((d) => d.status === statusFilter);
-    }
-
-    const normalizedKeyword = keyword.trim().toLowerCase();
-    if (normalizedKeyword) {
-      result = result.filter((d) =>
-        d.originalName.toLowerCase().includes(normalizedKeyword)
-      );
-    }
-
-    return result;
-  }, [data, statusFilter, keyword]);
+  // 筛选与搜索已下推服务端（fetchData 里带 status/keyword），本地不再过滤：
+  // 本地过滤只能过滤当前页，条数与页数都会失真
 
   const handleDelete = useCallback(async (docId: string) => {
     let content = '删除后，该文档及所有相关的切片将被永久移除，确定要继续吗？';
@@ -307,16 +388,25 @@ function KnowledgeDetailPage() {
     );
   }, [fetchData]);
 
-  const selectedFailedCount = useMemo(
+  const selectedReparsableCount = useMemo(
     () => data.filter(
-      (d) => selectedDocIds.includes(d.docId) && d.status === 'FAILED'
+      (d) => selectedDocIds.includes(d.docId) && REPARSEABLE_STATES.includes(d.status)
     ).length,
     [data, selectedDocIds]
   );
 
   const selectedCount = selectedDocIds.length;
+  /**
+   * 只有全部选中项都能重建才能批量重解析；否则会有一堆 44002 的无效请求。
+   * 「解析中」的文档不能重建（Job 在途），所以它们不在 REPARSEABLE_STATES 里。
+   */
   const canBatchReparse =
-    selectedCount > 0 && selectedFailedCount === selectedCount;
+    selectedCount > 0 && selectedReparsableCount === selectedCount;
+  /** 选中的文档里有没有就绪态（有就意味着要覆盖手工编辑，必须确认） */
+  const selectedHasReady = useMemo(
+    () => data.some((d) => selectedDocIds.includes(d.docId) && d.status === 'READY'),
+    [data, selectedDocIds]
+  );
 
   const handleBatchDelete = useCallback(() => {
     if (selectedCount === 0) return;
@@ -340,12 +430,30 @@ function KnowledgeDetailPage() {
     );
   }, [id, selectedCount, selectedDocIds, fetchData]);
 
+  /** 批量重建时的统一切分策略：null = 不指定（各自沿用自己的快照） */
+  const [batchChunkConfig, setBatchChunkConfig] = useState<ChunkConfigValue | null>(null);
+  /** 批量重解析的解析配置覆盖：null = 各文档沿用原快照 */
+  const [batchParseConfig, setBatchParseConfig] = useState<ParseConfigValue | null>(null);
+
   const handleBatchReparse = useCallback(async () => {
     if (selectedCount === 0) return;
     try {
-      const res = await batchReparseDocuments(id as string, selectedDocIds.map(String));
+      // 只在选中了就绪态文档时声明「确认覆盖」：
+      // 用户已经在批量确认弹窗里看到并接受了覆盖后果
+      const draft = batchChunkConfig;
+      const payload = draft ? chunkConfigForRequest(draft) : null;
+      const res = await batchReparseDocuments(
+        id as string,
+        selectedDocIds.map(String),
+        selectedHasReady,
+        payload,
+        batchParseConfig
+      );
       if (res.failed > 0) {
-        message.warning(`批量重解析完成：${res.succeeded} 成功，${res.failed} 失败`);
+        const firstError = res.items?.find((it) => !it.success)?.message;
+        message.warning(
+          `批量重解析完成：${res.succeeded} 成功，${res.failed} 失败${firstError ? `（${firstError}）` : ''}`
+        );
       } else {
         message.success('批量重解析成功');
       }
@@ -354,14 +462,22 @@ function KnowledgeDetailPage() {
     } catch (error) {
       console.error('批量重解析失败', error);
     }
-  }, [id, selectedCount, selectedDocIds, fetchData]);
+  }, [id, selectedCount, selectedDocIds, selectedHasReady, batchChunkConfig, batchParseConfig, fetchData]);
+
+  /** 批量重解析的确认弹窗：选中有就绪态时必须告知会覆盖手工编辑 */
+  const [batchReparseOpen, setBatchReparseOpen] = useState(false);
+  const confirmBatchReparse = useCallback(() => {
+    setBatchReparseOpen(false);
+    void handleBatchReparse();
+  }, [handleBatchReparse]);
 
   const openRetrieveConfig = useCallback(() => {
     if (!kbInfo) return;
-    setRetrieveTopK(kbInfo.defaultTopK ?? kbInfo.effectiveTopK ?? 5);
-    setRetrieveThreshold(
-      kbInfo.defaultScoreThreshold ?? kbInfo.effectiveMinScore ?? 0.35
-    );
+    setRetrieveDraft({
+      topK: kbInfo.defaultTopK ?? null,
+      scoreThreshold: kbInfo.defaultScoreThreshold ?? null,
+      hybridAlpha: kbInfo.hybridAlpha ?? null,
+    });
     setRetrieveConfigOpen(true);
   }, [kbInfo]);
 
@@ -369,9 +485,11 @@ function KnowledgeDetailPage() {
     if (!kbInfo) return;
     try {
       setRetrieveSaving(true);
+      // 全量覆盖语义：三项一起发，null 就是「清空 → 继承全局」
       await http.put(`/knowledge-bases/${kbInfo.kbId}/retrieve-config`, {
-        topK: retrieveTopK,
-        scoreThreshold: retrieveThreshold,
+        topK: retrieveDraft.topK,
+        scoreThreshold: retrieveDraft.scoreThreshold,
+        hybridAlpha: retrieveDraft.hybridAlpha,
       });
       message.success('检索配置已保存');
       setRetrieveConfigOpen(false);
@@ -381,17 +499,178 @@ function KnowledgeDetailPage() {
     } finally {
       setRetrieveSaving(false);
     }
-  }, [kbInfo, retrieveTopK, retrieveThreshold, fetchData]);
+  }, [kbInfo, retrieveDraft, fetchData]);
 
-  const handleReparse = useCallback(async (docId: string) => {
+  /**
+   * 清空库级检索配置：恢复继承全局默认。
+   *
+   * ⚠️ 该端点是全量覆盖语义（传 null = 清空），所以要把三项一起传 null，
+   * 漏传某项等于把那一项也清掉。
+   */
+  const clearRetrieveConfig = useCallback(async () => {
+    if (!kbInfo) return;
     try {
-      await http.post(`/documents/${docId}/reparse`);
+      setRetrieveSaving(true);
+      await http.put(`/knowledge-bases/${kbInfo.kbId}/retrieve-config`, {
+        topK: null,
+        scoreThreshold: null,
+        hybridAlpha: null,
+      });
+      message.success('已恢复全局默认');
+      setRetrieveConfigOpen(false);
+      void fetchData();
+    } catch (error) {
+      console.error('清空检索配置失败', error);
+    } finally {
+      setRetrieveSaving(false);
+    }
+  }, [kbInfo, fetchData]);
+
+  /**
+   * 打开库级切片配置弹窗：预填当前库级配置（没配过就展示全局默认档）。
+   */
+  const openChunkConfig = useCallback(() => {
+    if (!kbInfo) return;
+    const current = kbInfo.chunkConfig;
+    setChunkConfigDraft(
+      current
+        ? {
+            strategy: current.strategy,
+            chunkSize: current.chunkSize ?? 500,
+            overlap: current.overlap ?? 50,
+            boundary: current.boundary ?? 'char',
+          }
+        : CHUNK_CONFIG_DEFAULTS
+    );
+    setChunkConfigOpen(true);
+  }, [kbInfo]);
+
+  /**
+   * 保存库级默认切片配置。
+   *
+   * 只影响**新登记**的文档；存量文档要换策略得显式重新解析
+   * （后端会把实际生效的配置存成文档快照）。
+   */
+  const saveChunkConfig = useCallback(async () => {
+    if (!kbInfo) return;
+    try {
+      setChunkConfigSaving(true);
+      const draft = chunkConfigDraft;
+      await http.put(`/knowledge-bases/${kbInfo.kbId}/chunk-config`, {
+        ...chunkConfigForRequest(draft),
+      });
+      message.success('切片配置已保存');
+      setChunkConfigOpen(false);
+      void fetchData();
+    } catch (error) {
+      console.error('保存切片配置失败', error);
+    } finally {
+      setChunkConfigSaving(false);
+    }
+  }, [kbInfo, chunkConfigDraft, fetchData]);
+
+  /** 清空库级默认：恢复「新登记文档走全局默认档」 */
+  const clearChunkConfig = useCallback(async () => {    if (!kbInfo) return;
+    try {
+      setChunkConfigSaving(true);
+      await http.put(`/knowledge-bases/${kbInfo.kbId}/chunk-config`, {});
+      message.success('已恢复全局默认');
+      setChunkConfigOpen(false);
+      void fetchData();
+    } catch (error) {
+      console.error('清空切片配置失败', error);
+    } finally {
+      setChunkConfigSaving(false);
+    }
+  }, [kbInfo, fetchData]);
+
+  /**
+   * 打开库级解析配置弹窗：预填当前库级配置（没配过 = 全关）。
+   */
+  const openParseConfig = useCallback(() => {
+    if (!kbInfo) return;
+    setParseConfigDraft(kbInfo.parseConfig ?? PARSE_CONFIG_DEFAULTS);
+    setParseConfigOpen(true);
+  }, [kbInfo]);
+
+  /**
+   * 保存库级解析配置。
+   *
+   * 只影响**新登记**的文档；存量文档要生效得显式重新解析
+   * （后端会把实际生效的配置存成文档快照）。
+   */
+  const saveParseConfig = useCallback(async () => {
+    if (!kbInfo) return;
+    try {
+      setParseConfigSaving(true);
+      await http.put(`/knowledge-bases/${kbInfo.kbId}/parse-config`, parseConfigDraft);
+      message.success('解析配置已保存');
+      setParseConfigOpen(false);
+      void fetchData();
+    } catch (error) {
+      console.error('保存解析配置失败', error);
+    } finally {
+      setParseConfigSaving(false);
+    }
+  }, [kbInfo, parseConfigDraft, fetchData]);
+
+  /** 清空库级解析配置：恢复「全关」（与上线前一致） */
+  const clearParseConfig = useCallback(async () => {
+    if (!kbInfo) return;
+    try {
+      setParseConfigSaving(true);
+      await http.put(`/knowledge-bases/${kbInfo.kbId}/parse-config`, {});
+      message.success('已恢复默认（全关）');
+      setParseConfigOpen(false);
+      void fetchData();
+    } catch (error) {
+      console.error('清空解析配置失败', error);
+    } finally {
+      setParseConfigSaving(false);
+    }
+  }, [kbInfo, fetchData]);
+
+  /**
+   * 2.16 重新解析：失败态直接重建；就绪态会覆盖手工编辑过的切片，必须二次确认。
+   *
+   * 后端契约：READY 文档必须带 confirmOverwrite=true，否则返回 44002。
+   */
+  const [reparseTarget, setReparseTarget] = useState<{ docId: string; status: string } | null>(
+    null
+  );
+  /** 重解析时的切片策略覆盖：null = 不指定（沿用文档快照 → 库级默认） */
+  const [reparseChunkConfig, setReparseChunkConfig] = useState<ChunkConfigValue | null>(null);
+  /** 重解析时的解析配置覆盖：null = 不指定（沿用文档快照 → 库级默认） */
+  const [reparseParseConfig, setReparseParseConfig] = useState<ParseConfigValue | null>(null);
+
+  const doReparse = useCallback(async (docId: string, overwrite: boolean) => {
+    try {
+      const body: Record<string, unknown> = {};
+      if (overwrite) {
+        body.confirmOverwrite = true;
+      }
+      const draft = reparseChunkConfig;
+      const chunkPayload = draft ? chunkConfigForRequest(draft) : null;
+      if (chunkPayload) {
+        body.chunkConfig = chunkPayload;
+      }
+      const parseDraft = reparseParseConfig;
+      if (parseDraft) {
+        body.parseConfig = parseDraft;
+      }
+      await http.post(`/documents/${docId}/reparse`, body);
       message.success('已提交重新解析');
       void fetchData();
     } catch (error) {
       console.error('重新解析失败', error);
     }
-  }, [fetchData]);
+  }, [fetchData, reparseChunkConfig, reparseParseConfig]);
+
+  const handleReparse = useCallback((docId: string, status: string) => {
+    // 统一走弹窗：弹窗里可以顺带改切分策略（文档级覆盖）
+    setReparseTarget({ docId, status });
+    setReparseChunkConfig(null);
+  }, []);
 
   const columns: ColumnsType<DocItem> = useMemo(() => {
     const cols: ColumnsType<DocItem> = [
@@ -519,11 +798,11 @@ function KnowledgeDetailPage() {
             >
               切片
             </Button>
-            {record.status === 'FAILED' && (
+            {REPARSEABLE_STATES.includes(record.status) && (
               <Button
                 type="link"
                 size="small"
-                onClick={() => void handleReparse(record.docId)}
+                onClick={() => handleReparse(record.docId, record.status)}
               >
                 重解析
               </Button>
@@ -566,18 +845,19 @@ function KnowledgeDetailPage() {
   const stats = [
     {
       label: '文档总数',
-      value: String(totalDocs),
-      hint: truncated
-        ? `当前加载 ${data.length} 条`
-        : processingCount > 0
-          ? `${processingCount} 个处理中`
-          : '知识库内全部文档',
+      value: totalDocs === null ? '-' : String(totalDocs),
+      hint:
+        totalDocs === null
+          ? '筛选中，总数以库统计为准'
+          : processingCount > 0
+            ? `${processingCount} 个处理中`
+            : '知识库内全部文档',
       icon: <FileTextOutlined />,
       color: token.colorPrimary,
     },
     {
       label: '已就绪',
-      value: `${readyCount}/${totalDocs}`,
+      value: `${readyCount}/${totalDocs ?? '-'}`,
       hint: failedCount > 0 ? `${failedCount} 个失败` : '仅统计 READY 状态',
       icon: <CheckCircleOutlined />,
       color: failedCount > 0 ? token.colorError : token.colorSuccess,
@@ -863,6 +1143,14 @@ function KnowledgeDetailPage() {
                   </div>
                 </div>
               </Col>
+              <Col xs={12} sm={8}>
+                <div style={{ background: token.colorFillQuaternary, borderRadius: 8, padding: '10px 12px' }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>混合检索 α</Text>
+                  <div style={{ fontSize: 17, fontWeight: 600, marginTop: 3 }}>
+                    {kbInfo?.effectiveHybridAlpha ?? 0}
+                  </div>
+                </div>
+              </Col>
               <Col xs={24} sm={8}>
                 <div style={{ background: token.colorFillQuaternary, borderRadius: 8, padding: '10px 12px' }}>
                   <Text type="secondary" style={{ fontSize: 12 }}>配置来源</Text>
@@ -888,6 +1176,161 @@ function KnowledgeDetailPage() {
 
             <Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 11 }}>
               优先级：请求参数 &gt; Agent 绑定时的设置 &gt; 本库配置 &gt; 全局默认
+            </Text>
+          </div>
+
+          {/* 切片配置（库级默认） */}
+          <div
+            style={{
+              ...cardStyle,
+              padding: '16px 18px',
+              marginBottom: 24,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 16,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 9,
+                    background: token.colorPrimaryBg,
+                    color: token.colorPrimary,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <DatabaseOutlined />
+                </div>
+                <div>
+                  <div className="kb-section-title">切片配置</div>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    决定文档被切成什么样子：默认按字符切，结构感知档按标题与段落切
+                  </Text>
+                </div>
+              </div>
+              <Button onClick={openChunkConfig}>编辑配置</Button>
+            </div>
+
+            <Row gutter={[12, 10]} style={{ marginTop: 16 }}>
+              <Col xs={12} sm={8}>
+                <div style={{ background: token.colorFillQuaternary, borderRadius: 8, padding: '10px 12px' }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>切分策略</Text>
+                  <div style={{ fontSize: 17, fontWeight: 600, marginTop: 3 }}>
+                    {STRATEGY_LABEL[kbInfo?.chunkConfig?.strategy ?? 'default']}
+                  </div>
+                </div>
+              </Col>
+              <Col xs={12} sm={8}>
+                <div style={{ background: token.colorFillQuaternary, borderRadius: 8, padding: '10px 12px' }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>切片长度 / 重叠</Text>
+                  <div style={{ fontSize: 17, fontWeight: 600, marginTop: 3 }}>
+                    {kbInfo?.chunkConfig?.chunkSize ?? 500} / {kbInfo?.chunkConfig?.overlap ?? 50}
+                  </div>
+                </div>
+              </Col>
+              <Col xs={24} sm={8}>
+                <div style={{ background: token.colorFillQuaternary, borderRadius: 8, padding: '10px 12px' }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>配置来源</Text>
+                  <div style={{ marginTop: 5 }}>
+                    <Tag color={kbInfo?.chunkConfig ? 'blue' : 'default'} bordered={false}>
+                      {kbInfo?.chunkConfig ? '本库自定义' : '继承全局默认'}
+                    </Tag>
+                  </div>
+                </div>
+              </Col>
+            </Row>
+
+            <Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 11 }}>
+              只影响新登记的文档；已登记的文档要换切法，需要在文档列表里「重解析」并显式指定策略
+            </Text>
+          </div>
+
+          {/* 解析配置（库级默认） */}
+          <div
+            style={{
+              ...cardStyle,
+              padding: '16px 18px',
+              marginBottom: 24,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 16,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 9,
+                    background: token.colorPrimaryBg,
+                    color: token.colorPrimary,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <FileTextOutlined />
+                </div>
+                <div>
+                  <div className="kb-section-title">解析配置</div>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    清洗文档内容、给表格做自然语言版本、给向量补上下文
+                  </Text>
+                </div>
+              </div>
+              <Button onClick={openParseConfig}>编辑配置</Button>
+            </div>
+
+            <Row gutter={[12, 10]} style={{ marginTop: 16 }}>
+              <Col xs={12} sm={8}>
+                <div style={{ background: token.colorFillQuaternary, borderRadius: 8, padding: '10px 12px' }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>已开启的清洗项</Text>
+                  <div style={{ fontSize: 17, fontWeight: 600, marginTop: 3 }}>
+                    {parseConfigEnabledCount(kbInfo?.parseConfig)} / 5
+                  </div>
+                </div>
+              </Col>
+              <Col xs={12} sm={8}>
+                <div style={{ background: token.colorFillQuaternary, borderRadius: 8, padding: '10px 12px' }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>表格双版本</Text>
+                  <div style={{ marginTop: 5 }}>
+                    <Tag color={kbInfo?.parseConfig?.tableDualVersion ? 'blue' : 'default'} bordered={false}>
+                      {kbInfo?.parseConfig?.tableDualVersion ? '已开启' : '未开启'}
+                    </Tag>
+                  </div>
+                </div>
+              </Col>
+              <Col xs={24} sm={8}>
+                <div style={{ background: token.colorFillQuaternary, borderRadius: 8, padding: '10px 12px' }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>配置来源</Text>
+                  <div style={{ marginTop: 5 }}>
+                    <Tag color={kbInfo?.parseConfig ? 'blue' : 'default'} bordered={false}>
+                      {kbInfo?.parseConfig ? '本库自定义' : '全关（默认）'}
+                    </Tag>
+                  </div>
+                </div>
+              </Col>
+            </Row>
+
+            <Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 11 }}>
+              只影响新登记的文档；已登记的文档要生效，需要在文档列表里「重解析」。
+              页眉页脚清洗仅对 PDF 生效（其它格式没有页边界，判不出跨页重复）。
             </Text>
           </div>
 
@@ -997,7 +1440,9 @@ function KnowledgeDetailPage() {
                 style={{ width: 130 }}
               />
               <Text type="secondary" style={{ fontSize: 12 }}>
-                当前显示 {filtered.length} 条
+                {statusFilter === 'ALL' && !keywordQuery
+                  ? `共 ${total} 条`
+                  : `筛选出 ${total} 条`}
               </Text>
               <Tooltip title="刷新列表">
                 <Button
@@ -1034,14 +1479,14 @@ function KnowledgeDetailPage() {
                 title={
                   canBatchReparse
                     ? undefined
-                    : '仅失败文档可重新解析，请只勾选解析失败的文档'
+                    : '仅失败或已就绪的文档可重新解析（处理中的文档正在索引，不能重建）'
                 }
               >
                 <span>
                   <Button
                     size="small"
                     disabled={!canBatchReparse}
-                    onClick={() => void handleBatchReparse()}
+                    onClick={() => setBatchReparseOpen(true)}
                   >
                     批量重新解析
                   </Button>
@@ -1063,7 +1508,7 @@ function KnowledgeDetailPage() {
 
           <Table
             columns={columns}
-            dataSource={filtered}
+            dataSource={data}
             rowKey="docId"
             loading={loading}
             rowSelection={{
@@ -1073,9 +1518,17 @@ function KnowledgeDetailPage() {
             scroll={{ x: 'max-content' }}
             size="middle"
             pagination={{
-              pageSize: 10,
-              showSizeChanger: false,
-              showTotal: (t) => `共 ${t} 条`,
+              // 服务端分页：页码、每页条数都受控，不能用 antd 的本地分页
+              current: docPage,
+              pageSize: docPageSize,
+              total: total,
+              showSizeChanger: true,
+              pageSizeOptions: ['10', '20', '50', '100'],
+              onChange: (page, size) => {
+                setDocPage(page);
+                if (size !== docPageSize) setDocPageSize(size);
+              },
+              showTotal: (t, range) => `第 ${range[0]}-${range[1]} 条 / 共 ${t} 条`,
             }}
             locale={{
               emptyText:
@@ -1112,6 +1565,13 @@ function KnowledgeDetailPage() {
                   <span><Text type="secondary">PDF 页数：</Text>{record.pageCount ?? '-'}</span>
                   <span><Text type="secondary">解析字符数：</Text>{record.parsedChars ?? '-'}</span>
                   <span><Text type="secondary">切片总字符数：</Text>{record.totalChars ?? '-'}</span>
+                  <span>
+                    <Text type="secondary">切分策略：</Text>
+                    {record.chunkConfig
+                      ? `${STRATEGY_LABEL[record.chunkConfig.strategy] ?? record.chunkConfig.strategy}` +
+                        ` · ${record.chunkConfig.chunkSize}/${record.chunkConfig.overlap}`
+                      : '默认（按字符）'}
+                  </span>
                   {record.status === 'FAILED' && (
                     <>
                       <span><Text type="secondary">失败阶段：</Text>{record.errorStage || '-'}</span>
@@ -1137,45 +1597,42 @@ function KnowledgeDetailPage() {
         cancelText="取消"
         okButtonProps={{ 'aria-label': 'save-retrieve-config' }}
         width={520}
+        footer={[
+          <Button
+            key="clear"
+            onClick={() => void clearRetrieveConfig()}
+            disabled={
+              kbInfo?.defaultTopK == null &&
+              kbInfo?.defaultScoreThreshold == null &&
+              kbInfo?.hybridAlpha == null
+            }
+          >
+            恢复全局默认
+          </Button>,
+          <Button key="cancel" onClick={() => setRetrieveConfigOpen(false)}>
+            取消
+          </Button>,
+          <Button
+            key="ok"
+            type="primary"
+            loading={retrieveSaving}
+            onClick={() => void saveRetrieveConfig()}
+          >
+            保存配置
+          </Button>,
+        ]}
       >
         <div style={{ marginTop: 20 }}>
           <Text type="secondary" style={{ fontSize: 12 }}>
             修改后立即生效，无需重新索引文档
           </Text>
-          <Row gutter={16} style={{ marginTop: 18 }}>
-            <Col span={12}>
-              <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 8 }}>
-                召回数量
-              </div>
-              <InputNumber
-                min={1}
-                max={20}
-                step={1}
-                value={retrieveTopK}
-                onChange={(v) => setRetrieveTopK(v ?? 5)}
-                style={{ width: '100%' }}
-              />
-              <Text type="secondary" style={{ display: 'block', fontSize: 11, marginTop: 6 }}>
-                每次检索最多返回的切片数量
-              </Text>
-            </Col>
-            <Col span={12}>
-              <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 8 }}>
-                分数阈值
-              </div>
-              <InputNumber
-                min={0}
-                max={1}
-                step={0.05}
-                value={retrieveThreshold}
-                onChange={(v) => setRetrieveThreshold(v ?? 0.35)}
-                style={{ width: '100%' }}
-              />
-              <Text type="secondary" style={{ display: 'block', fontSize: 11, marginTop: 6 }}>
-                低于该相似度的结果将被过滤
-              </Text>
-            </Col>
-          </Row>
+          <div style={{ marginTop: 18 }}>
+            <RetrievalConfigPanel
+              value={retrieveDraft}
+              onChange={setRetrieveDraft}
+              globalDefaults={{ topK: 5, minScore: 0.35 }}
+            />
+          </div>
           <div
             style={{
               marginTop: 20,
@@ -1188,6 +1645,201 @@ function KnowledgeDetailPage() {
               Agent 绑定时设置的检索参数会覆盖这里的值。将来如需恢复全局默认，可清空本库自定义配置。
             </Text>
           </div>
+        </div>
+      </Modal>
+
+      {/* 单文档重新解析：可顺带指定切分策略（文档级覆盖） */}
+      <Modal
+        title={reparseTarget?.status === 'READY' ? '重新解析（重建索引）' : '重新解析'}
+        open={reparseTarget !== null}
+        onCancel={() => setReparseTarget(null)}
+        onOk={() => {
+          const target = reparseTarget;
+          setReparseTarget(null);
+          if (target) void doReparse(target.docId, target.status === 'READY');
+        }}
+        okText="开始重新解析"
+        cancelText="取消"
+        okButtonProps={{ danger: reparseTarget?.status === 'READY' }}
+        width={560}
+      >
+        <div style={{ marginTop: 16 }}>
+          {reparseTarget?.status === 'READY' && (
+            <div
+              style={{
+                marginBottom: 16,
+                padding: 12,
+                background: token.colorErrorBg,
+                borderRadius: 8,
+              }}
+            >
+              <Text style={{ fontSize: 13, color: token.colorError }}>
+                该文档当前处于「已就绪」状态。重建索引会先删除现有全部切片与向量再重新生成，
+                手工编辑过的切片内容会丢失且无法恢复。
+              </Text>
+            </div>
+          )}
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            切分策略：不选则沿用该文档原来的切法（文档快照），再退到库级默认。
+          </Text>
+          <div style={{ marginTop: 12 }}>
+            <ChunkConfigForm
+              value={reparseChunkConfig ?? { ...CHUNK_CONFIG_DEFAULTS, strategy: 'inherit' }}
+              onChange={setReparseChunkConfig}
+              allowInherit
+              inheritLabel="沿用原配置"
+            />
+          </div>
+          <div style={{ marginTop: 18 }}>
+            <Checkbox
+              checked={reparseParseConfig !== null}
+              onChange={(e) =>
+                setReparseParseConfig(
+                  e.target.checked ? PARSE_CONFIG_DEFAULTS : null
+                )
+              }
+            >
+              同时指定解析配置（不勾 = 沿用该文档原来的解析快照）
+            </Checkbox>
+            {reparseParseConfig && (
+              <div style={{ marginTop: 10 }}>
+                <ParseConfigForm
+                  value={reparseParseConfig}
+                  onChange={setReparseParseConfig}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* 库级默认切片配置弹窗 */}
+      <Modal
+        title="编辑切片配置"
+        open={chunkConfigOpen}
+        onCancel={() => setChunkConfigOpen(false)}
+        onOk={() => void saveChunkConfig()}
+        confirmLoading={chunkConfigSaving}
+        okText="保存配置"
+        cancelText="取消"
+        width={560}
+        footer={[
+          <Button key="clear" onClick={() => void clearChunkConfig()} disabled={!kbInfo?.chunkConfig}>
+            恢复全局默认
+          </Button>,
+          <Button key="cancel" onClick={() => setChunkConfigOpen(false)}>
+            取消
+          </Button>,
+          <Button key="ok" type="primary" loading={chunkConfigSaving} onClick={() => void saveChunkConfig()}>
+            保存配置
+          </Button>,
+        ]}
+      >
+        <div style={{ marginTop: 20 }}>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            这里配的是新登记文档的默认切法。已登记的文档不会被静默改掉 ——
+            要换切法请在文档列表里重解析并显式指定策略。
+          </Text>
+          <div style={{ marginTop: 18 }}>
+            <ChunkConfigForm value={chunkConfigDraft} onChange={setChunkConfigDraft} />
+          </div>
+        </div>
+      </Modal>
+
+      {/* 库级解析配置弹窗 */}
+      <Modal
+        title="编辑解析配置"
+        open={parseConfigOpen}
+        onCancel={() => setParseConfigOpen(false)}
+        confirmLoading={parseConfigSaving}
+        okText="保存配置"
+        cancelText="取消"
+        width={560}
+        footer={[
+          <Button key="clear" onClick={() => void clearParseConfig()} disabled={!kbInfo?.parseConfig}>
+            恢复默认（全关）
+          </Button>,
+          <Button key="cancel" onClick={() => setParseConfigOpen(false)}>
+            取消
+          </Button>,
+          <Button
+            key="ok"
+            type="primary"
+            loading={parseConfigSaving}
+            onClick={() => void saveParseConfig()}
+          >
+            保存配置
+          </Button>,
+        ]}
+      >
+        <div style={{ marginTop: 20 }}>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            这里配的是新登记文档的默认解析行为。已登记的文档不会被静默改掉 ——
+            要让它们生效请在文档列表里重解析。
+          </Text>
+          <div style={{ marginTop: 18 }}>
+            <ParseConfigForm value={parseConfigDraft} onChange={setParseConfigDraft} />
+          </div>
+        </div>
+      </Modal>
+
+      {/* 批量重新解析的确认弹窗 */}
+      <Modal
+        title="确认批量重建索引？"
+        open={batchReparseOpen}
+        onCancel={() => setBatchReparseOpen(false)}
+        onOk={confirmBatchReparse}
+        okText="确认重建"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+      >
+        <Text type="secondary" style={{ fontSize: 13 }}>
+          将对所选的 {selectedCount} 个文档重建索引。
+        </Text>
+        {selectedHasReady && (
+          <div
+            style={{
+              marginTop: 12,
+              padding: 12,
+              background: token.colorErrorBg,
+              borderRadius: 8,
+            }}
+          >
+            <Text style={{ fontSize: 13, color: token.colorError }}>
+              其中包含已就绪的文档：它们的现有切片与向量会被删除后重建，
+              手工编辑过的切片内容将丢失且无法恢复。
+            </Text>
+          </div>
+        )}
+        <div style={{ marginTop: 16 }}>
+          <Text strong style={{ fontSize: 13 }}>
+            切分策略（统一应用到所选文档）
+          </Text>
+          <div style={{ marginTop: 10 }}>
+            <ChunkConfigForm
+              value={batchChunkConfig ?? CHUNK_CONFIG_DEFAULTS}
+              onChange={(next) =>
+                setBatchChunkConfig(next.strategy === 'inherit' ? null : next)
+              }
+              allowInherit
+              inheritLabel="沿用各文档现有策略"
+            />
+          </div>
+        </div>
+        <div style={{ marginTop: 16 }}>
+          <Checkbox
+            checked={batchParseConfig !== null}
+            onChange={(e) =>
+              setBatchParseConfig(e.target.checked ? PARSE_CONFIG_DEFAULTS : null)
+            }
+          >
+            同时指定解析配置（不勾 = 各文档沿用现有解析快照）
+          </Checkbox>
+          {batchParseConfig && (
+            <div style={{ marginTop: 10 }}>
+              <ParseConfigForm value={batchParseConfig} onChange={setBatchParseConfig} />
+            </div>
+          )}
         </div>
       </Modal>
     </div>

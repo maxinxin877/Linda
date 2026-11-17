@@ -30,11 +30,14 @@ interface ChunkItem {
   chunkOrd: number;
   content: string;
   charCount: number;
+  /** 起始页（PDF 才有） */
+  pageStart?: number | null;
+  /** 结束页（PDF 才有） */
+  pageEnd?: number | null;
   enabled: boolean;
 }
 
-/** 后端单页上限 100；一页取全量，前端分页 */
-const MAX_CHUNKS = 100;
+/** 每页条数（服务端分页，后端单页上限 100） */
 const PAGE_SIZE = 10;
 
 /** 切片摘要默认展示长度 */
@@ -58,6 +61,7 @@ function ChunkManagePage() {
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE);
 
   /** 已展开全文的切片 ID，互不影响 */
   const [expandedChunkIds, setExpandedChunkIds] = useState<Set<string>>(
@@ -66,8 +70,13 @@ function ChunkManagePage() {
 
   // ---------- 筛选 ----------
 
+  /** 输入框的值（每敲一个字都改它） */
+  const [keywordInput, setKeywordInput] = useState('');
+  /** 实际下推给后端的关键词（去抖后的值） */
   const [keyword, setKeyword] = useState('');
   const [enabledFilter, setEnabledFilter] = useState<EnabledFilter>('all');
+  /** 文档内「已启用切片」的总数：列表接口的 total 是筛选后的数，要单独拿一次 */
+  const [enabledTotal, setEnabledTotal] = useState<number | null>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -86,7 +95,16 @@ function ChunkManagePage() {
 
       const res = await http.get<{ list: ChunkItem[]; total: number }>(
         `/documents/${docId}/chunks`,
-        { params: { page: 1, pageSize: MAX_CHUNKS } }
+        {
+          // 真分页 + 服务端筛选：原来「拉 100 条再本地过滤」在切片超 100 条时会漏结果，
+          // 而且过滤与分页无法共存（过滤后的条数与页数都是假的）
+          params: {
+            page,
+            pageSize,
+            keyword: keyword || undefined,
+            enabled: enabledFilter === 'all' ? undefined : enabledFilter === 'enabled',
+          },
+        }
       );
 
       setData(res?.list || []);
@@ -97,7 +115,7 @@ function ChunkManagePage() {
     } finally {
       setLoading(false);
     }
-  }, [docId]);
+  }, [docId, page, pageSize, keyword, enabledFilter]);
 
   useEffect(() => {
     void fetchChunks();
@@ -105,59 +123,102 @@ function ChunkManagePage() {
 
   // ---------- 分页与筛选 ----------
 
-  const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-
-    return data.filter((c) => {
-      if (enabledFilter === 'enabled' && !c.enabled) return false;
-      if (enabledFilter === 'disabled' && c.enabled) return false;
-      if (kw && !c.content.toLowerCase().includes(kw)) return false;
-      return true;
-    });
-  }, [data, keyword, enabledFilter]);
-
-  const paged = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE;
-    return filtered.slice(start, start + PAGE_SIZE);
-  }, [filtered, page]);
-
-  // 过滤后数据变少时，自动回退到有效页
+  /**
+   * 关键词去抖：改成服务端筛选后，每敲一个字母就是一次请求。
+   * 300ms 是「输入停顿就提交」的常规阈值。
+   */
   useEffect(() => {
-    const maxPage = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    const timer = window.setTimeout(() => {
+      const trimmed = keywordInput.trim();
+      setKeyword((prev) => (prev === trimmed ? prev : trimmed));
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [keywordInput]);
+
+  /** 已启用切片的总数：只在切换文档时拉一次（pageSize=1 只取 total） */
+  useEffect(() => {
+    if (!docId) return;
+    let cancelled = false;
+    http
+      .get<{ total: number }>(`/documents/${docId}/chunks`, {
+        params: { page: 1, pageSize: 1, enabled: true },
+      })
+      .then((res) => {
+        if (!cancelled) setEnabledTotal(res?.total ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setEnabledTotal(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [docId]);
+
+  /**
+   * 筛选与分页全部在服务端（后端 keyword / enabled / page / pageSize）。
+   * 本地不再过滤、也不再切片 —— 真分页下本地切片会把数据切错。
+   */
+  const hasFilter = keyword.trim() !== '' || enabledFilter !== 'all';
+
+  // 当前页可能被删空（删到最后一页只剩 0 条）→ 回退一页，避免停在空白页
+  useEffect(() => {
+    if (loading) return;
+    const maxPage = Math.max(1, Math.ceil(total / pageSize));
     if (page > maxPage) setPage(maxPage);
-  }, [filtered.length, page]);
+  }, [total, pageSize, page, loading]);
 
   // ---------- 检索命中定位 ----------
 
+  /**
+   * 定位到检索命中的那一片。
+   *
+   * 真分页后拿不到全局下标，不能再靠 `data.findIndex` 算页码
+   *    （那只能算出「当前页内的下标」）。
+   *    现在的做法：先看当前页有没有；没有就拉前 100 条（后端单页上限）定位序号
+   *    → 折算页码 → 翻过去；找不到就如实提示，不再默默什么都不做。
+   */
   useEffect(() => {
-    if (!highlightChunkId || data.length === 0) return;
+    if (!highlightChunkId || !docId) return;
 
-    const idx = data.findIndex((c) => c.chunkId === highlightChunkId);
-    if (idx < 0) return;
+    const inCurrentPage = data.some((c) => c.chunkId === highlightChunkId);
+    if (inCurrentPage) {
+      const timer = window.setTimeout(() => {
+        const el = document.getElementById(`chunk-${highlightChunkId}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
 
-    const targetPage = Math.floor(idx / PAGE_SIZE) + 1;
-
-    if (targetPage !== page) {
-      setPage(targetPage);
+    if (hasFilter) {
+      // 筛选后序号会变，按序号折算的页码不可靠 —— 直接告知用户
+      message.info('当前有筛选条件，命中切片可能不在筛选结果内，请清除筛选后再定位');
       return;
     }
 
-    const timer = window.setTimeout(() => {
-      const el = document.getElementById(`chunk-${highlightChunkId}`);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 120);
-
-    return () => window.clearTimeout(timer);
-  }, [highlightChunkId, data, page]);
-
-  const enabledCount = useMemo(
-    () => data.filter((c) => c.enabled).length,
-    [data]
-  );
-
-  const hasFilter = keyword.trim() !== '' || enabledFilter !== 'all';
+    let cancelled = false;
+    http
+      .get<{ list: ChunkItem[] }>(`/documents/${docId}/chunks`, {
+        params: { page: 1, pageSize: 100 },
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const idx = (res?.list || []).findIndex((c) => c.chunkId === highlightChunkId);
+        if (idx < 0) {
+          message.info('未找到该切片：可能已被删除，或超出前 100 条范围');
+          return;
+        }
+        const targetPage = Math.floor(idx / pageSize) + 1;
+        if (targetPage !== page) setPage(targetPage);
+      })
+      .catch((error) => console.error('定位命中切片失败', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [highlightChunkId, docId, data, page, pageSize, hasFilter]);
 
   const resetFilters = () => {
+    setKeywordInput('');
     setKeyword('');
     setEnabledFilter('all');
     setPage(1);
@@ -305,8 +366,14 @@ function ChunkManagePage() {
         type="secondary"
         style={{ display: 'block', marginBottom: 24 }}
       >
-        共 {total} 个切片，其中 {enabledCount} 个参与检索召回
-        {total > data.length ? `（当前加载 ${data.length} 条）` : ''}
+        {hasFilter ? (
+          <>匹配 {total} 个切片</>
+        ) : (
+          <>
+            共 {total} 个切片
+            {enabledTotal !== null ? `，其中 ${enabledTotal} 个参与检索召回` : ''}
+          </>
+        )}
       </Text>
 
       {/* 筛选工具栏 */}
@@ -322,9 +389,10 @@ function ChunkManagePage() {
         <Input
           allowClear
           placeholder="搜索切片内容"
-          value={keyword}
+          value={keywordInput}
           onChange={(e) => {
-            setKeyword(e.target.value);
+            // 只改输入框，真实请求由去抖 effect 发出
+            setKeywordInput(e.target.value);
             setPage(1);
           }}
           style={{ width: 260 }}
@@ -347,7 +415,7 @@ function ChunkManagePage() {
         {hasFilter && (
           <>
             <Text type="secondary" style={{ fontSize: 13 }}>
-              匹配 {filtered.length} 个切片
+              匹配 {total} 个切片
             </Text>
 
             <Button
@@ -379,13 +447,7 @@ function ChunkManagePage() {
           type="network"
           onRetry={() => void fetchChunks()}
         />
-      ) : data.length === 0 ? (
-        <EmptyState
-          type="list"
-          title="暂无切片"
-          description="该文档还没有生成切片"
-        />
-      ) : filtered.length === 0 ? (
+      ) : data.length === 0 && hasFilter ? (
         <EmptyState
           type="search"
           title="没有匹配的切片"
@@ -393,6 +455,12 @@ function ChunkManagePage() {
           action={
             <Button onClick={resetFilters}>清除筛选</Button>
           }
+        />
+      ) : data.length === 0 ? (
+        <EmptyState
+          type="list"
+          title="暂无切片"
+          description="该文档还没有生成切片"
         />
       ) : (
         <>
@@ -403,7 +471,7 @@ function ChunkManagePage() {
               gap: 12,
             }}
           >
-            {paged.map((item) => {
+            {data.map((item) => {
               const highlighted = item.chunkId === highlightChunkId;
               const expanded = expandedChunkIds.has(item.chunkId);
               const needsExpand =
@@ -450,6 +518,15 @@ function ChunkManagePage() {
                       <Text type="secondary" style={{ fontSize: 12 }}>
                         {item.charCount} 字符
                       </Text>
+
+                      {item.pageStart != null && (
+                        <Tag color="default" style={{ fontSize: 12 }}>
+                          第 {item.pageStart}
+                          {item.pageEnd != null && item.pageEnd !== item.pageStart
+                            ? `-${item.pageEnd}`
+                            : ''} 页
+                        </Tag>
+                      )}
 
                       {!item.enabled && (
                         <Tag color="error">已禁用</Tag>
@@ -531,7 +608,7 @@ function ChunkManagePage() {
           </div>
 
           {/* 分页 */}
-          {filtered.length > PAGE_SIZE && (
+          {total > pageSize && (
             <div
               style={{
                 display: 'flex',
@@ -541,14 +618,21 @@ function ChunkManagePage() {
             >
               <Pagination
                 current={page}
-                pageSize={PAGE_SIZE}
-                total={filtered.length}
+                pageSize={pageSize}
+                total={total}
                 size="small"
-                showSizeChanger={false}
+                showSizeChanger
+                pageSizeOptions={['10', '20', '50', '100']}
                 showTotal={(t, range) =>
                   `第 ${range[0]}-${range[1]} 条 / 共 ${t} 条`
                 }
-                onChange={setPage}
+                onChange={(p, ps) => {
+                  setPage(p);
+                  if (ps !== pageSize) {
+                    setPageSize(ps);
+                    setPage(1);
+                  }
+                }}
               />
             </div>
           )}
