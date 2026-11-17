@@ -1,17 +1,21 @@
 package com.minicoze.server.knowledge.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.minicoze.server.common.mybatis.JsonbTypeHandler;
 import java.time.LocalDateTime;
+import java.util.Map;
 
 /**
  * knowledge_document 文档 + 异步状态机。
  *
- * <p>chunk_config 列（JSONB）不映射：一期恒用 DB 默认值
- * {"strategy":"default","chunkSize":500,"overlap":50}，避免 String -> JSONB 类型转换问题。
+ * <p>chunk_config 是**快照**：登记或 reparse 时把实际生效的切片配置写进来。
+ * 存快照而不是实时继承库级默认，是因为切片是已经写死的历史事实 ——
+ * 库级默认改了，存量文档不会自动变，要换策略必须显式 reparse。
  */
-@TableName("knowledge_document")
+@TableName(value = "knowledge_document", autoResultMap = true)
 public class KnowledgeDocumentEntity {
 
     @TableId(type = IdType.ASSIGN_ID)
@@ -31,6 +35,17 @@ public class KnowledgeDocumentEntity {
     /** PARSING/CHUNKING/EMBEDDING */
     private String errorStage;
     private String fileHash;
+    /** 切片配置快照：{strategy,chunkSize,overlap,boundary}；为空按全局默认档处理 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private Map<String, Object> chunkConfig;
+    /**
+     * 解析配置快照：{removeHeaderFooter,removePageNumbers,removeDuplicateBlocks,
+     * tableDualVersion,contextEnhancement}；为空 = 全关。
+     *
+     * <p>同样是快照：改库级默认不会动存量文档，要换解析方式必须显式 reparse。
+     */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private Map<String, Object> parseConfig;
     private Integer pageCount;
     private Long parsedChars;
     private Integer totalChunks;
@@ -63,6 +78,10 @@ public class KnowledgeDocumentEntity {
     public void setErrorStage(String errorStage) { this.errorStage = errorStage; }
     public String getFileHash() { return fileHash; }
     public void setFileHash(String fileHash) { this.fileHash = fileHash; }
+    public Map<String, Object> getChunkConfig() { return chunkConfig; }
+    public void setChunkConfig(Map<String, Object> chunkConfig) { this.chunkConfig = chunkConfig; }
+    public Map<String, Object> getParseConfig() { return parseConfig; }
+    public void setParseConfig(Map<String, Object> parseConfig) { this.parseConfig = parseConfig; }
     public Integer getPageCount() { return pageCount; }
     public void setPageCount(Integer pageCount) { this.pageCount = pageCount; }
     public Long getParsedChars() { return parsedChars; }

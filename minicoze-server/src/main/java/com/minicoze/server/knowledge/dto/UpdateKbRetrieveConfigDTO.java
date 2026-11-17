@@ -14,5 +14,8 @@ public record UpdateKbRetrieveConfigDTO(
         Integer topK,
 
         @Schema(description = "库级默认最小相似度（0~1）；null = 继承全局默认 0.35", example = "0.4")
-        Double scoreThreshold) {
+        Double scoreThreshold,
+
+        @Schema(description = "混合检索权重（0~1）；null = 继承全局默认 0（纯向量）", example = "0.3")
+        Double hybridAlpha) {
 }

@@ -77,6 +77,35 @@ public class KnowledgeBaseController {
                 knowledgeBaseService.updateRetrieveConfig(Ids.parse(kbId, "kbId"), dto));
     }
 
+    @Operation(summary = "更新库级默认切片配置",
+            description = "全空请求 = 清空库级默认，新登记文档恢复走全局默认档。"
+                    + "生效优先级：新登记文档 = 请求配置 > 库级默认 > 全局默认；"
+                    + "已登记文档 = reparse 请求配置 > 原快照 > 库级默认 > 全局默认。"
+                    + "策略约束：default/markdown 固定 500/50，custom 才可配大小与边界。越界 → 40000。")
+    @PutMapping("/{kbId}/chunk-config")
+    public Result<KbVO> updateChunkConfig(@PathVariable String kbId,
+                                           @RequestBody(required = false)
+                                           com.minicoze.server.knowledge.dto.ChunkConfigDTO dto) {
+        return Result.success(
+                knowledgeBaseService.updateChunkConfig(Ids.parse(kbId, "kbId"), dto));
+    }
+
+    @Operation(summary = "更新库级解析配置",
+            description = "全空请求 = 清空库级值，恢复「全关」（与上线前一致）。"
+                    + "字段语义：removeHeaderFooter 仅 PDF 有效（只有 PDF 有页边界才判得出跨页重复），"
+                    + "removePageNumbers 去纯数字/第N页行，removeDuplicateBlocks 去重复块，"
+                    + "tableDualVersion 表格额外产出自然语言行描述供向量使用，"
+                    + "contextEnhancement 向量前置文档名（default 档忽略）。"
+                    + "生效优先级：新登记文档 = 请求配置 > 库级默认 > 全关；"
+                    + "已登记文档 = reparse 请求配置 > 原快照 > 库级默认 > 全关。")
+    @PutMapping("/{kbId}/parse-config")
+    public Result<KbVO> updateParseConfig(@PathVariable String kbId,
+                                           @RequestBody(required = false)
+                                           com.minicoze.server.knowledge.dto.ParseConfigDTO dto) {
+        return Result.success(
+                knowledgeBaseService.updateParseConfig(Ids.parse(kbId, "kbId"), dto));
+    }
+
     @Operation(summary = "2.7 知识库统计",
             description = "文档 5 态分布 + 切片/向量体量。totalDocs 是全部未软删文档数，"
                     + "与 KbVO.documentCount（只数 READY）口径不同。停用库也可查。")

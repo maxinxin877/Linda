@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.chunk.EmbedContentBuilder;
 import com.minicoze.server.knowledge.dto.CreateChunkDTO;
 import com.minicoze.server.knowledge.dto.UpdateChunkDTO;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
@@ -25,11 +26,13 @@ import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
 import com.minicoze.server.knowledge.service.Embedder;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -87,7 +90,7 @@ class ChunkWriteServiceImplTest {
         doNothing().when(txManager).rollback(any(TransactionStatus.class));
 
         service = new ChunkWriteServiceImpl(chunkMapper, chunkVectorMapper, documentMapper,
-                knowledgeBaseMapper, embedderResolver, txManager);
+                knowledgeBaseMapper, embedderResolver, txManager, new EmbedContentBuilder());
     }
 
     @AfterEach
@@ -174,6 +177,42 @@ class ChunkWriteServiceImplTest {
         // upsert：ON CONFLICT DO UPDATE，确保旧向量被覆盖
         verify(chunkVectorMapper).upsert(eq(CHUNK_ID), eq(DIM), anyString());
         verify(chunkVectorMapper, never()).insertIgnore(anyLong(), anyInt(), anyString());
+    }
+
+    @Test
+    @DisplayName("手工改切片内容后，向量输入文本同步刷新（不能留旧值）")
+    void manualEditRefreshesEmbedContent() {
+        // 文档快照开启了表格双版本
+        KnowledgeDocumentEntity doc = doc("READY");
+        doc.setParseConfig(Map.of("tableDualVersion", true));
+        doc.setOriginalName("报价.pdf");
+        when(documentMapper.selectById(DOC_ID)).thenReturn(doc);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb());
+        when(embedderResolver.resolve(any())).thenReturn(embedder);
+        when(chunkMapper.selectById(CHUNK_ID)).thenReturn(chunk());
+        when(embedder.embed(eq(MODEL_ID), eq(DIM), any())).thenReturn(List.of(vector()));
+
+        service.update(CHUNK_ID, new UpdateChunkDTO("| 型号 | 价格 |\n|---|---|\n| A1 | 999 |"));
+
+        // 期望：向量输入里的价格跟着变成 999（反例：仍是 100 → 检索命中的是旧语义）
+        ArgumentCaptor<List<String>> captor = ArgumentCaptor.forClass(List.class);
+        verify(embedder).embed(eq(MODEL_ID), eq(DIM), captor.capture());
+        assertThat(captor.getValue().get(0)).contains("型号：A1").contains("价格：999");
+    }
+
+    @Test
+    @DisplayName("文档没开解析配置时，向量输入就是正文（embed_content 落 NULL）")
+    void noParseConfigEmbedsContentDirectly() {
+        stubReadyDoc();
+        when(chunkMapper.selectById(CHUNK_ID)).thenReturn(chunk());
+        when(embedder.embed(eq(MODEL_ID), eq(DIM), any())).thenReturn(List.of(vector()));
+
+        var vo = service.update(CHUNK_ID, new UpdateChunkDTO("普通正文"));
+
+        assertThat(vo.embedContent()).isNull();
+        ArgumentCaptor<List<String>> captor = ArgumentCaptor.forClass(List.class);
+        verify(embedder).embed(eq(MODEL_ID), eq(DIM), captor.capture());
+        assertThat(captor.getValue().get(0)).isEqualTo("普通正文");
     }
 
     @Test

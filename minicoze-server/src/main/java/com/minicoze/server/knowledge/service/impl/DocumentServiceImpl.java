@@ -5,6 +5,10 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.chunk.ChunkConfig;
+import com.minicoze.server.knowledge.chunk.ChunkConfigResolver;
+import com.minicoze.server.knowledge.dto.ChunkConfigDTO;
+import com.minicoze.server.knowledge.dto.ParseConfigDTO;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
@@ -13,12 +17,16 @@ import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
+import com.minicoze.server.knowledge.parser.ParseConfig;
 import com.minicoze.server.knowledge.service.DocumentService;
+import com.minicoze.server.knowledge.service.ParseConfigResolver;
 import com.minicoze.server.knowledge.vo.BatchResultVO;
+import com.minicoze.server.knowledge.vo.ChunkConfigVO;
 import com.minicoze.server.knowledge.vo.DocImpactVO;
 import com.minicoze.server.knowledge.vo.DocVO;
 import com.minicoze.server.knowledge.vo.IndexStatusVO;
 import com.minicoze.server.knowledge.vo.PageVO;
+import com.minicoze.server.knowledge.vo.ParseConfigVO;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.knowledge.vo.RegisterDocResultVO;
 import com.minicoze.server.knowledge.support.Ids;
@@ -29,6 +37,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,6 +56,18 @@ public class DocumentServiceImpl implements DocumentService {
     private static final Set<String> STATUSES = Set.of(
             "UPLOADED", "PARSING", "CHUNKING", "EMBEDDING", "READY", "FAILED");
 
+    /**
+     * 「解析中」筛选对应的 4 个中间态。
+     *
+     * 前端筛选项「解析中」是 4 个状态的合集，后端原先只支持单状态等值匹配，
+     * 下推就会报「status 非法」；留在前端本地过滤又只能过滤当前页（总数与页码都错）。
+     */
+    private static final Set<String> PROCESSING_STATUSES = Set.of(
+            "UPLOADED", "PARSING", "CHUNKING", "EMBEDDING");
+
+    /** 筛选入参里的「解析中」组名（不是真实状态值） */
+    private static final String STATUS_GROUP_PROCESSING = "PROCESSING";
+
     private final KnowledgeDocumentMapper documentMapper;
     private final KnowledgeChunkMapper chunkMapper;
     private final ChunkVectorMapper chunkVectorMapper;
@@ -54,6 +75,8 @@ public class DocumentServiceImpl implements DocumentService {
     private final AgentKbBindingReadMapper agentKbBindingReadMapper;
     private final DocumentIndexJob documentIndexJob;
     private final FileFetcher fileFetcher;
+    private final ChunkConfigResolver chunkConfigResolver;
+    private final ParseConfigResolver parseConfigResolver;
 
     public DocumentServiceImpl(KnowledgeDocumentMapper documentMapper,
                                KnowledgeChunkMapper chunkMapper,
@@ -61,7 +84,9 @@ public class DocumentServiceImpl implements DocumentService {
                                KnowledgeBaseMapper knowledgeBaseMapper,
                                AgentKbBindingReadMapper agentKbBindingReadMapper,
                                DocumentIndexJob documentIndexJob,
-                               FileFetcher fileFetcher) {
+                               FileFetcher fileFetcher,
+                               ChunkConfigResolver chunkConfigResolver,
+                               ParseConfigResolver parseConfigResolver) {
         this.documentMapper = documentMapper;
         this.chunkMapper = chunkMapper;
         this.chunkVectorMapper = chunkVectorMapper;
@@ -69,6 +94,8 @@ public class DocumentServiceImpl implements DocumentService {
         this.agentKbBindingReadMapper = agentKbBindingReadMapper;
         this.documentIndexJob = documentIndexJob;
         this.fileFetcher = fileFetcher;
+        this.chunkConfigResolver = chunkConfigResolver;
+        this.parseConfigResolver = parseConfigResolver;
     }
 
     @Override
@@ -79,7 +106,14 @@ public class DocumentServiceImpl implements DocumentService {
             throw new BusinessException(ErrorCode.PARAM_INVALID,
                     "不支持的文件类型（仅 pdf/md/txt/doc/docx）：" + fileType);
         }
-        checkChunkConfig(dto.chunkConfig());
+        // 切片配置：请求 > 库级默认 > 全局默认。解析出的实际生效值会作为快照写进文档行，
+        // 以后重解析默认沿用它（库级默认改了也不会静默换掉存量文档的切法）。
+        ChunkConfig requestedConfig = parseChunkConfig(dto.chunkConfig());
+        ChunkConfig effectiveConfig = chunkConfigResolver.resolveForRegister(requestedConfig, kb.getChunkConfig());
+        // 解析配置：请求 > 库级默认 > 全关。同样落快照 ——
+        // 库级默认改了不能静默换掉存量文档的清洗方式。
+        ParseConfig effectiveParseConfig = parseConfigResolver.resolveForRegister(
+                toParseConfig(dto.parseConfig()), kb.getParseConfig());
         Long fileAssetId = Ids.parse(dto.fileId(), "fileId");
 
         // 同库同 file_hash 幂等：先算内容摘要（file_hash=sha256），命中直接回原 docId（44005）
@@ -103,6 +137,8 @@ public class DocumentServiceImpl implements DocumentService {
         entity.setFileSize((long) bytes.length);
         entity.setStatus("UPLOADED");
         entity.setFileHash(fileHash);
+        entity.setChunkConfig(effectiveConfig.toMap());
+        entity.setParseConfig(effectiveParseConfig.toMap());
         entity.setPageCount(0);
         entity.setParsedChars(0L);
         entity.setTotalChunks(0);
@@ -131,7 +167,7 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     @Override
-    public PageVO<DocVO> list(Long kbId, int page, int pageSize, String status) {
+    public PageVO<DocVO> list(Long kbId, int page, int pageSize, String status, String keyword) {
         requireActiveKb(kbId);
         int safePage = Pages.checkPage(page);
         int safePageSize = Pages.checkPageSize(pageSize);
@@ -142,10 +178,19 @@ public class DocumentServiceImpl implements DocumentService {
                 .orderByDesc(KnowledgeDocumentEntity::getId);
         if (status != null && !status.isBlank()) {
             String normalized = status.trim().toUpperCase();
-            if (!STATUSES.contains(normalized)) {
-                throw new BusinessException(ErrorCode.PARAM_INVALID, "status 非法：" + status);
+            if (STATUS_GROUP_PROCESSING.equals(normalized)) {
+                wrapper.in(KnowledgeDocumentEntity::getStatus, PROCESSING_STATUSES);
+            } else {
+                if (!STATUSES.contains(normalized)) {
+                    throw new BusinessException(ErrorCode.PARAM_INVALID, "status 非法：" + status);
+                }
+                wrapper.eq(KnowledgeDocumentEntity::getStatus, normalized);
             }
-            wrapper.eq(KnowledgeDocumentEntity::getStatus, normalized);
+        }
+        // 关键词过滤必须下推服务端：前端本地过滤只能过滤当前页，
+        // 条数与页数都会失真（搜索框在页面上看起来“搜到了 3 条”，实际库里可能有 300 条）
+        if (keyword != null && !keyword.isBlank()) {
+            wrapper.like(KnowledgeDocumentEntity::getOriginalName, keyword.trim());
         }
         Page<KnowledgeDocumentEntity> result = documentMapper.selectPage(
                 new Page<>(safePage, safePageSize), wrapper);
@@ -185,18 +230,45 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     @Override
-    public IndexStatusVO reparse(Long docId) {
+    public IndexStatusVO reparse(Long docId, boolean confirmOverwrite, ChunkConfigDTO chunkConfigDto,
+                                  ParseConfigDTO parseConfigDto) {
         KnowledgeDocumentEntity doc = requireVisibleDocument(docId);
-        if (!"FAILED".equals(doc.getStatus())) {
-            throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL, "仅 FAILED 状态的文档可重解析");
+        String status = doc.getStatus();
+        if (!"FAILED".equals(status) && !"READY".equals(status)) {
+            // PARSING/CHUNKING/EMBEDDING 是 Job 在途的状态：此时手工插入会撞唯一索引
+            // （uq_chunk_doc_ord），不能放行
+            throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL,
+                    "仅 FAILED 或 READY 状态的文档可重解析，当前：" + status);
         }
+        if ("READY".equals(status) && !confirmOverwrite) {
+            // READY 文档的切片可能被人手工编辑过：重建 = 物理删掉全部切片，
+            // 手工编辑会无声消失。所以必须由调用方显式确认，不替用户做这个决定
+            throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL,
+                    "重建索引会覆盖手工编辑过的切片，请显式传 confirmOverwrite=true");
+        }
+        // 切片配置：请求 > 文档快照 > 库级默认 > 全局默认。
+        // 不传配置时沿用原快照 —— 改了库级默认也不会把存量文档的切法静默换掉。
+        ChunkConfig requestedConfig = parseChunkConfig(chunkConfigDto);
+        KnowledgeBaseEntity kb = knowledgeBaseMapper.selectById(doc.getKbId());
+        ChunkConfig effectiveConfig = chunkConfigResolver.resolveForReparse(
+                requestedConfig, doc.getChunkConfig(), kb == null ? null : kb.getChunkConfig());
+        // 解析配置：请求 > 文档快照 > 库级默认 > 全关。
+        // 不传配置时沿用原快照 —— 改了库级默认也不能把存量文档的清洗方式静默换掉。
+        ParseConfig effectiveParseConfig = parseConfigResolver.resolveForReparse(
+                toParseConfig(parseConfigDto), doc.getParseConfig(),
+                kb == null ? null : kb.getParseConfig());
         // 🔴 刻意不用 @Transactional：本方法最后要投递 @Async Job；事务内投递会导致
         // Job 在提交前就读到旧状态（甚至把 Job 新插入的 chunk 一并删掉）。
         // 这里每条语句顺序提交：删向量 → 删 chunk → 状态回 UPLOADED → 投递 Job，
         // Job 永远读到一致的已提交状态。
         chunkVectorMapper.physicalDeleteByDocument(docId);
         chunkMapper.physicalDeleteByDocument(docId);
-        documentMapper.update(null, new UpdateWrapper<KnowledgeDocumentEntity>()
+        // chunk_config 是 JSONB 列：用实体更新（走 @TableField 的 typeHandler），
+        // 用 UpdateWrapper.set 传 Map 会被当成 varchar 塞进去，PG 报类型错。
+        KnowledgeDocumentEntity patch = new KnowledgeDocumentEntity();
+        patch.setChunkConfig(effectiveConfig.toMap());
+        patch.setParseConfig(effectiveParseConfig.toMap());
+        documentMapper.update(patch, new UpdateWrapper<KnowledgeDocumentEntity>()
                 .eq("id", docId)
                 .isNull("deleted_at")
                 .set("status", "UPLOADED")
@@ -266,19 +338,24 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     /**
-     * 2.11 批量重新解析（仅 FAILED 文档）。
+     * 2.11 批量重新解析（FAILED 与 READY 文档）。
      *
-     * <p>逐条复用 {@link #reparse}。同样**不用** {@code @Transactional}：
+     * 逐条复用 {@link #reparse}。同样**不用** {@code @Transactional}：
      * {@code reparse} 最后要投递 @Async Job，事务内投递会让 Job 读到旧状态。
+     *
+     * 覆盖 READY 文档需要显式确认（{@code confirmOverwrite}），
+     * 否则 READY 文档逐条失败 44002 —— 批量不会把整批拖死，
+     * 但也不会替用户决定覆盖。
      */
     @Override
-    public BatchResultVO batchReparse(Long kbId, List<String> documentIds) {
+    public BatchResultVO batchReparse(Long kbId, List<String> documentIds, boolean confirmOverwrite,
+                                       ChunkConfigDTO chunkConfigDto, ParseConfigDTO parseConfigDto) {
         List<Long> ids = requireAllInKb(kbId, documentIds);
         List<BatchResultVO.BatchItemVO> items = new ArrayList<>(ids.size());
         int succeeded = 0;
         for (Long docId : ids) {
             try {
-                reparse(docId);
+                reparse(docId, confirmOverwrite, chunkConfigDto, parseConfigDto);
                 items.add(new BatchResultVO.BatchItemVO(Ids.str(docId), true, null, "已提交重新解析"));
                 succeeded++;
             } catch (BusinessException e) {
@@ -413,8 +490,45 @@ public class DocumentServiceImpl implements DocumentService {
                 entity.getParsedChars(),
                 entity.getTotalChunks(),
                 entity.getTotalChars(),
+                toChunkConfigVO(entity.getChunkConfig()),
+                toParseConfigVO(entity.getParseConfig()),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt());
+    }
+
+    /**
+     * 文档上的解析配置快照 → 视图。
+     *
+     * <p>与切片快照同一道理：用户改了库级默认后，要能看到存量文档实际用的是哪套解析方式。
+     */
+    private ParseConfigVO toParseConfigVO(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        ParseConfig config = ParseConfig.fromMap(raw);
+        if (config == null) {
+            return null;
+        }
+        return new ParseConfigVO(config.removeHeaderFooter(), config.removePageNumbers(),
+                config.removeDuplicateBlocks(), config.tableDualVersion(), config.contextEnhancement());
+    }
+
+    /**
+     * 文档上的切片配置快照 → 视图。
+     *
+     * <p>快照是「这份文档当时是按什么切的」的事实，页面要能看到它，
+     * 否则用户改了库级默认后无法判断存量文档到底按哪种切法。
+     */
+    private ChunkConfigVO toChunkConfigVO(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        ChunkConfig config = ChunkConfig.fromMap(raw);
+        if (config == null) {
+            return null;
+        }
+        return new ChunkConfigVO(config.strategy(), config.chunkSize(), config.overlap(),
+                config.boundary().name().toLowerCase(java.util.Locale.ROOT));
     }
 
     private String extension(String fileName) {
@@ -428,20 +542,50 @@ public class DocumentServiceImpl implements DocumentService {
         return fileName.substring(dot + 1).toLowerCase();
     }
 
-    /** 一期只支持 default/500/50；传了其它值直接 40000 */
-    private void checkChunkConfig(RegisterDocDTO.ChunkConfigDTO config) {
+    /**
+     * 解析请求里的切片配置。
+     *
+     * <p>返回 null = 「本次不指定」，交给优先级链（库级默认 / 文档快照）决定；
+     * 非 null = 已按档位约束校验过的最终配置，非法参数在这里就报 40000。
+     */
+    private ChunkConfig parseChunkConfig(ChunkConfigDTO config) {
         if (config == null) {
-            return;
+            return null;
         }
-        if (config.strategy() != null && !"default".equalsIgnoreCase(config.strategy())) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "一期仅支持 strategy=default");
+        boolean allBlank = config.strategy() == null
+                && config.chunkSize() == null
+                && config.overlap() == null
+                && config.boundary() == null;
+        if (allBlank) {
+            return null;
         }
-        if (config.chunkSize() != null && config.chunkSize() != TextChunker.CHUNK_SIZE) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "一期 chunkSize 固定 " + TextChunker.CHUNK_SIZE);
+        return ChunkConfig.resolve(config.strategy(), config.chunkSize(), config.overlap(), config.boundary());
+    }
+
+    /**
+     * 解析请求里的解析配置。
+     *
+     * <p>返回 null = 「本次不指定」，交给优先级链（文档快照 / 库级默认）决定。
+     * 全 null 的请求体等同于不传 —— 与切片配置同一口径。
+     */
+    private ParseConfig toParseConfig(ParseConfigDTO config) {
+        if (config == null) {
+            return null;
         }
-        if (config.overlap() != null && config.overlap() != TextChunker.OVERLAP) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "一期 overlap 固定 " + TextChunker.OVERLAP);
+        boolean allBlank = config.removeHeaderFooter() == null
+                && config.removePageNumbers() == null
+                && config.removeDuplicateBlocks() == null
+                && config.tableDualVersion() == null
+                && config.contextEnhancement() == null;
+        if (allBlank) {
+            return null;
         }
+        return new ParseConfig(
+                Boolean.TRUE.equals(config.removeHeaderFooter()),
+                Boolean.TRUE.equals(config.removePageNumbers()),
+                Boolean.TRUE.equals(config.removeDuplicateBlocks()),
+                Boolean.TRUE.equals(config.tableDualVersion()),
+                Boolean.TRUE.equals(config.contextEnhancement()));
     }
 
     private String sha256(byte[] bytes) {

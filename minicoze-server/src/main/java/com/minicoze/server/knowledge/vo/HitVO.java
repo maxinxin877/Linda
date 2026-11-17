@@ -11,5 +11,16 @@ public record HitVO(
         @Schema(description = "文档名") String documentName,
         @Schema(description = "知识库 ID（字符串雪花）") String kbId,
         @Schema(description = "知识库名") String kbName,
-        @Schema(description = "相似度（1 - distance）") double score) {
+        @Schema(description = "起始页（PDF 才有，其它格式为 null）") Integer pageStart,
+        @Schema(description = "结束页（PDF 才有，其它格式为 null）") Integer pageEnd,
+        @Schema(description = "相似度（1 - distance）") double score,
+        @Schema(description = "混合融合分；null = 未启用混合检索（α=0）") Double fusedScore,
+        @Schema(description = "词法分；null = 未启用混合检索（α=0）") Double lexicalScore) {
+
+    /** 未启用混合检索时的命中项（fusedScore / lexicalScore 为 null） */
+    public HitVO(String chunkId, String content, String documentId, String documentName,
+                 String kbId, String kbName, Integer pageStart, Integer pageEnd, double score) {
+        this(chunkId, content, documentId, documentName, kbId, kbName, pageStart, pageEnd,
+                score, null, null);
+    }
 }

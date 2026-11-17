@@ -6,6 +6,7 @@ import com.minicoze.server.knowledge.dto.ChunkEnabledDTO;
 import com.minicoze.server.knowledge.dto.CreateChunkDTO;
 import com.minicoze.server.knowledge.dto.BatchDocDTO;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
+import com.minicoze.server.knowledge.dto.ReparseDocDTO;
 import com.minicoze.server.knowledge.dto.UpdateChunkDTO;
 import com.minicoze.server.knowledge.service.ChunkService;
 import com.minicoze.server.knowledge.service.ChunkWriteService;
@@ -69,9 +70,10 @@ public class DocumentController {
     public Result<PageVO<DocVO>> list(@PathVariable String kbId,
                                       @RequestParam(required = false) Integer page,
                                       @RequestParam(required = false) Integer pageSize,
-                                      @RequestParam(required = false) String status) {
+                                      @RequestParam(required = false) String status,
+                                      @RequestParam(required = false) String keyword) {
         return Result.success(documentService.list(Ids.parse(kbId, "kbId"),
-                page == null ? 1 : page, pageSize == null ? 20 : pageSize, status));
+                page == null ? 1 : page, pageSize == null ? 20 : pageSize, status, keyword));
     }
 
     @Operation(summary = "2.8 索引状态（前端轮询 READY/FAILED）")
@@ -105,28 +107,38 @@ public class DocumentController {
     }
 
     @Operation(summary = "2.11 批量重新解析",
-            description = "逐条独立处理，单条失败不影响其余；非 FAILED 文档该条返回 44002。"
+            description = "逐条独立处理，单条失败不影响其余；FAILED 与 READY 文档均可重建"
+                    + "（批量入口即视为已确认覆盖手工编辑）。PARSING/CHUNKING/EMBEDDING 该条返回 44002。"
                     + "所有 docId 必须属于该知识库，混入他人文档整体返回 40400。")
     @PostMapping("/knowledge-bases/{kbId}/documents/batch-reparse")
     public Result<BatchResultVO> batchReparse(@PathVariable String kbId,
                                                @Valid @RequestBody BatchDocDTO dto) {
+        boolean confirm = Boolean.TRUE.equals(dto.confirmOverwrite());
         return Result.success(documentService.batchReparse(
-                Ids.parse(kbId, "kbId"), dto.documentIds()));
+                Ids.parse(kbId, "kbId"), dto.documentIds(), confirm, dto.chunkConfig(), dto.parseConfig()));
     }
 
-    @Operation(summary = "2.10 切片只读分页")
+    @Operation(summary = "2.10 切片只读分页（支持 keyword / enabled 服务端过滤）")
     @GetMapping("/documents/{docId}/chunks")
     public Result<PageVO<ChunkVO>> chunks(@PathVariable String docId,
                                           @RequestParam(required = false) Integer page,
-                                          @RequestParam(required = false) Integer pageSize) {
+                                          @RequestParam(required = false) Integer pageSize,
+                                          @RequestParam(required = false) String keyword,
+                                          @RequestParam(required = false) Boolean enabled) {
         return Result.success(chunkService.listByDocument(Ids.parse(docId, "docId"),
-                page == null ? 1 : page, pageSize == null ? 20 : pageSize));
+                page == null ? 1 : page, pageSize == null ? 20 : pageSize, keyword, enabled));
     }
 
-    @Operation(summary = "2.16 失败重解析（仅 FAILED 可调）")
+    @Operation(summary = "2.16 重新解析（FAILED 可直接调；READY 需 confirmOverwrite=true）",
+            description = "FAILED 文档直接重建；READY 文档会覆盖手工编辑过的切片，"
+                    + "必须带 confirmOverwrite=true，否则返回 44002。PARSING/CHUNKING/EMBEDDING 拒绝。")
     @PostMapping("/documents/{docId}/reparse")
-    public Result<IndexStatusVO> reparse(@PathVariable String docId) {
-        return Result.success(documentService.reparse(Ids.parse(docId, "docId")));
+    public Result<IndexStatusVO> reparse(@PathVariable String docId,
+                                          @RequestBody(required = false) ReparseDocDTO dto) {
+        boolean confirm = dto != null && Boolean.TRUE.equals(dto.confirmOverwrite());
+        return Result.success(documentService.reparse(Ids.parse(docId, "docId"), confirm,
+                dto == null ? null : dto.chunkConfig(),
+                dto == null ? null : dto.parseConfig()));
     }
 
     // ===== 切片写接口 =====

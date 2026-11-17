@@ -137,6 +137,12 @@ public enum ErrorCode {
     /** 发布被阻断：绑定的工作流不可用（核心 A 抛出） */
     PUBLISH_BLOCKED_BY_WORKFLOW(44016, "发布被阻断，绑定的工作流不可用", 200),
 
+    /** 文档解析失败：解析器内部异常（PDFBox / POI 抛错）或不支持的文件类型 */
+    DOCUMENT_PARSE_FAILED(44017, "文档解析失败", 200),
+
+    /** 文档无文本层：PDF 是扫描件 / 图片型，没有可提取的文字 */
+    DOCUMENT_NO_TEXT_LAYER(44018, "文档无可提取文本", 200),
+
     // ===== 5xxxx 服务端与下游 =====
 
     /** 服务内部错误 */

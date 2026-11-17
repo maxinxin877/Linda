@@ -1,5 +1,7 @@
 package com.minicoze.server.knowledge.service;
 
+import com.minicoze.server.knowledge.dto.ChunkConfigDTO;
+import com.minicoze.server.knowledge.dto.ParseConfigDTO;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
 import com.minicoze.server.knowledge.vo.BatchResultVO;
 import com.minicoze.server.knowledge.vo.DocImpactVO;
@@ -14,13 +16,29 @@ public interface DocumentService {
 
     RegisterDocResultVO register(Long kbId, RegisterDocDTO dto);
 
-    PageVO<DocVO> list(Long kbId, int page, int pageSize, String status);
+    PageVO<DocVO> list(Long kbId, int page, int pageSize, String status, String keyword);
 
     IndexStatusVO indexStatus(Long docId);
 
     void delete(Long docId);
 
-    IndexStatusVO reparse(Long docId);
+    /**
+     * 2.16：重新解析。
+     *
+     * @param confirmOverwrite 是否确认覆盖 READY 文档中手工编辑过的切片
+     * @param chunkConfig      本次重解析使用的切片配置；null = 沿用该文档原配置快照
+     */
+    IndexStatusVO reparse(Long docId, boolean confirmOverwrite, ChunkConfigDTO chunkConfig,
+                          ParseConfigDTO parseConfig);
+
+    /**
+     * 不带解析配置的重解析（兼容旧调用点）。
+     *
+     * <p>解析配置缺省 = 不指定 = 沿用文档原快照。
+     */
+    default IndexStatusVO reparse(Long docId, boolean confirmOverwrite, ChunkConfigDTO chunkConfig) {
+        return reparse(docId, confirmOverwrite, chunkConfig, null);
+    }
 
     /**
      * 2.10：删除影响预览（只读）。
@@ -39,7 +57,23 @@ public interface DocumentService {
     /**
      * 2.11：批量重新解析（仅 FAILED 文档）。逐条独立处理。
      */
-    BatchResultVO batchReparse(Long kbId, List<String> documentIds);
+    /**
+     * 2.11 批量重新解析。
+     *
+     * @param confirmOverwrite 是否确认覆盖 READY 文档中手工编辑过的切片；
+     *                         与单条 reparse 同一契约，不确认则 READY 文档逐条失败 44002
+     */
+    BatchResultVO batchReparse(Long kbId, List<String> documentIds, boolean confirmOverwrite,
+                               ChunkConfigDTO chunkConfig,
+                               ParseConfigDTO parseConfig);
+
+    /**
+     * 不带解析配置的批量重解析（兼容旧调用点）。
+     */
+    default BatchResultVO batchReparse(Long kbId, List<String> documentIds, boolean confirmOverwrite,
+                                       ChunkConfigDTO chunkConfig) {
+        return batchReparse(kbId, documentIds, confirmOverwrite, chunkConfig, null);
+    }
 
     /** 删库级联：软删文档 + 软删切片 + 物理删向量 */
     void softDeleteByKb(Long kbId);

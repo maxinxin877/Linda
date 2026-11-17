@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.minicoze.server.knowledge.chunk.ChunkConfigResolver;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
 import com.minicoze.server.knowledge.mapper.AgentKbBindingReadMapper;
@@ -14,6 +15,7 @@ import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
+import com.minicoze.server.knowledge.service.ParseConfigResolver;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -73,7 +75,8 @@ class DocumentDeleteCountTest {
 
     private DocumentServiceImpl service() {
         return new DocumentServiceImpl(documentMapper, chunkMapper, chunkVectorMapper,
-                knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher);
+                knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher,
+                new ChunkConfigResolver(), new ParseConfigResolver());
     }
 
     private void login(Long userId) {
