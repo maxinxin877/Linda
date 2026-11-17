@@ -2,7 +2,7 @@
   "openapi": "3.0.1",
   "info": {
     "title": "miniCoze 后端接口文档",
-    "description": "核心 D 开放平台接口：API Key 管理（列表/创建/详情/改名改配额/撤销/轮换）与 Agent 调用（/run 同步聚合、/stream 流式 SSE）。\n\n鉴权分两个域：/v1/agents/** 与 /v1/usage 使用 Authorization: Bearer sk-xxxxxxxx（明文只在创建或轮换时返回一次）；/v1/api-keys/** 与 /auth/** 使用网页登录态（httpOnly Cookie），供控制台管理密钥，不接受 API Key。\n\n错误码约定：所有响应都先判 body.code，0 为成功。HTTP 状态码分两个口径。对外开放面（/v1/agents/**、/v1/usage）用真实语义：参数错误 400 + 40000、鉴权失败 401 + 40100/40101、资源不存在 404 + 40400、限流 429 + 42900（附 Retry-After）、上游故障 502 + 50201、上游超时 504 + 50401。管理面（/v1/api-keys/**、/auth/**）沿用项目内部约定：4xxxx 业务码返回 HTTP 200，靠 body.code 区分，客户端必须以 body.code 判断成败。",
+    "description": "核心 D 开放平台接口：API Key 管理（列表/创建/详情/改名改配额/撤销/轮换）与 Agent 调用（/run 同步聚合、/stream 流式 SSE）。\n\n鉴权分两个域：/v1/agents/** 与 /v1/usage 使用 Authorization: Bearer sk-xxxxxxxx（明文只在创建或轮换时返回一次）；/v1/api-keys/** 与 /auth/** 使用网页登录态（httpOnly Cookie），供控制台管理密钥，不接受 API Key。\n\n错误码约定：所有响应都先判 body.code，0 为成功。HTTP 状态码分两个口径。对外开放面（/v1/agents/**、/v1/usage）用真实语义：参数错误 400 + 40000、鉴权失败 401 + 40100/40101、资源不存在 404 + 40400、限流 429 + 42900（附 Retry-After）、上游故障 502 + 50201、上游超时 504 + 50401。管理面（/v1/api-keys/**、/auth/**）沿用项目内部约定：4xxxx 业务码返回 HTTP 200，靠 body.code 区分，客户端必须以 body.code 判断成败。\n\n调用地址：推荐 POST /v1/agents/run 与 POST /v1/agents/stream，智能体由 API Key 的授权范围决定，地址不再拼接 agentId；带 agentId 的旧地址仍兼容。",
     "contact": {
       "name": "minicoze"
     },
@@ -155,7 +155,13 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateApiKeyRequestDTO"
+                "$ref": "#/components/schemas/CreateApiKeyRequestDTO",
+                "properties": {
+                  "agentId": {
+                    "type": "string",
+                    "description": "绑定的已发布智能体 ID。传了则这把 Key 只能调它，调用地址不带 agentId；不传表示不限定。必须用字符串：雪花 ID 是 19 位，超过 JS 安全整数上限(2^53)，用数字会丢精度"
+                  }
+                }
               }
             }
           },
@@ -246,7 +252,7 @@
         "tags": [
           "agent run "
         ],
-        "summary": "流式运行agent",
+        "summary": "流式运行 Agent（兼容保留，建议改用不带 agentId 的地址）",
         "description": "sse,帧格式event/data，done为结束标志。参数校验失败（messages 超 50 条、内容超 32000 字符、agentId 非数字）返回 HTTP 400 + body.code=40000",
         "operationId": "stream",
         "parameters": [
@@ -311,7 +317,7 @@
         "tags": [
           "agent run "
         ],
-        "summary": "同步运行 Agent",
+        "summary": "同步运行 Agent（兼容保留，建议改用不带 agentId 的地址）",
         "description": "内部以流方式执行，在服务端聚合成 JSON 返回。参数校验失败（messages 超 50 条、内容超 32000 字符、agentId 非数字）返回 HTTP 400 + body.code=40000",
         "operationId": "run",
         "parameters": [
@@ -755,6 +761,118 @@
             }
           }
         }
+      }
+    },
+    "/v1/agents/run": {
+      "post": {
+        "tags": [
+          "agent run "
+        ],
+        "summary": "同步运行 Agent（由 API Key 绑定智能体）",
+        "description": "智能体取自 API Key 的授权范围，地址不带 agentId。一把 Key 绑定一个已发布的智能体后，用 POST /v1/agents/run 即可调用。地址带 agentId 的旧写法 POST /v1/agents/{agentId}/run 仍兼容。",
+        "operationId": "runBoundAgent",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRequestDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultRunResponseVO"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamError"
+          },
+          "504": {
+            "$ref": "#/components/responses/UpstreamTimeout"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/stream": {
+      "post": {
+        "tags": [
+          "agent run "
+        ],
+        "summary": "流式运行 Agent（由 API Key 绑定智能体）",
+        "description": "智能体取自 API Key 的授权范围，地址不带 agentId。地址带 agentId 的旧写法 POST /v1/agents/{agentId}/stream 仍兼容。",
+        "operationId": "streamBoundAgent",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRequestDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "200": {
+            "description": "SSE 事件流。每帧为 event:<type> 加 data:<json>，type 依次为 start / token / tool_call / tool_result / reference / done，异常时以 error 帧结束。思维链（reasoning=true）不会出现在 token 帧里",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamError"
+          },
+          "504": {
+            "$ref": "#/components/responses/UpstreamTimeout"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ]
       }
     }
   },

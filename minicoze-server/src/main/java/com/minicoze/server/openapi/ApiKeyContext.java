@@ -1,5 +1,7 @@
 package com.minicoze.server.openapi;
 
+import com.minicoze.server.openapi.entity.ApiKeyScope;
+
 /**
  * 当前请求的 API Key 身份上下文（ThreadLocal）。
  *
@@ -20,7 +22,13 @@ public final class ApiKeyContext {
                            Long userId,
                            String keyPrefix,
                            Integer qpsLimit,
-                           Integer dailyLimit) {
+                           Integer dailyLimit,
+                           /**
+                            * 授权范围：可调用的智能体。
+                            * 「不带 agentId 的地址」就是靠它确定调哪个智能体，
+                            * 所以必须在鉴权时一起带进来，不能事后回查数据库。
+                            */
+                           ApiKeyScope scope) {
     }
 
     private static final ThreadLocal<Identity> HOLDER = new ThreadLocal<>();

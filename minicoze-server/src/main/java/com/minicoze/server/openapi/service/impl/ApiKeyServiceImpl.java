@@ -3,12 +3,15 @@ package com.minicoze.server.openapi.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.minicoze.server.agent.entity.AgentEntity;
+import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.openapi.dto.CreateApiKeyRequestDTO;
 import com.minicoze.server.openapi.dto.PageRequestDTO;
 import com.minicoze.server.openapi.dto.UpdateApiKeyRequestDTO;
 import com.minicoze.server.openapi.entity.ApiKey;
+import com.minicoze.server.openapi.entity.ApiKeyScope;
 import com.minicoze.server.openapi.mapper.ApiKeyMapper;
 import com.minicoze.server.openapi.service.ApiKeyService;
 import com.minicoze.server.openapi.util.ApiKeyUtil;
@@ -35,15 +38,27 @@ public class ApiKeyServiceImpl implements ApiKeyService {
 
     //已撤销状态（不可逆）
     private static final String STATUS_REVOKED = "revoked";
+
+    //智能体已发布状态（绑定智能体时只允许绑已发布的）
+    private static final String AGENT_STATUS_PUBLISHED = "PUBLISHED";
     private static final Logger log = LoggerFactory.getLogger(ApiKeyServiceImpl.class);
 
     private final ApiKeyMapper apiKeyMapper;
     private final ApiKeyUtil apiKeyUtil;
 
+    /**
+     * 绑定智能体时校验归属与发布状态用。
+     *
+     * <p>不加校验的后果：用户能绑一个别人的智能体，Key 建得出来，
+     * 但每次调用都会被上游按 userId 拦成 403 —— 报错时机太晚，用户会以为是 bug。
+     */
+    private final AgentMapper agentMapper;
 
-    public ApiKeyServiceImpl(ApiKeyMapper apiKeyMapper, ApiKeyUtil apiKeyUtil) {
+
+    public ApiKeyServiceImpl(ApiKeyMapper apiKeyMapper, ApiKeyUtil apiKeyUtil, AgentMapper agentMapper) {
         this.apiKeyUtil = apiKeyUtil;
         this.apiKeyMapper = apiKeyMapper;
+        this.agentMapper = agentMapper;
     }
 
     @Override
@@ -78,6 +93,9 @@ public class ApiKeyServiceImpl implements ApiKeyService {
     public ApiKeyVO create(Long userId, CreateApiKeyRequestDTO dto, String idempotencyKey) {
         String idemKey = normalizeIdempotency(idempotencyKey);
 
+        // 绑定智能体先校验：绑错要在建 Key 时就报错，而不是等到调用时 403
+        validateAgentBinding(userId, dto.agentId());
+
         //1.快路径：非并发的重放，一次查询就命中，不打异常
         if (idemKey != null) {
             ApiKey existed = selectByIdempotencyKey(userId, idemKey);
@@ -110,6 +128,10 @@ public class ApiKeyServiceImpl implements ApiKeyService {
         entity.setDailyLimit(dto.dailyLimit());
         entity.setStatus(STATUS_ACTIVE);
         entity.setIdempotencyKey(idemKey);
+        // 授权范围：绑了智能体就只允许调它，没绑就是不限（scope.agents = ["*"]）
+        entity.setScope(dto.agentId() == null
+                ? ApiKeyScope.anyAgent()
+                : ApiKeyScope.ofAgent(String.valueOf(dto.agentId())));
 
         //4.时间手动填
         LocalDateTime now = LocalDateTime.now();
@@ -156,6 +178,11 @@ public class ApiKeyServiceImpl implements ApiKeyService {
         }
         if (dto.dailyLimit() != null) {
             key.setDailyLimit(dto.dailyLimit());
+        }
+        // 改绑智能体：传了就改，不传保持原样（PATCH 语义）
+        if (dto.agentId() != null) {
+            validateAgentBinding(userId, dto.agentId());
+            key.setScope(ApiKeyScope.ofAgent(String.valueOf(dto.agentId())));
         }
         key.setUpdatedAt(LocalDateTime.now());
         apiKeyMapper.updateById(key);
@@ -219,6 +246,9 @@ public class ApiKeyServiceImpl implements ApiKeyService {
     //实体转vo 可传明文
     //只映射对外可见字段
     private ApiKeyVO toVO(ApiKey entity, String secret) {
+        // 绑定的智能体：未绑定（不限）时为 null，前端据此决定是否展示下拉
+        ApiKeyScope scope = entity.getScope();
+        String agentId = scope == null ? null : scope.boundAgentId();
         return new ApiKeyVO(
                 entity.getId() == null ? null : String.valueOf(entity.getId()),
                 entity.getName(),
@@ -230,7 +260,8 @@ public class ApiKeyServiceImpl implements ApiKeyService {
                 entity.getStatus(),
                 entity.getLastUsedAt(),
                 entity.getCreatedAt(),
-                entity.getRevokedAt()
+                entity.getRevokedAt(),
+                agentId
         );
     }
 
@@ -267,9 +298,29 @@ public class ApiKeyServiceImpl implements ApiKeyService {
         return value;
     }
 
+    /**
+     * 校验要绑定的智能体：存在、属于当前用户、且已发布。
+     *
+     * <p>「已发布」是硬要求：草稿态智能体没有可运行的版本，绑了这把 Key 也调不通。
+     *
+     * <p>不区分「不存在」和「不是你的」，两种情况都报 40400 ——
+     * 否则这个接口就变成了探测别人智能体 ID 的工具。
+     */
+    private void validateAgentBinding(Long userId, Long agentId) {
+        if (agentId == null) {
+            return;
+        }
+        AgentEntity agent = agentMapper.selectOwnedActive(userId, agentId);
+        if (agent == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "智能体不存在或不属于当前用户");
+        }
+        if (!AGENT_STATUS_PUBLISHED.equals(agent.getStatus()) || agent.getPublishedVersionId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "只能绑定已发布的智能体");
+        }
+    }
+
     //查归属：不属于当前用户和不存在返回同一个码
-    private ApiKey requireOwned(Long userId, Long id) {
-        ApiKey key = apiKeyMapper.selectOne(new LambdaQueryWrapper<ApiKey>()
+    private ApiKey requireOwned(Long userId, Long id) {        ApiKey key = apiKeyMapper.selectOne(new LambdaQueryWrapper<ApiKey>()
                 .eq(ApiKey::getId, id)
                 .eq(ApiKey::getUserId, userId));
         if (key == null) {

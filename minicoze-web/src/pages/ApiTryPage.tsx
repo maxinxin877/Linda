@@ -7,7 +7,7 @@
 //   既满足「通过 API 层调用」的验收目的，又不破坏现有对话链路。
 //
 // 需要验证的 7 类帧：start / token / tool_call / tool_result / reference / done / error
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Button,
@@ -15,8 +15,10 @@ import {
   Collapse,
   Empty,
   Input,
+  Select,
   Space,
   Table,
+  Tabs,
   Tag,
   Typography,
   theme
@@ -32,7 +34,9 @@ import {
   type AgentToolCall,
   type AgentUsage
 } from '../api/agent';
+import { getPublishedAgents, type AgentItem } from '../api/agents';
 import { postAgentSSE, type AgentErrorDetail, type AgentSseFrame } from '../utils/agentSse';
+import ApiDebugPanel from './ApiDebugPanel';
 
 const KEY_STORAGE = 'minicoze.try.apiKey';
 
@@ -47,7 +51,9 @@ export default function ApiTryPage() {
   const [apiKey, setApiKey] = useState<string>(
     () => sessionStorage.getItem(KEY_STORAGE) ?? ''
   );
-  const [agentId, setAgentId] = useState('123');
+  const [agentId, setAgentId] = useState('');
+  /** 可选的已发布智能体 */
+  const [agents, setAgents] = useState<AgentItem[]>([]);
   const [systemPrompt, setSystemPrompt] = useState('');
   const [input, setInput] = useState('你好');
   const [history, setHistory] = useState<ChatTurn[]>([]);
@@ -66,6 +72,25 @@ export default function ApiTryPage() {
     setApiKey(value);
     sessionStorage.setItem(KEY_STORAGE, value);
   };
+
+  /** 载入已发布智能体，供下拉选择 */
+  const loadAgents = useCallback(async () => {
+    try {
+      const data = await getPublishedAgents();
+      const items = data?.items ?? [];
+      setAgents(items);
+      // 默认选中第一个，省得每次手填
+      if (items.length > 0) {
+        setAgentId((prev) => (prev ? prev : items[0].id));
+      }
+    } catch {
+      // 统一拦截器已提示，下拉保持空列表
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAgents();
+  }, [loadAgents]);
 
   const resetResult = (): void => {
     setAnswer('');
@@ -270,7 +295,7 @@ export default function ApiTryPage() {
     { title: '结果预览', dataIndex: 'resultPreview', ellipsis: true }
   ];
 
-  return (
+  const agentPanel = (
     <Space direction="vertical" size={token.marginMD} style={{ width: '100%' }}>
       <Typography.Title level={4} style={{ margin: 0 }}>
         API 试用（通过核心 D 对外接口调用）
@@ -279,6 +304,14 @@ export default function ApiTryPage() {
         POST /api/v1/agents/{'{agentId}'}/stream，鉴权走 Authorization: Bearer sk-xxx。
         Key 明文只在创建时返回一次，请从「API Key」页新建后立即粘贴到这里。
       </Typography.Text>
+      {agents.length === 0 && (
+        <Alert
+          type="info"
+          showIcon
+          message="还没有已发布的智能体可选"
+          description="先到「Agent 搭建」把智能体发布出来，这里才能选；也可以切到「原始 HTTP 请求」页签手填地址测试。"
+        />
+      )}
 
       <Card size="small" title="连接配置">
         <Space direction="vertical" size={token.marginSM} style={{ width: '100%' }}>
@@ -289,11 +322,18 @@ export default function ApiTryPage() {
             autoComplete="off"
           />
           <Space wrap>
-            <Input
-              addonBefore="agentId"
-              style={{ width: 220 }}
-              value={agentId}
-              onChange={(e) => setAgentId(e.target.value)}
+            <Select
+              showSearch
+              style={{ width: 280 }}
+              placeholder="选择已发布的智能体"
+              value={agentId || undefined}
+              onChange={setAgentId}
+              optionFilterProp="label"
+              notFoundContent="没有已发布的智能体"
+              options={agents.map((a) => ({
+                label: `${a.name}（${a.id}）`,
+                value: a.id
+              }))}
             />
             <Input
               addonBefore="system"
@@ -425,5 +465,15 @@ export default function ApiTryPage() {
         ]}
       />
     </Space>
+  );
+
+  return (
+    <Tabs
+      defaultActiveKey="agent"
+      items={[
+        { key: 'agent', label: '智能体调用', children: agentPanel },
+        { key: 'http', label: '原始 HTTP 请求', children: <ApiDebugPanel /> }
+      ]}
+    />
   );
 }

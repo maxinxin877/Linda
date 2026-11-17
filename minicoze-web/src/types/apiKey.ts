@@ -18,6 +18,11 @@ export interface ApiKeyVO {
   lastUsedAt?: string;
   createdAt?: string;
   revokedAt?: string;
+  /**
+   * 绑定的智能体 ID。
+   * undefined / null = 不限（这类 Key 只能走带 agentId 的地址）。
+   */
+  agentId?: string;
 }
 
 export interface PageResult<T> {
@@ -32,6 +37,17 @@ export interface CreateApiKeyPayload {
   name?: string;
   qpsLimit?: number;
   dailyLimit?: number;
+  /**
+   * 绑定的智能体 ID。
+   *
+   * ⚠️ 必须用字符串：雪花 ID 是 19 位，超过 JS 的安全整数上限（2^53），
+   * 走 number 会丢精度（2119381890632253441 → 2119381890632253400），
+   * 后端按 id 查就查不到，报「智能体不存在或不属于当前用户」。
+   * 后端 DTO 是 Long，Jackson 能把字符串精确转成 Long，两种写法都收。
+   *
+   * 不传 = 不限，此时调用地址必须带 agentId。
+   */
+  agentId?: string;
 }
 
 /** 轮换响应：比 ApiKeyVO 多一个 revokedOldAt（旧值失效时间，不落库） */

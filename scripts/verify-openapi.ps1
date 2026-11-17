@@ -61,18 +61,19 @@ Write-Host ('AgentId = ' + $AgentId)
 
 if ([string]::IsNullOrWhiteSpace($ApiKey)) {
     $idem = 'verify-' + [guid]::NewGuid().ToString('N').Substring(0, 16)
-    $c = Api 'POST' '/v1/api-keys' @{ name = 'verify-openapi'; qpsLimit = 10; dailyLimit = 1000 } @{ 'Idempotency-Key' = $idem }
+    # 绑定 agentId：这把 Key 就能同时验「带 ID 的旧地址」与「不带 ID 的新地址」
+    $c = Api 'POST' '/v1/api-keys' @{ name = 'verify-openapi'; qpsLimit = 10; dailyLimit = 1000; agentId = [long]$AgentId } @{ 'Idempotency-Key' = $idem }
     if ($c.code -ne 0) {
         Write-Host ('建 Key 失败: ' + $c.message) -ForegroundColor Red
         exit 2
     }
     $ApiKey = $c.data.secret
-    Write-Host ('已建 Key: ' + $c.data.keyPrefix + '****')
+    Write-Host ('已建 Key: ' + $c.data.keyPrefix + '****  绑定智能体: ' + $c.data.agentId)
 } else {
     Write-Host '使用 MINICOZE_API_KEY'
 }
 
-Section '场景1 同步 /run（真实上游）'
+Section '场景1 同步 /run（真实上游，地址带 agentId 的旧写法）'
 $run = $null
 try {
     $run = Api 'POST' ('/v1/agents/' + $AgentId + '/run') @{ messages = @(@{ role = 'user'; content = '你们的退货政策是什么？' }) }
@@ -102,6 +103,21 @@ if ($null -ne $run) {
         $n = [Math]::Min(140, $flat.Length)
         Write-Host ('回答: ' + $flat.Substring(0, $n)) -ForegroundColor DarkGray
     }
+}
+
+Section '场景1b 同步 /run（地址不带 agentId，智能体由 Key 绑定决定）'
+$run2 = $null
+try {
+    $run2 = Api 'POST' '/v1/agents/run' @{ messages = @(@{ role = 'user'; content = '你们的退货政策是什么？' }) }
+} catch {
+    Check '/v1/agents/run 请求可达' $false $_.Exception.Message
+}
+
+if ($null -ne $run2) {
+    Check '新地址 /v1/agents/run 返回 code=0' ($run2.code -eq 0) ('code=' + $run2.code + ' message=' + $run2.message)
+    $refs2 = @($run2.data.references)
+    Check '新地址 references 非空' ($refs2.Count -gt 0) ($refs2.Count.ToString() + ' 条')
+    Check '新地址返回内容' ([bool]$run2.data.content) (([string]$run2.data.content).Substring(0, [Math]::Min(60, ([string]$run2.data.content).Length)))
 }
 
 Section '场景2 流式 /stream（真实上游）'
