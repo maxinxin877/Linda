@@ -3,10 +3,12 @@ package com.minicoze.server.conversation.service.impl;
 import java.time.LocalDateTime;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.conversation.entity.ConversationEntity;
+import com.minicoze.server.conversation.mapper.AgentTraceMapper;
 import com.minicoze.server.conversation.mapper.ConversationMapper;
 import com.minicoze.server.conversation.mapper.MessageMapper;
 import com.minicoze.server.conversation.service.ConversationService;
@@ -21,6 +23,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     private final ConversationMapper conversationMapper;
     private final MessageMapper messageMapper;
+    private final AgentTraceMapper agentTraceMapper;
 
     /** 回收站保留期，与清理任务用同一个配置项，避免「列表说 30 天、实际 7 天就删」 */
     @org.springframework.beans.factory.annotation.Value(
@@ -28,9 +31,11 @@ public class ConversationServiceImpl implements ConversationService {
     private int retentionDays;
 
     public ConversationServiceImpl(ConversationMapper conversationMapper,
-                                   MessageMapper messageMapper) {
+                                   MessageMapper messageMapper,
+                                   AgentTraceMapper agentTraceMapper) {
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
+        this.agentTraceMapper = agentTraceMapper;
     }
 
     @Override
@@ -147,7 +152,52 @@ public class ConversationServiceImpl implements ConversationService {
         }
         // 极端并发下：查的时候还在，更新时已被另一请求删除。再确认一次仍按幂等处理
         return conversationMapper.selectDeletedByIdAndUser(id, userId) != null;
+    }    /**
+     * 彻底删除预览会话。
+     *
+     * 事务边界：删消息和删会话必须在同一个事务里。分开写的话，中间失败会留下
+     * 「会话没了但消息还在」的孤儿消息 —— 它们永远查不到，也永远不会被清理任务
+     * 扫到（那个任务按 conversation 表驱动）。
+     *
+     * 先删消息再删会话：反过来的话，一旦会话先删成功、消息删除失败，
+     * 孤儿消息同样无法定位。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean purgePreviewConversation(Long id, Long userId) {
+        if (id == null || userId == null) {
+            return false;
+        }
+
+        /*
+          先确认这是一条属于该用户的预览会话。
+          不校验而直接 DELETE，删不掉时无法区分「本来就没有」（幂等成功）
+          与「有但不属于你 / 不是预览」（应拒绝），调用方拿不到准确语义。
+
+          不存在、不属于本人、或不是预览会话 —— 一律返回 false，不区分这几种，
+          避免通过响应差异探测别人的会话 id 是否存在。
+        */
+        ConversationEntity conversation = conversationMapper.selectActiveByIdAndUser(id, userId);
+        if (conversation == null || !Boolean.TRUE.equals(conversation.getIsPreview())) {
+            return false;
+        }
+
+        /*
+          删除顺序：链路 -> 消息 -> 会话。
+
+          agent_trace 必须最先删：它的 DELETE 靠 EXISTS 子查询判断这确实是一条
+          预览会话，一旦 conversation 行先被删掉，那个子查询就查不到，
+          trace 会静默删 0 条 —— 表现为「会话删了，链路页还留着记录」。
+
+          消息在会话之前删：反过来的话会话先没了，消息按 conversation_id
+          再也定位不到，成为永远查不到的孤儿行。
+        */
+        agentTraceMapper.deleteByPreviewConversation(id);
+        messageMapper.deleteByConversation(id);
+        return conversationMapper.purgePreviewById(id, userId) > 0;
     }
+
+
 
     @Override
     public int moveAllToRecycleBinByAgent(Long agentId, Long userId) {
@@ -211,9 +261,9 @@ public class ConversationServiceImpl implements ConversationService {
         int limit = batchSize < 1 ? 500 : batchSize;
         LocalDateTime cutoff = LocalDateTime.now().minusDays(buffer);
 
+        int purged = 0;
         java.util.List<ConversationEntity> ready =
                 conversationMapper.selectPurgeReady(cutoff, limit);
-        int purged = 0;
         for (ConversationEntity entity : ready) {
             purge(entity.getId());
             purged++;

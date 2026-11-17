@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.conversation.entity.ConversationEntity;
+import com.minicoze.server.conversation.mapper.AgentTraceMapper;
 import com.minicoze.server.conversation.mapper.ConversationMapper;
 import com.minicoze.server.conversation.mapper.MessageMapper;
 import com.minicoze.server.conversation.vo.RecycleBinItemVO;
@@ -40,7 +41,8 @@ class ConversationRecycleBinTest {
     void setUp() {
         conversationMapper = mock(ConversationMapper.class);
         messageMapper = mock(MessageMapper.class);
-        service = new ConversationServiceImpl(conversationMapper, messageMapper);
+        service = new ConversationServiceImpl(conversationMapper, messageMapper,
+                org.mockito.Mockito.mock(AgentTraceMapper.class));
         setField(service, "retentionDays", 30);
     }
 

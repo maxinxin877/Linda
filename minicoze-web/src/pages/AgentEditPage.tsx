@@ -26,7 +26,7 @@ import KnowledgeBindingDrawer from '@/components/KnowledgeBindingDrawer';
 import AgentPreviewPanel from '@/components/chat/AgentPreviewPanel';
 import { isKnowledgeTool, type PreviewMessage } from '@/components/chat/previewTypes';
 import { toPreviewMessages } from '@/components/chat/previewHistory';
-import { getConversationMessages } from '@/api/conversations';
+import { getConversationMessages, purgePreviewConversation } from '@/api/conversations';
 import { ApiError } from '@/utils/request';
 import { readPreviewConversationId, writePreviewConversationId } from '@/utils/previewConversation';
 import {
@@ -249,6 +249,36 @@ export default function AgentEditPage() {
     } finally {
       setPublishing(false);
     }
+  };
+
+  /**
+   * 「清空」预览：先真的删掉后端那条预览会话，再清前端状态。
+   *
+   * 顺序不能反。以前只清前端、不删后端，理由是「预览会话不出现在列表里，
+   * 不占用户视野」。但清理任务只处理进了回收站的会话（deleted_at IS NOT NULL），
+   * 预览会话从没进过回收站，于是每清一次就在库里留一份永久死数据。
+   *
+   * 也不走回收站：回收站查询不排除 is_preview，删进去会变成用户可见的脏数据。
+   * 所以走专门的物理删除接口。
+   *
+   * 删除失败时不清前端：清了之后用户以为已经删掉，实际数据还在，
+   * 而且下次进页面也发现不了。保留现场并提示，用户可再点一次。
+   */
+  const resetPreview = async () => {
+    const conversationId = previewConversationId ?? readPreviewConversationId(agentId);
+    if (conversationId) {
+      try {
+        await purgePreviewConversation(conversationId);
+      } catch {
+        // 拦截器已经弹过错误提示，这里只保住本地状态
+        return;
+      }
+    }
+    // 清掉本地记住的 id，否则下次进页面又会按它去拉历史
+    writePreviewConversationId(agentId, undefined);
+    setPreviewConversationId(undefined);
+    setPreviewMessages([]);
+    setPreviewError(null);
   };
   const sendPreview = async () => {
     const content = previewText.trim();
@@ -539,15 +569,7 @@ export default function AgentEditPage() {
                   saved={previewReady}
                   onInputChange={setPreviewText}
                   onSend={() => void sendPreview()}
-                  onReset={() => {
-                    // 「清空」= 开始一段新的预览会话：先丢掉旧 id，
-                    // 否则下次进页面又会把刚清掉的历史拉回来。
-                    // 旧会话在后端保留（不出现在列表里，也不占用户视野），不需要删。
-                    writePreviewConversationId(agentId, undefined);
-                    setPreviewMessages([]);
-                    setPreviewConversationId(undefined);
-                    setPreviewError(null);
-                  }}
+                  onReset={() => void resetPreview()}
                   onClose={() => setPreviewOpen(false)}
                 />
               </Col>

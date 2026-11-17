@@ -5,6 +5,7 @@ import com.minicoze.server.conversation.entity.AgentTraceEntity;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -242,4 +243,26 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                          @Param("errorCode") String errorCode,
                          @Param("errorMessage") String errorMessage,
                          @Param("now") LocalDateTime now);
+
+    /**
+     * 删除某条**预览**会话的全部链路记录。
+     *
+     * 与 ConversationPurgeJob「agent_trace 刻意不删」的原则不冲突：
+     * 那条原则针对正式会话 —— 用户删了会话，但那段调用历史对排查仍有价值。
+     * 预览会话不同：它是 Agent 搭建页「试聊」的产物，用户点清空就是要全部丢弃，
+     * 这些记录既不承载业务价值，又会在链路追踪页制造噪音
+     * （列表查询只按 user_id 过滤，预览记录会直接显示出来）。
+     *
+     * 必须 JOIN conversation 限定 is_preview = TRUE，不能只按 conversation_id 删：
+     * 传进来的 id 来自请求，单靠上层判断不足以兜住误删正式会话链路的风险。
+     */
+    @Delete("""
+            DELETE FROM agent_trace
+            WHERE conversation_id = #{conversationId}
+              AND EXISTS (
+                  SELECT 1 FROM conversation c
+                  WHERE c.id = #{conversationId} AND c.is_preview = TRUE
+              )
+            """)
+    int deleteByPreviewConversation(@Param("conversationId") Long conversationId);
 }

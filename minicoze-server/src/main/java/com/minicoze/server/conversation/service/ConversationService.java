@@ -124,4 +124,22 @@ public interface ConversationService {
      * @throws com.minicoze.server.common.exception.BusinessException 不存在或无权时 40400
      */
     ConversationEntity requireActiveForUpdate(Long id, Long userId);
+
+    /**
+     * 彻底删除一条预览会话及其全部消息（物理删除，不进回收站）。
+     *
+     * 为什么不走 moveToRecycleBin：预览会话是 Agent 搭建页「试聊」产生的临时数据，
+     * 用户点「清空」的语义就是「不要了」。进回收站反而会让这些临时会话
+     * 涌进用户的回收站列表，比留在库里更难解释。
+     *
+     * 为什么必须物理删而不是留空：这些数据没有任何后续用途，
+     * 而清理任务只处理「已进回收站」（deleted_at IS NOT NULL）的会话，
+     * 预览会话从没进过回收站，留着就是永久死数据。
+     *
+     * 只删 is_preview = TRUE 且属于该用户的会话；任一条件不符返回 false，
+     * 调用方按「已不存在」处理（幂等，重复点击不应报错）。
+     *
+     * @return 是否真的删掉了一条
+     */
+    boolean purgePreviewConversation(Long id, Long userId);
 }
