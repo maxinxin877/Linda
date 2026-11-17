@@ -26,7 +26,7 @@ class GlmVisionServiceImplTest {
     @Test
     @DisplayName("未配置 api-key 时 available=false，不发起调用直接返回 null")
     void noApiKeyDegradesToNull() {
-        GlmVisionServiceImpl service = new GlmVisionServiceImpl("", "https://x.invalid", "m", 1000);
+        GlmVisionServiceImpl service = new GlmVisionServiceImpl("", "https://x.invalid", "m", "openai", 1000);
 
         assertThat(service.available()).isFalse();
         assertThat(service.describe(fakeImage(), "image/png", "t1")).isNull();
@@ -36,7 +36,7 @@ class GlmVisionServiceImplTest {
     @DisplayName("图片为空时返回 null，不抛")
     void emptyImageReturnsNull() {
         GlmVisionServiceImpl service = new GlmVisionServiceImpl(
-                "sk-test", "https://x.invalid", "m", 1000);
+                "sk-test", "https://x.invalid", "m", "openai", 1000);
 
         assertThat(service.describe(new byte[0], "image/png", "t2")).isNull();
         assertThat(service.describe(null, "image/png", "t2")).isNull();
@@ -46,7 +46,7 @@ class GlmVisionServiceImplTest {
     @DisplayName("图片超过 5MB 上限时返回 null 而不是把请求打出去")
     void oversizedImageReturnsNull() {
         GlmVisionServiceImpl service = new GlmVisionServiceImpl(
-                "sk-test", "https://x.invalid", "m", 1000);
+                "sk-test", "https://x.invalid", "m", "openai", 1000);
 
         byte[] huge = new byte[5 * 1024 * 1024 + 1];
         // 不抛异常是关键：超限应该在本地拦掉，而不是发出去等上游拒绝
@@ -58,7 +58,7 @@ class GlmVisionServiceImplTest {
     void upstreamFailureReturnsNull() {
         // 指向一个必然连不上的地址：验证异常被就地兜住
         GlmVisionServiceImpl service = new GlmVisionServiceImpl(
-                "sk-test", "http://127.0.0.1:1/api", "m", 500);
+                "sk-test", "http://127.0.0.1:1/api", "m", "openai", 500);
 
         String result = service.describe(fakeImage(), "image/png", "t4");
 
@@ -69,7 +69,7 @@ class GlmVisionServiceImplTest {
     @DisplayName("对照组：配了 api-key 时 available=true（防止上面的用例因配置错误而假绿）")
     void configuredServiceIsAvailable() {
         GlmVisionServiceImpl service = new GlmVisionServiceImpl(
-                "sk-test", "https://x.invalid", "m", 1000);
+                "sk-test", "https://x.invalid", "m", "openai", 1000);
 
         assertThat(service.available()).isTrue();
     }

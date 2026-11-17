@@ -36,12 +36,12 @@ class ContextCompressionServiceTest {
     /** 一个必然失败的 AgentConfig：baseUrl 指向不存在的地址 */
     private static AgentConfig unreachableConfig() {
         return new AgentConfig(1001L, 1L, 1L, "test-model",
-                "http://127.0.0.1:1", "sk-dummy", "", null, null, 8192, null, java.util.Map.of());
+                "http://127.0.0.1:1", "sk-dummy", "", null, null, 8192, null, java.util.Map.of(), null);
     }
 
     private static AgentConfig blankConfig() {
         return new AgentConfig(1001L, 1L, 1L, null, null, null, "", null, null, 8192, null,
-                java.util.Map.of());
+                java.util.Map.of(), null);
     }
 
     @Test

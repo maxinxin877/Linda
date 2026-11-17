@@ -11,7 +11,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
-import com.minicoze.server.common.http.OpenAiEndpoints;
+import com.minicoze.server.common.http.ChatEndpoints;
 import com.minicoze.server.common.model.AgentRuntimeContext.AgentConfig;
 import com.minicoze.server.conversation.service.TokenEstimator;
 
@@ -34,6 +34,14 @@ import com.minicoze.server.conversation.service.TokenEstimator;
 public class ContextCompressionService {
 
     private static final Logger log = LoggerFactory.getLogger(ContextCompressionService.class);
+
+    /**
+     * 摘要输出的 token 上限。
+     *
+     * 提取成常量是因为两套协议对它的要求不同：Anthropic 必填、OpenAI 可选，
+     * 但两边都应该用同一个值 —— 摘要长度这件事本身与协议无关。
+     */
+    private static final int SUMMARY_MAX_TOKENS = 512;
 
     /**
      * 摘要提示词。
@@ -154,27 +162,52 @@ public class ContextCompressionService {
 
         try {
             RestClient client = buildClient();
-            String uri = OpenAiEndpoints.chatCompletionsUri(config.baseUrl());
+            String protocol = config.protocol();
+            String uri = ChatEndpoints.chatUri(config.baseUrl(), protocol);
+            String joined = String.join("\n\n---\n\n", messages);
 
             var body = new java.util.LinkedHashMap<String, Object>();
             body.put("model", config.modelName());
-            body.put("messages", List.of(
-                    java.util.Map.of("role", "system", "content", SUMMARY_PROMPT),
-                    java.util.Map.of("role", "user", "content", String.join("\n\n---\n\n", messages))));
-            // 温度给 0：摘要是事实归纳，不需要创造性
+            if (ChatEndpoints.isAnthropic(protocol)) {
+                /*
+                  Anthropic 与 OpenAI 的请求体有两处结构差异：
+                  - system 是顶层字段，混在 messages 里会被当成普通对话轮次，
+                    摘要指令形同虚设
+                  - max_tokens 是必填（OpenAI 可选）
+                  另外必须显式关 thinking：开着的话响应会带 thinking 块，
+                  这里的 extractContent 只取 text 块不受影响，但会平白多花钱
+                  并拖慢压缩（压缩是低频但整轮对话要等它）。
+                */
+                body.put("system", SUMMARY_PROMPT);
+                body.put("messages", List.of(
+                        java.util.Map.of("role", "user", "content", joined)));
+                body.put("thinking", java.util.Map.of("type", "disabled"));
+            } else {
+                body.put("messages", List.of(
+                        java.util.Map.of("role", "system", "content", SUMMARY_PROMPT),
+                        java.util.Map.of("role", "user", "content", joined)));
+            }
+            // 温度给 0：摘要是事实归纳，不需要创造性（0 在两家协议的合法区间内）
             body.put("temperature", 0);
-            body.put("max_tokens", 512);
+            body.put("max_tokens", SUMMARY_MAX_TOKENS);
+
+            RestClient.RequestBodySpec spec = client.post()
+                    .uri(uri)
+                    .header(ChatEndpoints.apiKeyHeaderName(protocol),
+                            ChatEndpoints.apiKeyHeaderValue(config.apiKey(), protocol))
+                    .contentType(MediaType.APPLICATION_JSON);
+            if (ChatEndpoints.isAnthropic(protocol)) {
+                // anthropic-version 必填，缺了上游拒绝
+                spec = spec.header("anthropic-version", ChatEndpoints.ANTHROPIC_VERSION);
+            }
 
             @SuppressWarnings("unchecked")
-            var response = client.post()
-                    .uri(uri)
-                    .header("Authorization", "Bearer " + config.apiKey())
-                    .contentType(MediaType.APPLICATION_JSON)
+            var response = spec
                     .body(body)
                     .retrieve()
                     .body(java.util.Map.class);
 
-            return extractContent(response, traceId);
+            return extractContent(response, protocol, traceId);
         } catch (Exception ex) {
             // 必须吞掉：压缩失败不能打断对话。调用方会降级为直接截断
             log.warn("[compress] 压缩调用失败，退回截断 traceId={} reason={}", traceId, ex.toString());
@@ -182,10 +215,21 @@ public class ContextCompressionService {
         }
     }
 
+    /**
+     * 取响应正文。
+     *
+     * 两套协议的结构完全不同：
+     * - OpenAI：choices[0].message.content 是字符串
+     * - Anthropic：content 是块数组，要挑 type=="text" 的块拼接；
+     *   第一块通常是 thinking（若开了思维链），直接取 content[0] 会拿到思考内容
+     */
     @SuppressWarnings("unchecked")
-    private String extractContent(java.util.Map<?, ?> response, String traceId) {
+    private String extractContent(java.util.Map<?, ?> response, String protocol, String traceId) {
         if (response == null) {
             return null;
+        }
+        if (ChatEndpoints.isAnthropic(protocol)) {
+            return extractAnthropicContent(response, traceId);
         }
         Object choices = response.get("choices");
         if (!(choices instanceof List<?> list) || list.isEmpty()) {
@@ -204,7 +248,35 @@ public class ContextCompressionService {
         return content == null ? null : String.valueOf(content);
     }
 
-    private RestClient buildClient() {
+    /** 从 Anthropic 的 content 块数组里挑 text 块拼接 */
+    private String extractAnthropicContent(java.util.Map<?, ?> response, String traceId) {
+        Object blocks = response.get("content");
+        if (!(blocks instanceof List<?> list)) {
+            log.warn("[compress] Anthropic 响应缺少 content 数组 traceId={}", traceId);
+            return null;
+        }
+        StringBuilder text = new StringBuilder();
+        for (Object block : list) {
+            if (!(block instanceof java.util.Map<?, ?> map)) {
+                continue;
+            }
+            if ("text".equals(map.get("type"))) {
+                Object value = map.get("text");
+                if (value != null) {
+                    text.append(value);
+                }
+            }
+        }
+        return text.length() == 0 ? null : text.toString();
+    }
+
+    /**
+     * 建 HTTP 客户端。
+     *
+     * 包可见而非 private，供测试覆写注入 MockRestServiceServer —— 协议分支
+     * （端点/鉴权头/请求体）只有真的拦到请求才能验，纯降级测试测不出来。
+     */
+    RestClient buildClient() {
         java.net.http.HttpClient jdk = java.net.http.HttpClient.newBuilder()
                 .connectTimeout(java.time.Duration.ofMillis(3000))
                 .build();
