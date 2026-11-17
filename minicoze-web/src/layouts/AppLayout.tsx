@@ -213,7 +213,23 @@ function AppLayout() {
   
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Sider trigger={null} collapsible collapsed={collapsed} style={{ background: 'var(--surface-page)' }}>
+      {/* 主菜单固定在左侧：页面是整页滚动，Sider 默认会跟着滚走，
+          菜单一滚就找不到了。
+          alignSelf: flex-start 是关键 —— 不加的话 flex 会把它拉伸到容器高度，
+          sticky 就失去意义。 */}
+      <Sider
+        trigger={null}
+        collapsible
+        collapsed={collapsed}
+        style={{
+          background: 'var(--surface-page)',
+          position: 'sticky',
+          top: 0,
+          alignSelf: 'flex-start',
+          height: '100vh',
+          overflow: 'auto'
+        }}
+      >
         <div style={{ height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           {/* 展开态放完整横版（脸 + miniCoze 文字），按原图 240×80 的 3:1 比例给 168×56；
               折叠态 Sider 只有 80px 宽，横版放不下，才用 viewBox 裁出左侧 80×80 的纽扣脸 */}
@@ -237,7 +253,19 @@ function AppLayout() {
       {/* 右侧主区域（包括顶栏和内容区） */}
       <Layout>
         {/* 顶部顶栏 */}
-        <Header style={{ padding: 0, background: colorBgContainer, display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+        <Header
+          style={{
+            padding: 0,
+            background: colorBgContainer,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            // 顶栏吸顶：内容滚动时面包屑与用户信息始终可见
+            position: 'sticky',
+            top: 0,
+            zIndex: 10
+          }}
+        >
           {/* 左侧：折叠按钮和面包屑 */}
           <div style={{display:'flex', alignItems:'center',justifyContent:'space-between'}}>
             {/* 折叠按钮 */}
