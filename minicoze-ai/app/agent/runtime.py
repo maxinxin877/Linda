@@ -107,12 +107,14 @@ class AgentRuntime:
         self.tool_call_limit = request.tool_call_limit_or_default()
         self.timeout_seconds = request.timeout_seconds_or_default()
 
-        # 🔴 模型连接信息**按 Agent 动态取**（base_url / api_key / model_name），
+        # 🔴 模型连接信息**按 Agent 动态取**（base_url / api_key / model_name / protocol），
         #    来自核心 E 装配的 agent_config —— 不同 Agent 可挂不同服务商，
         #    用固定配置项就锁死成一家了。
+        #    protocol 决定端点路径、鉴权头与流式帧解析，必须一起传下去。
         self.llm = LlmClient(
             base_url=self.config.base_url,
             api_key=self.config.api_key,
+            protocol=self.config.protocol,
         )
         # 推理模型把思考也算进 max_tokens，配置过小的预算会被思考整段吃光，
         # 正文一个 token 都不剩（实测 1024 时 5 次里 ttft 全等于 duration）。
