@@ -29,7 +29,15 @@ interface HitItem {
   documentName: string;
   kbId: string;
   kbName: string;
+  /** 起始页（PDF 才有） */
+  pageStart?: number | null;
+  /** 结束页（PDF 才有） */
+  pageEnd?: number | null;
   score: number;
+  /** 混合融合分；null = 未启用混合检索（α=0） */
+  fusedScore?: number | null;
+  /** 词法分；null = 未启用混合检索（α=0） */
+  lexicalScore?: number | null;
 }
 
 interface RetrieveResult {
@@ -66,6 +74,13 @@ function KnowledgeTestPage() {
   // 这里的输入框是「覆盖后端默认」用的：留空 = 用后端标定值。
   const [minScore, setMinScore] = useState<number | null>(null);
   /**
+   * 混合检索权重覆盖；null = 用库级配置（库级也没配就是纯向量）。
+   *
+   * ⚠️ 只有这个页面能覆盖 α：后端的 retrieve-test 端点单独接受这个参数，
+   * Agent 的内部检索通道不接受外部改写（否则调用方能随意改变 Agent 的检索行为）。
+   */
+  const [hybridAlpha, setHybridAlpha] = useState<number | null>(null);
+  /**
    * 本库生效的检索参数（库级配置优先，没有则继承全局默认）。
    *
    * <p>用来初始化上面的输入框，并告诉用户当前生效值是多少、来自哪里。
@@ -74,6 +89,7 @@ function KnowledgeTestPage() {
   const [kbDefaults, setKbDefaults] = useState<{
     topK: number;
     minScore: number;
+    hybridAlpha: number;
     fromLibrary: boolean;
   } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -108,15 +124,22 @@ function KnowledgeTestPage() {
         // 库级生效值：库级配置优先，没配则继承全局默认（后端已算好）
         const effTopK = kb?.effectiveTopK ?? 5;
         const effMinScore = kb?.effectiveMinScore ?? 0.35;
+        const effAlpha = kb?.effectiveHybridAlpha ?? 0;
         const fromLibrary =
           kb?.defaultTopK !== null &&
           kb?.defaultTopK !== undefined &&
           kb?.defaultScoreThreshold !== null &&
           kb?.defaultScoreThreshold !== undefined;
-        setKbDefaults({ topK: effTopK, minScore: effMinScore, fromLibrary });
+        setKbDefaults({
+          topK: effTopK,
+          minScore: effMinScore,
+          hybridAlpha: effAlpha,
+          fromLibrary,
+        });
         // 初始化输入框：直接用生效值，避免用户「看着 5 其实是 8」的错觉
         setTopK(effTopK);
         setMinScore(effMinScore);
+        setHybridAlpha(null);
 
         if (!cancelled) setKbDim(kb?.embeddingDim ?? null);
 
@@ -152,6 +175,8 @@ function KnowledgeTestPage() {
           topK,
           // minScore 为空就不传这个字段，走后端默认阈值
           ...(minScore !== null ? { minScore } : {}),
+          // hybridAlpha 为空就不传：走库级配置（库级也没配就是纯向量）
+          ...(hybridAlpha !== null ? { hybridAlpha } : {}),
         });
 
         setResult(res);
@@ -163,7 +188,7 @@ function KnowledgeTestPage() {
         setLoading(false);
       }
     },
-    [query, topK, minScore, id]
+    [query, topK, minScore, hybridAlpha, id]
   );
 
   const hits = result?.hits || [];
@@ -243,11 +268,33 @@ function KnowledgeTestPage() {
               style={{ width: 150 }}
             />
           </Tooltip>
+          <Tooltip
+            title={
+              kbDefaults
+                ? `混合检索权重。0 = 纯向量；越大越看重关键词精确命中。当前生效 ${kbDefaults.hybridAlpha}，${
+                    kbDefaults.fromLibrary ? '来自本库配置' : '继承全局默认'
+                  }。只在本页可临时覆盖。`
+                : '混合检索权重：0 = 纯向量。留空则用库级配置'
+            }
+          >
+            <InputNumber
+              size="small"
+              min={0}
+              max={1}
+              step={0.05}
+              placeholder={kbDefaults ? String(kbDefaults.hybridAlpha) : '默认'}
+              value={hybridAlpha}
+              onChange={(v) => setHybridAlpha(typeof v === 'number' ? v : null)}
+              addonBefore="混合 α"
+              style={{ width: 160 }}
+            />
+          </Tooltip>
         </Space>
 
         {kbDefaults && (
           <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-            当前生效：召回 {kbDefaults.topK} 条 / 阈值 {kbDefaults.minScore}
+            当前生效：召回 {kbDefaults.topK} 条 / 阈值 {kbDefaults.minScore} / 混合 α{' '}
+            {kbDefaults.hybridAlpha}
             （{kbDefaults.fromLibrary ? '本库配置' : '继承全局默认'}）
           </div>
         )}
@@ -371,6 +418,14 @@ function KnowledgeTestPage() {
                         <Tag color="processing">{item.kbName}</Tag>
                       </Tooltip>
                     )}
+                    {item.pageStart != null && (
+                      <Tag color="default">
+                        第 {item.pageStart}
+                        {item.pageEnd != null && item.pageEnd !== item.pageStart
+                          ? `-${item.pageEnd}`
+                          : ''} 页
+                      </Tag>
+                    )}
                     {/* 从「检索到什么」直接跳到「这段切片长什么样 / 是否被禁用」。
                         同时带上 chunkId，切片页会自动定位并高亮到具体那一片 */}
                     <Link
@@ -392,6 +447,19 @@ function KnowledgeTestPage() {
                         format={(p) => (p ?? 0).toFixed(1)}
                       />
                     </Tooltip>
+                    {/* 混合检索开启时才有的两个分：没开启就不占地方 */}
+                    {item.fusedScore != null && (
+                      <Tooltip
+                        title={`融合分 = α·词法分 + (1-α)·相似度。向量分 ${item.score.toFixed(3)}，词法分 ${
+                          item.lexicalScore != null ? item.lexicalScore.toFixed(3) : '0.000'
+                        }`}
+                      >
+                        <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 2 }}>
+                          融合分 {item.fusedScore.toFixed(3)}
+                          {item.lexicalScore != null && ` · 词法分 ${item.lexicalScore.toFixed(3)}`}
+                        </div>
+                      </Tooltip>
+                    )}
                   </div>
                 </div>
 

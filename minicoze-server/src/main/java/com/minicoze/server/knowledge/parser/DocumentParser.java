@@ -1,0 +1,28 @@
+package com.minicoze.server.knowledge.parser;
+
+/**
+ * 文档解析器：把某种格式的字节流解析成统一的块序列。
+ *
+ * 实现类按 {@code @Component} 注册，{@link ParserRegistry} 在启动时按
+ * {@link #supports(String)} 建索引；同一类型命中多个实现会在启动时失败，
+ * 而不是等到运行时随机挑一个。
+ */
+public interface DocumentParser {
+
+    /**
+     * 是否处理该文件类型。
+     *
+     * @param fileType 文件类型（小写，不含点）：pdf / docx / md / txt / doc
+     */
+    boolean supports(String fileType);
+
+    /**
+     * 解析为块序列。
+     *
+     * @param bytes    文件字节
+     * @param fileType 文件类型（小写，不含点）
+     * @throws com.minicoze.server.common.exception.BusinessException 解析失败（44017）
+     *         或 PDF 无文本层（44018）
+     */
+    ParsedDocument parse(byte[] bytes, String fileType);
+}

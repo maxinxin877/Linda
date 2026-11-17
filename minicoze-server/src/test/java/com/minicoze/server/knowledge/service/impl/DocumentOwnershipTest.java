@@ -13,6 +13,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.chunk.ChunkConfigResolver;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
 import com.minicoze.server.knowledge.mapper.AgentKbBindingReadMapper;
@@ -20,6 +21,7 @@ import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
+import com.minicoze.server.knowledge.service.ParseConfigResolver;
 import com.minicoze.server.knowledge.vo.IndexStatusVO;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -86,7 +88,8 @@ class DocumentOwnershipTest {
 
     private DocumentServiceImpl service() {
         return new DocumentServiceImpl(documentMapper, chunkMapper, chunkVectorMapper,
-                knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher);
+                knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher,
+                new ChunkConfigResolver(), new ParseConfigResolver());
     }
 
     private void login(Long userId) {
@@ -166,7 +169,9 @@ class DocumentOwnershipTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L, "FAILED"));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
-        assertThatThrownBy(() -> service().reparse(101L))
+        // confirmOverwrite 传 true：归属校验在状态校验之前，跟确认无关，
+        // 传 true 是为了不掩盖归属用例本身（否则会先撞上 44002）
+        assertThatThrownBy(() -> service().reparse(101L, true, null))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.NOT_FOUND));
@@ -223,7 +228,7 @@ class DocumentOwnershipTest {
         login(9001L);
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9002L));
 
-        assertThatThrownBy(() -> service().list(5L, 1, 20, null))
+        assertThatThrownBy(() -> service().list(5L, 1, 20, null, null))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND));
@@ -241,7 +246,7 @@ class DocumentOwnershipTest {
         page.setTotal(1);
         when(documentMapper.selectPage(any(), any())).thenReturn(page);
 
-        var vo = service().list(5L, 1, 20, null);
+        var vo = service().list(5L, 1, 20, null, null);
 
         assertThat(vo.total()).isEqualTo(1);
         assertThat(vo.list()).hasSize(1);

@@ -18,6 +18,17 @@ public class KnowledgeChunkEntity {
     private Integer charCount;
     private Integer tokenCount;
     private Boolean enabled;
+    /** 切片起始页（PDF 页码，从 1 开始）；非 PDF 为 NULL */
+    private Integer pageStart;
+    /** 切片结束页（PDF 页码，从 1 开始）；非 PDF 为 NULL */
+    private Integer pageEnd;
+    /**
+     * 面向 embedding 的文本（表格双版本 / 上下文增强）；NULL = 回退 content。
+     *
+     * <p>与 content 分开的原因：content 是给人看的（必须是表格），embed_content 是给模型看的
+     * （管道表格在向量空间里几乎没有语义，改成「表头：值」才召得回）。
+     */
+    private String embedContent;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private LocalDateTime deletedAt;
@@ -38,6 +49,12 @@ public class KnowledgeChunkEntity {
     public void setTokenCount(Integer tokenCount) { this.tokenCount = tokenCount; }
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }
+    public Integer getPageStart() { return pageStart; }
+    public void setPageStart(Integer pageStart) { this.pageStart = pageStart; }
+    public Integer getPageEnd() { return pageEnd; }
+    public void setPageEnd(Integer pageEnd) { this.pageEnd = pageEnd; }
+    public String getEmbedContent() { return embedContent; }
+    public void setEmbedContent(String embedContent) { this.embedContent = embedContent; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

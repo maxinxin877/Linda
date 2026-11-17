@@ -1,4 +1,4 @@
-import { Button, Row, Col, Typography, Tag, Modal, Form, Input, Select, Dropdown, Pagination, Tooltip, Divider, theme, InputNumber, Switch, Space } from 'antd';
+import { Button, Row, Col, Typography, Tag, Modal, Form, Input, Select, Dropdown, Pagination, Tooltip, Divider, theme, Space, Collapse } from 'antd';
 import {
   PlusOutlined,
   MoreOutlined,
@@ -21,6 +21,19 @@ import { modelApi } from '@/api/model';
 import type { ModelConfig, ModelProvider } from '@/types/model';
 import type { KnowledgeBaseItem, ModelEmbeddingProbe } from '@/api/knowledge';
 import { probeEmbeddingModel } from '@/api/knowledge';
+import ChunkConfigForm, {
+  CHUNK_CONFIG_DEFAULTS,
+  chunkConfigForRequest,
+  type ChunkConfigValue,
+} from '@/components/knowledge/ChunkConfigForm';
+import ParseConfigForm, {
+  PARSE_CONFIG_DEFAULTS,
+  type ParseConfigValue,
+} from '@/components/knowledge/ParseConfigForm';
+import RetrievalConfigPanel, {
+  type RetrievalConfigValue,
+} from '@/components/knowledge/RetrievalConfigPanel';
+import { KB_TEMPLATES } from '@/components/knowledge/KbTemplates';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -106,8 +119,51 @@ function KnowledgePage() {
   // 建库成功后的「下一步选择」弹窗
   const [createdKb, setCreatedKb] = useState<{ kbId: string; kbName: string } | null>(null);
 
-  // 库级检索参数是否继承全局默认（true = 继承，不落库）
-  const [inheritDefaults, setInheritDefaults] = useState(true);
+  // 库级检索参数草稿：null = 继承全局默认（库里存 NULL）
+  const [retrievalDraft, setRetrievalDraft] = useState<RetrievalConfigValue>({
+    topK: null,
+    scoreThreshold: null,
+    hybridAlpha: null,
+  });
+  // ---------- 场景模板与高级配置（仅新建时） ----------
+  /** 选中的模板 key；undefined = 未选模板 */
+  const [templateKey, setTemplateKey] = useState<string | undefined>(undefined);
+  /** 切分配置草稿（新建时随模板填） */
+  const [chunkConfigDraft, setChunkConfigDraft] = useState<ChunkConfigValue>(CHUNK_CONFIG_DEFAULTS);
+  /** 解析配置草稿（新建时随模板填） */
+  const [parseConfigDraft, setParseConfigDraft] = useState<ParseConfigValue>(PARSE_CONFIG_DEFAULTS);
+  /** 高级配置折叠区是否展开 */
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  /**
+   * 用户是否在模板基础上改过配置。
+   *
+   * <p>改过就显示「已自定义」：提醒用户当前值已不等于模板值，
+   * 但**不阻止**用户再次点模板（重新套用模板是显式动作）。
+   */
+  const templateCustomized = useMemo(() => {
+    const tpl = KB_TEMPLATES.find((t) => t.key === templateKey);
+    if (!tpl) return false;
+    return (
+      tpl.chunkConfig.strategy !== chunkConfigDraft.strategy ||
+      tpl.chunkConfig.chunkSize !== chunkConfigDraft.chunkSize ||
+      tpl.chunkConfig.overlap !== chunkConfigDraft.overlap ||
+      tpl.chunkConfig.boundary !== chunkConfigDraft.boundary ||
+      tpl.parseConfig.removeHeaderFooter !== parseConfigDraft.removeHeaderFooter ||
+      tpl.parseConfig.removePageNumbers !== parseConfigDraft.removePageNumbers ||
+      tpl.parseConfig.removeDuplicateBlocks !== parseConfigDraft.removeDuplicateBlocks ||
+      tpl.parseConfig.tableDualVersion !== parseConfigDraft.tableDualVersion ||
+      tpl.parseConfig.contextEnhancement !== parseConfigDraft.contextEnhancement ||
+      tpl.topK !== retrievalDraft.topK ||
+      tpl.scoreThreshold !== retrievalDraft.scoreThreshold ||
+      tpl.hybridAlpha !== retrievalDraft.hybridAlpha
+    );
+  }, [
+    templateKey,
+    chunkConfigDraft,
+    parseConfigDraft,
+    retrievalDraft,
+  ]);
 
   // 可用向量模型：建库必填 embeddingModelId，从模型配置动态拉，
   // 写死 ID 在共享/生产环境会 40401「模型配置不存在或已删除」
@@ -292,37 +348,65 @@ function KnowledgePage() {
   const openCreateModal = () => {
     setEditing(null);
     setModalOpen(true);
-    setInheritDefaults(true);
     form.resetFields();
-    // 建库时预填推荐值（= 全局默认），但 inheritDefaults=true 时不落库：
+    // 建库时预填推荐值（= 全局默认），但继承时不落库：
     // 库级为 NULL 才是真正的「继承全局」，将来全局默认改了跟着变。
     form.setFieldsValue({
       iconType: 'emoji',
       iconValue: '📘',
-      defaultTopK: GLOBAL_DEFAULT_TOP_K,
-      defaultScoreThreshold: GLOBAL_DEFAULT_MIN_SCORE,
     });
+    // 检索参数：null = 继承全局默认
+    setRetrievalDraft({ topK: null, scoreThreshold: null, hybridAlpha: null });
+    // 模板与高级配置：每次开弹窗都回到「没选模板 + 默认档」
+    setTemplateKey(undefined);
+    setChunkConfigDraft(CHUNK_CONFIG_DEFAULTS);
+    setParseConfigDraft(PARSE_CONFIG_DEFAULTS);
+    setAdvancedOpen(false);
     void loadEmbeddingModels(); // 打开时刷新一次，保证拿到最新配置
+  };
+
+  /**
+   * 选模板：一次性填切分/解析/检索三组值。
+   *
+   * ⚠️ 模板只是**预填**：用户改过的值会在重新点模板时被覆盖（这是预期的
+   * 「重新套用模板」语义），所以模板选择器在用户改过配置后显示「已自定义」。
+   */
+  const applyTemplate = (key: string) => {
+    const tpl = KB_TEMPLATES.find((t) => t.key === key);
+    if (!tpl) return;
+    setTemplateKey(key);
+    setChunkConfigDraft(tpl.chunkConfig);
+    setParseConfigDraft(tpl.parseConfig);
+    setRetrievalDraft({
+      topK: tpl.topK,
+      scoreThreshold: tpl.scoreThreshold,
+      hybridAlpha: tpl.hybridAlpha,
+    });
+    setAdvancedOpen(true);
   };
 
   const openEditModal = (item: KnowledgeBaseItem) => {
     setEditing(item);
     setModalOpen(true);
     // 编辑态：库级参数为空 = 继承全局；有值 = 库级自定义
-    const hasKbLevel =
-      item.defaultTopK !== null &&
-      item.defaultTopK !== undefined &&
-      item.defaultScoreThreshold !== null &&
-      item.defaultScoreThreshold !== undefined;
-    setInheritDefaults(!hasKbLevel);
+    // ⚠️ 用**库级值**而不是生效值填草稿：继承就是继承，不能因为开了一次弹窗
+    // 就把「继承全局」变成「写死一个具体值」。
+    setRetrievalDraft({
+      topK: item.defaultTopK ?? null,
+      scoreThreshold: item.defaultScoreThreshold ?? null,
+      hybridAlpha: item.hybridAlpha ?? null,
+    });
     form.setFieldsValue({
       name: item.name,
       description: item.description || undefined,
       iconType: item.iconType || 'emoji',
       iconValue: item.iconValue || '📘',
-      defaultTopK: item.defaultTopK ?? GLOBAL_DEFAULT_TOP_K,
-      defaultScoreThreshold: item.defaultScoreThreshold ?? GLOBAL_DEFAULT_MIN_SCORE,
     });
+    // 编辑态不套模板：已有库的配置不能被模板悄悄改掉
+    setTemplateKey(undefined);
+    setChunkConfigDraft(CHUNK_CONFIG_DEFAULTS);
+    setParseConfigDraft(PARSE_CONFIG_DEFAULTS);
+    setAdvancedOpen(false);
   };
 
   const closeModal = () => {
@@ -348,8 +432,9 @@ function KnowledgePage() {
         // 库级检索参数走独立端点：那里 null 的语义是「清空、恢复继承」，
         // 与 updateKnowledgeBase 里「null = 不改」不同，不能合并。
         await http.put(`/knowledge-bases/${editing.kbId}/retrieve-config`, {
-          topK: inheritDefaults ? null : values.defaultTopK,
-          scoreThreshold: inheritDefaults ? null : values.defaultScoreThreshold,
+          topK: retrievalDraft.topK,
+          scoreThreshold: retrievalDraft.scoreThreshold,
+          hybridAlpha: retrievalDraft.hybridAlpha,
         });
         message.success('保存成功');
         closeModal();
@@ -366,12 +451,23 @@ function KnowledgePage() {
         iconType: values.iconType,
         iconValue: values.iconValue,
         // 继承时不传（= NULL），库里存 NULL = 跟随全局默认
-        ...(inheritDefaults
-          ? {}
-          : {
-              defaultTopK: values.defaultTopK,
-              defaultScoreThreshold: values.defaultScoreThreshold,
-            }),
+        ...(retrievalDraft.topK !== null ? { defaultTopK: retrievalDraft.topK } : {}),
+        ...(retrievalDraft.scoreThreshold !== null
+          ? { defaultScoreThreshold: retrievalDraft.scoreThreshold }
+          : {}),
+        ...(retrievalDraft.hybridAlpha !== null
+          ? { hybridAlpha: retrievalDraft.hybridAlpha }
+          : {}),
+        // 切分配置：'inherit' 是前端专属档位，不能发给后端；
+        // default / markdown 档只发 strategy（多带参数后端直接 40000）
+        ...(() => {
+          const payload = chunkConfigForRequest(chunkConfigDraft);
+          return payload ? { chunkConfig: payload } : {};
+        })(),
+        // 解析配置：全关时不传（库里存 NULL = 全关，与上线前一致）
+        ...(Object.values(parseConfigDraft).some(Boolean)
+          ? { parseConfig: parseConfigDraft }
+          : {}),
       });
       message.success('创建成功');
       closeModal();
@@ -755,6 +851,56 @@ function KnowledgePage() {
             <Input.TextArea placeholder="请输入知识库描述（可选）" rows={3} maxLength={2000} />
           </Form.Item>
 
+          {/* 场景模板：只给新建。模板只存在前端，选中即预填表单，用户可改。
+              后端不存模板实体，它收到的永远是具体数值。 */}
+          {!editing && (
+            <Form.Item
+              label="场景模板"
+              style={{ marginBottom: 16 }}
+              extra={
+                templateKey ? (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {templateCustomized
+                      ? '已自定义：当前值与模板不一致。再次点模板会覆盖你改过的值。'
+                      : '已按模板填好配置，可在下方高级配置里微调。'}
+                  </Text>
+                ) : (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    可选。选一个模板会一次性填好切分、解析与检索参数，之后仍可逐项修改。
+                  </Text>
+                )
+              }
+            >
+              <Space.Compact style={{ width: '100%' }}>
+                <Select
+                  aria-label="kb-template-select"
+                  placeholder="选一个场景模板（可选）"
+                  value={templateKey}
+                  allowClear
+                  onChange={(v) => {
+                    if (v) applyTemplate(v);
+                    else setTemplateKey(undefined);
+                  }}
+                  options={KB_TEMPLATES.map((t) => ({ value: t.key, label: t.label }))}
+                  optionRender={(option) => {
+                    const tpl = KB_TEMPLATES.find((x) => x.key === option.value);
+                    if (!tpl) return option.label;
+                    return (
+                      <div>
+                        <div style={{ fontSize: 14 }}>{tpl.label}</div>
+                        <div style={{ fontSize: 12, color: token.colorTextTertiary }}>
+                          {tpl.description}
+                        </div>
+                      </div>
+                    );
+                  }}
+                  style={{ width: '100%' }}
+                />
+                {templateKey && templateCustomized && <Tag color="warning">已自定义</Tag>}
+              </Space.Compact>
+            </Form.Item>
+          )}
+
           {/* 向量服务探活：只在新建时提示（编辑时模型已冻结，不需要重探）。
               局部提示用 Alert —— 规范 4.4：局部错误用 <Alert type="error">，不用 ErrorState。 */}
           {!editing && <EmbeddingProbeHint active={modalOpen} />}
@@ -946,55 +1092,60 @@ function KnowledgePage() {
           <Divider style={{ margin: '4px 0 16px' }} orientation="left" plain>
             检索配置
           </Divider>
-          <Form.Item label=" " colon={false} style={{ marginBottom: 12 }}>
-            <Space size={8} wrap>
-              <Switch
-                checked={inheritDefaults}
-                onChange={(checked) => setInheritDefaults(checked)}
-                size="small"
-              />
-              <Text type="secondary" style={{ fontSize: 13 }}>
-                {inheritDefaults
-                  ? `继承全局默认（召回 ${GLOBAL_DEFAULT_TOP_K} 条 / 阈值 ${GLOBAL_DEFAULT_MIN_SCORE}）`
-                  : '使用本知识库的自定义配置'}
-              </Text>
-            </Space>
-          </Form.Item>
-          <Row gutter={12}>
-            <Col span={12}>
-              <Form.Item
-                label="召回数量"
-                name="defaultTopK"
-                tooltip="每次检索最多返回多少条切片。取值 1~20。"
-              >
-                <InputNumber
-                  min={1}
-                  max={20}
-                  step={1}
-                  style={{ width: '100%' }}
-                  disabled={inheritDefaults}
-                />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item
-                label="分数阈值"
-                name="defaultScoreThreshold"
-                tooltip="相似度低于该值的切片会被丢弃。取值 0~1。"
-              >
-                <InputNumber
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  style={{ width: '100%' }}
-                  disabled={inheritDefaults}
-                />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+          <RetrievalConfigPanel
+            value={retrievalDraft}
+            onChange={setRetrievalDraft}
+            globalDefaults={{
+              topK: GLOBAL_DEFAULT_TOP_K,
+              minScore: GLOBAL_DEFAULT_MIN_SCORE,
+            }}
+            inheritText={`继承全局默认（召回 ${GLOBAL_DEFAULT_TOP_K} 条 / 阈值 ${GLOBAL_DEFAULT_MIN_SCORE}）`}
+          />
+          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
             优先级：请求参数 &gt; Agent 绑定时的设置 &gt; 本库配置 &gt; 全局默认
           </Text>
+
+          {/* 高级配置：切分策略 + 解析配置（仅新建）。存量库的切分配置在详情页改，
+              因为它影响已登记文档要不要重新解析。 */}
+          {!editing && (
+            <Collapse
+              style={{ marginTop: 8 }}
+              activeKey={advancedOpen ? ['advanced'] : []}
+              onChange={(keys) => setAdvancedOpen(keys.length > 0)}
+              items={[
+                {
+                  key: 'advanced',
+                  label: '高级配置（切分策略 / 解析配置）',
+                  children: (
+                    <Space direction="vertical" size={20} style={{ width: '100%' }}>
+                      <div>
+                        <Text strong style={{ fontSize: 13 }}>
+                          切分策略
+                        </Text>
+                        <div style={{ marginTop: 8 }}>
+                          <ChunkConfigForm
+                            value={chunkConfigDraft}
+                            onChange={setChunkConfigDraft}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <Text strong style={{ fontSize: 13 }}>
+                          解析配置
+                        </Text>
+                        <div style={{ marginTop: 8 }}>
+                          <ParseConfigForm
+                            value={parseConfigDraft}
+                            onChange={setParseConfigDraft}
+                          />
+                        </div>
+                      </div>
+                    </Space>
+                  ),
+                },
+              ]}
+            />
+          )}
         </Form>
       </Modal>
 

@@ -3,6 +3,8 @@ package com.minicoze.server.knowledge.service.impl;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.chunk.ChunkConfig;
+import com.minicoze.server.knowledge.chunk.EmbedContentBuilder;
 import com.minicoze.server.knowledge.dto.CreateChunkDTO;
 import com.minicoze.server.knowledge.dto.UpdateChunkDTO;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
@@ -12,6 +14,7 @@ import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
+import com.minicoze.server.knowledge.parser.ParseConfig;
 import com.minicoze.server.knowledge.service.ChunkWriteService;
 import com.minicoze.server.knowledge.service.Embedder;
 import com.minicoze.server.knowledge.support.Ids;
@@ -59,6 +62,7 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
     private final KnowledgeDocumentMapper documentMapper;
     private final KnowledgeBaseMapper knowledgeBaseMapper;
     private final EmbedderResolver embedderResolver;
+    private final EmbedContentBuilder embedContentBuilder;
     private final TransactionTemplate writeTransaction;
 
     public ChunkWriteServiceImpl(KnowledgeChunkMapper chunkMapper,
@@ -66,13 +70,15 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
                                  KnowledgeDocumentMapper documentMapper,
                                  KnowledgeBaseMapper knowledgeBaseMapper,
                                  EmbedderResolver embedderResolver,
-                                 PlatformTransactionManager transactionManager) {
+                                 PlatformTransactionManager transactionManager,
+                                 EmbedContentBuilder embedContentBuilder) {
         this.chunkMapper = chunkMapper;
         this.chunkVectorMapper = chunkVectorMapper;
         this.documentMapper = documentMapper;
         this.knowledgeBaseMapper = knowledgeBaseMapper;
         this.embedderResolver = embedderResolver;
         this.writeTransaction = new TransactionTemplate(transactionManager);
+        this.embedContentBuilder = embedContentBuilder;
     }
 
     @Override
@@ -82,8 +88,12 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
         String content = dto.content().trim();
         boolean enabled = dto.enabled() == null || dto.enabled();
 
+        // 🔴 手工新增的切片也要算向量输入文本：开了表格双版本/上下文增强时，
+        //    向量输入与正文不同，向量必须按 embed_content 算，不能按正文算
+        String embedContent = buildEmbedContent(doc, content);
+
         // 向量化在事务外：Embedding 是网络调用，别占着数据库连接
-        float[] vector = embed(kb, content);
+        float[] vector = embed(kb, embedContent == null ? content : embedContent);
 
         Long chunkId = null;
         for (int attempt = 1; attempt <= MAX_ORD_RETRY; attempt++) {
@@ -93,6 +103,7 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
             row.setDocumentId(docId);
             row.setChunkOrd(ord);
             row.setContent(content);
+            row.setEmbedContent(embedContent);
             row.setCharCount(content.length());
             row.setTokenCount(0);
             row.setEnabled(enabled);
@@ -122,7 +133,7 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "切片新增冲突，请重试");
         }
         return new ChunkVO(Ids.str(chunkId), chunkMapper.selectById(chunkId).getChunkOrd(),
-                content, content.length(), enabled);
+                content, embedContent, content.length(), null, null, enabled);
     }
 
     @Override
@@ -132,21 +143,28 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
         KnowledgeBaseEntity kb = requireVisibleKb(doc.getKbId());
         String content = dto.content().trim();
 
-        // 🔴 内容变了 → 向量必须跟着重算，否则检索仍按旧向量算分（改了不生效）
-        float[] vector = embed(kb, content);
+        // 🔴 内容变了 → 向量必须跟着重算，否则检索仍按旧向量算分（改了不生效）。
+        //    🔴 同时要重算 embed_content：开了表格双版本/上下文增强时，
+        //    正文改了但 embed_content 留着旧值 → 向量算的仍是旧语义，
+        //    表现是「界面上的内容改了，检索却按改之前的内容命中」——本轮最容易埋的静默故障。
+        String embedContent = buildEmbedContent(doc, content);
+        float[] vector = embed(kb, embedContent == null ? content : embedContent);
 
         writeTransaction.executeWithoutResult(status -> {
             chunkMapper.update(null, new UpdateWrapper<KnowledgeChunkEntity>()
                     .eq("id", chunkId)
                     .isNull("deleted_at")
                     .set("content", content)
+                    // embed_content 置空 = 「与正文相同」，回退语义与存量行一致
+                    .set("embed_content", embedContent)
                     .set("char_count", content.length())
                     .set("updated_at", LocalDateTime.now()));
             // upsert 覆盖旧向量：insertIgnore 的 ON CONFLICT DO NOTHING 会留下旧向量
             chunkVectorMapper.upsert(chunkId, kb.getEmbeddingDim(), toVectorLiteral(vector));
             refreshDocumentStats(chunk.getDocumentId());
         });
-        return new ChunkVO(Ids.str(chunkId), chunk.getChunkOrd(), content, content.length(), chunk.getEnabled());
+        return new ChunkVO(Ids.str(chunkId), chunk.getChunkOrd(), content, embedContent,
+                content.length(), null, null, chunk.getEnabled());
     }
 
     @Override
@@ -172,10 +190,26 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
                         .set("enabled", enabled)
                         .set("updated_at", LocalDateTime.now())));
         return new ChunkVO(Ids.str(chunkId), chunk.getChunkOrd(), chunk.getContent(),
-                chunk.getCharCount(), enabled);
+                chunk.getEmbedContent(), chunk.getCharCount(), chunk.getPageStart(),
+                chunk.getPageEnd(), enabled);
     }
 
     // ===== 内部方法 =====
+
+    /**
+     * 算切片的向量输入文本。
+     *
+     * <p>🔴 解析配置取**文档快照**（{@code knowledge_document.parse_config}）：
+     * 与索引时同一来源，避免手工编辑与自动索引算出两套 embed_content
+     * （两套不一致 = 内容看着一样、向量语义不同）。
+     *
+     * @return 向量输入文本；与正文无差别时返回 null（落库即 NULL，回退 content）
+     */
+    private String buildEmbedContent(KnowledgeDocumentEntity doc, String content) {
+        ParseConfig parseConfig = ParseConfig.fromMap(doc.getParseConfig());
+        return embedContentBuilder.build(content, parseConfig, doc.getOriginalName(),
+                ChunkConfig.fromMap(doc.getChunkConfig()));
+    }
 
     /**
      * 向量化：维度必须等于知识库冻结值（建库时定死）。

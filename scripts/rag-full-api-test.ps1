@@ -1,4 +1,13 @@
-﻿param()
+﻿param(
+    # 账号与目标都做成参数：本机库里 demo@example.com 的口令不一定是 Password1，
+    # 而 embeddingModelId 也随库而变（写死一个停用模型，脚本必挂在建库那一步）。
+    [string]$Username = "demo@example.com",
+    [string]$Password = "Password1",
+    [string]$EmbeddingModelId = "1900000000000000001",
+    [string]$FileId = "30",
+    [string]$FileUrl = "http://localhost:8099/sample.txt",
+    [string]$ReportPath = ""
+)
 
 # 文档登记用的是本机 file server（http://localhost:8099/...）：
 # RAG 的 SSRF 加固默认拒绝私网/回环地址，本地联调需在启动服务时带上
@@ -52,7 +61,7 @@ function Invoke-Api($method, $path, $body = $null, $headers = @{}, $useSession =
 }
 
 # 0. login
-$loginBody = '{"username":"demo@example.com","password":"Password1"}'
+$loginBody = '{"username":"' + $Username + '","password":"' + $Password + '"}'
 $login = Invoke-Api -method Post -path "/auth/login" -body $loginBody -useSession $true
 Add-Report "POST /auth/login" $login
 
@@ -61,7 +70,7 @@ $probe = Invoke-Api -method Get -path "/embeddings/models"
 Add-Report "GET /embeddings/models" $probe
 
 # 2. create KB
-$kbBody = '{"name":"Full Test KB ' + (Get-Date -Format 'yyyyMMddHHmmss') + '","description":"full api test","embeddingModelId":"1900000000000000001"}'
+$kbBody = '{"name":"Full Test KB ' + (Get-Date -Format 'yyyyMMddHHmmss') + '","description":"full api test","embeddingModelId":"' + $EmbeddingModelId + '"}'
 $kb = Invoke-Api -method Post -path "/knowledge-bases" -body $kbBody
 Add-Report "POST /knowledge-bases" $kb
 $kbId = $kb.data.kbId
@@ -84,7 +93,7 @@ $getKb2 = Invoke-Api -method Get -path "/knowledge-bases/$kbId"
 Add-Report "GET /knowledge-bases/{kbId} (updated)" $getKb2
 
 # 7. register doc
-$docBody = '{"fileId":"30","fileName":"sample.txt","fileUrl":"http://localhost:8099/sample.txt","chunkConfig":{"strategy":"default","chunkSize":500,"overlap":50}}'
+$docBody = '{"fileId":"' + $FileId + '","fileName":"sample.txt","fileUrl":"' + $FileUrl + '","chunkConfig":{"strategy":"default","chunkSize":500,"overlap":50}}'
 $doc = Invoke-Api -method Post -path "/knowledge-bases/$kbId/documents" -body $docBody
 Add-Report "POST /knowledge-bases/{kbId}/documents" $doc
 $docId = $doc.data.docId
@@ -172,6 +181,9 @@ $md += ""
 $md += "All RAG endpoints were called against the running service. Success and expected business errors are included."
 $md += ""
 $md += $report
-$path = "d:\demo\MiniCoze\docs\rag-full-api-test-report.md"
+if (-not $ReportPath) {
+    $ReportPath = Join-Path (Split-Path $PSScriptRoot -Parent) "docs\rag-full-api-test-report.md"
+}
+$path = $ReportPath
 [System.IO.File]::WriteAllText($path, ($md -join "`r`n"), [System.Text.Encoding]::UTF8)
 Write-Host "REPORT_WRITTEN=$path"

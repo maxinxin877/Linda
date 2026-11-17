@@ -14,6 +14,7 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.dto.CreateKbDTO;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
+import com.minicoze.server.knowledge.chunk.ChunkConfigResolver;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
 import com.minicoze.server.knowledge.mapper.AgentKbBindingReadMapper;
@@ -24,6 +25,7 @@ import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
 import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
+import com.minicoze.server.knowledge.service.ParseConfigResolver;
 import com.minicoze.server.knowledge.vo.RegisterDocResultVO;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -154,7 +156,8 @@ class DuplicateKeyMappingTest {
                 .when(documentMapper).insert(any(KnowledgeDocumentEntity.class));
 
         DocumentServiceImpl service = new DocumentServiceImpl(documentMapper, chunkMapper,
-                chunkVectorMapper, knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher);
+                chunkVectorMapper, knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher,
+                new ChunkConfigResolver(), new ParseConfigResolver());
 
         RegisterDocResultVO vo = service.register(5L,
                 new RegisterDocDTO("77", "a.pdf", "https://x/a.pdf", null));
@@ -176,7 +179,8 @@ class DuplicateKeyMappingTest {
                 .when(documentMapper).insert(any(KnowledgeDocumentEntity.class));
 
         DocumentServiceImpl service = new DocumentServiceImpl(documentMapper, chunkMapper,
-                chunkVectorMapper, knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher);
+                chunkVectorMapper, knowledgeBaseMapper, agentKbBindingReadMapper, documentIndexJob, fileFetcher,
+                new ChunkConfigResolver(), new ParseConfigResolver());
 
         assertThatThrownBy(() -> service.register(5L,
                 new RegisterDocDTO("77", "a.pdf", "https://x/a.pdf", null)))

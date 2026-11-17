@@ -228,3 +228,76 @@ FROM knowledge_base k
 WHERE k.deleted_at IS NULL
   AND k.status = 'ACTIVE'
 ORDER BY k.id;
+
+-- =============================================================================
+-- 7. 检索评测集（E2 批次）：kb_eval_expectation
+--
+-- SSOT 是 scripts/rag-eval-set.json（人工标注的 query -> 期望命中文档）。
+-- 下面这段 INSERT 由 `python scripts/rag-eval.py --emit-sql` 生成，**不要手改**，
+-- 改评测集请改 JSON 后重新生成，否则两处会漂移。
+--
+-- 这张表只是「镜像 + 便于人工在库里翻」的用途：
+--    . 跑评估：python scripts/rag-eval.py --kb-id <id> ...
+--    . 看标签：SELECT * FROM kb_eval_expectation WHERE eval_set = 'kb-eval-corpus-v1';
+--
+-- expect_doc 多标签用 | 分隔（跨文档问题）。
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS kb_eval_expectation (
+    id          VARCHAR(64)  PRIMARY KEY,
+    eval_set    VARCHAR(64)  NOT NULL,
+    query_text  TEXT         NOT NULL,
+    expect_doc  VARCHAR(255) NOT NULL,
+    note        VARCHAR(255),
+    created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_kb_eval_expectation_set
+    ON kb_eval_expectation (eval_set);
+
+-- 由 scripts/rag-eval.py --emit-sql 生成，请勿手改（SSOT 是 scripts/rag-eval-set.json）
+INSERT INTO kb_eval_expectation (id, eval_set, query_text, expect_doc, note) VALUES
+  ('eval-2026-11-17-000', 'kb-eval-corpus-v1', '七天无理由退货需要保留什么凭证', 'refund-policy.md', '精确词：七天无理由 + 小票'),
+  ('eval-2026-11-17-001', 'kb-eval-corpus-v1', '退货申请要在什么时候提交才有效', 'refund-policy.md', '时限：签收后七日内'),
+  ('eval-2026-11-17-002', 'kb-eval-corpus-v1', '钱多久能退回到我的账户', 'refund-policy.md', '语义改写：退款到账时效'),
+  ('eval-2026-11-17-003', 'kb-eval-corpus-v1', '质量问题导致的退货运费谁承担', 'refund-policy.md', '运费承担方'),
+  ('eval-2026-11-17-004', 'kb-eval-corpus-v1', '定制类商品可以退吗', 'refund-policy.md', '例外项'),
+  ('eval-2026-11-17-005', 'kb-eval-corpus-v1', '退款金额会包含之前的满减补贴吗', 'refund-policy.md', '口径细节'),
+  ('eval-2026-11-17-006', 'kb-eval-corpus-v1', '企业客户能开增值税专用发票吗', 'invoice-tax.md', '发票类型'),
+  ('eval-2026-11-17-007', 'kb-eval-corpus-v1', '发票抬头写错了怎么改', 'invoice-tax.md', '作废重开'),
+  ('eval-2026-11-17-008', 'kb-eval-corpus-v1', '专用发票的税率是多少', 'invoice-tax.md', '税率 13%'),
+  ('eval-2026-11-17-009', 'kb-eval-corpus-v1', '开好的发票多久发到邮箱', 'invoice-tax.md', '24 小时内'),
+  ('eval-2026-11-17-010', 'kb-eval-corpus-v1', '金卡会员能打几折', 'membership-tiers.md', '表格取值'),
+  ('eval-2026-11-17-011', 'kb-eval-corpus-v1', '会员等级是怎么算出来的', 'membership-tiers.md', '累计消费'),
+  ('eval-2026-11-17-012', 'kb-eval-corpus-v1', '消费金额涨了会员等级会降吗', 'membership-tiers.md', '降级评估'),
+  ('eval-2026-11-17-013', 'kb-eval-corpus-v1', '积分能抵多少钱', 'membership-tiers.md', '积分规则'),
+  ('eval-2026-11-17-014', 'kb-eval-corpus-v1', '现货商品多久能送到', 'delivery-sla.md', '时效表'),
+  ('eval-2026-11-17-015', 'kb-eval-corpus-v1', '新疆西藏那边配送要多久', 'delivery-sla.md', '偏远地区'),
+  ('eval-2026-11-17-016', 'kb-eval-corpus-v1', '订单满多少免运费', 'delivery-sla.md', '满 99 免运费'),
+  ('eval-2026-11-17-017', 'kb-eval-corpus-v1', '物流一直不更新怎么办', 'delivery-sla.md', '配送异常工单'),
+  ('eval-2026-11-17-018', 'kb-eval-corpus-v1', '上传文件最大能传多大', 'file-spec.md', '20MB'),
+  ('eval-2026-11-17-019', 'kb-eval-corpus-v1', '扫描出来的图片 PDF 能直接用吗', 'file-spec.md', '无文本层需 OCR'),
+  ('eval-2026-11-17-020', 'kb-eval-corpus-v1', '一次最多能登记几个文档', 'file-spec.md', '批量 20 个'),
+  ('eval-2026-11-17-021', 'kb-eval-corpus-v1', '同一个文件重复上传会怎样', 'file-spec.md', '重复判定'),
+  ('eval-2026-11-17-022', 'kb-eval-corpus-v1', '投诉类工单多久有人回复', 'support-ticket.md', 'SLA 表'),
+  ('eval-2026-11-17-023', 'kb-eval-corpus-v1', '工单超时没解决会自动升级吗', 'support-ticket.md', '升级机制'),
+  ('eval-2026-11-17-024', 'kb-eval-corpus-v1', '订单数据保存几年', 'privacy-data.md', '留存期限'),
+  ('eval-2026-11-17-025', 'kb-eval-corpus-v1', '会把我手机通讯录拿走吗', 'privacy-data.md', '收集范围边界'),
+  ('eval-2026-11-17-026', 'kb-eval-corpus-v1', '怎么申请导出我的个人信息', 'privacy-data.md', '用户权利'),
+  ('eval-2026-11-17-027', 'kb-eval-corpus-v1', '专业版一个月多少钱', 'pricing-plans.md', '定价'),
+  ('eval-2026-11-17-028', 'kb-eval-corpus-v1', '超额度了会额外扣钱吗', 'pricing-plans.md', '超限行为'),
+  ('eval-2026-11-17-029', 'kb-eval-corpus-v1', '买了之后想退钱', 'pricing-plans.md', '退款政策'),
+  ('eval-2026-11-17-030', 'kb-eval-corpus-v1', '调用开放平台接口的密钥长什么样', 'agent-api.md', 'API Key 格式'),
+  ('eval-2026-11-17-031', 'kb-eval-corpus-v1', '请求太频繁会返回什么', 'agent-api.md', '429 限流'),
+  ('eval-2026-11-17-032', 'kb-eval-corpus-v1', '切片分哪几档策略', 'kb-chunking.md', '三档策略'),
+  ('eval-2026-11-17-033', 'kb-eval-corpus-v1', '改了库级默认值会影响已经入库的文档吗', 'kb-chunking.md', '配置快照语义'),
+  ('eval-2026-11-17-034', 'kb-eval-corpus-v1', '检索是怎么算相似度的', 'kb-chunking.md', '余弦相似度'),
+  ('eval-2026-11-17-035', 'kb-eval-corpus-v1', '哪些规定里提到了工作日时效', 'refund-policy.md|delivery-sla.md|support-ticket.md', '跨文档多标签'),
+  ('eval-2026-11-17-036', 'kb-eval-corpus-v1', '用户额度不够或者文件超限会怎么处理', 'pricing-plans.md|file-spec.md', '跨文档多标签')
+-- 评测集要能重复灌（bootstrap 脚本会被反复跑），所以用 ON CONFLICT 覆盖，
+-- 不用 DO NOTHING —— 否则改了标注后重灌，库里还是旧标签，评估会跑在过期数据上。
+ON CONFLICT (id) DO UPDATE SET
+    eval_set = EXCLUDED.eval_set,
+    query_text = EXCLUDED.query_text,
+    expect_doc = EXCLUDED.expect_doc,
+    note = EXCLUDED.note;

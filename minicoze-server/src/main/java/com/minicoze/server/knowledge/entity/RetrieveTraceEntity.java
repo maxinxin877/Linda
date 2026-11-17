@@ -3,6 +3,7 @@ package com.minicoze.server.knowledge.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /** retrieve_trace 检索链路追踪（流水表，无软删列；trace_id 不唯一）。 */
@@ -27,6 +28,12 @@ public class RetrieveTraceEntity {
     private Long agentId;
     private Integer latencyMs;
     private LocalDateTime createdAt;
+    /** 本次检索生效的混合检索权重；null = 纯向量 */
+    private BigDecimal hybridAlpha;
+    /** 词法路候选数；null = 未执行词法路 */
+    private Integer lexicalHits;
+    /** 向量路候选数 */
+    private Integer vectorHits;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -54,4 +61,10 @@ public class RetrieveTraceEntity {
     public void setLatencyMs(Integer latencyMs) { this.latencyMs = latencyMs; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+    public BigDecimal getHybridAlpha() { return hybridAlpha; }
+    public void setHybridAlpha(BigDecimal hybridAlpha) { this.hybridAlpha = hybridAlpha; }
+    public Integer getLexicalHits() { return lexicalHits; }
+    public void setLexicalHits(Integer lexicalHits) { this.lexicalHits = lexicalHits; }
+    public Integer getVectorHits() { return vectorHits; }
+    public void setVectorHits(Integer vectorHits) { this.vectorHits = vectorHits; }
 }

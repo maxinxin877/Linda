@@ -5,6 +5,7 @@ import com.minicoze.server.knowledge.dto.UpdateKbDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbRetrieveConfigDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbStatusDTO;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
+import com.minicoze.server.knowledge.vo.ChunkConfigVO;
 import com.minicoze.server.knowledge.vo.KbStatsVO;
 import com.minicoze.server.knowledge.vo.KbVO;
 import com.minicoze.server.knowledge.vo.PageVO;
@@ -52,6 +53,26 @@ public interface KnowledgeBaseService {
      * 「null = 不改」，而这里要的是「null = 清空回退继承」，两者冲突。
      */
     KbVO updateRetrieveConfig(Long kbId, UpdateKbRetrieveConfigDTO dto);
+
+    /**
+     * 更新库级默认切片配置。
+     *
+     * <p>全空请求 = 清空库级默认，恢复「新登记文档走全局默认档」。
+     *
+     * <p>🔴 库级默认只影响**之后新登记**的文档：已登记文档的切片配置是快照，
+     * 不会被这里的改动静默换掉 —— 要换必须对该文档显式 reparse 并传配置。
+     */
+    KbVO updateChunkConfig(Long kbId, com.minicoze.server.knowledge.dto.ChunkConfigDTO dto);
+
+    /**
+     * 更新库级解析配置（清洗 / 表格双版本 / 上下文增强）。
+     *
+     * <p>全空请求 = 清空库级值，恢复「全关」（与上线前一致）。
+     *
+     * <p>🔴 与切片配置同一纪律：库级默认只影响**之后新登记**的文档；
+     * 已登记文档的解析配置是快照，改库级不会静默改掉它们 —— 要换必须显式 reparse。
+     */
+    KbVO updateParseConfig(Long kbId, com.minicoze.server.knowledge.dto.ParseConfigDTO dto);
 
     /**
      * 2.6：启用 / 停用知识库。

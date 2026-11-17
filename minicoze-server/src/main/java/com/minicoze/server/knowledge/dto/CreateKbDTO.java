@@ -36,5 +36,22 @@ public record CreateKbDTO(
         String iconType,
 
         @Schema(description = "图标值：emoji 字符或图片 URL（http/https）", example = "📘")
-        @Size(max = 512) String iconValue) {
+        @Size(max = 512) String iconValue,
+
+        @Schema(description = "库级默认切片配置；不传 = 用全局默认档")
+        ChunkConfigDTO chunkConfig,
+
+        @Schema(description = "库级解析配置；不传 = 全关")
+        ParseConfigDTO parseConfig,
+
+        @Schema(description = "混合检索权重（0~1）；不传 = 继承全局默认 0（纯向量）", example = "0.3")
+        Double hybridAlpha) {
+
+    /** 不带切分/解析/混合配置的构造（兼容旧调用点） */
+    public CreateKbDTO(String name, String description, String embeddingModelId, Integer embeddingDim,
+                       Integer defaultTopK, Double defaultScoreThreshold,
+                       String iconType, String iconValue) {
+        this(name, description, embeddingModelId, embeddingDim, defaultTopK, defaultScoreThreshold,
+                iconType, iconValue, null, null, null);
+    }
 }

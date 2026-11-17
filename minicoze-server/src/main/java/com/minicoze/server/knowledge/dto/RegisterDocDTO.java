@@ -20,17 +20,18 @@ public record RegisterDocDTO(
         @Schema(description = "OSS 完整访问 URL，Job 按它拉取文件", example = "https://bucket.oss-cn-hangzhou.aliyuncs.com/file/uuid.pdf")
         @NotBlank @Size(max = 1024) String fileUrl,
 
-        @Schema(description = "切片配置（一期只支持 default/500/50，可缺省）")
-        @Valid ChunkConfigDTO chunkConfig) {
+        @Schema(description = "切片配置；不传 = 继承库级默认，再不传 = 全局默认档")
+        @Valid ChunkConfigDTO chunkConfig,
 
-    /** 一期切片配置只支持 default / 500 / 50。 */
-    @Schema(description = "切片配置")
-    public record ChunkConfigDTO(
-            @Schema(description = "策略，一期仅 default", example = "default")
-            String strategy,
-            @Schema(description = "切片大小（绝对字符），一期固定 500", example = "500")
-            Integer chunkSize,
-            @Schema(description = "重叠字符数，一期固定 50", example = "50")
-            Integer overlap) {
+        @Schema(description = "解析配置；不传 = 继承库级默认，再不传 = 全关（与上线前一致）")
+        @Valid ParseConfigDTO parseConfig) {
+
+    /**
+     * 不带解析配置的构造（兼容旧调用点）。
+     *
+     * <p>解析配置是后加的字段，缺省 = 不指定 = 走优先级链。
+     */
+    public RegisterDocDTO(String fileId, String fileName, String fileUrl, ChunkConfigDTO chunkConfig) {
+        this(fileId, fileName, fileUrl, chunkConfig, null);
     }
 }

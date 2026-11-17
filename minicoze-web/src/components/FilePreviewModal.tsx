@@ -1,9 +1,11 @@
 // src/components/FilePreviewModal.tsx
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Modal, Skeleton, Space, Tabs, Typography, theme } from 'antd';
+import { Alert, Button, Modal, Segmented, Skeleton, Space, Tabs, Typography, theme } from 'antd';
 import { previewFile, fileRawUrl, type FilePreview } from '@/api/file';
 import type { FileItem } from '@/types/file';
 import EmptyState from './status/EmptyState';
+import { MarkdownBlock } from './chat/PreviewMarkdown';
+import '../styles/ChatPage.css';
 
 const { Text } = Typography;
 
@@ -31,6 +33,9 @@ function getExtension(fileName?: string): string {
   return idx >= 0 ? fileName.slice(idx + 1).toLowerCase() : '';
 }
 
+/** 需要按 Markdown 渲染的纯文本扩展名 */
+const MARKDOWN_EXTENSIONS = ['md', 'markdown'];
+
 /** 依据扩展名推断预览方式 */
 function resolveKind(file: FileItem): PreviewKind {
   const ext = getExtension(file.fileName);
@@ -43,8 +48,8 @@ function resolveKind(file: FileItem): PreviewKind {
   return 'unsupported';
 }
 
-/** 预览弹窗里两个 Tab 的 key */
-type ViewKey = 'original' | 'text';
+/** 预览弹窗里视图切换的 key：pdf 是 original/text，Markdown 是 rendered/raw */
+type ViewKey = 'original' | 'text' | 'rendered' | 'raw';
 
 interface FilePreviewModalProps {
   /** 预览的文件，null 表示关闭 */
@@ -128,6 +133,8 @@ function FilePreviewModal({ file, open, onClose }: FilePreviewModalProps) {
     let cancelled = false;
     setPlainLoading(true);
     setPlainError('');
+    // Markdown 默认给渲染视图，其它纯文本给原文视图
+    setView(MARKDOWN_EXTENSIONS.includes(getExtension(file.fileName)) ? 'rendered' : 'raw');
 
     fetch(fileRawUrl(file.id))
       .then(async (res) => {
@@ -245,6 +252,27 @@ function FilePreviewModal({ file, open, onClose }: FilePreviewModalProps) {
     if (plainError) {
       return <Alert type="error" message="预览失败" description={plainError} showIcon />;
     }
+
+    const isMarkdown = file ? MARKDOWN_EXTENSIONS.includes(getExtension(file.fileName)) : false;
+    if (isMarkdown && view === 'rendered') {
+      // Markdown 渲染视图：沿用对话气泡同一套排版（chat-markdown）
+      return (
+        <div
+          style={{
+            padding: 16,
+            maxHeight: '60vh',
+            overflow: 'auto',
+            background: token.colorFillAlter,
+            borderRadius: token.borderRadius,
+            fontSize: token.fontSize,
+            lineHeight: 1.6,
+          }}
+        >
+          <MarkdownBlock content={plainText} />
+        </div>
+      );
+    }
+
     return (
       <div
         style={{
@@ -262,6 +290,24 @@ function FilePreviewModal({ file, open, onClose }: FilePreviewModalProps) {
         }}
       >
         {plainText || '（空文件）'}
+      </div>
+    );
+  };
+
+  /** Markdown 文件的渲染/原文切换条 */
+  const renderMarkdownSwitcher = () => {
+    if (!file || !MARKDOWN_EXTENSIONS.includes(getExtension(file.fileName))) return null;
+    return (
+      <div style={{ marginBottom: 12 }}>
+        <Segmented
+          size="small"
+          value={view}
+          onChange={(v) => setView(v as ViewKey)}
+          options={[
+            { label: '渲染', value: 'rendered' },
+            { label: '原文', value: 'raw' },
+          ]}
+        />
       </div>
     );
   };
@@ -309,7 +355,12 @@ function FilePreviewModal({ file, open, onClose }: FilePreviewModalProps) {
     }
 
     if (kind === 'plainText') {
-      return renderPlainText();
+      return (
+        <Space direction="vertical" style={{ width: '100%' }} size={0}>
+          {renderMarkdownSwitcher()}
+          {renderPlainText()}
+        </Space>
+      );
     }
 
     return (

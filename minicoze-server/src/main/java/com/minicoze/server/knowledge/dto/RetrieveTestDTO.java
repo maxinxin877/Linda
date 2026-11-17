@@ -14,5 +14,14 @@ public record RetrieveTestDTO(
         Integer topK,
 
         @Schema(description = "最小相似度（0~1），缺省 0.35", example = "0.35")
-        Double minScore) {
+        Double minScore,
+
+        @Schema(description = "混合检索权重（0~1）；缺省 = 用库级配置（库级没配就是纯向量）",
+                example = "0.3")
+        Double hybridAlpha) {
+
+    /** 不带 α 覆盖的构造（兼容旧调用点） */
+    public RetrieveTestDTO(String query, Integer topK, Double minScore) {
+        this(query, topK, minScore, null);
+    }
 }

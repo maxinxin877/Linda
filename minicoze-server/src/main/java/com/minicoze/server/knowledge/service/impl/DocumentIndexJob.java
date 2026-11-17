@@ -2,9 +2,12 @@ package com.minicoze.server.knowledge.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.minicoze.server.common.ErrorCode;
-import com.minicoze.server.common.document.DocumentTextParser;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.config.TraceExecutorConfig;
+import com.minicoze.server.knowledge.chunk.ChunkConfig;
+import com.minicoze.server.knowledge.chunk.ChunkResult;
+import com.minicoze.server.knowledge.chunk.DocumentChunker;
+import com.minicoze.server.knowledge.chunk.EmbedContentBuilder;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeChunkEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
@@ -12,6 +15,10 @@ import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
+import com.minicoze.server.knowledge.parser.DocumentCleaner;
+import com.minicoze.server.knowledge.parser.ParseConfig;
+import com.minicoze.server.knowledge.parser.ParsedDocument;
+import com.minicoze.server.knowledge.parser.ParserRegistry;
 import com.minicoze.server.knowledge.service.Embedder;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -43,8 +50,10 @@ public class DocumentIndexJob {
     private final ChunkVectorMapper chunkVectorMapper;
     private final EmbedderResolver embedderResolver;
     private final FileFetcher fileFetcher;
-    private final DocumentTextParser parser;
-    private final TextChunker chunker;
+    private final ParserRegistry parserRegistry;
+    private final DocumentChunker chunker;
+    private final DocumentCleaner cleaner;
+    private final EmbedContentBuilder embedContentBuilder;
 
     public DocumentIndexJob(KnowledgeDocumentMapper documentMapper,
                             KnowledgeBaseMapper knowledgeBaseMapper,
@@ -52,16 +61,20 @@ public class DocumentIndexJob {
                             ChunkVectorMapper chunkVectorMapper,
                             EmbedderResolver embedderResolver,
                             FileFetcher fileFetcher,
-                            DocumentTextParser parser,
-                            TextChunker chunker) {
+                            ParserRegistry parserRegistry,
+                            DocumentChunker chunker,
+                            DocumentCleaner cleaner,
+                            EmbedContentBuilder embedContentBuilder) {
         this.documentMapper = documentMapper;
         this.knowledgeBaseMapper = knowledgeBaseMapper;
         this.chunkMapper = chunkMapper;
         this.chunkVectorMapper = chunkVectorMapper;
         this.embedderResolver = embedderResolver;
         this.fileFetcher = fileFetcher;
-        this.parser = parser;
+        this.parserRegistry = parserRegistry;
         this.chunker = chunker;
+        this.cleaner = cleaner;
+        this.embedContentBuilder = embedContentBuilder;
     }
 
     /** 异步入口（必须由其它 Bean 调用，@Async 自调用不生效） */
@@ -92,8 +105,13 @@ public class DocumentIndexJob {
         try {
             // 抢占已把状态置成 PARSING，这里不再重复写
             byte[] bytes = fileFetcher.fetch(doc.getFileUrl());
-            DocumentTextParser.ParsedText parsed = parser.parse(bytes, doc.getFileType());
-            updateParsedStats(docId, parsed.pageCount(), (long) parsed.text().length());
+            ParsedDocument parsed = parserRegistry.parse(bytes, doc.getFileType());
+            // 清洗在 parse 之后、chunk 之前：清洗只删块，不改块类型与页码，
+            // 所以切片溯源（页码）不受影响。解析配置取文档上的快照（登记/reparse 时写下的）。
+            // 🔴 parse_config 为 null（存量库）时 fromMap 返回 null = 全关，行为与上线前一致。
+            ParseConfig parseConfig = ParseConfig.fromMap(doc.getParseConfig());
+            ParsedDocument effective = parsed.withBlocks(cleaner.clean(parsed.blocks(), parseConfig));
+            updateParsedStats(docId, parsed.pageCount(), (long) effective.toPlainText().length());
 
             stage = "CHUNKING";
             // 状态推进失败 = 文档已被软删：本次运行到此为止，不再往下写切片
@@ -101,11 +119,13 @@ public class DocumentIndexJob {
                 log.info("[knowledge] 文档已删除，索引中止 docId={}", docId);
                 return;
             }
-            List<String> chunks = chunker.chunk(parsed.text(), doc.getFileType());
+            // 切片配置取文档上的快照：登记/reparse 时写下的那套，库级默认后来改了也不影响它
+            ChunkConfig config = ChunkConfig.fromMap(doc.getChunkConfig());
+            List<ChunkResult> chunks = chunker.chunk(effective, config);
             if (chunks.isEmpty()) {
                 throw new BusinessException(ErrorCode.DOCUMENT_STATUS_ILLEGAL, "解析结果为空，无可索引内容");
             }
-            insertChunks(doc, chunks, inserted);
+            insertChunks(doc, chunks, inserted, parseConfig);
             // 插入期间文档被删：把自己写的切片/向量撤掉，不留孤儿行
             if (!isAlive(docId)) {
                 log.info("[knowledge] 文档在切片期间被删除，回滚本次写入 docId={}", docId);
@@ -120,7 +140,9 @@ public class DocumentIndexJob {
             }
             Embedder embedder = embedderResolver.resolve(kb);
             List<String> contents = new ArrayList<>(chunks.size());
-            inserted.forEach(row -> contents.add(row.getContent()));
+            // 🔴 向量输入优先用 embed_content（表格双版本 / 上下文增强的产物）：
+            //    为 null 时回退 content，与上线前逐字节一致
+            inserted.forEach(row -> contents.add(embedText(row)));
             List<float[]> vectors = embedder.embed(kb.getEmbeddingModelId(), kb.getEmbeddingDim(), contents);
             if (vectors.size() != inserted.size()) {
                 throw new BusinessException(ErrorCode.UPSTREAM_ERROR, "Embedding 返回条数与切片数不一致");
@@ -197,20 +219,29 @@ public class DocumentIndexJob {
     }
 
     /** 插入切片并把已落库的行回填到 inserted（中途失败时调用方据此精确清理） */
-    private void insertChunks(KnowledgeDocumentEntity doc, List<String> chunks,
-                              List<KnowledgeChunkEntity> inserted) {
+    private void insertChunks(KnowledgeDocumentEntity doc, List<ChunkResult> chunks,
+                              List<KnowledgeChunkEntity> inserted, ParseConfig parseConfig) {
         LocalDateTime now = LocalDateTime.now();
         int ord = 0;
         long totalChars = 0L;
-        for (String content : chunks) {
+        for (ChunkResult chunk : chunks) {
+            String content = chunk.content();
             KnowledgeChunkEntity row = new KnowledgeChunkEntity();
             row.setKbId(doc.getKbId());
             row.setDocumentId(doc.getId());
             row.setChunkOrd(ord++);
             row.setContent(content);
+            // 🔴 向量输入文本与正文分开存：正文保持人读的样子（表格就是表格），
+            //    embed_content 是给向量看的（表格已改写成行描述）
+            row.setEmbedContent(embedContentBuilder.build(
+                    content, parseConfig, doc.getOriginalName(),
+                    ChunkConfig.fromMap(doc.getChunkConfig())));
             row.setCharCount(content.length());
             row.setTokenCount(0);
             row.setEnabled(Boolean.TRUE);
+            // 页码只有 PDF 才有（其它格式恒为 null）
+            row.setPageStart(chunk.pageStart());
+            row.setPageEnd(chunk.pageEnd());
             row.setCreatedAt(now);
             row.setUpdatedAt(now);
             chunkMapper.insert(row);
@@ -233,6 +264,12 @@ public class DocumentIndexJob {
             chunkVectorMapper.insertIgnore(rows.get(i).getId(), vector.length,
                     toVectorLiteral(vector));
         }
+    }
+
+    /** 向量输入文本：embed_content 优先，为空回退 content */
+    private String embedText(KnowledgeChunkEntity row) {
+        String embedContent = row.getEmbedContent();
+        return (embedContent == null || embedContent.isBlank()) ? row.getContent() : embedContent;
     }
 
     /** pgvector 字面量：[v1,v2,...] */

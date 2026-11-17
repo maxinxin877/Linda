@@ -17,7 +17,14 @@ import static org.mockito.Mockito.when;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
-import com.minicoze.server.common.document.DocumentTextParser;
+import com.minicoze.server.knowledge.chunk.ChunkResult;
+import com.minicoze.server.knowledge.chunk.DocumentChunker;
+import com.minicoze.server.knowledge.chunk.EmbedContentBuilder;
+import com.minicoze.server.knowledge.parser.BlockType;
+import com.minicoze.server.knowledge.parser.DocBlock;
+import com.minicoze.server.knowledge.parser.DocumentCleaner;
+import com.minicoze.server.knowledge.parser.ParsedDocument;
+import com.minicoze.server.knowledge.parser.ParserRegistry;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeChunkEntity;
 import com.minicoze.server.knowledge.entity.KnowledgeDocumentEntity;
@@ -63,16 +70,17 @@ class DocumentIndexJobTest {
     @Mock
     private FileFetcher fileFetcher;
     @Mock
-    private DocumentTextParser parser;
+    private ParserRegistry parserRegistry;
     @Mock
-    private TextChunker chunker;
+    private DocumentChunker chunker;
 
     private DocumentIndexJob job() {
         // Embedder 的选择已抽到 EmbedderResolver，这里把 resolver 指回 mock 的 embedder。
         // lenient：部分用例（如抢锁失败）根本不会走到向量化，严格模式会报 UnnecessaryStubbing。
         lenient().when(embedderResolver.resolve(any())).thenReturn(directEmbedder);
         return new DocumentIndexJob(documentMapper, knowledgeBaseMapper, chunkMapper, chunkVectorMapper,
-                embedderResolver, fileFetcher, parser, chunker);
+                embedderResolver, fileFetcher, parserRegistry, chunker, new DocumentCleaner(),
+                new EmbedContentBuilder());
     }
 
     private KnowledgeDocumentEntity doc(String status) {
@@ -83,6 +91,12 @@ class DocumentIndexJobTest {
         doc.setFileUrl("http://x/a.txt");
         doc.setFileType("txt");
         return doc;
+    }
+
+    /** 构造解析结果：一个段落块，1 页 */
+    private ParsedDocument parsed(String text) {
+        return new ParsedDocument("txt", 1,
+                List.of(DocBlock.paragraph(text, 1)));
     }
 
     private KnowledgeBaseEntity kb() {
@@ -112,8 +126,8 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1); // 抢到
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
-        when(chunker.chunk(any(), any())).thenReturn(List.of("chunk-a", "chunk-b"));
+        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(parsed("hello world"));
+        when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null), new ChunkResult("chunk-b", null, null)));
         // chunkMapper.insert 要给自增 id：用 doAnswer 回填
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
@@ -137,8 +151,8 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
-        when(chunker.chunk(any(), any())).thenReturn(List.of("chunk-a", "chunk-b"));
+        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(parsed("hello world"));
+        when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null), new ChunkResult("chunk-b", null, null)));
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
             row.setId(100L + row.getChunkOrd());
@@ -161,8 +175,11 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
-        when(chunker.chunk(any(), any())).thenReturn(List.of("chunk-a", "chunk-b", "chunk-c"));
+        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(parsed("hello world"));
+        when(chunker.chunk(any(), any())).thenReturn(List.of(
+                new ChunkResult("chunk-a", null, null),
+                new ChunkResult("chunk-b", null, null),
+                new ChunkResult("chunk-c", null, null)));
         // 第 1 条插入成功（回填 id=100），第 2 条插入抛异常 → 只落库了 chunk-a
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
@@ -189,8 +206,8 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
-        when(chunker.chunk(any(), any())).thenReturn(List.of("chunk-a", "chunk-b"));
+        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(parsed("hello world"));
+        when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null), new ChunkResult("chunk-b", null, null)));
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
             row.setId(100L + row.getChunkOrd());
@@ -228,8 +245,8 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parser.parse(any(), eq("txt"))).thenReturn(new DocumentTextParser.ParsedText("hello world", 1));
-        when(chunker.chunk(any(), any())).thenReturn(List.of("chunk-a", "chunk-b"));
+        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(parsed("hello world"));
+        when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null), new ChunkResult("chunk-b", null, null)));
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
             row.setId(100L + row.getChunkOrd());
@@ -276,6 +293,65 @@ class DocumentIndexJobTest {
         String where = whereClause(claim);
         assertThat(where).contains("status IN (UPLOADED,FAILED)");
         assertThat(where).contains("deleted_at IS NULL");
+    }
+
+    @Test
+    @DisplayName("清洗接入流水线：页码行在切分前就被去掉（切分器收到的块少了一个）")
+    void cleaningRunsBeforeChunking() {
+        when(documentMapper.selectById(7L)).thenReturn(docWithParseConfig("UPLOADED",
+                Map.of("removePageNumbers", true)));
+        when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
+        when(documentMapper.update(isNull(), any())).thenReturn(1);
+        when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
+        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(new ParsedDocument("txt", 1,
+                List.of(DocBlock.paragraph("正文", 1), DocBlock.paragraph("12", 1))));
+        when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null)));
+        doAnswer(inv -> {
+            KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
+            row.setId(100L);
+            return 1;
+        }).when(chunkMapper).insert(any(KnowledgeChunkEntity.class));
+        when(directEmbedder.embed(anyLong(), anyInt(), any()))
+                .thenReturn(List.of(new float[1024]));
+
+        job().run(7L);
+
+        ArgumentCaptor<ParsedDocument> captor = ArgumentCaptor.forClass(ParsedDocument.class);
+        verify(chunker).chunk(captor.capture(), any());
+        assertThat(captor.getValue().blocks()).extracting(DocBlock::text)
+                .containsExactly("正文");
+    }
+
+    @Test
+    @DisplayName("对照：文档没配 parse_config 时一行都不删（存量库行为不变）")
+    void noParseConfigKeepsAllBlocks() {
+        when(documentMapper.selectById(7L)).thenReturn(doc("UPLOADED"));
+        when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
+        when(documentMapper.update(isNull(), any())).thenReturn(1);
+        when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
+        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(new ParsedDocument("txt", 1,
+                List.of(DocBlock.paragraph("正文", 1), DocBlock.paragraph("12", 1))));
+        when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null)));
+        doAnswer(inv -> {
+            KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
+            row.setId(100L);
+            return 1;
+        }).when(chunkMapper).insert(any(KnowledgeChunkEntity.class));
+        when(directEmbedder.embed(anyLong(), anyInt(), any()))
+                .thenReturn(List.of(new float[1024]));
+
+        job().run(7L);
+
+        ArgumentCaptor<ParsedDocument> captor = ArgumentCaptor.forClass(ParsedDocument.class);
+        verify(chunker).chunk(captor.capture(), any());
+        assertThat(captor.getValue().blocks()).extracting(DocBlock::text)
+                .containsExactly("正文", "12");
+    }
+
+    private KnowledgeDocumentEntity docWithParseConfig(String status, Map<String, Object> parseConfig) {
+        KnowledgeDocumentEntity doc = doc(status);
+        doc.setParseConfig(parseConfig);
+        return doc;
     }
 
     /** set 的值在 set() 时即进参数 map，where 的值要等 getSqlSegment() 渲染后才进 map */

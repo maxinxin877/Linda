@@ -1,10 +1,13 @@
 package com.minicoze.server.knowledge.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.minicoze.server.common.mybatis.JsonbTypeHandler;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Map;
 
 /**
  * knowledge_base 知识库头。
@@ -12,7 +15,7 @@ import java.time.LocalDateTime;
  * <p>软删手写 deleted_at / deleted_by（不用 @TableLogic）：需要保留删除人，
  * 且实体在级联清理等场景要读到已删行（如删库返回删除前快照）。
  */
-@TableName("knowledge_base")
+@TableName(value = "knowledge_base", autoResultMap = true)
 public class KnowledgeBaseEntity {
 
     @TableId(type = IdType.ASSIGN_ID)
@@ -33,6 +36,19 @@ public class KnowledgeBaseEntity {
     private Integer defaultTopK;
     /** 库级默认最小相似度；NULL = 继承全局默认 0.35 */
     private BigDecimal defaultScoreThreshold;
+    /** 库级默认切片配置；NULL = 不设默认，新登记文档走全局默认档 */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private Map<String, Object> chunkConfig;
+    /**
+     * 库级解析配置；NULL = 全关（存量库行为不变，无需 reparse）。
+     *
+     * <p>独立于 {@code chunkConfig}：后者是「切分算法参数」，这里是「内容清洗与向量输入策略」，
+     * 两者的生效时机与重建索引语义不同，混在一个 JSONB 里会耦死。
+     */
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private Map<String, Object> parseConfig;
+    /** 混合检索权重：0 = 纯向量；NULL = 继承全局默认 0 */
+    private BigDecimal hybridAlpha;
     /** emoji / image */
     private String iconType;
     /** emoji 字符或图片 URL */
@@ -63,6 +79,12 @@ public class KnowledgeBaseEntity {
     public void setDefaultTopK(Integer defaultTopK) { this.defaultTopK = defaultTopK; }
     public BigDecimal getDefaultScoreThreshold() { return defaultScoreThreshold; }
     public void setDefaultScoreThreshold(BigDecimal defaultScoreThreshold) { this.defaultScoreThreshold = defaultScoreThreshold; }
+    public Map<String, Object> getChunkConfig() { return chunkConfig; }
+    public void setChunkConfig(Map<String, Object> chunkConfig) { this.chunkConfig = chunkConfig; }
+    public Map<String, Object> getParseConfig() { return parseConfig; }
+    public void setParseConfig(Map<String, Object> parseConfig) { this.parseConfig = parseConfig; }
+    public BigDecimal getHybridAlpha() { return hybridAlpha; }
+    public void setHybridAlpha(BigDecimal hybridAlpha) { this.hybridAlpha = hybridAlpha; }
     public String getIconType() { return iconType; }
     public void setIconType(String iconType) { this.iconType = iconType; }
     public String getIconValue() { return iconValue; }
