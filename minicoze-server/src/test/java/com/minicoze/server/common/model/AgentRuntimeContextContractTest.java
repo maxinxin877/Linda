@@ -48,7 +48,9 @@ class AgentRuntimeContextContractTest {
                 0.9,              // topP
                 1024,
                 "bailian",        // modelProvider
-                Map.of());
+                Map.of(),
+                // protocol 放末尾（record 按位置传参），null 表示按 openai 处理
+                null);
 
         String json = objectMapper.writeValueAsString(config);
 
@@ -62,7 +64,7 @@ class AgentRuntimeContextContractTest {
     @DisplayName("🔴 字段名必须与 Python 侧 alias 一致（baseUrl / apiKey，不是 base_url / api_key）")
     void fieldNamesMatchPythonAlias() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
-                1L, null, null, "m", "http://x/v1", "k", "", 0.7, null, 1024, null, Map.of());
+                1L, null, null, "m", "http://x/v1", "k", "", 0.7, null, 1024, null, Map.of(), null);
 
         String json = objectMapper.writeValueAsString(config);
 
@@ -79,7 +81,7 @@ class AgentRuntimeContextContractTest {
     void agentIdIsSerializedAsNumber() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
                 1234567890123456789L, null, null, null, null, null, null, null, null, null, null,
-                Map.of());
+                Map.of(), null);
 
         String json = objectMapper.writeValueAsString(config);
 
@@ -98,7 +100,7 @@ class AgentRuntimeContextContractTest {
     @DisplayName("AgentConfig 为空时各连接字段都是 null（不报异常）")
     void nullConnectionFieldsAreSafe() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
-                1L, null, null, null, null, null, null, null, null, null, null, Map.of());
+                1L, null, null, null, null, null, null, null, null, null, null, Map.of(), null);
 
         String json = objectMapper.writeValueAsString(config);
 
@@ -109,7 +111,7 @@ class AgentRuntimeContextContractTest {
     @DisplayName("🔴 topP 必须在顶层字段（不是塞在 extra 里），Python 靠它读模型参数")
     void topPIsTopLevelField() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
-                1L, null, null, "m", "http://x/v1", "k", "", 0.7, 0.9, 1024, "deepseek", Map.of());
+                1L, null, null, "m", "http://x/v1", "k", "", 0.7, 0.9, 1024, "deepseek", Map.of(), null);
 
         String json = objectMapper.writeValueAsString(config);
 

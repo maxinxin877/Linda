@@ -63,7 +63,10 @@ public class DevLlmConfig {
             @Value("${minicoze.dev.llm.api-key}") String apiKey,
             @Value("${minicoze.dev.llm.model-name}") String modelName) {
         return modelConfigId -> new ModelConnectionProvider.ModelConnection(
-                baseUrl, modelName, apiKey);
+                // 本地开发通道固定按 OpenAI 兼容协议：dev 配置项只有 base-url / api-key /
+                // model-name 三项，没有协议维度。真要连 anthropic 服务商，应当走
+                // 模型管理配一条真实记录，而不是扩充这个临时通道。
+                baseUrl, modelName, apiKey, "openai");
     }
 
     /**

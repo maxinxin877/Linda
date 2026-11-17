@@ -632,7 +632,7 @@ class ChatControllerStreamTerminalTest {
         @Override
         public AgentRuntimeContext.AgentConfig buildForTrace(AgentInfo info, Long agentId) {
             return new AgentRuntimeContext.AgentConfig(
-                    agentId, 1L, null, null, null, null, "", 0.7, null, 4096, null, Map.of());
+                    agentId, 1L, null, null, null, null, "", 0.7, null, 4096, null, Map.of(), null);
         }
 
         @Override

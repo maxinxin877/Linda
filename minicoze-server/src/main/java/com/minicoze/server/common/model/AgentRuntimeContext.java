@@ -61,7 +61,14 @@ public record AgentRuntimeContext(
             Double topP,
             Integer maxTokens,
             String modelProvider,
-            Map<String, Object> extra) {
+            Map<String, Object> extra,
+            /**
+             * 接入协议：openai / anthropic。null 按 openai 处理（历史数据）。
+             *
+             * 放末尾的理由与 AgentInfo#createdBy 一致：record 按位置传参，
+             * 插中间若类型兼容编译器拦不住，会静默串位。
+             */
+            String protocol) {
     }
 
     /**
