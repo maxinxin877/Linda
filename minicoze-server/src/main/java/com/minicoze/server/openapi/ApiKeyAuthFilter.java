@@ -121,13 +121,14 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             return;
         }
 
-        // ⑤ 绑定身份，供后续限流 / 调用日志使用
+        // ⑤ 绑定身份，供后续限流 / 调用日志 / 授权范围判定使用
         ApiKeyContext.bind(new ApiKeyContext.Identity(
                 key.getId(),
                 key.getUserId(),
                 key.getKeyPrefix(),
                 key.getQpsLimit(),
-                key.getDailyLimit()));
+                key.getDailyLimit(),
+                key.getScope()));
 
         // ⑥ 建立 SecurityContext：本链是 anyRequest().authenticated()，
         //    不放这个，后面 AuthorizationFilter 会把合法请求拦成 401

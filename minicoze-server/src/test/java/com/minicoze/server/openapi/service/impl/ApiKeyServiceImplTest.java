@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import com.minicoze.server.agent.entity.AgentEntity;
+import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.openapi.dto.CreateApiKeyRequestDTO;
@@ -58,12 +60,14 @@ class ApiKeyServiceImplTest {
 
     private final ApiKeyMapper apiKeyMapper = mock(ApiKeyMapper.class);
 
+    private final AgentMapper agentMapper = mock(AgentMapper.class);
+
     private final ApiKeyServiceImpl service =
-            new ApiKeyServiceImpl(apiKeyMapper, new ApiKeyUtil(SALT));
+            new ApiKeyServiceImpl(apiKeyMapper, new ApiKeyUtil(SALT), agentMapper);
 
     @Test
     void sameIdempotencyKeyReturnsSameRecordWithoutSecretOnReplay() {
-        CreateApiKeyRequestDTO dto = new CreateApiKeyRequestDTO("测试 Key", 10, 1000);
+        CreateApiKeyRequestDTO dto = new CreateApiKeyRequestDTO("测试 Key", 10, 1000, null);
 
         // 首次：幂等键查不到，insert 时分配主键
         when(apiKeyMapper.selectOne(any())).thenReturn(null);
@@ -89,8 +93,93 @@ class ApiKeyServiceImplTest {
     }
 
     @Test
-    void overlongIdempotencyKeyIsRejectedAsParamInvalid() {
-        CreateApiKeyRequestDTO dto = new CreateApiKeyRequestDTO("测试 Key", 10, 1000);
+    void createWithAgentIdStoresBoundScope() {
+        CreateApiKeyRequestDTO dto =
+                new CreateApiKeyRequestDTO("绑定的 Key", 10, 1000, 2117296136080928770L);
+
+        when(agentMapper.selectOwnedActive(any(), any())).thenReturn(publishedAgent());
+        when(apiKeyMapper.selectOne(any())).thenReturn(null);
+        doAnswer(invocation -> {
+            ApiKey entity = invocation.getArgument(0);
+            entity.setId(100L);
+            return 1;
+        }).when(apiKeyMapper).insert(any(ApiKey.class));
+
+        ApiKeyVO vo = service.create(1L, dto, null);
+
+        assertEquals("2117296136080928770", vo.agentId(), "VO 要把绑定的智能体带出去，前端列表要显示");
+
+        ArgumentCaptor<ApiKey> captor = ArgumentCaptor.forClass(ApiKey.class);
+        verify(apiKeyMapper).insert(captor.capture());
+        assertEquals(List.of("2117296136080928770"), captor.getValue().getScope().getAgents(),
+                "绑定的智能体必须写进 scope，调用地址才能不带 agentId");
+    }
+
+    @Test
+    void bindingAgentOwnedBySomeoneElseIsRejected() {
+        CreateApiKeyRequestDTO dto =
+                new CreateApiKeyRequestDTO("绑别人的 Key", 10, 1000, 2117296136080928770L);
+
+        // 查不到 = 不存在或不是当前用户的，两种情况都不放行
+        when(agentMapper.selectOwnedActive(any(), any())).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.create(1L, dto, null));
+
+        assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode(),
+                "绑别人的智能体要按不存在处理，不能成为探测别人 ID 的工具");
+        verify(apiKeyMapper, never()).insert(any(ApiKey.class));
+    }
+
+    @Test
+    void bindingUnpublishedAgentIsRejected() {
+        CreateApiKeyRequestDTO dto =
+                new CreateApiKeyRequestDTO("绑草稿 Key", 10, 1000, 2117296136080928770L);
+
+        AgentEntity draft = publishedAgent();
+        draft.setStatus("DRAFT");
+        when(agentMapper.selectOwnedActive(any(), any())).thenReturn(draft);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.create(1L, dto, null));
+
+        assertEquals(ErrorCode.PARAM_INVALID, ex.getErrorCode(),
+                "草稿态智能体没有可运行版本，绑了也调不通");
+        verify(apiKeyMapper, never()).insert(any(ApiKey.class));
+    }
+
+    /** 一个已发布且属于当前用户的智能体 */
+    private AgentEntity publishedAgent() {
+        AgentEntity agent = new AgentEntity();
+        agent.setId(2117296136080928770L);
+        agent.setStatus("PUBLISHED");
+        agent.setPublishedVersionId(2117296136080928771L);
+        return agent;
+    }
+
+    @Test
+    void createWithoutAgentIdStoresUnrestrictedScope() {
+        CreateApiKeyRequestDTO dto = new CreateApiKeyRequestDTO("不限的 Key", 10, 1000, null);
+
+        when(apiKeyMapper.selectOne(any())).thenReturn(null);
+        doAnswer(invocation -> {
+            ApiKey entity = invocation.getArgument(0);
+            entity.setId(100L);
+            return 1;
+        }).when(apiKeyMapper).insert(any(ApiKey.class));
+
+        ApiKeyVO vo = service.create(1L, dto, null);
+
+        assertNull(vo.agentId(), "没绑智能体时 agentId 为空，前端显示为「不限」");
+
+        ArgumentCaptor<ApiKey> captor = ArgumentCaptor.forClass(ApiKey.class);
+        verify(apiKeyMapper).insert(captor.capture());
+        assertEquals(List.of("*"), captor.getValue().getScope().getAgents(),
+                "不绑就是不限，与表结构的默认值一致");
+    }
+
+    @Test
+    void overlongIdempotencyKeyIsRejectedAsParamInvalid() {        CreateApiKeyRequestDTO dto = new CreateApiKeyRequestDTO("测试 Key", 10, 1000, null);
         String tooLong = "x".repeat(65);
 
         BusinessException ex = assertThrows(BusinessException.class,
