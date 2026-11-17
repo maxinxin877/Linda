@@ -31,6 +31,11 @@ public record ApiKeyVO(
         LocalDateTime createdAt,
         /** 撤销时间，未撤销则为 null */
         @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "Asia/Shanghai")
-        LocalDateTime revokedAt
+        LocalDateTime revokedAt,
+        /**
+         * 绑定的智能体 ID。
+         * null = 未限定（scope.agents = ["*"]），这类 Key 只能走带 ID 的地址。
+         */
+        String agentId
 ) {
 }

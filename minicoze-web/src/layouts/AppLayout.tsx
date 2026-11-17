@@ -699,7 +699,20 @@ function AppLayout() {
         style={{
           background: isChatRoute ? 'var(--surface-sunken)' : 'var(--surface-page)',
           borderRight: '1px solid var(--line-default)',
-          overflow: 'hidden'
+          overflow: 'hidden',
+          // 主菜单固定在左侧：页面是整页滚动，Sider 默认会跟着滚走，
+          // 菜单一滚就找不到了。
+          // alignSelf: flex-start 是关键 —— 不加的话 flex 会把它拉伸到容器高度，
+          // sticky 就失去意义。
+          // 对话页是独立全屏布局、自身不滚动，不加这层固定。
+          ...(isChatRoute
+            ? {}
+            : {
+                position: 'sticky',
+                top: 0,
+                alignSelf: 'flex-start',
+                height: '100vh'
+              })
         }}
       >
         <div className={isChatRoute ? 'app-layout__sider-inner--chat' : undefined}>
@@ -794,7 +807,11 @@ function AppLayout() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              borderBottom: '1px solid var(--line-default)'
+              borderBottom: '1px solid var(--line-default)',
+              // 顶栏吸顶：内容滚动时面包屑与用户信息始终可见
+              position: 'sticky',
+              top: 0,
+              zIndex: 10
             }}
           >
             {/* 折叠按钮 + 面包屑 */}

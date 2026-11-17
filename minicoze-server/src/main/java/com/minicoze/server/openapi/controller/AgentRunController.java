@@ -96,15 +96,36 @@ public class AgentRunController {
      * 4. block () 阻塞等到流 complete
      * 5. 拼成 RunResponseVO 返回 JSON 给调用方
      */
-    @Operation(summary = "同步运行 Agent", description = "内部以流方式执行，在服务端聚合成 JSON 返回")
+    @Operation(summary = "同步运行 Agent", description = "内部以流方式执行，在服务端聚合成 JSON 返回。地址带 agentId 的旧写法仍可用")
     @PostMapping("/{agentId}/run")
     public Result<RunResponseVO> run(@PathVariable String agentId,
                                      @Valid @RequestBody RunRequestDTO request
     ) {
-        Long userId = requireUserId();
         // 路径变量非法是调用方问题，必须落到 40000；不校验会在下游 parseLong 处抛
         // NumberFormatException，被全局兜底成 50000，让调用方误以为服务端故障
         parseAgentId(agentId);
+        checkScope(agentId);
+        return doRun(agentId, request);
+    }
+
+    /**
+     * 同步运行：智能体由 API Key 的授权范围决定，地址里不拼 agentId。
+     *
+     * <p>这是推荐写法 —— 一把 Key 绑一个智能体，调用方不必知道也不必关心
+     * 智能体 ID，换智能体只需换 Key。
+     */
+    @Operation(summary = "同步运行 Agent（由 API Key 绑定智能体）",
+            description = "智能体取自 API Key 的授权范围，地址不带 agentId")
+    @PostMapping("/run")
+    public Result<RunResponseVO> runBoundAgent(@Valid @RequestBody RunRequestDTO request) {
+        return doRun(resolveBoundAgentId(), request);
+    }
+
+    /**
+     * 同步执行主体。带 ID 与不带 ID 两个入口共用，避免两份逻辑走偏。
+     */
+    private Result<RunResponseVO> doRun(String agentId, RunRequestDTO request) {
+        Long userId = requireUserId();
         //在请求线程上取
         String traceId = TraceIdContext.get();
         // 入参规范化：总长度校验 + 多条 system 合并（架构文档 §6.2 v2.6 约定）
@@ -137,18 +158,39 @@ public class AgentRunController {
      * 4. 注册 cleanup：完成 / 异常 / 超时的时候，取消上游、停心跳
      * 5. 返回 SseEmitter，异步长连接持续推送直到 done 帧
      */
-    @Operation(summary = "流式运行agent", description = "sse,帧格式event/data，done为结束标志")
+    @Operation(summary = "流式运行agent", description = "sse,帧格式event/data，done为结束标志。地址带 agentId 的旧写法仍可用")
     @PostMapping(value = "/{agentId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@PathVariable String agentId,
                              @Valid @RequestBody RunRequestDTO request,
                              HttpServletRequest httpRequest,
                              HttpServletResponse response) {
-
-
-        Long userId = requireUserId();
         //  必须在 writeSseHeaders 之前校验：一旦写成 text/event-stream，
         // 再抛异常就只能返回 JSON 体 + SSE 的 Content-Type，客户端解析会错乱
         parseAgentId(agentId);
+        checkScope(agentId);
+        return doStream(agentId, request, httpRequest, response);
+    }
+
+    /**
+     * 流式运行：智能体由 API Key 的授权范围决定，地址里不拼 agentId。
+     */
+    @Operation(summary = "流式运行 Agent（由 API Key 绑定智能体）",
+            description = "智能体取自 API Key 的授权范围，地址不带 agentId")
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamBoundAgent(@Valid @RequestBody RunRequestDTO request,
+                                       HttpServletRequest httpRequest,
+                                       HttpServletResponse response) {
+        // 解析绑定智能体也要在写 SSE 头之前：失败时才能返回正常的 JSON 错误体
+        return doStream(resolveBoundAgentId(), request, httpRequest, response);
+    }
+
+    /**
+     * 流式执行主体。带 ID 与不带 ID 两个入口共用。
+     */
+    private SseEmitter doStream(String agentId, RunRequestDTO request,
+                                HttpServletRequest httpRequest,
+                                HttpServletResponse response) {
+        Long userId = requireUserId();
         RunRequestDTO normalized = normalize(request);
         String traceId = TraceIdContext.get();
         writeSseHeaders(response);
@@ -282,6 +324,42 @@ public class AgentRunController {
 
 
     // ==================== 私有方法 ====================
+
+    /**
+     * 取 API Key 绑定的智能体 ID —— 「地址不带 agentId」这条路径靠它确定调谁。
+     *
+     * <p>Key 没绑智能体（scope.agents = ["*"]）时无法确定调哪个，
+     * 这时明确报错并指出替代写法，而不是随便挑一个智能体跑 —— 那会调错对象。
+     */
+    private String resolveBoundAgentId() {
+        ApiKeyContext.Identity identity = ApiKeyContext.current();
+        if (identity == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "缺少 API Key 身份");
+        }
+        String bound = identity.scope() == null ? null : identity.scope().boundAgentId();
+        if (bound == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "该 API Key 未绑定智能体，请改用 POST /v1/agents/{agentId}/run，或在「API Key」页重新绑定智能体");
+        }
+        return bound;
+    }
+
+    /**
+     * 校验这把 Key 有没有权限调用该智能体。
+     *
+     * <p>返回 40400 而不是 40300：调用方不该从错误码里反推「这个智能体存不存在」，
+     * 「不存在」和「无权访问」对外必须长得一样。
+     */
+    private void checkScope(String agentId) {
+        ApiKeyContext.Identity identity = ApiKeyContext.current();
+        if (identity == null || identity.scope() == null) {
+            // 不在 API Key 通道（内部调用）不做范围校验
+            return;
+        }
+        if (!identity.scope().allows(agentId)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "智能体不存在或该 API Key 无权访问");
+        }
+    }
 
     /**
      * 入参规范化，对应架构文档 §6.2 的 v2.6 约定：

@@ -25,9 +25,31 @@ http://localhost:8080/api/...
 | 接口 | 认证方式 | 谁来调 |
 |---|---|---|
 | `POST /api/auth/login`、`/api/v1/api-keys/**` | **JWT**（httpOnly Cookie） | 管理页 / 开发者本人 |
-| `POST /api/v1/agents/{agentId}/run`、`/stream` | **`Authorization: Bearer sk-xxx`** | 外部调用方 / SDK |
+| `POST /api/v1/agents/run`、`/api/v1/agents/stream` | **`Authorization: Bearer sk-xxx`** | 外部调用方 / SDK |
 
 > **这是最容易踩的坑**：拿 Cookie 调 `/v1/agents`，或拿 API Key 调 `/v1/api-keys`，都会得到 401。
+
+### 0.3 调用地址有两种写法
+
+| 写法 | 地址 | 说明 |
+|---|---|---|
+| **推荐** | `POST /api/v1/agents/run`<br>`POST /api/v1/agents/stream` | 智能体由 **API Key 的绑定关系** 决定，地址里不拼 agentId |
+| 兼容保留 | `POST /api/v1/agents/{agentId}/run`<br>`POST /api/v1/agents/{agentId}/stream` | 老调用方不用改，仍可用 |
+
+新写法要求这把 Key **绑定了**一个已发布智能体：建 Key 时在弹窗里选一个智能体。
+没绑定的 Key 调新地址会返回 `40000`，提示改用带 ID 的地址。
+
+建 Key 时带智能体：
+
+```text
+curl.exe -s -X POST http://localhost:8080/api/v1/api-keys -b cookies.txt -H "Content-Type: application/json" -d '{"name":"生产调用","qpsLimit":10,"dailyLimit":1000,"agentId":2117296136080928770}'
+```
+
+调用（地址里没有 agentId）：
+
+```text
+curl.exe -s -X POST http://localhost:8080/api/v1/agents/run -H "Authorization: Bearer sk-xxx" -H "Content-Type: application/json" -d '{"messages":[{"role":"user","content":"你们的退货政策是什么"}]}'
+```
 
 ---
 

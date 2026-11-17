@@ -14,9 +14,11 @@ import {
   Input,
   InputNumber,
   Modal,
+  Select,
   Space,
   Table,
   Tag,
+  Tooltip,
   Typography,
   theme
 } from 'antd';
@@ -29,7 +31,8 @@ import {
   rotateApiKey,
   updateApiKey
 } from '../api/apiKey';
-import type { ApiKeyVO } from '../types/apiKey';
+import { getPublishedAgents, type AgentItem } from '../api/agents';
+import type { ApiKeyVO, CreateApiKeyPayload } from '../types/apiKey';
 import { showError, showSuccess } from '../utils/message';
 
 /** 组件库清单 §4：表格必须分页，默认每页 10 条 */
@@ -39,6 +42,8 @@ interface CreateForm {
   name?: string;
   qpsLimit?: number;
   dailyLimit?: number;
+  /** 绑定的智能体 ID；字符串形式，提交时转数字 */
+  agentId?: string;
 }
 
 export default function ApiKeysPage() {
@@ -53,6 +58,10 @@ export default function ApiKeysPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [form] = Form.useForm<CreateForm>();
+
+  /** 可绑定的已发布智能体；绑了之后调用地址就不用再拼 agentId */
+  const [agents, setAgents] = useState<AgentItem[]>([]);
+  const [agentsLoading, setAgentsLoading] = useState(false);
 
   /** 明文只在创建/轮换的响应里出现一次，用弹窗立即展示 */
   const [secret, setSecret] = useState<string | null>(null);
@@ -79,6 +88,23 @@ export default function ApiKeysPage() {
     void reload();
   }, [reload]);
 
+  /** 载入已发布智能体，供绑定下拉用 */
+  const loadAgents = useCallback(async () => {
+    setAgentsLoading(true);
+    try {
+      const data = await getPublishedAgents();
+      setAgents(data?.items ?? []);
+    } catch {
+      // 统一拦截器已提示，下拉保持空列表即可
+    } finally {
+      setAgentsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAgents();
+  }, [loadAgents]);
+
   const handleCreate = async () => {
     let values: CreateForm;
     try {
@@ -89,7 +115,19 @@ export default function ApiKeysPage() {
 
     setCreating(true);
     try {
-      const vo = await createApiKey(values);
+      // 下拉给的是字符串，后端要 Long
+      const payload: CreateApiKeyPayload = {
+        name: values.name,
+        qpsLimit: values.qpsLimit,
+        dailyLimit: values.dailyLimit
+      };
+      if (values.agentId) {
+        // agentId 是 19 位雪花 ID，超过 JS 安全整数上限（2^53）。
+        // Number() 会把它变成 ...53400，后端按 id 查就查不到，
+        // 报「智能体不存在或不属于当前用户」——必须按字符串传。
+        payload.agentId = values.agentId;
+      }
+      const vo = await createApiKey(payload);
       setCreateOpen(false);
       form.resetFields();
 
@@ -113,7 +151,8 @@ export default function ApiKeysPage() {
     editForm.setFieldsValue({
       name: row.name,
       qpsLimit: row.qpsLimit,
-      dailyLimit: row.dailyLimit
+      dailyLimit: row.dailyLimit,
+      agentId: row.agentId
     });
   };
 
@@ -133,10 +172,20 @@ export default function ApiKeysPage() {
       return; // 表单校验失败，AntD 已标红
     }
 
-    const payload: CreateForm = {};
+    const payload: CreateApiKeyPayload = {};
     if ((values.name ?? '') !== (editing.name ?? '')) payload.name = values.name;
     if (values.qpsLimit !== editing.qpsLimit) payload.qpsLimit = values.qpsLimit;
     if (values.dailyLimit !== editing.dailyLimit) payload.dailyLimit = values.dailyLimit;
+    // 改绑智能体：只有真的换了才提交（PATCH 语义：不传就是不改）
+    if ((values.agentId ?? '') !== (editing.agentId ?? '')) {
+      if (!values.agentId) {
+        // PATCH 传 null 后端当成「不改」，想解绑只能删了重建 —— 说清楚，别让人以为保存成功了
+        showError('解除绑定请删除该 Key 后重建');
+        return;
+      }
+      // 同 create：19 位雪花 ID 不能转 Number，会丢精度
+      payload.agentId = values.agentId;
+    }
 
     if (Object.keys(payload).length === 0) {
       setEditing(null);
@@ -218,6 +267,25 @@ export default function ApiKeysPage() {
       render: (_: string | undefined, r) => (
         <Typography.Text code>{r.maskedKey || r.keyPrefix || '-'}</Typography.Text>
       )
+    },
+    {
+      title: '绑定智能体',
+      dataIndex: 'agentId',
+      width: 170,
+      // 不绑时是「不限」：这类 Key 调用时必须自己带 agentId
+      render: (v: string | undefined) => {
+        if (!v) {
+          return <Tag>不限</Tag>;
+        }
+        const agent = agents.find((a) => a.id === v);
+        return (
+          <Tooltip title={v}>
+            <Typography.Text ellipsis style={{ maxWidth: 150 }}>
+              {agent?.name ?? v}
+            </Typography.Text>
+          </Tooltip>
+        );
+      }
     },
     {
       title: 'QPS',
@@ -330,6 +398,26 @@ export default function ApiKeysPage() {
           <Form.Item name="name" label="名称">
             <Input placeholder="请输入名称，例如：生产环境" maxLength={64} style={{ width: '100%' }} />
           </Form.Item>
+          <Form.Item
+            name="agentId"
+            label="绑定智能体"
+            extra={
+              agents.length === 0
+                ? '还没有已发布的智能体可选：先到「Agent 搭建」发布一个，这里才能选。不选表示不限制，调用时地址里要自己带 agentId。'
+                : '绑定后调用地址不用再带 agentId，这把 Key 也只能调用这一个智能体；不选则不限制，调用时地址里要自己带 agentId。'
+            }
+          >
+            <Select
+              allowClear
+              showSearch
+              loading={agentsLoading}
+              placeholder="不选表示不限制"
+              optionFilterProp="label"
+              notFoundContent="还没有已发布的智能体"
+              options={agents.map((a) => ({ label: `${a.name}（${a.id}）`, value: a.id }))}
+              style={{ width: '100%' }}
+            />
+          </Form.Item>
           <Form.Item name="qpsLimit" label="每秒请求上限">
             <InputNumber min={1} max={1000} style={{ width: '100%' }} />
           </Form.Item>
@@ -359,6 +447,22 @@ export default function ApiKeysPage() {
         <Form form={editForm} layout="vertical">
           <Form.Item name="name" label="名称">
             <Input placeholder="请输入名称，例如：生产环境" maxLength={64} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item
+            name="agentId"
+            label="绑定智能体"
+            extra="换绑只影响这把 Key；解除绑定需要删除后重建"
+          >
+            <Select
+              allowClear
+              showSearch
+              loading={agentsLoading}
+              placeholder="不选表示保持原绑定"
+              optionFilterProp="label"
+              notFoundContent="还没有已发布的智能体"
+              options={agents.map((a) => ({ label: `${a.name}（${a.id}）`, value: a.id }))}
+              style={{ width: '100%' }}
+            />
           </Form.Item>
           <Form.Item
             name="qpsLimit"
