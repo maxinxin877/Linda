@@ -8,7 +8,6 @@ import {
   InputNumber,
   Layout,
   Modal,
-  Radio,
   Tooltip,
   Row,
   Select,
@@ -17,7 +16,7 @@ import {
   Tag,
   Typography
 } from 'antd';
-import { ApiOutlined, AppstoreOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, HddOutlined, PartitionOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
+import { ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, DownOutlined, EyeInvisibleOutlined, EyeOutlined, HddOutlined, PartitionOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { streamChat } from '../api/chat';
 import { message } from '@/utils/message';
@@ -64,6 +63,7 @@ export default function AgentEditPage() {
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(true);
+  const [modeSelectOpen, setModeSelectOpen] = useState(false);
   const [previewText, setPreviewText] = useState('');
   const [previewMessages, setPreviewMessages] = useState<PreviewMessage[]>([]);
   const [previewConversationId, setPreviewConversationId] = useState<string>();
@@ -79,6 +79,7 @@ export default function AgentEditPage() {
   /** 正在按本地记录的 conversationId 拉历史；期间面板显示加载态而不是空状态 */
   const [previewRestoring, setPreviewRestoring] = useState(false);
   const [form] = Form.useForm();
+  const formAgentName = Form.useWatch('name', form);
   const systemPrompt = Form.useWatch('systemPrompt', form);
   const welcomeMessage = Form.useWatch('welcomeMessage', form);
   /** 拉取各类资源绑定的展示名称（知识库/插件/工作流） */
@@ -407,28 +408,44 @@ export default function AgentEditPage() {
   return (
     <Layout.Content className={`agent-edit${previewOpen ? ' agent-edit-preview-open' : ''}`}>
       <Space className="agent-edit-shell" direction="vertical" size={22} style={{ width: '100%' }}>
-        <Space>
-          <Button onClick={() => navigate('/app/agents')}>返回</Button>
-          <Typography.Title level={2} style={{ margin: 0 }}>
-            配置 Agent
-          </Typography.Title>
-          <Radio.Group value="single" optionType="button" buttonStyle="solid" size="small">
-            <Radio.Button value="single">单 Agent</Radio.Button>
-            <Tooltip title="多 Agent 功能暂未实现">
-              <Radio.Button value="multi" disabled>多 Agent</Radio.Button>
-            </Tooltip>
-          </Radio.Group>
-          {agent?.status === 'PUBLISHED' && <Tag color="green">已发布</Tag>}
-          {agent?.status !== 'PUBLISHED' && <Tag>草稿</Tag>}
-          {agent?.status === 'PUBLISHED' && (
-            <Typography.Text type="secondary" className="agent-draft-hint">
-              修改会先保存为草稿，发布后才会更新正式版本
-            </Typography.Text>
-          )}
-          <Button onClick={() => setPreviewOpen((current) => !current)}>
-            预览调试
-          </Button>
-        </Space>
+        <div className="agent-edit-toolbar">
+          <div className="agent-edit-toolbar-main">
+            <Button className="agent-edit-back" icon={<ArrowLeftOutlined className="agent-back-icon" />} onClick={() => navigate('/app/agents')} aria-label="返回 Agent 列表" />
+            <span className="agent-edit-toolbar-divider" aria-hidden="true" />
+            <span className="agent-edit-identity-icon agent-bot-container" aria-hidden="true">
+              <RobotOutlined className="agent-bot-icon" />
+            </span>
+            <div className="agent-edit-heading">
+              <div className="agent-edit-heading-primary">
+                <Tooltip title={formAgentName ?? agent?.name ?? '配置 Agent'}>
+                  <Typography.Text className="agent-edit-agent-name" ellipsis>
+                    {formAgentName ?? agent?.name ?? '配置 Agent'}
+                  </Typography.Text>
+                </Tooltip>
+                {agent?.status === 'PUBLISHED' ? <Tag color="green">已发布</Tag> : <Tag className="agent-edit-draft-tag">草稿</Tag>}
+              </div>
+              <span className="agent-edit-heading-subtitle">Agent 配置工作台</span>
+            </div>
+          </div>
+          <div className="agent-edit-toolbar-actions">
+            <Select
+              className="agent-build-mode-select"
+              value="single"
+              open={modeSelectOpen}
+              onDropdownVisibleChange={setModeSelectOpen}
+              suffixIcon={<DownOutlined className={`agent-mode-arrow${modeSelectOpen ? ' is-open' : ''}`} />}
+              aria-label="构建模式"
+              options={[
+                { value: 'single', label: <span className="agent-build-mode-option"><span className="agent-bot-container"><RobotOutlined className="agent-bot-icon" /></span>单 Agent</span> },
+                { value: 'multi', label: '多 Agent · 即将推出', disabled: true }
+              ]}
+            />
+            <Button className="agent-preview-toggle" onClick={() => setPreviewOpen((current) => !current)}>
+              {previewOpen ? <EyeInvisibleOutlined /> : <EyeOutlined />}
+              {previewOpen ? '隐藏预览' : '显示预览'}
+            </Button>
+          </div>
+        </div>
         <Form className="agent-edit-form" form={form} layout="vertical" onFinish={save}>
           <Row className={`agent-edit-workspace${previewOpen ? '' : ' agent-edit-workspace-full'}`} gutter={0}>
             <Col className="agent-config-column" xs={24} lg={15}>
@@ -554,7 +571,10 @@ export default function AgentEditPage() {
             )}
           </Row>
           <div className="agent-edit-actions">
-            <Button onClick={() => navigate('/app/agents')}>取消</Button>
+            <div className="agent-edit-actions-secondary">
+              <Button onClick={() => navigate('/app/agents')}>取消</Button>
+              {agent?.status === 'PUBLISHED' && <Typography.Text type="secondary" className="agent-draft-hint">修改先保存为草稿，发布后生效</Typography.Text>}
+            </div>
             <Space>
               <Button type="primary" htmlType="submit" loading={saving}>
                 保存配置
