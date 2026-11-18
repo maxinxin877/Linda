@@ -167,7 +167,13 @@ public class ApiChatServiceImpl implements ApiChatService {
                 s.ttftMs(), s.durationMs(),
                 s.modelId(), s.modelName(), null, null,
                 // 与网页对话同口径：外部 SDK 调用一样要能看出「这轮被截断了」
-                s.reasoningTokens(), s.finishReason());
+                s.reasoningTokens(), s.finishReason(),
+                // 首响应（含思维链），两条入口口径必须一致，否则统计无法横向比较
+                s.firstReasoningMs(),
+                // 外部入口没有压缩环节，固定 0
+                0,
+                // 无 token 标记：外部入口同样要能识别「消耗了 token 却没产出」
+                s.noToken());
         if (!won) {
             // 已被中断 / 超时回调抢先写过，不覆盖
             log.info("[api-chat] 链路已是终态，放弃写 SUCCEEDED traceId={}", prep.traceId());

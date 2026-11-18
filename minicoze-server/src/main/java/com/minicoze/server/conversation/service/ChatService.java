@@ -33,6 +33,18 @@ public interface ChatService {
      */
     void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary);
 
+    /**
+     * 终态成功，并记录本轮上下文压缩耗时。
+     *
+     * 为什么要单独记：压缩在流开始**之前**同步执行，且要再调一次模型。
+     * 一旦触发，首字前就多出 1-2s。此前没有这个指标（见 docs/74 第四章 4.2）。
+     *
+     * @param compressCostMs 压缩耗时（毫秒）；0 表示本轮未触发压缩。
+     *                       不能传 null —— null 的含义是「没测过」，与「没压缩」不同
+     */
+    void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary,
+                Integer compressCostMs);
+
     /** 终态失败（单事务）。中断、异常、超时都走这里 */
     void fail(ChatPrepare prep, String partialText, Integer code, String errorMessage);
 

@@ -149,6 +149,10 @@ public class ChatController {
         // 准备阶段（事务内），失败直接抛，由 GlobalExceptionHandler 转业务码
         ChatPrepare prep = chatService.prepare(req, traceId, userId);
 
+        // port 必须先在闭包外构造：ContextBuilder 里要把压缩耗时记到它上面，
+        // 而 ContextBuilder 又作为参数传给 runner.start —— 两者是同一轮的两个视角
+        ChatTerminalPort port = new ChatTerminalPort(prep);
+
         // 上下文组装放在 ContextBuilder 里（异步线程执行）：它要查历史消息，
         // 放在请求线程会让「prepare 之后、返回 emitter 之前」多出一次数据库往返。
         return runner.start(
@@ -156,12 +160,13 @@ public class ChatController {
                 // start 帧：conversationId 在此首次下发
                 new ChatStreamRunner.StartFrame(prep.conversationId(), prep.userMessageId(),
                         prep.assistantMessageId(), prep.assistantSeq()),
-                () -> buildRuntimeContext(prep, req),
-                new ChatTerminalPort(prep));
+                () -> buildRuntimeContext(prep, req, port),
+                port);
     }
 
     /** 组装 Python 侧上下文。在主循环线程执行（含查历史）。 */
-    private AgentRuntimeContext buildRuntimeContext(ChatPrepare prep, ChatRequestDTO req) {
+    private AgentRuntimeContext buildRuntimeContext(ChatPrepare prep, ChatRequestDTO req,
+                                                    ChatTerminalPort port) {
         // 先取轮数再查历史（顺序不可换）。轮数来自 prepare 阶段查好的
         // agent_version.history_turns，此处不回查核心 A。
         int historyTurns = agentConfigService.historyTurns(prep.agentInfo());
@@ -171,7 +176,7 @@ public class ChatController {
         // 上下文压缩：超过 token 阈值时把早期消息压成摘要，避免长对话把
         // 用户早先交代的关键约束静默丢弃。失败一律降级（见 ContextCompressionService），
         // 不会影响本轮对话。
-        history = compressIfNeeded(prep, history);
+        history = compressIfNeeded(prep, history, port);
 
         return agentConfigService.buildContext(
                 prep.agentInfo(),
@@ -203,11 +208,16 @@ public class ChatController {
      * 摘要这次已经在内存里生效了，最坏情况是下一轮重新压一次。
      */
     private List<AgentRuntimeContext.AgentMessage> compressIfNeeded(
-            ChatPrepare prep, List<AgentRuntimeContext.AgentMessage> history) {
+            ChatPrepare prep, List<AgentRuntimeContext.AgentMessage> history,
+            ChatTerminalPort port) {
         if (history == null || history.isEmpty()) {
             return history;
         }
 
+        // 只测 compressIfNeeded 的整段（含查摘要 + 模型调用），不含历史查询。
+        // 单独测 maybeCompress 会漏掉 selectSummary 这次 IO，
+        // 而这一路同样是首字之前的阻塞。
+        long compressStartNanos = System.nanoTime();
         try {
             List<String> contents = new ArrayList<>(history.size());
             for (AgentRuntimeContext.AgentMessage m : history) {
@@ -234,7 +244,6 @@ public class ChatController {
             if (!result.compressed()) {
                 return history;
             }
-
             // 拼成：system(摘要) + 保留的最近若干条原文
             List<AgentRuntimeContext.AgentMessage> merged = new ArrayList<>();
             merged.add(new AgentRuntimeContext.AgentMessage(
@@ -249,6 +258,10 @@ public class ChatController {
             log.warn("[chat] 上下文压缩异常，本轮使用原始历史 traceId={} reason={}",
                     prep.traceId(), ex.toString());
             return history;
+        } finally {
+            // 🔴 必须放 finally：压缩抛异常时同样阻塞过首字，
+            //    只记成功路径会让「压缩失败但拖慢首字」这种情况完全不可见。
+            port.recordCompressCost(System.nanoTime() - compressStartNanos);
         }
     }
 
@@ -288,8 +301,31 @@ public class ChatController {
 
         private final ChatPrepare prep;
 
+        /**
+         * 本轮上下文压缩耗时（毫秒）。
+         *
+         * 为什么放在这里而不是 ChatPrepare：压缩发生在流式线程的 context.build() 里，
+         * 那时 prep 早已构造完毕（它是不可变 record）。本类是每轮新建的，
+         * 正好承载「本轮运行期才知道」的数据。
+         *
+         * -1 表示本轮未触发压缩（默认值），落库时写 0；
+         * 与「未测量」区分开——后者是历史数据的 null。
+         */
+        private int compressCostMs = -1;
+
         private ChatTerminalPort(ChatPrepare prep) {
             this.prep = prep;
+        }
+
+        /** 记录本轮压缩耗时。由 compressIfNeeded 在真的调用了压缩后调用。 */
+        void recordCompressCost(long nanos) {
+            this.compressCostMs = (int) java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(nanos);
+        }
+
+        private Integer compressCostForTrace() {
+            // 未触发压缩 → 0（明确「没花钱」）；触发过 → 实际耗时。
+            // 不返回 null：null 的含义是「没测过」，与「没压缩」不是一回事
+            return compressCostMs < 0 ? 0 : compressCostMs;
         }
 
         @Override
@@ -299,7 +335,7 @@ public class ChatController {
 
         @Override
         public boolean success(String content, AgentRunSummary summary) {
-            chatService.finish(prep, content, summary);
+            chatService.finish(prep, content, summary, compressCostForTrace());
             return true;
         }
 

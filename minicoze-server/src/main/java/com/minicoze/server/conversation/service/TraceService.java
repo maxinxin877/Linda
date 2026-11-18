@@ -87,6 +87,67 @@ public interface TraceService {
                    String errorCode, String errorMessage,
                    Integer reasoningTokens, String finishReason);
 
+    /**
+     * 收尾，并额外记录首响应时间（首个任意 token，含思维链）。
+     *
+     * 为什么要与 firstTokenMs 并存：firstTokenMs 是「答案开始输出」，
+     * firstReasoningMs 是「屏幕上有反应」。推理模型思考 10s 才出答案时，
+     * 两者相差 10s，而用户感知的是前者。只记一个数字无法区分
+     * 「模型在思考」与「模型卡住了」这两种完全不同的体验（见 docs/74 第三章）。
+     *
+     * 沿用重载而不是改签名：这是一贯做法，避免所有调用点与测试桩一起改。
+     *
+     * @param firstReasoningMs 首个任意 token 的毫秒数；null 表示调用方不提供，
+     *                         落库为 null（不能拿 firstTokenMs 顶替，那是伪造数据）
+     */
+    boolean finish(String traceId, String status,
+                   Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                   Integer llmCallCount, Integer toolCallCount, Integer toolFailedCount,
+                   Integer referenceCount,
+                   Integer firstTokenMs, Integer durationMs,
+                   Long modelId, String modelName,
+                   String errorCode, String errorMessage,
+                   Integer reasoningTokens, String finishReason,
+                   Integer firstReasoningMs);
+
+    /**
+     * 收尾，并额外记录上下文压缩耗时。
+     *
+     * 为什么压缩耗时要在**收尾**时才写：压缩发生在流式线程的 context.build() 里，
+     * 那时 prepare 已经结束、trace 行也已经插入。只能在收尾时补写。
+     *
+     * @param compressCostMs 压缩耗时（毫秒）；0 表示本轮未触发压缩，
+     *                       null 表示调用方不提供（落库为 null，与历史数据同义）
+     */
+    boolean finish(String traceId, String status,
+                   Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                   Integer llmCallCount, Integer toolCallCount, Integer toolFailedCount,
+                   Integer referenceCount,
+                   Integer firstTokenMs, Integer durationMs,
+                   Long modelId, String modelName,
+                   String errorCode, String errorMessage,
+                   Integer reasoningTokens, String finishReason,
+                   Integer firstReasoningMs, Integer compressCostMs);
+
+    /**
+     * 收尾，并额外记录「本轮是否一个 token 都没产出」。
+     *
+     * 为什么需要这个布尔：无 token 时两个时间字段都会兜底成 durationMs，
+     * 于是 {@code firstTokenMs == durationMs} 既可能是「单 token 回答」，
+     * 也可能是「压根没出内容」。后者是质量问题，只看时间戳区分不了（见 docs/75 问题四）。
+     *
+     * @param noToken true = 本轮没有任何 token；null = 调用方不提供（落库保留默认 false）
+     */
+    boolean finish(String traceId, String status,
+                   Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                   Integer llmCallCount, Integer toolCallCount, Integer toolFailedCount,
+                   Integer referenceCount,
+                   Integer firstTokenMs, Integer durationMs,
+                   Long modelId, String modelName,
+                   String errorCode, String errorMessage,
+                   Integer reasoningTokens, String finishReason,
+                   Integer firstReasoningMs, Integer compressCostMs, Boolean noToken);
+
     /** 中断：RUNNING → ABORTED。幂等 */
     boolean abort(String traceId, Long userId);
 }

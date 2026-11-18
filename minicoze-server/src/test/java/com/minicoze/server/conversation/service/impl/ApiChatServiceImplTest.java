@@ -386,14 +386,23 @@ class ApiChatServiceImplTest {
     void finishWritesSucceeded() {
         stubAgent(infoWithOwner(OWNER_ID));
         ApiChatPrepare prep = service.begin(req(msg("user", "hi")), TRACE_ID, OWNER_ID);
-        when(traceService.finish(any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
+        // 每个参数单独一行：这个重载已有 20 个参数，
+        // 挤在一行里数错个数会让 Mockito 报「stubbing 参数不匹配」，
+        // 而报错信息只显示 null，排查很费时
+        when(traceService.finish(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(true);
 
         AgentRunSummary summary = new AgentRunSummary(
                 "deepseek-chat", 3L, "{}", 1200, 300, 10, 20, 30, 1, 0, 0, 0,
                 // 思考 token 与结束原因：P1 新增，落库后链路页才能看出是否被截断
                 40, "stop",
                 // 空正文标记：只有 finishReason=length 时才有意义，本用例正常结束
+                false,
+                // 首响应（含思维链）：与 ttftMs 并列，本用例模拟「思考 200ms 后开始出正文」
+                100,
+                // 无 token 标记：本用例有产出，必须是 false
                 false);
         service.finish(prep, "回答", summary);
 
@@ -416,7 +425,13 @@ class ApiChatServiceImplTest {
                 org.mockito.ArgumentMatchers.isNull(),
                 // P1 新增：思考 token 与结束原因必须透传到链路表
                 org.mockito.ArgumentMatchers.eq(40),
-                org.mockito.ArgumentMatchers.eq("stop"));
+                org.mockito.ArgumentMatchers.eq("stop"),
+                // 首响应（含思维链）：与 ttftMs(300) 分开透传，本用例模拟 100
+                org.mockito.ArgumentMatchers.eq(100),
+                // 压缩耗时：外部入口没有压缩环节，固定 0（不是 null）
+                org.mockito.ArgumentMatchers.eq(0),
+                // 无 token 标记：本用例有产出
+                org.mockito.ArgumentMatchers.eq(false));
     }
 
     @Test

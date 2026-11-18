@@ -18,6 +18,14 @@ import java.util.Map;
  *        推理模型把思考也算进输出预算，思考吃满时正文一个 token 都没有，
  *        表现为用户看到一个空气泡。仅凭 finishReason=length 判断不出来：
  *        截断但已有部分正文时同样成立，两者给用户的提示完全不同。
+ * @param firstReasoningMs 首个**任意** token（含思维链）的毫秒数。
+ *        与 {@code ttftMs} 并列而非替代：{@code ttftMs} 是「答案开始输出」，
+ *        这一项是「屏幕上有反应」。用户感知的是后者（见 docs/74 第三章）。
+ *        推理模型思考 10s 才出答案时两者差 10s，只看 ttftMs 会把它当成真的卡了。
+ * @param noToken 本轮是否**一个 token 都没产出**。
+ *        两个时间字段在无 token 时会兜底成 durationMs，导致
+ *        {@code firstTokenMs == durationMs} 无法区分「单 token 回答」与「压根没出内容」。
+ *        后者是质量问题，必须能被单独识别（见 docs/75 问题四）。
  */
 public record AgentRunSummary(
         String modelName,
@@ -34,11 +42,14 @@ public record AgentRunSummary(
         Integer referenceCount,
         Integer reasoningTokens,
         String finishReason,
-        boolean emptyBody) {
+        boolean emptyBody,
+        Integer firstReasoningMs,
+        boolean noToken) {
 
     /** 空汇总（异常路径下用） */
     public static AgentRunSummary empty() {
-        return new AgentRunSummary(null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, null, false);
+        return new AgentRunSummary(null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, null, false,
+                null, false);
     }
 
     /**
@@ -76,7 +87,14 @@ public record AgentRunSummary(
                 str(done.get("finishReason")),
                 // Python 侧显式标记「正文为空」。不能用 finishReason=length 代替：
                 // 截断但已产出部分正文时同样成立，两种情形给用户的提示不同。
-                bool(done.get("emptyBody")));
+                bool(done.get("emptyBody")),
+                // 首个任意 token（含思维链）。老版本 Python 不下发该字段时落 null，
+                // 不能拿 ttftMs 顶替 —— 那是伪造数据，会把两类指标混为一谈。
+                integer(done.get("firstReasoningMs")),
+                // 无 token 标记：两个时间字段都会兜底成 durationMs，
+                // 这个布尔是唯一能区分「单 token 回答」与「没有内容」的信号。
+                // 老版本 Python 不下发 → false（不冤枉正常回答）
+                bool(done.get("noToken")));
     }
 
     private static String str(Object v) {

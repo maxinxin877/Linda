@@ -162,6 +162,9 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                 tool_failed_count = COALESCE(#{toolFailedCount}, tool_failed_count),
                 reference_count = COALESCE(#{referenceCount}, reference_count),
                 first_token_ms = COALESCE(#{firstTokenMs}, first_token_ms),
+                first_reasoning_ms = COALESCE(#{firstReasoningMs}, first_reasoning_ms),
+                compress_cost_ms = COALESCE(#{compressCostMs}, compress_cost_ms),
+                no_token = COALESCE(#{noToken}, no_token),
                 duration_ms = COALESCE(#{durationMs}, duration_ms),
                 model_id = COALESCE(#{modelId}, model_id),
                 model_name = COALESCE(#{modelName}, model_name),
@@ -183,6 +186,7 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                @Param("toolFailedCount") Integer toolFailedCount,
                @Param("referenceCount") Integer referenceCount,
                @Param("firstTokenMs") Integer firstTokenMs,
+               @Param("firstReasoningMs") Integer firstReasoningMs,
                @Param("durationMs") Integer durationMs,
                @Param("modelId") Long modelId,
                @Param("modelName") String modelName,
@@ -190,6 +194,8 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                @Param("errorMessage") String errorMessage,
                @Param("reasoningTokens") Integer reasoningTokens,
                @Param("finishReason") String finishReason,
+               @Param("compressCostMs") Integer compressCostMs,
+               @Param("noToken") Boolean noToken,
                @Param("finishedAt") LocalDateTime finishedAt);
 
     /**

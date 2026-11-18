@@ -425,18 +425,29 @@ class ChatControllerStreamTerminalTest {
         @Override
         public ChatPrepare prepare(ChatRequestDTO req, String traceId, Long userId) {
             events.add("prepare");
-            // 11 个参数按 ChatPrepare 声明顺序，agentInfo 传 null 走「核心 A 未接入」分支
+            // 12 个参数按 ChatPrepare 声明顺序，agentInfo 传 null 走「核心 A 未接入」分支；
+            // 末尾 prepareCostMs 只是观测字段，这里给 0 不影响任何断言
             return new ChatPrepare(1L, 2L, userId, 11L, 12L, 2, traceId, false,
-                    req.content(), "你好", null);
+                    req.content(), "你好", null, 0);
         }
 
         @Override
         public void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary) {
+            // 两参数版本保留：Controller 现在走带压缩耗时的那条，
+            // 但接口里两个重载都在，桩必须都实现
             events.add("finish");
             finishCalls++;
             if (finishThrows != null) {
                 throw finishThrows;
             }
+        }
+
+        @Override
+        public void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary,
+                           Integer compressCostMs) {
+            // 与上游接口的带压缩耗时重载对齐；本测试类不关心该值，
+            // 但要保证 Controller 走的是这条路径而不是老重载
+            finish(prep, aggregatedText, summary);
         }
 
         @Override

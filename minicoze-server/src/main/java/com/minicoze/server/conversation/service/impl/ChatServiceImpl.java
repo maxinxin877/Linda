@@ -3,6 +3,7 @@ package com.minicoze.server.conversation.service.impl;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -111,6 +112,10 @@ public class ChatServiceImpl implements ChatService {
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public ChatPrepare prepare(ChatRequestDTO req, String traceId, Long userId) {
+        // 🔴 必须放在最前面：本方法全程跑在请求线程且持会话行锁，
+        //    这段时间前端连 start 帧都收不到。测晚了会把真正的空白期漏掉。
+        long prepareStartNanos = System.nanoTime();
+
         if (req == null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "请求体不能为空");
         }
@@ -247,6 +252,10 @@ public class ChatServiceImpl implements ChatService {
         trace.setLlmCallCount(0);
         trace.setToolCallCount(0);
         trace.setReferenceCount(0);
+        // prepare 耗时在这里就已知：它在链路表的插入语句里一并落库，
+        // 不必等到收尾。好处是即便本轮后续失败/超时，这段空白期仍然被记录下来了
+        trace.setPrepareCostMs((int) TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - prepareStartNanos));
         trace.setStartedAt(LocalDateTime.now());
         trace.setCreatedAt(LocalDateTime.now());
         trace.setUpdatedAt(LocalDateTime.now());
@@ -258,6 +267,9 @@ public class ChatServiceImpl implements ChatService {
             throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT);
         }
 
+        int prepareCostMs = (int) TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - prepareStartNanos);
+
         return new ChatPrepare(conversationId, agentId, userId, userMsg.getId(), assistMsg.getId(),
                 assistantSeq, traceId, isNew,
                 // 两个字段不能合成一个：userContent 是发给模型的完整输入，
@@ -265,13 +277,29 @@ public class ChatServiceImpl implements ChatService {
                 //    导致超 30 字的提问被静默截断（落库是全量，所以从历史里看不出来）。
                 content,
                 truncate(content, TITLE_MAX),
-                agentInfo);
+                agentInfo,
+                // 本方法入口处的起始时刻到这里为止，都是「前端还收不到任何字节」的空白期。
+                // 恒为正数（至少 0），不需要判空——它一定被测量过。
+                prepareCostMs);
     }
 
     /** 终态成功（单事务） */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary) {
+        // 老入口不提供压缩耗时：落 null（与历史数据同义），不填 0
+        doFinish(prep, aggregatedText, summary, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary,
+                       Integer compressCostMs) {
+        doFinish(prep, aggregatedText, summary, compressCostMs);
+    }
+
+    private void doFinish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary,
+                          Integer compressCostMs) {
         AgentRunSummary s = (summary == null) ? AgentRunSummary.empty() : summary;
 
         // completeAssistant 带 WHERE status='STREAMING'，返回 false 说明被中断接口抢先写过——
@@ -292,7 +320,13 @@ public class ChatServiceImpl implements ChatService {
                 s.modelId(), s.modelName(), null, null,
                 // 思考 token 与结束原因：链路页据此识别「被 max_tokens 截断」，
                 // 否则一轮正文为空但 status=SUCCEEDED 的记录无从解释
-                s.reasoningTokens(), s.finishReason());
+                s.reasoningTokens(), s.finishReason(),
+                // 首响应（含思维链）：与 ttftMs 并列入库，不再只存「答案开始时间」
+                s.firstReasoningMs(),
+                // 本轮压缩耗时：0 表示未触发压缩，null 表示调用方不提供
+                compressCostMs,
+                // 无 token 标记：区分「单 token 回答」与「压根没出内容」的唯一信号
+                s.noToken());
 
         conversationService.touch(prep.conversationId(), prep.traceId());
     }
