@@ -21,7 +21,7 @@ const stepItems = [
             </Link>
         </div>
         ),
-        icon: <DatabaseOutlined style={{ color: '#ed9ac6' }} />,
+        icon: <DatabaseOutlined style={{ color: '#1e88e5' }} />,
     },
     {
         title: <Text strong style={{ fontSize: 16 }}>第二步：搭建智能体（Agent）</Text>,
@@ -58,7 +58,7 @@ function HelpPage() {
       {/* 页面标题区 */}
       <div style={{ marginBottom: 40 }}>
         <Title level={2} style={{ margin: 0 }}>
-          <QuestionCircleOutlined style={{ color: '#ed9ac6', marginRight: 12 }} />
+          <QuestionCircleOutlined style={{ color: '#1e88e5', marginRight: 12 }} />
           帮助与新手引导
         </Title>
         <Paragraph type="secondary" style={{ fontSize: 16, marginTop: 12 }}>

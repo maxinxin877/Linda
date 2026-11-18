@@ -44,7 +44,7 @@ function HoverCard({
         padding: '16px 8px',
         display: 'flex',
         flexDirection: 'column',
-        border: hovered ? '1px solid #ed9ac6' : '1px solid transparent',
+        border: hovered ? '1px solid #1e88e5' : '1px solid transparent',
       }}
       // antd 5.14+ 已废弃 Card 的 bodyStyle，改用 styles.body；
       // 对外 props 名保持 bodyStyle 不变，调用方无需改动

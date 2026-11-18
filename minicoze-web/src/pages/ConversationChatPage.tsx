@@ -22,6 +22,7 @@ import {
 } from '@ant-design/icons';
 import { Orb } from '@yogesharc/thinking-orbs';
 import { Alert, Button, Dropdown, Input, List, Spin, Tag, Tooltip } from 'antd';
+import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { Lexer, type Token, type Tokens } from 'marked';
 import { getAgents, type AgentItem } from '../api/agents';
 import { streamChat } from '../api/chat';
@@ -61,6 +62,20 @@ const USE_MOCK_CHAT = import.meta.env.VITE_CHAT_MODE === 'mock';
 const CONVERSATION_PAGE_SIZE = 20;
 const MESSAGE_PAGE_SIZE = 50;
 const EMPTY_MESSAGES: ChatMessage[] = [];
+
+/*
+   空状态的四条建议。
+
+   只填进输入框、不自动发送：用户拿到的是一个可编辑的起点，
+   可以直接改「总结哪份文档」「周报写给谁」。直接发送等于替用户
+   拍板了这些细节，得到的回答往往不是他要的。
+*/
+const WELCOME_SUGGESTIONS = [
+  '总结知识库里的文档',
+  '帮我写一份周报',
+  '解释这段代码的逻辑',
+  '生成一个 SQL 查询'
+] as const;
 
 type ActiveWorkStatus = 'reasoning' | 'searching' | 'using_tool';
 type ResultState = 'active' | 'success' | 'failed' | 'stopped';
@@ -894,6 +909,14 @@ export default function ChatPage() {
   const historyRequestRef = useRef(0);
   const historyListRequestRef = useRef(0);
   const initialAgentsRequestedRef = useRef(false);
+  /*
+     空状态建议 chip 点击后要聚焦输入框。
+
+     为什么要 ref 而不是受控 focus：antd TextArea 内部是原生 textarea，
+     没有暴露 focus 的受控属性，只能拿实例。类型走 antd 官方的 TextAreaRef，
+     不自己写 RefObject<HTMLTextAreaElement>——两层封装对不上。
+  */
+  const textareaRef = useRef<TextAreaRef>(null);
   const activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
   const selectedAgent = agents.find((agent) => agent.id === selectedAgentId) ?? null;
   const selectedAgentName = activeSession?.agentName ?? selectedAgent?.name ?? null;
@@ -1777,6 +1800,7 @@ export default function ChatPage() {
             </Tooltip>
           </Dropdown>
         </span>
+          </div>
         </div>
 
         <div
@@ -1818,15 +1842,50 @@ export default function ChatPage() {
               {error && <Alert className="chat-error" type="error" showIcon message={error} />}
 
               {messages.length === 0 ? (
+                /*
+                  空状态是「入口」不是「海报」：Orb 缩小、标题降一号，
+                  把视觉重心让给下面的建议 chip —— 用户来这里是问问题，
+                  不是来欣赏欢迎页。四条建议给了「能问什么」的具体样例。
+                */
                 <div className="chat-welcome">
                   <Orb
                     className="chat-welcome__orb"
                     state="reasoning"
-                    size={108}
+                    size={72}
                     label="MiniCoze 智能体"
                   />
                   <h1>你好，我是 MiniCoze</h1>
                   <p>选择一个智能体，开始你的创作与探索</p>
+
+                  {/*
+                    用 button 而不是 div：键盘可 Tab 到、可回车触发。
+                    点击只填文案并聚焦输入框，**不自动发送** ——
+                    用户通常要在此基础上补一句「总结哪份文档」。
+                  */}
+                  <div className="chat-welcome__suggestions">
+                    {WELCOME_SUGGESTIONS.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        className="chat-welcome__suggestion"
+                        onClick={() => {
+                          setText(suggestion);
+                          /*
+                             focus 放在下一帧：setText 触发的重渲染会替换
+                            textarea 的内部状态，同一帧里 focus 可能落到
+                            旧节点上，表现为「点了但没聚焦」。
+
+                             antd TextArea 的 focus 只调 → 不滚动页面，
+                            所以不需要传 preventScroll。
+                          */
+                          requestAnimationFrame(() => textareaRef.current?.focus());
+                        }}
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
+
                   {(agentsLoading || agentsError || agents.length === 0) && (
                     <small className="chat-welcome__availability">
                       {agentsLoading
@@ -1878,12 +1937,12 @@ export default function ChatPage() {
 
             </>
           )}
-          </div>
         </div>
 
         <div className="chat-composer">
           <div className="chat-composer__controls">
             <Input.TextArea
+              ref={textareaRef}
               className="chat-input"
               value={text}
               onChange={(event) => setText(event.target.value)}
@@ -1900,11 +1959,18 @@ export default function ChatPage() {
                   void send();
                 }
               }}
-              autoSize={{ minRows: 3, maxRows: 5 }}
+              autoSize={{ minRows: 1, maxRows: 8 }}
               placeholder="输入你想咨询的内容……"
+              aria-label="输入消息"
             />
 
+            {/*
+              footer 左侧提示 + 右侧按钮。
+              提示用 margin-right:auto 把按钮顶到右边，没有 justify-content:space-between
+              —— 那样在「停止」与「发送」切换时，提示文字会跟着左右跳。
+            */}
             <div className="chat-composer__footer">
+              <span className="chat-composer__hint">Enter 发送 · Shift+Enter 换行</span>
               {running ? (
                 <Button danger className="chat-stop-button" onClick={cancelCurrentRequest}>
                   停止生成

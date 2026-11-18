@@ -265,7 +265,7 @@
 //                 components: {
 //                   Dropdown: {
 //                     // 菜单项 hover 时背景色 = 樱花粉
-//                     controlItemBgHover: '#ed9ac6'
+//                     controlItemBgHover: '#1e88e5'
 //                   }
 //                 }
 //               }}
@@ -626,7 +626,7 @@ function AppLayout() {
         components: {
           Dropdown: {
             // 菜单项 hover 时背景色 = 樱花粉
-            controlItemBgHover: '#ed9ac6'
+            controlItemBgHover: '#1e88e5'
           }
         }
       }}
