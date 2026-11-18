@@ -14,5 +14,6 @@ public record AgentDraftVO(
         BigDecimal temperature,
         BigDecimal topP,
         Integer maxTokens,
-        Integer historyTurns) {
+        Integer historyTurns,
+        Integer toolCallLimit) {
 }

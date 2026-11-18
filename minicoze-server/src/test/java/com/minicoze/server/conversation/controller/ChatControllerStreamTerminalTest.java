@@ -19,6 +19,7 @@ import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.constant.SseEventType;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.AgentRuntimeContext;
@@ -239,6 +240,19 @@ class ChatControllerStreamTerminalTest {
                 "正常结束写了失败终态：会把 SUCCEEDED 覆盖成 FAILED");
     }
 
+    @Test
+    @DisplayName("Agent 工具轮数上限会以 toolCallLimit 字段转发给 Python")
+    void configuredToolCallLimitIsForwardedToPython() throws Exception {
+        chatService.toolCallLimit = 6;
+        pythonAgentClient.emitDone = true;
+
+        controller.chat(req());
+
+        assertNotNull(pythonAgentClient.lastRequest);
+        String requestJson = new ObjectMapper().writeValueAsString(pythonAgentClient.lastRequest);
+        assertEquals(6, new ObjectMapper().readTree(requestJson).path("toolCallLimit").asInt());
+    }
+
     // ---- N2：终态写失败降级时，绝不能把 done 发给客户端 ----
 
     @Test
@@ -412,6 +426,7 @@ class ChatControllerStreamTerminalTest {
     private static final class RecordingChatService implements ChatService {
 
         final List<String> events;
+        Integer toolCallLimit;
         int finishCalls;
         int failCalls;
         String lastFailMessage;
@@ -425,9 +440,11 @@ class ChatControllerStreamTerminalTest {
         @Override
         public ChatPrepare prepare(ChatRequestDTO req, String traceId, Long userId) {
             events.add("prepare");
-            // 11 个参数按 ChatPrepare 声明顺序，agentInfo 传 null 走「核心 A 未接入」分支
+            AgentInfo info = toolCallLimit == null ? null : new AgentInfo(
+                    1L, null, null, null, null, null, null, null, null,
+                    List.of(), List.of(), List.of(), toolCallLimit, userId);
             return new ChatPrepare(1L, 2L, userId, 11L, 12L, 2, traceId, false,
-                    req.content(), "你好", null);
+                    req.content(), "你好", info);
         }
 
         @Override
@@ -467,6 +484,7 @@ class ChatControllerStreamTerminalTest {
         final List<String> events;
         int cancelCalls;
         String lastCancelTraceId;
+        AgentRunRequestDTO lastRequest;
         RuntimeException cancelThrows;
         boolean emitDone;
         boolean returnCancelledHandle;
@@ -478,6 +496,7 @@ class ChatControllerStreamTerminalTest {
         @Override
         public StreamCancelHandle run(AgentRunRequestDTO request,
                 java.util.function.Consumer<AgentStreamEvent> onEvent) {
+            lastRequest = request;
             if (emitDone) {
                 // 真推一帧 done → 走到 switch 的 DONE 分支 → 那里调 safeFinish
                 onEvent.accept(new AgentStreamEvent(SseEventType.DONE, Map.of("message", "ok")));

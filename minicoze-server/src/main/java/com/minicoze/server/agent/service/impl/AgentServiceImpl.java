@@ -194,7 +194,8 @@ public class AgentServiceImpl implements AgentService {
                 draft.getTemperature(),
                 draft.getTopP(),
                 draft.getMaxTokens(),
-                draft.getHistoryTurns());
+                draft.getHistoryTurns(),
+                draft.getToolCallLimit());
     }
 
     @Override
@@ -217,6 +218,7 @@ public class AgentServiceImpl implements AgentService {
         draft.setTopP(request.topP());
         draft.setMaxTokens(request.maxTokens());
         draft.setHistoryTurns(request.historyTurns());
+        draft.setToolCallLimit(request.toolCallLimit());
         agentVersionMapper.updateById(draft);
         if (agentMapper.bumpRevision(userId, agentId, request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
         return new SaveDraftVO(agentId.toString(), draft.getId().toString(), Long.toString(request.revision() + 1));
@@ -249,6 +251,7 @@ public class AgentServiceImpl implements AgentService {
         draft.setTopP(request.topP());
         draft.setMaxTokens(request.maxTokens());
         draft.setHistoryTurns(request.historyTurns());
+        draft.setToolCallLimit(request.toolCallLimit());
         agentVersionMapper.updateById(draft);
         // 基础信息更新和草稿保存共用一次版本递增，避免前端在两个接口之间丢失 revision。
         // updateBasics 已递增 revision，因此这里不再调用 bumpRevision。
@@ -261,7 +264,7 @@ public class AgentServiceImpl implements AgentService {
                 draft.getSystemPrompt(), draft.getWelcomeMessage(),
                 draft.getModelConfigId() == null ? null : draft.getModelConfigId().toString(),
                 draft.getModelProvider(), draft.getModelName(), draft.getTemperature(), draft.getTopP(),
-                draft.getMaxTokens(), draft.getHistoryTurns());
+                draft.getMaxTokens(), draft.getHistoryTurns(), draft.getToolCallLimit());
         return new AgentConfigurationVO(toDetail(latest), latestDraft);
     }
 
@@ -430,7 +433,7 @@ public class AgentServiceImpl implements AgentService {
                     version.getSystemPrompt(),
                     version.getModelConfigId() == null ? null : version.getModelConfigId().toString(),
                     version.getModelProvider(), version.getModelName(),
-                    version.getTemperature(), version.getTopP(), version.getMaxTokens(), version.getHistoryTurns(),
+                    version.getTemperature(), version.getTopP(), version.getMaxTokens(), version.getHistoryTurns(), version.getToolCallLimit(),
                     workflows.join(), kbs.join(), plugins.join());
         } catch (RuntimeException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "查询 Agent 运行配置失败");
@@ -487,6 +490,7 @@ public class AgentServiceImpl implements AgentService {
         published.setTopP(draft.getTopP());
         published.setMaxTokens(draft.getMaxTokens());
         published.setHistoryTurns(draft.getHistoryTurns());
+        published.setToolCallLimit(draft.getToolCallLimit());
         published.setCreatedBy(userId); published.setPublishedAt(publishedAt); agentVersionMapper.insert(published);
         Map<String, Object> config = new LinkedHashMap<>();
         config.put("systemPrompt", published.getSystemPrompt());
@@ -498,6 +502,7 @@ public class AgentServiceImpl implements AgentService {
         config.put("topP", published.getTopP());
         config.put("maxTokens", published.getMaxTokens());
         config.put("historyTurns", published.getHistoryTurns());
+        config.put("toolCallLimit", published.getToolCallLimit());
         AgentConfigSnapshotEntity snapshot = new AgentConfigSnapshotEntity();
         snapshot.setAgentId(agentId);
         snapshot.setAgentVersionId(published.getId());

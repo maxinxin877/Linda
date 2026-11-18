@@ -133,7 +133,9 @@ export default function AgentEditPage() {
           temperature: d.temperature ?? 0.7,
           topP: d.topP ?? 1,
           maxTokens: d.maxTokens ?? 1024,
-          historyTurns: d.historyTurns ?? 10
+          historyTurns: d.historyTurns ?? 10,
+          // 未单独配置时展示运行时默认值，避免刷新后输入框看起来像丢失配置。
+          toolCallLimit: d.toolCallLimit ?? 3
         });
         void loadResourceNames()
           .catch(() => message.error('资源名称加载失败，请刷新后重试'));
@@ -197,7 +199,8 @@ export default function AgentEditPage() {
         temperature: values.temperature,
         topP: values.topP,
         maxTokens: values.maxTokens,
-        historyTurns: values.historyTurns
+        historyTurns: values.historyTurns,
+        toolCallLimit: values.toolCallLimit
       });
       setAgent(result.agent);
       setPreviewReady(true);
@@ -508,6 +511,7 @@ export default function AgentEditPage() {
                   <Row gutter={12} className="model-output-grid">
                     <Col span={12}><Form.Item name="maxTokens" label={<span>最大 Token <Tooltip title="输出长度上限"><QuestionCircleOutlined /></Tooltip></span>} extra="输出长度上限"><InputNumber min={1} style={{ width: '100%' }} /></Form.Item></Col>
                     <Col span={12}><Form.Item name="historyTurns" label={<span>历史轮数 <Tooltip title="多轮对话上下文"><QuestionCircleOutlined /></Tooltip></span>} extra="多轮对话上下文"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item></Col>
+                    <Col span={12}><Form.Item name="toolCallLimit" label={<span>工具调用轮数上限 <Tooltip title="实测每轮工具调用约增加 2～4 秒耗时和约 3000 个输入 Token；实际开销会随模型和工具变化。轮数越多，回答可能更完整，但耗时与费用也越高。"><QuestionCircleOutlined /></Tooltip></span>} extra="留空使用默认值 3；范围 1～10"><InputNumber min={1} max={10} style={{ width: '100%' }} /></Form.Item></Col>
                   </Row>
                 </section>
               </Card>
