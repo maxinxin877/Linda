@@ -293,6 +293,110 @@ def test_openai_frame_unchanged():
 
 
 # ----------------------------------------------------------------------
+# OpenAI 工具调用分片：嵌套 → 平铺
+#
+# 这一组是 2026-11-18 故障的回归测试。故障原因：5a68724（Anthropic 接入）
+# 把 llm.py 里读 name/arguments 的位置从 item["function"]["name"] 改成了
+# item["name"]，而 protocols.py 的 openai 分支**没有**做对应的归一化。
+# 于是 name 恒为空串，模型返回的每次工具调用都被判成「未注册的工具」。
+#
+# 上面的 test_openai_frame_unchanged 只覆盖了 content / reasoning，
+# 恰好漏掉 tool_calls —— 所以那次改动带着 178 个测试全绿上了线，
+# 直到真正调用工具时才炸。
+# ----------------------------------------------------------------------
+
+def test_openai_tool_call_frame_is_flattened():
+    """OpenAI 原始分片是嵌套的，解析后必须是平铺结构。
+
+    上游形状：
+        {"index":0,"id":"c1","function":{"name":"...","arguments":"..."}}
+    llm.py 读的形状：
+        {"index":0,"id":"c1","name":"...","arguments":"..."}
+
+    这两者之间必须有人做转换，否则 name 永远是空串。
+    """
+    kind, value = protocols.parse_frame(
+        {"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "call_abc", "type": "function",
+             "function": {"name": "weather__get_weather",
+                          "arguments": '{"city":"北京"}'}},
+        ]}}]},
+        "openai",
+    )
+
+    assert kind == "tool_call"
+    # 核心断言：name 不能是空串。
+    #    故障期间这里恒为 ""，正是「未注册的工具: 」的来源。
+    assert value[0]["name"] == "weather__get_weather"
+    assert value[0]["arguments"] == '{"city":"北京"}'
+    assert value[0]["id"] == "call_abc"
+    assert value[0]["index"] == 0
+
+
+def test_openai_tool_call_partial_fragments_keep_index():
+    """流式下 name/arguments 分多帧到达，每帧都要带 index 才能归并。"""
+    kind1, v1 = protocols.parse_frame(
+        {"choices": [{"delta": {"tool_calls": [
+            {"index": 1, "id": "c9",
+             "function": {"name": "search__", "arguments": ""}}]}}]},
+        "openai")
+    kind2, v2 = protocols.parse_frame(
+        {"choices": [{"delta": {"tool_calls": [
+            {"index": 1, "function": {"name": "web_search",
+                                      "arguments": '{"q":'}}]}}]},
+        "openai")
+
+    assert kind1 == kind2 == "tool_call"
+    # 同一个 index 才能拼回一次调用；丢了 index 会把两次调用混在一起
+    assert v1[0]["index"] == v2[0]["index"] == 1
+    assert v1[0]["name"] == "search__"
+    assert v2[0]["name"] == "web_search"
+
+
+def test_openai_tool_call_tolerates_already_flat_shape():
+    """上游若已给平铺结构，也不能解析成空名。
+
+    双保险：嵌套与平铺两种形态都要能取到 name。
+    """
+    kind, value = protocols.parse_frame(
+        {"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "c1", "name": "math_calculator__calculator",
+             "arguments": "{}"},
+        ]}}]},
+        "openai",
+    )
+
+    assert kind == "tool_call"
+    assert value[0]["name"] == "math_calculator__calculator"
+
+
+def test_normalized_tool_calls_survive_llm_client_conversion():
+    """端到端形状校验：protocols 产出的字段，llm.py 必须能直接读。
+
+    这条测的是两个模块之间的**契约**，而不是任一模块自身。
+    故障的成因正是「protocols 产出的形状」与「llm.py 期望的形状」不一致，
+    而两边各自的测试都是绿的。
+    """
+    from app.client.llm import LlmClient
+
+    _, value = protocols.parse_frame(
+        {"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "c1",
+             "function": {"name": "system__get_current_time", "arguments": "{}"}},
+        ]}}]},
+        "openai",
+    )
+
+    deltas = LlmClient._to_tool_call_deltas(value)
+
+    assert len(deltas) == 1
+    assert deltas[0].name == "system__get_current_time"
+    assert deltas[0].arguments == "{}"
+    assert deltas[0].parsed_arguments() == {}
+
+
+
+# ----------------------------------------------------------------------
 # usage
 # ----------------------------------------------------------------------
 

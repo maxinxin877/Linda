@@ -80,20 +80,24 @@ public class PluginServiceImpl implements PluginService {
     /**
      * 内置工具白名单，比对的是 {@code plugin_tool.code}（裸 tool.code）。
      *
-     * 命名约定（与核心 F 对齐）：plugin.code 不含双下划线，tool.code 保持原样。
-     * 内置插件的 tool.code 就是 http__request / math__calculator，自身带下划线是允许的，
-     * 所以这里必须写双下划线版本 —— 写成 plugin.code 的值会让真正的内置工具
-     * 被判成「非内置自定义工具」而拒绝创建。
+     * 命名约定（docs/46 终版，2026-11-18 落地）：
+     * plugin.code 与 tool.code **都不含双下划线**，完整工具名由核心 E 拼成
+     * {@code plugin.code + "__" + tool.code}，因此工具名里 plugin.code 只出现一次。
+     *
+     * 这里必须写裸 tool.code。曾经写的是 {@code weather__get_weather} 这种
+     *    「看着像完整名」的形态（因为当时 tool.code 恰好长这样），于是完整名被拼成
+     *    {@code weather__weather__get_weather} —— 模型面对重复前缀会返回空的
+     *    function.name，Python 侧报「未注册的工具」（2026-11-18 实测 24 次全失败）。
      *
      * 见 PluginInvocationWriteOrderTest#builtInWhitelistMatchesRealToolCodes。
      */
     private static final List<String> BUILT_IN_TOOLS = Arrays.asList(
-            "system__get_current_time",
-            "system__echo_text",
-            "weather__get_weather",
-            "search__web_search",
-            "http__request",
-            "math__calculator"
+            "get_current_time",
+            "echo_text",
+            "get_weather",
+            "web_search",
+            "request",
+            "calculator"
     );
 
     /**

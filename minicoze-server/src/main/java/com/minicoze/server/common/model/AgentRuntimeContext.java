@@ -96,13 +96,16 @@ public record AgentRuntimeContext(
      *              两类工具都必须带，缺了 Python 直接报错不猜。
      * @param pluginCode 插件工具的 plugin.code，仅插件填，工作流为 null。
      *              🔴 必须下发：工具名是 {@code plugin.code__tool.code} 两段拼接，
-     *              而 Python 只能按分隔符反推 {@code tool.code}。当 plugin.code 与
-     *              tool.code 相同（内置插件 http__request / math__calculator 就是），
-     *              拼出来的名字如 {@code math__calculator__math__calculator}，
-     *              按第一个 {@code __} 切会得到 {@code calculator__math__calculator}，
+     *              而 Python 只能按分隔符反推 {@code tool.code}。若 pluginCode 缺失，
+     *              只能盲切第一个 {@code __}，一旦命名形态变化就会切错，
      *              核心 F 按 (plugin_id, code) 查不到该工具 → 404，且这条失败
      *              连 plugin_invocation 都写不进去（异常早于 insert）。
      *              下发 pluginCode 后，Python 可以精确剥掉已知前缀，不依赖命名巧合。
+     *
+     *              注：V1.5.8 之后 plugin.code 与 tool.code 都不含 {@code __}，
+     *              完整名形如 {@code weather__get_weather}，盲切与精确剥离结果一致。
+     *              这个字段仍然保留 —— 数据库约束只能挡住新写入，挡不住
+     *              其它没跑迁移的环境或历史数据，精确剥离是兜底。
      */
     public record AgentTool(String name, String description, Map<String, Object> parameters,
                              Long refId, String pluginCode) {

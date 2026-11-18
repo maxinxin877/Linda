@@ -383,7 +383,7 @@ def _openai_frame(chunk: Dict[str, Any]):
         return ("reasoning", reasoning)
     tool_calls = delta.get("tool_calls")
     if tool_calls:
-        return ("tool_call", tool_calls)
+        return ("tool_call", _normalize_openai_tool_calls(tool_calls))
     finish = choice.get("finish_reason")
     if finish:
         return ("finish", finish)
@@ -391,6 +391,47 @@ def _openai_frame(chunk: Dict[str, Any]):
     if usage:
         return ("usage", usage)
     return (None, None)
+
+
+def _normalize_openai_tool_calls(raw: Any) -> List[Dict[str, Any]]:
+    """把 OpenAI 的 ``{id, function:{name, arguments}, index}`` 压平成 ``{id, name, arguments, index}``。
+
+    这一步不能省。下游 :meth:`LlmClient._to_tool_call_deltas` 读的是平铺的
+    ``item["name"]`` / ``item["arguments"]``，而 OpenAI 原始流式分片把这两项
+    放在嵌套的 ``function`` 对象里。
+
+    2026-11-18 的故障就是漏了这里：Anthropic 接入时把读取位置从
+    ``item["function"]["name"]`` 改成了 ``item["name"]``（注释里写着
+    "已归一成 {id, name} 由 protocols 完成"，但那份归一化从没实现）。
+    于是 name 恒为空串，Python 侧报「未注册的工具: 」，
+    表现为**工具调用 100% 失败**，而日志里连工具名都打不出来，
+    排查只能从「模型是不是抽风了」这个错误方向开始。
+
+    Anthropic 的 ``content_block_start`` 走的是另一条分支，它产出时
+    已经是平铺结构，不经过本函数。
+    """
+    if not isinstance(raw, list):
+        return []
+    normalized: List[Dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        # 兼容两种形态：已平铺的直接用，嵌套的从 function 里取。
+        # 双保险是有意的 —— 上游若某天改成平铺，这里不用再改一次。
+        function = item.get("function")
+        if isinstance(function, dict):
+            name = function.get("name")
+            arguments = function.get("arguments")
+        else:
+            name = item.get("name")
+            arguments = item.get("arguments")
+        normalized.append({
+            "id": item.get("id"),
+            "name": name or "",
+            "arguments": arguments or "",
+            "index": item.get("index"),
+        })
+    return normalized
 
 
 def _anthropic_frame(chunk: Dict[str, Any]):

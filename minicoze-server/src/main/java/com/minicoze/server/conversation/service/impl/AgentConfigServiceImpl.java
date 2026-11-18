@@ -419,8 +419,9 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                             ? EMPTY_PARAMETERS : t.parameters(),
                     t.pluginId(),   // refId 必填：invoke 路径要 pluginId
                     // pluginCode 也要下发：工具名是两段拼接，Python 只有拿到前缀
-                    //    才能精确剥出 tool.code。缺了它，当 plugin.code 与 tool.code
-                    //    相同时（http__request / math__calculator）会反推出错误结果。
+                    //    才能精确剥出 tool.code，不依赖「按第一个 __ 盲切」这种命名巧合。
+                    //    V1.5.8 之后两侧 code 都不含 __，盲切碰巧也对，
+                    //    但约束挡不住没跑迁移的环境，这层兜底要保留。
                     t.pluginCode()));
         }
 

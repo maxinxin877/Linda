@@ -255,8 +255,9 @@ class ToolExecutor:
         #    （Python 不查库；工具名里只有 code，没有 id）
         plugin_id = self._ref_id_of(tool_name, tool_specs, what="插件")
         # 🔴 pluginCode 同样由 Java 下发。工具名是两段拼接，
-        #    没有前缀就无法在 plugin.code == tool.code 时正确反推 tool.code，
-        #    内置的 http__request / math__calculator 正好踩中这个坑。
+        #    没有前缀就只能按第一个 __ 盲切 —— 那依赖「plugin.code 与 tool.code
+        #    都不含 __」这个命名约定，而约定只能靠数据库约束维持，
+        #    挡不住没跑迁移的环境。精确剥离是兜底，不要因为约束生效就删掉。
         spec = tool_specs.get(tool_name)
         plugin_code = getattr(spec, "plugin_code", None) if spec else None
         client = PluginClient()

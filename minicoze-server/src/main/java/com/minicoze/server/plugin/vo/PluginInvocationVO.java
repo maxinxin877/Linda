@@ -22,7 +22,7 @@ public record PluginInvocationVO(
 
         @Schema(description = "插件名；插件已被删除时为 null") String pluginName,
 
-        @Schema(description = "工具编码，形如 system__echo_text", example = "system__echo_text") String toolCode,
+        @Schema(description = "工具编码，裸 tool.code，不含插件前缀", example = "echo_text") String toolCode,
 
         @Schema(description = "调用状态，取值来自执行侧写入（小写），如 success / failed",
                 example = "success") String status,
