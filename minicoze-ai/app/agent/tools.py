@@ -19,6 +19,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from app.agent.context import prepare_chunks
 from app.agent.events import RuntimeEvent
+from app.agent.sandbox import SANDBOX_TOOL_NAME, SandboxRunner
 from app.agent.schema import AgentConfig, AgentRuntimeContext, AgentTool, SseEventType
 from app.client.llm import ToolCallDelta
 from app.knowledge import service as knowledge_service
@@ -82,6 +83,9 @@ class ToolExecutor:
         try:
             if tool_name == KNOWLEDGE_TOOL_NAME:
                 output, references = await self._run_knowledge_tool(arguments, call_id)
+            elif tool_name == SANDBOX_TOOL_NAME:
+                output = await self._run_sandbox_tool(arguments)
+                references = []
             else:
                 output = await self._run_external_tool(
                     tool_name, arguments, tool_specs, call_id)
@@ -182,6 +186,23 @@ class ToolExecutor:
                 "如需更多可缩小检索范围后再查。"
             )
         return payload, references
+
+    async def _run_sandbox_tool(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """执行代码沙箱工具（内置，直接调 E2B，不回调 Java）。
+
+        🔴 **刻意不再包 try/except**：
+        - ``execute()`` 外层已有兜底（见上面那个 except）
+        - ``SandboxRunner.run()`` 自身保证永不抛
+        三层 try 只会让失败原因难以定位，而收益为零。
+
+        与 ``_run_knowledge_tool`` 的差别是**不产出引用**：
+        沙箱执行没有「来源」概念，前端不该给它挂引用卡片。
+        """
+        code = arguments.get("code")
+        if not isinstance(code, str) or not code.strip():
+            # 抛出去由 execute() 折成 FAILED 回灌，模型看到后能自己改参数
+            raise ValueError("code 不能为空")
+        return await SandboxRunner().run(code)
 
     async def _run_external_tool(self, tool_name: str, arguments: Dict[str, Any],
                                  tool_specs: Dict[str, AgentTool],

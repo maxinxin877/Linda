@@ -38,6 +38,12 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from app.agent.context import prepare_chunks
 from app.agent.events import RuntimeEvent as RuntimeEventBase
+from app.agent.sandbox import (
+    SANDBOX_PARAMETERS,
+    SANDBOX_TOOL_DESCRIPTION,
+    SANDBOX_TOOL_NAME,
+    is_available as sandbox_is_available,
+)
 from app.agent.messages import (
     assistant_tool_call_message,
     merge_tool_calls,
@@ -556,6 +562,18 @@ class AgentRuntime:
                 },
             })
 
+        # 代码沙箱：与知识库同理是**按需暴露**的内置工具。
+        # 不露出来模型就不会去调，也就不会产生沙箱计费。
+        if self._sandbox_enabled():
+            definitions.append({
+                "type": "function",
+                "function": {
+                    "name": SANDBOX_TOOL_NAME,
+                    "description": SANDBOX_TOOL_DESCRIPTION,
+                    "parameters": SANDBOX_PARAMETERS,
+                },
+            })
+
         return definitions
 
     def _knowledge_description(self) -> str:
@@ -606,6 +624,25 @@ class AgentRuntime:
         if isinstance(kb_ids, (list, tuple)):
             return len(kb_ids) > 0
         return bool(extra.get("knowledgeEnabled"))
+
+    def _sandbox_enabled(self) -> bool:
+        """该 Agent 是否可以用代码沙箱。
+
+        🔴 **三重闸门缺一不可**：
+        - ``settings.e2b_enabled``：服务级总闸，默认关闭
+        - ``settings.e2b_api_key`` 非空：没 Key 调不通，露给模型只会每次都失败
+        - SDK 已安装：容器里可能没装 ``e2b-code-interpreter``，
+          露出来会变成「每次都报未安装」的噪音
+
+        todo Agent 级开关（docs/73 第七章，归 agent 模块）：落地后这里应改为
+        先读 ``extra.codeInterpreterEnabled``，显式 False 能压掉服务级总闸。
+        现在只有服务级，意味着**打开后全平台所有 Agent 都能跑代码**。
+        """
+        if not settings.e2b_enabled:
+            return False
+        if not settings.e2b_api_key:
+            return False
+        return sandbox_is_available()
 
     def _prefetch_enabled(self) -> bool:
         """是否开启预检索。
