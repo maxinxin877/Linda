@@ -102,7 +102,6 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                    COUNT(*) FILTER (WHERE status = 'RUNNING') AS runningCount,
                    COALESCE(SUM(total_tokens), 0) AS totalTokens,
                    COALESCE(ROUND(AVG(total_tokens)), 0) AS avgTokens,
-                   COALESCE(ROUND(AVG(first_token_ms)), 0) AS avgFirstTokenMs,
                    COALESCE(ROUND(AVG(duration_ms)), 0) AS avgDurationMs,
                    COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY duration_ms), 0) AS p50DurationMs,
                    COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY duration_ms), 0) AS p95DurationMs

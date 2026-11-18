@@ -20,7 +20,6 @@ public class TraceStatsRow {
     private Long runningCount;
     private Long totalTokens;
     private Long avgTokens;
-    private Long avgFirstTokenMs;
     private Long avgDurationMs;
     private Double p50DurationMs;
     private Double p95DurationMs;
@@ -79,14 +78,6 @@ public class TraceStatsRow {
 
     public void setAvgTokens(Long avgTokens) {
         this.avgTokens = avgTokens;
-    }
-
-    public Long getAvgFirstTokenMs() {
-        return avgFirstTokenMs;
-    }
-
-    public void setAvgFirstTokenMs(Long avgFirstTokenMs) {
-        this.avgFirstTokenMs = avgFirstTokenMs;
     }
 
     public Long getAvgDurationMs() {

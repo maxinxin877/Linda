@@ -231,6 +231,29 @@ export default function TraceDetailPage() {
               )}
             </div>
             <div className="trace-head__secondary">
+              {/*
+                prepare 耗时：请求线程内落库 + 持会话行锁的时间。
+                它在首响应之前，是「用户点击到前端收到 start 帧」这段空白期。
+                只在有值时显示 —— 历史数据没测过，满屏破折号是噪音。
+              */}
+              {trace.prepareCostMs != null && (
+                <div className="trace-head__metric"
+                     title="请求线程内落库并持有会话行锁的时间，发生在首响应之前">
+                  <b>{formatDuration(trace.prepareCostMs)}</b>
+                  <span>准备</span>
+                </div>
+              )}
+              {/*
+                压缩耗时：0 表示本轮未触发压缩。显式显示 0，
+                与「历史数据没测过」的 null 区分开。
+              */}
+              {trace.compressCostMs != null && trace.compressCostMs > 0 && (
+                <div className="trace-head__metric"
+                     title="上下文压缩耗时：压缩要额外调一次模型，直接计入首响应之前">
+                  <b>{formatDuration(trace.compressCostMs)}</b>
+                  <span>压缩</span>
+                </div>
+              )}
               <div className="trace-head__metric">
                 <b>{formatCount(trace.llmCallCount)}</b>
                 <span>次模型</span>

@@ -176,7 +176,6 @@ export interface TraceStats {
   successRate: number | null;
   totalTokens: string;
   avgTokens: string | null;
-  avgFirstTokenMs: string | null;
   avgDurationMs: string | null;
   p50DurationMs: string | null;
   p95DurationMs: string | null;
