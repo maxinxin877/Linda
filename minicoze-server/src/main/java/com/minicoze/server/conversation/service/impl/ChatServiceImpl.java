@@ -1,6 +1,7 @@
 package com.minicoze.server.conversation.service.impl;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -18,12 +19,16 @@ import com.minicoze.server.common.constant.TraceSource;
 import com.minicoze.server.common.constant.TraceStatus;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.file.entity.FileEntity;
+import com.minicoze.server.file.service.FileService;
 import com.minicoze.server.common.model.agent.AgentInfo;
 import com.minicoze.server.common.model.agent.AgentMetaBundle;
 import com.minicoze.server.conversation.dto.ChatRequestDTO;
 import com.minicoze.server.conversation.entity.AgentTraceEntity;
+import com.minicoze.server.conversation.entity.MessageAttachmentEntity;
 import com.minicoze.server.conversation.entity.ConversationEntity;
 import com.minicoze.server.conversation.entity.MessageEntity;
+import com.minicoze.server.conversation.mapper.MessageAttachmentMapper;
 import com.minicoze.server.conversation.service.AgentConfigService;
 import com.minicoze.server.conversation.service.AgentInfoProvider;
 import com.minicoze.server.conversation.service.AgentRunSummary;
@@ -55,11 +60,26 @@ public class ChatServiceImpl implements ChatService {
      */
     private static final int STREAM_TIMEOUT_SECONDS = 300;
 
+    /** 附件类型，与 message_attachment.kind 的 CHECK 约束取值一致 */
+    private static final String KIND_IMAGE = "IMAGE";
+    private static final String KIND_DOCUMENT = "DOCUMENT";
+
     private final ConversationService conversationService;
     private final MessageService messageService;
     private final SeqAllocatorService seqAllocator;
     private final TraceService traceService;
     private final AgentConfigService agentConfigService;
+
+    /** 附件记录。与 message 同事务写入，见 prepare() */
+    private final MessageAttachmentMapper messageAttachmentMapper;
+
+    /**
+     * 文件服务（file 模块）。
+     *
+     * 跨模块只注入 Service 接口，不注入 FileMapper：本模块不该知道
+     * sys_file 的表结构，也不该绕过它自己做可见性判断。
+     */
+    private final FileService fileService;
 
     /** Agent 配置提供者（核心 A 实现）。用 ObjectProvider：核心 A 未接入时应用仍要能启动 */
     private final ObjectProvider<AgentInfoProvider> agentInfoProvider;
@@ -69,12 +89,16 @@ public class ChatServiceImpl implements ChatService {
                            SeqAllocatorService seqAllocator,
                            TraceService traceService,
                            AgentConfigService agentConfigService,
+                           MessageAttachmentMapper messageAttachmentMapper,
+                           FileService fileService,
                            ObjectProvider<AgentInfoProvider> agentInfoProvider) {
         this.conversationService = conversationService;
         this.messageService = messageService;
         this.seqAllocator = seqAllocator;
         this.traceService = traceService;
         this.agentConfigService = agentConfigService;
+        this.messageAttachmentMapper = messageAttachmentMapper;
+        this.fileService = fileService;
         this.agentInfoProvider = agentInfoProvider;
     }
 
@@ -157,6 +181,22 @@ public class ChatServiceImpl implements ChatService {
         int userSeq = seqs.get(0);
         int assistantSeq = seqs.get(1);
 
+        /*
+          附件先校验并预取，再落 userMsg。
+
+          顺序不能反：如果先 insert(userMsg) 再校验附件，那么附件 id 非法
+          或不属于当前用户时会「已经写了一条消息然后才报错」。虽然 prepare
+          有事务能回滚，但把校验放在任何写操作之前是更稳的做法 —— 不依赖
+          事务边界，也不给「万一事务配置被改」留隐患。
+
+          预取 FileEntity 而不是只校验 id：后面构造附件记录要 file 的
+          fileName / mimeType，同一份数据不查两遍。
+        */
+
+        List<FileEntity> attachmentFiles = hasAttachment
+                ? resolveAttachmentFiles(req.attachmentIds(), userId)
+                : List.of();
+
         MessageEntity userMsg = new MessageEntity();
         userMsg.setId(Ids.nextId());
         userMsg.setConversationId(conversationId);
@@ -168,6 +208,14 @@ public class ChatServiceImpl implements ChatService {
         userMsg.setTraceId(traceId);
         userMsg.setSeq(userSeq);
         messageService.insert(userMsg);
+
+        // 附件记录与 message 同事务写入：要么都有、要么都没有。
+        // 附件文件已经在前面校验并预取过，这里只做组装与落库。
+        for (MessageAttachmentEntity att : buildAttachments(
+                attachmentFiles, userMsg.getId(), conversationId)) {
+            messageAttachmentMapper.insert(att);
+        }
+
 
         // assistant 占位必须【立即落库】：前端中途刷新也能看到气泡（status=STREAMING）
         MessageEntity assistMsg = new MessageEntity();
@@ -333,5 +381,70 @@ public class ChatServiceImpl implements ChatService {
         }
         // 走到这里说明本轮只有附件（prepare 已保证 content 与附件至少一个非空）
         return "附件对话";
+    }
+
+    /**
+     * 校验附件 id 并预取文件记录。
+     *
+     * 为什么单独拆出来、在写任何数据之前调用：附件 id 非法或不属于当前用户时
+     * 必须**在落 message 之前**就报错。如果先写消息再校验，虽然 prepare 有事务
+     * 能回滚，但那是依赖事务配置；把校验前置后，这个正确性不再取决于「事务注释
+     * 有没有被人改掉」。
+     *
+     * 顺带把 FileEntity 取出来：后面构造附件记录要用 fileName / mimeType，
+     * 同一份数据不查两遍。
+     *
+     * @return 与 rawIds 顺序一致的 FileEntity 列表
+     */
+    private List<FileEntity> resolveAttachmentFiles(List<String> rawIds, Long userId) {
+        List<FileEntity> files = new ArrayList<>(rawIds.size());
+        for (String raw : rawIds) {
+            Long fileId;
+            try {
+                // 浏览器出入参统一用字符串：雪花 id 超过 2^53，走 JSON number 会丢精度
+                fileId = Long.parseLong(raw);
+            } catch (NumberFormatException ex) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "附件 id 非法：" + raw);
+            }
+
+            FileEntity file = fileService.findVisible(fileId, userId);
+            if (file == null) {
+                // 「不存在」与「无权访问」合并为同一个错误，不泄露文件归属
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "附件不存在或无权访问");
+            }
+            files.add(file);
+        }
+        return files;
+    }
+
+    /**
+     * 由已校验的文件记录构造附件行。
+     *
+     * kind 由 sys_file.mime_type 判定而不是扩展名：扩展名可伪造
+     * （把 .exe 改名成 .png 是常见绕过手法），mime 是上传时服务端写入的。
+     */
+    private List<MessageAttachmentEntity> buildAttachments(
+            List<FileEntity> files, Long messageId, Long conversationId) {
+        List<MessageAttachmentEntity> result = new ArrayList<>(files.size());
+        LocalDateTime now = LocalDateTime.now();
+        for (FileEntity file : files) {
+            MessageAttachmentEntity att = new MessageAttachmentEntity();
+            att.setId(Ids.nextId());
+            att.setMessageId(messageId);
+            att.setConversationId(conversationId);
+            att.setFileId(file.getId());
+            att.setFileName(file.getFileName());
+            att.setKind(isImageMime(file.getMimeType()) ? KIND_IMAGE : KIND_DOCUMENT);
+            // 视觉描述由组装上下文阶段回填（那里不在事务内，可以等网络）
+            att.setVisionSummary(null);
+            att.setVisionFailed(false);
+            att.setCreatedAt(now);
+            result.add(att);
+        }
+        return result;
+    }
+
+    private boolean isImageMime(String mimeType) {
+        return mimeType != null && mimeType.toLowerCase().startsWith("image/");
     }
 }

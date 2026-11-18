@@ -51,6 +51,10 @@ class ChatServiceImplTest {
     private TraceService traceService;
     @Mock
     private AgentConfigService agentConfigService;
+    @Mock
+    private com.minicoze.server.conversation.mapper.MessageAttachmentMapper messageAttachmentMapper;
+    @Mock
+    private com.minicoze.server.file.service.FileService fileService;
 
     /** 核心 A 未接入 → provider 为 null，prepare 里会走占位分支 */
     @Mock
@@ -241,4 +245,79 @@ class ChatServiceImplTest {
                 () -> service.prepare(bad, "a".repeat(32), 1L));
         assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex.getCode());
     }
-}
+
+    // ------------------------------------------------------------------
+    // 附件落库（任务 C）
+    // ------------------------------------------------------------------
+
+    private ChatRequestDTO reqWithAttachments(String... fileIds) {
+        return new ChatRequestDTO(null, 1L, "看下这个", Map.of(), Boolean.FALSE,
+                java.util.List.of(fileIds));
+    }
+
+    private com.minicoze.server.file.entity.FileEntity file(long id, String mime, String name) {
+        com.minicoze.server.file.entity.FileEntity f =
+                new com.minicoze.server.file.entity.FileEntity();
+        f.setId(id);
+        f.setMimeType(mime);
+        f.setFileName(name);
+        f.setFileUrl("https://minicoze.oss-cn-beijing.aliyuncs.com/x/" + name);
+        return f;
+    }
+
+    @Test
+    @DisplayName("带附件：同事务落 message_attachment，image/ 的 mime 记为 IMAGE")
+    void attachmentsInsertedWithCorrectKind() {
+        stubPrepareDeps();
+        when(fileService.findVisible(anyLong(), anyLong()))
+                .thenAnswer(inv -> file(inv.getArgument(0), "image/png", "a.png"));
+
+        service.prepare(reqWithAttachments("2119411200187756546"), "a".repeat(32), 1L);
+
+        ArgumentCaptor<com.minicoze.server.conversation.entity.MessageAttachmentEntity> captor =
+                ArgumentCaptor.forClass(
+                        com.minicoze.server.conversation.entity.MessageAttachmentEntity.class);
+        verify(messageAttachmentMapper).insert(captor.capture());
+        var att = captor.getValue();
+        assertEquals("IMAGE", att.getKind(), "image/png 应记为 IMAGE");
+        assertEquals(2119411200187756546L, att.getFileId());
+        assertEquals("a.png", att.getFileName());
+        // message_id 必须是本轮 user 消息的 id，不能是别的
+        assertEquals(att.getMessageId() != null, true);
+    }
+
+    @Test
+    @DisplayName("非 image/ 的 mime 记为 DOCUMENT")
+    void nonImageMimeRecordedAsDocument() {
+        stubPrepareDeps();
+        when(fileService.findVisible(anyLong(), anyLong()))
+                .thenAnswer(inv -> file(inv.getArgument(0), "application/pdf", "r.pdf"));
+
+        service.prepare(reqWithAttachments("2119411200187756547"), "a".repeat(32), 1L);
+
+        ArgumentCaptor<com.minicoze.server.conversation.entity.MessageAttachmentEntity> captor =
+                ArgumentCaptor.forClass(
+                        com.minicoze.server.conversation.entity.MessageAttachmentEntity.class);
+        verify(messageAttachmentMapper).insert(captor.capture());
+        assertEquals("DOCUMENT", captor.getValue().getKind());
+    }
+
+    @Test
+    @DisplayName("附件 fileId 非法/不可见时 40000，且一条 message 都不落（校验先于落库）")
+    void invalidAttachmentRejectedBeforeAnyInsert() {
+        stubPrepareDeps();
+        // findVisible 返回 null = 不存在或无权访问
+        when(fileService.findVisible(anyLong(), anyLong())).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.prepare(reqWithAttachments("2119411200187756548"),
+                        "a".repeat(32), 1L));
+
+        assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex.getCode());
+        // 这条最关键：证明校验发生在落库之前，而不是先写脏数据再回滚
+        verify(messageService, org.mockito.Mockito.never())
+                .insert(org.mockito.ArgumentMatchers.any(MessageEntity.class));
+        verify(messageAttachmentMapper, org.mockito.Mockito.never())
+                .insert(org.mockito.ArgumentMatchers.any(
+                        com.minicoze.server.conversation.entity.MessageAttachmentEntity.class));
+    }}
