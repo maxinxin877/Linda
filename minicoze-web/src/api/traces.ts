@@ -50,8 +50,25 @@ export interface TraceItem {
    * 历史数据为 null（当时未记录）。
    */
   finishReason: string | null;
-  /** 首 token 耗时（整数毫秒）；未产出 token 时为 null */
+  /**
+   * 首 token 耗时（整数毫秒）；未产出 token 时为 null。
+   *
+   * 语义是「第一个正文 token」，**不含思维链**。推理模型思考数秒才出正文时
+   * 这里会显示很大的值，但用户其实早就在看思考过程了。
+   * 判断「用户多久看到反应」请看 firstReasoningMs。
+   */
   firstTokenMs: number | null;
+  /**
+   * 首响应耗时（整数毫秒）：第一个任意 token（含思维链）。
+   *
+   * 这是用户真正感知到的「屏幕开始有反应」。非推理模型下与 firstTokenMs 相等；
+   * 历史数据为 null（该指标 2026-11-18 才加）。
+   */
+  firstReasoningMs: number | null;
+  /** prepare 阶段耗时（整数毫秒）：请求线程内落库 + 持行锁的时间，在首字指标之前 */
+  prepareCostMs: number | null;
+  /** 上下文压缩耗时（整数毫秒）；0 表示未触发压缩，null 表示历史数据未测量 */
+  compressCostMs: number | null;
   /** 总耗时（整数毫秒）；RUNNING 时为 null */
   durationMs: number | null;
   errorCode: string | null;

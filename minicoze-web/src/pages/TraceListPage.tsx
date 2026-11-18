@@ -218,11 +218,15 @@ export default function TraceListPage() {
         return (
           <Tooltip
             title={
-              row.firstTokenMs != null
-                ? `首 token ${formatDuration(row.firstTokenMs)}${
-                    v ? `（占 ${Math.round((row.firstTokenMs / v) * 100)}%）` : ''
-                  }`
-                : '未产出 token'
+              row.firstReasoningMs != null
+                ? `首响应 ${formatDuration(row.firstReasoningMs)}${
+                    v ? `（占 ${Math.round((row.firstReasoningMs / v) * 100)}%）` : ''
+                  }｜首答案 ${formatDuration(row.firstTokenMs)}`
+                : row.firstTokenMs != null
+                  ? `首答案 ${formatDuration(row.firstTokenMs)}${
+                      v ? `（占 ${Math.round((row.firstTokenMs / v) * 100)}%）` : ''
+                    }（历史数据无首响应指标）`
+                  : '未产出 token'
             }
           >
             <span className="trace-dur">
