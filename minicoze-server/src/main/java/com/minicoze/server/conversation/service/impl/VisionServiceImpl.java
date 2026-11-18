@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.common.http.ChatEndpoints;
+import com.minicoze.server.conversation.service.VisionContext;
 import com.minicoze.server.conversation.service.VisionService;
 
 import org.springframework.http.MediaType;
@@ -23,21 +24,23 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 /**
- * 视觉理解：直连智谱 GLM-4.6V-FlashX 把图片转成文字描述。
+ * 视觉理解：把一张图片转成文字描述。
  *
- * 选型依据（2026-11-15 实测）：免费的 GLM-4.6V-Flash 在高峰期持续返回
- * 1305「访问量过大」，连续 4 次全部失败；同一时间免费文本模型也如此。
- * 用户白天传图正好撞高峰，生产环境不能依赖免费档，故用 FlashX
- * （输入 0.15 元/M，实测一张 400x200 图片仅 117 prompt tokens，单张约 0.0001 元）。
+ * 为什么改名为 VisionServiceImpl（原 GlmVisionServiceImpl）：凭据改为按 Agent
+ * 从 model_config 取之后，本类可以服务任何 OpenAI 兼容或 Anthropic 协议的
+ * 视觉模型，不再只服务智谱。类名带厂商会误导后来人以为它写死了。
  *
- * 🔴 失败一律返回 null，绝不抛异常：
+ * 选型背景（2026-11-15 实测）：免费的 GLM-4.6V-Flash 在高峰期持续返回
+ * 1305「访问量过大」，连续 4 次全部失败。生产环境不能依赖免费档。
+ *
+ * 失败一律返回 null，绝不抛异常：
  * 视觉理解是增强能力，它挂了应该是「模型看不到图」，而不是「整轮对话失败」。
  * 与 ContextCompressionService 同一口径。
  */
 @Service
-public class GlmVisionServiceImpl implements VisionService {
+public class VisionServiceImpl implements VisionService {
 
-    private static final Logger log = LoggerFactory.getLogger(GlmVisionServiceImpl.class);
+    private static final Logger log = LoggerFactory.getLogger(VisionServiceImpl.class);
 
     /** 图片字节上限。base64 后体积膨胀约 33%，太大既慢又容易被上游拒绝 */
     private static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -50,37 +53,23 @@ public class GlmVisionServiceImpl implements VisionService {
             "请客观、完整地描述这张图片的内容。若图片包含文字（截图、表格、报错信息等），"
                     + "请原样准确转写出来。只输出描述本身，不要任何前缀或解释。";
 
-    private final String apiKey;
-    private final String baseUrl;
-    private final String model;
-    /**
-     * 接入协议。null 按 openai 处理。
-     *
-     * 视觉模型同样可能是 anthropic 协议的（Anthropic Messages 支持 image 块），
-     * 所以端点、鉴权头、请求体结构三处都要按协议区分。
-     */
-    private final String protocol;
     private final long timeoutMs;
     private final RestClient restClient;
 
     /**
      * 生产用主构造器。
      *
+     * 凭据（baseUrl / apiKey / model / protocol）不再从这里注入：它们按 Agent
+     * 从 model_config 取，由调用方通过 {@link VisionContext} 传进来。
+     * 这个类因此是无状态的，可以安全地被所有 Agent 共用。
+     *
      * 必须显式标 {@code @Autowired}：类里还有一个供测试注入 RestClient 的次级构造器，
      * 两个构造器共存时 Spring 无法自行判断用哪个，会退回寻找无参构造器并报
-     * "No default constructor found"，整个上下文起不来。
+     * "No default constructor found"，整个上下文起不来（实测踩过，
+     * 1053 个测试里 60 个报这个错）。
      */
     @Autowired
-    public GlmVisionServiceImpl(
-            @Value("${minicoze.vision.api-key:}") String apiKey,
-            @Value("${minicoze.vision.base-url:https://open.bigmodel.cn/api/paas/v4}") String baseUrl,
-            @Value("${minicoze.vision.model:glm-4.6v-flashx}") String model,
-            @Value("${minicoze.vision.protocol:openai}") String protocol,
-            @Value("${minicoze.vision.timeout-ms:15000}") long timeoutMs) {
-        this.apiKey = apiKey;
-        this.baseUrl = baseUrl == null ? "" : baseUrl.replaceAll("/+$", "");
-        this.model = model;
-        this.protocol = protocol;
+    public VisionServiceImpl(@Value("${minicoze.vision.timeout-ms:15000}") long timeoutMs) {
         this.timeoutMs = timeoutMs;
 
         /*
@@ -92,11 +81,7 @@ public class GlmVisionServiceImpl implements VisionService {
         factory.setReadTimeout(Duration.ofMillis(timeoutMs));
         this.restClient = RestClient.builder().requestFactory(factory).build();
 
-        if (this.apiKey == null || this.apiKey.isBlank()) {
-            log.warn("[vision] 未配置 minicoze.vision.api-key，图片理解能力不可用（上传图片不会被理解）");
-        } else {
-            log.info("[vision] 已启用 model={} baseUrl={} timeout={}ms", this.model, this.baseUrl, timeoutMs);
-        }
+        log.info("[vision] 已初始化 timeout={}ms（凭据按 Agent 从 model_config 取）", timeoutMs);
     }
 
     /**
@@ -106,24 +91,23 @@ public class GlmVisionServiceImpl implements VisionService {
      * 做成 @Bean 会让「超时随配置变」这件事散到配置类里，反而不直观。
      * 用一个只给测试用的次级构造器，生产路径与原来完全一致。
      */
-    GlmVisionServiceImpl(String apiKey, String baseUrl, String model,
-                         String protocol, RestClient restClient) {
-        this.apiKey = apiKey;
-        this.baseUrl = baseUrl == null ? "" : baseUrl.replaceAll("/+$", "");
-        this.model = model;
-        this.protocol = protocol;
+    VisionServiceImpl(RestClient restClient) {
         this.timeoutMs = 15000L;
         this.restClient = restClient;
     }
 
     @Override
-    public boolean available() {
-        return apiKey != null && !apiKey.isBlank() && !baseUrl.isBlank();
+    public boolean available(VisionContext ctx) {
+        return ctx != null
+                && ctx.baseUrl() != null && !ctx.baseUrl().isBlank()
+                && ctx.apiKey() != null && !ctx.apiKey().isBlank()
+                && ctx.model() != null && !ctx.model().isBlank();
     }
 
     @Override
-    public String describe(byte[] imageBytes, String mimeType, String traceId) {
-        if (!available()) {
+    public String describe(VisionContext ctx, byte[] imageBytes, String mimeType, String traceId) {
+        if (!available(ctx)) {
+            // 没绑视觉模型 / 模型被停用：不是错误，是该 Agent 不支持读图
             return null;
         }
         if (imageBytes == null || imageBytes.length == 0) {
@@ -136,17 +120,20 @@ public class GlmVisionServiceImpl implements VisionService {
             return null;
         }
 
+        String protocol = ctx.protocol();
+        String baseUrl = ctx.baseUrl().replaceAll("/+$", "");
+        String encoded = Base64.getEncoder().encodeToString(imageBytes);
+
         long started = System.currentTimeMillis();
         try {
-            String dataUrl = "data:" + normalizeMime(mimeType) + ";base64,"
-                    + Base64.getEncoder().encodeToString(imageBytes);
+            // OpenAI 分支要一个 data URI；Anthropic 分支用 base64 + media_type 两个字段
+            String dataUrl = "data:" + normalizeMime(mimeType) + ";base64," + encoded;
 
-            // 端点与鉴权按协议分流：anthropic 走 /v1/messages + x-api-key
             String uri = ChatEndpoints.chatUri(baseUrl, protocol);
             RestClient.RequestBodySpec spec = restClient.post()
                     .uri(URI.create(uri))
                     .header(ChatEndpoints.apiKeyHeaderName(protocol),
-                            ChatEndpoints.apiKeyHeaderValue(apiKey, protocol))
+                            ChatEndpoints.apiKeyHeaderValue(ctx.apiKey(), protocol))
                     .contentType(MediaType.APPLICATION_JSON);
             if (ChatEndpoints.isAnthropic(protocol)) {
                 // anthropic-version 是必填头，缺了上游拒绝。起初漏了这一步，
@@ -154,11 +141,11 @@ public class GlmVisionServiceImpl implements VisionService {
                 spec = spec.header("anthropic-version", ChatEndpoints.ANTHROPIC_VERSION);
             }
             JsonNode root = spec
-                    .body(buildBody(dataUrl, Base64.getEncoder().encodeToString(imageBytes), mimeType))
+                    .body(buildBody(ctx.model(), protocol, dataUrl, encoded, mimeType))
                     .retrieve()
                     .body(JsonNode.class);
 
-            String text = extractText(root);
+            String text = extractText(root, protocol);
             if (text == null || text.isBlank()) {
                 log.warn("[vision] 上游返回空描述 traceId={}", traceId);
                 return null;
@@ -186,7 +173,8 @@ public class GlmVisionServiceImpl implements VisionService {
      * - Anthropic：{type:image, source:{type:base64, media_type, data}}
      *   Anthropic 的 media_type 与 data 是分开的两个字段，不能塞成一个 data URI。
      */
-    private Map<String, Object> buildBody(String dataUrl, String base64Data, String mimeType) {
+    private Map<String, Object> buildBody(String model, String protocol,
+                                          String dataUrl, String base64Data, String mimeType) {
         Map<String, Object> imagePart;
         if (ChatEndpoints.isAnthropic(protocol)) {
             Map<String, Object> source = new LinkedHashMap<>();
@@ -241,7 +229,7 @@ public class GlmVisionServiceImpl implements VisionService {
      *   直接取 content[0] 会拿到 thinking 块（若上游默认开思维链），
      *   表现为「描述里全是模型的内心独白」。
      */
-    private String extractText(JsonNode root) {
+    private String extractText(JsonNode root, String protocol) {
         if (root == null) {
             return null;
         }
