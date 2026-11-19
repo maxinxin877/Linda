@@ -84,6 +84,13 @@ public class RetrieverServiceImpl implements RetrieverService {
     @Value("${minicoze.knowledge.retrieve.default-min-score:0.35}")
     private double defaultMinScore;
 
+    /**
+     * 按文档限额全局默认（E2）：每个文档最多占 N 条命中，防单一文档独占 topK。
+     * 0 = 关限额（回滚开关：与现网行为一致）；库级 {@code max_hits_per_document} 可覆盖。
+     */
+    @Value("${minicoze.knowledge.retrieve.per-doc-limit:2}")
+    private int perDocLimitDefault;
+
     public RetrieverServiceImpl(ChunkVectorMapper chunkVectorMapper,
                                 ChunkLexicalMapper chunkLexicalMapper,
                                 LexicalQuery lexicalQuery,
@@ -119,7 +126,8 @@ public class RetrieverServiceImpl implements RetrieverService {
                 : (kb.getDefaultScoreThreshold() != null
                         ? checkMinScore(kb.getDefaultScoreThreshold().doubleValue())
                         : checkMinScore(null));
-        return doRetrieve(dto.query(), List.of(kb), Map.of(kb.getId(), new KbParams(topK, minScore)),
+        return doRetrieve(dto.query(), List.of(kb),
+                Map.of(kb.getId(), new KbParams(topK, minScore, resolvePerDocLimit(kb))),
                 null, topK, minScore, null, dto.hybridAlpha());
     }
 
@@ -239,9 +247,18 @@ public class RetrieverServiceImpl implements RetrieverService {
                             ? binding.getScoreThreshold().doubleValue()
                             : (kb.getDefaultScoreThreshold() != null
                                     ? kb.getDefaultScoreThreshold().doubleValue() : defaultMinScore));
-            params.put(kb.getId(), new KbParams(topK, minScore));
+            params.put(kb.getId(), new KbParams(topK, minScore, resolvePerDocLimit(kb)));
         }
         return params;
+    }
+
+    /**
+     * 单文档命中上限：库级 {@code max_hits_per_document} 优先，未配置继承全局
+     * {@code per-doc-limit}（默认 2；配 0 = 关限额，整条输出与现网一致）。
+     */
+    private int resolvePerDocLimit(KnowledgeBaseEntity kb) {
+        Integer kbLimit = kb.getMaxHitsPerDocument();
+        return kbLimit != null ? kbLimit : perDocLimitDefault;
     }
 
     private RetrieveResultVO doRetrieve(String query,
@@ -303,9 +320,14 @@ public class RetrieverServiceImpl implements RetrieverService {
                         List<HitMerger.ScoredHit> hits = new ArrayList<>();
                         for (KnowledgeBaseEntity kb : space.getValue()) {
                             KbParams kbParams = params.get(kb.getId());
+                            // E2 候选池扩拉：限额要在库内做多样性，向量路按名额扩拉
+                            // （min(topK*4, 50)，minScore 不变），截断交给 HitMerger 的限额
+                            int candidateTopK = kbParams.perDocLimit() > 0
+                                    ? Math.min(kbParams.topK() * 4, 50)
+                                    : kbParams.topK();
                             List<ChunkVectorMapper.HitRow> rows = chunkVectorMapper.search(
                                     VectorLiteral.of(queryVector), List.of(kb.getId()), agentId,
-                                    kbParams.minScore(), kbParams.topK(), key.dim());
+                                    kbParams.minScore(), candidateTopK, key.dim());
                             double alpha = alphaByKb.getOrDefault(kb.getId(), 0.0D);
                             Map<Long, Double> vectorScores = new LinkedHashMap<>();
                             for (ChunkVectorMapper.HitRow row : rows) {
@@ -351,7 +373,15 @@ public class RetrieverServiceImpl implements RetrieverService {
                 });
 
         List<List<HitMerger.ScoredHit>> spaceLists = new ArrayList<>(spaceHits.values());
-        List<HitMerger.ScoredHit> merged = HitMerger.merge(spaceLists, topK);
+        // E2：限额按 kbId 施加（库级 > 全局），0 = 该库不限额；全 0 时输出与旧版逐条一致
+        Map<String, Integer> perDocLimits = new HashMap<>();
+        for (KnowledgeBaseEntity kb : kbs) {
+            KbParams kbParams = params.get(kb.getId());
+            if (kbParams != null && kbParams.perDocLimit() > 0) {
+                perDocLimits.put(Ids.str(kb.getId()), kbParams.perDocLimit());
+            }
+        }
+        List<HitMerger.ScoredHit> merged = HitMerger.merge(spaceLists, topK, perDocLimits);
         List<HitVO> hits = new ArrayList<>(merged.size());
         List<Long> hitChunkIds = new ArrayList<>(merged.size());
         for (HitMerger.ScoredHit item : merged) {
@@ -360,6 +390,11 @@ public class RetrieverServiceImpl implements RetrieverService {
         }
         Float top1Score = hits.isEmpty() ? null : (float) hits.get(0).score();
         long latency = System.currentTimeMillis() - start;
+        if (!perDocLimits.isEmpty()) {
+            log.info("[knowledge] 检索限额 kbId={} candidates={} perDocDropped={} latencyMs={}",
+                    perDocLimits.keySet(), spaceLists.stream().mapToInt(List::size).sum(),
+                    merged.size() - hits.size(), latency);
+        }
 
         writeTrace(query, kbIds, topK, minScore, agentId, conversationId, hitChunkIds, top1Score, latency,
                 maxAlpha(alphaByKb.values()), lexicalHitCount, vectorHitCount.get());
@@ -435,8 +470,13 @@ public class RetrieverServiceImpl implements RetrieverService {
     private record EmbedKey(Long modelId, int dim) {
     }
 
-    /** 单库的检索参数：topK + 最小相似度 */
-    private record KbParams(int topK, double minScore) {
+    /**
+     * 单库的检索参数：topK + 最小相似度 + 单文档命中上限。
+     *
+     * <p>perDocLimit：0 = 不限额（回滚开关）；库级 {@code max_hits_per_document} 优先，
+     * 库级未配置时继承全局 {@code per-doc-limit}。
+     */
+    private record KbParams(int topK, double minScore, int perDocLimit) {
     }
 
     private void writeTrace(String query,
