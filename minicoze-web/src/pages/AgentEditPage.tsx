@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  App,
   Button,
   Card,
   Col,
@@ -16,7 +17,7 @@ import {
   Tag,
   Typography
 } from 'antd';
-import { ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, DownOutlined, EyeInvisibleOutlined, EyeOutlined, HddOutlined, PartitionOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
+import { ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, EyeOutlined, HddOutlined, PartitionOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { streamChat } from '../api/chat';
 import { message } from '@/utils/message';
@@ -64,6 +65,9 @@ export default function AgentEditPage() {
   const [publishing, setPublishing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(true);
   const [modeSelectOpen, setModeSelectOpen] = useState(false);
+  const [expandedTextField, setExpandedTextField] = useState<'systemPrompt' | 'welcomeMessage' | null>(null);
+  const [expandedTextDrafts, setExpandedTextDrafts] = useState({ systemPrompt: '', welcomeMessage: '' });
+  const { modal } = App.useApp();
   const [previewText, setPreviewText] = useState('');
   const [previewMessages, setPreviewMessages] = useState<PreviewMessage[]>([]);
   const [previewConversationId, setPreviewConversationId] = useState<string>();
@@ -82,6 +86,33 @@ export default function AgentEditPage() {
   const formAgentName = Form.useWatch('name', form);
   const systemPrompt = Form.useWatch('systemPrompt', form);
   const welcomeMessage = Form.useWatch('welcomeMessage', form);
+  const expandedTextLabel = expandedTextField === 'systemPrompt' ? 'System Prompt' : '欢迎语';
+  const expandedTextValue = expandedTextField ? expandedTextDrafts[expandedTextField] : '';
+  const openExpandedText = (field: 'systemPrompt' | 'welcomeMessage') => {
+    setExpandedTextDrafts((current) => ({ ...current, [field]: form.getFieldValue(field) ?? '' }));
+    setExpandedTextField(field);
+  };
+  const closeExpandedText = (discard = false) => {
+    if (!expandedTextField) return;
+    const original = form.getFieldValue(expandedTextField) ?? '';
+    if (!discard && expandedTextDrafts[expandedTextField] !== original) {
+      modal.confirm({
+        title: '放弃本次修改？',
+        content: '当前编辑内容尚未应用到配置，关闭后将丢失本次修改。',
+        okText: '放弃修改',
+        cancelText: '继续编辑',
+        centered: true,
+        onOk: () => setExpandedTextField(null)
+      });
+      return;
+    }
+    setExpandedTextField(null);
+  };
+  const applyExpandedText = () => {
+    if (!expandedTextField) return;
+    form.setFieldsValue({ [expandedTextField]: expandedTextDrafts[expandedTextField] });
+    setExpandedTextField(null);
+  };
   /** 拉取各类资源绑定的展示名称（知识库/插件/工作流） */
   const loadResourceNames = useCallback(async () => {
     const [p, k, w] = await Promise.all([
@@ -494,11 +525,19 @@ export default function AgentEditPage() {
                 </section>
                 <section className="basic-settings-group basic-settings-dialogue">
                   <div className="basic-settings-group-heading"><span className="model-config-bar" /><span><strong>对话设定</strong><small>定义 Agent 的行为和交互方式</small></span></div>
-                  <Form.Item name="systemPrompt" label="System Prompt">
-                    <Input.TextArea rows={8} placeholder="定义 Agent 的角色、语气和行为边界" />
+                  <Form.Item name="systemPrompt" label={<div className="agent-long-text-label"><span>System Prompt</span>
+                      <Tooltip title="展开编辑">
+                        <Button type="text" className="agent-long-text-expand" icon={<ExpandOutlined />} aria-label="展开编辑 System Prompt" onClick={() => openExpandedText('systemPrompt')}>展开编辑</Button>
+                      </Tooltip>
+                    </div>}>
+                    <Input.TextArea className="agent-long-text-field agent-long-text-field--prompt" rows={7} placeholder="定义 Agent 的角色、语气和行为边界" />
                   </Form.Item>
-                  <Form.Item name="welcomeMessage" label="欢迎语">
-                    <Input.TextArea autoSize={{ minRows: 3, maxRows: 7 }} />
+                  <Form.Item name="welcomeMessage" label={<div className="agent-long-text-label"><span>欢迎语</span>
+                      <Tooltip title="展开编辑">
+                        <Button type="text" className="agent-long-text-expand" icon={<ExpandOutlined />} aria-label="展开编辑欢迎语" onClick={() => openExpandedText('welcomeMessage')}>展开编辑</Button>
+                      </Tooltip>
+                    </div>}>
+                    <Input.TextArea className="agent-long-text-field agent-long-text-field--welcome" rows={6} />
                   </Form.Item>
                 </section>
               </Card>
@@ -626,6 +665,39 @@ export default function AgentEditPage() {
           }}
         />
       </Space>
+      <Modal
+        className="agent-long-text-modal"
+        title={<div className="agent-long-text-editor__header"><div><strong>{expandedTextLabel}</strong><span>在此编辑 Agent 的行为设定</span></div></div>}
+        open={expandedTextField !== null}
+        onCancel={() => closeExpandedText()}
+        maskClosable
+        closable
+        footer={(
+          <div className="agent-long-text-editor__footer">
+            <span>应用后，修改将同步至配置表单。最终请点击页面底部的保存配置。</span>
+            <Space>
+              <Button onClick={() => closeExpandedText(true)}>取消</Button>
+              <Button type="primary" onClick={applyExpandedText}>应用到配置</Button>
+            </Space>
+          </div>
+        )}
+        centered
+        width={1000}
+        destroyOnClose={false}
+        styles={{ body: { padding: 0, height: 'min(650px, 72vh)' }, header: { margin: 0, padding: 0, borderBottom: '1px solid #e5eaf2' }, footer: { margin: 0, padding: 0, borderTop: '1px solid #e5eaf2' } }}
+      >
+        {expandedTextField && (
+          <div className="agent-long-text-editor">
+            <Input.TextArea
+              className="agent-long-text-editor__input"
+              autoFocus
+              value={expandedTextValue}
+              onChange={(event) => setExpandedTextDrafts((current) => ({ ...current, [expandedTextField]: event.target.value }))}
+              aria-label={`编辑${expandedTextLabel}`}
+            />
+          </div>
+        )}
+      </Modal>
       <Modal
         className={resourceType ? 'plugin-binding-modal' : undefined}
         title={resourceType ? (
