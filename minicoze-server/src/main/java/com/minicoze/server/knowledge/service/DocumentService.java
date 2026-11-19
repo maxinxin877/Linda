@@ -41,6 +41,18 @@ public interface DocumentService {
     }
 
     /**
+     * 同步重解析：与 {@link #reparse} 同样的前置处理（删向量/切片、写配置快照、状态回 UPLOADED），
+     * 但索引 Job 同步跑完，返回时文档已是终态（READY / FAILED）。
+     *
+     * 库级重建索引用它：批量场景要在一次调用里拿到「这个文档成没成」，
+     * 异步投递只能返回「已提交」，失败明细会永远是空的。
+     *
+     * @param confirmOverwrite 是否确认覆盖 READY 文档中手工编辑过的切片
+     * @param chunkConfig      本次重解析使用的切片配置；null = 沿用该文档原配置快照
+     */
+    IndexStatusVO reparseSync(Long docId, boolean confirmOverwrite, ChunkConfigDTO chunkConfig);
+
+    /**
      * 2.10：删除影响预览（只读）。
      *
      * <p>告诉前端「删这文档会连带清掉多少切片/向量、是否被 Agent 依赖」。
