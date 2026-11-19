@@ -55,6 +55,7 @@ export interface AgentDraft {
   topP?: number;
   maxTokens?: number;
   historyTurns?: number;
+  toolCallLimit?: number;
 }
 export const getDraft = (id: string) => http.get<AgentDraft>(`/agents/${id}/draft`);
 export const saveDraft = (id: string, data: Omit<AgentDraft, 'agentId' | 'draftVersionId'>) =>

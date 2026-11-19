@@ -24,6 +24,7 @@ public class AgentVersionEntity {
     private BigDecimal topP;
     private Integer maxTokens;
     private Integer historyTurns;
+    private Integer toolCallLimit;
     private Long createdBy;
     private LocalDateTime createdAt;
     private LocalDateTime publishedAt;
@@ -54,6 +55,8 @@ public class AgentVersionEntity {
     public void setMaxTokens(Integer maxTokens) { this.maxTokens = maxTokens; }
     public Integer getHistoryTurns() { return historyTurns; }
     public void setHistoryTurns(Integer historyTurns) { this.historyTurns = historyTurns; }
+    public Integer getToolCallLimit() { return toolCallLimit; }
+    public void setToolCallLimit(Integer toolCallLimit) { this.toolCallLimit = toolCallLimit; }
     public Long getCreatedBy() { return createdBy; }
     public void setCreatedBy(Long createdBy) { this.createdBy = createdBy; }
     public LocalDateTime getCreatedAt() { return createdAt; }

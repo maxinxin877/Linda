@@ -85,6 +85,14 @@ public final class ChatStreamRunner {
      */
     public SseEmitter start(String tag, StartFrame startFrame, ContextBuilder context,
                             StreamTerminalPort port) {
+        return start(tag, startFrame, context, port, null);
+    }
+
+    /**
+     * 启动流并携带 Agent 级工具轮数；旧四参数入口保留给无 Agent 配置的测试/调用方。
+     */
+    public SseEmitter start(String tag, StartFrame startFrame, ContextBuilder context,
+                            StreamTerminalPort port, Integer toolCallLimit) {
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
 
         // start 帧：conversationId 在此之前已由 prepare 落库，故是首帧
@@ -134,7 +142,7 @@ public final class ChatStreamRunner {
         });
 
         try {
-            streamExecutor.execute(() -> runLoop(tag, emitter, context, port, outcome));
+            streamExecutor.execute(() -> runLoop(tag, emitter, context, port, outcome, toolCallLimit));
         } catch (TaskRejectedException ex) {
             // 流式池饱和：队列为 0 + AbortPolicy，这里必然立刻抛而不是排队。
             // 排队毫无意义 —— start 帧已经发出去了，用户只会干等 300s 拿一个含糊的超时。
@@ -157,7 +165,7 @@ public final class ChatStreamRunner {
      * 逐帧落库会把一次流式变成上千次写。
      */
     private void runLoop(String tag, SseEmitter emitter, ContextBuilder context,
-                         StreamTerminalPort port, StreamOutcome outcome) {
+                         StreamTerminalPort port, StreamOutcome outcome, Integer toolCallLimit) {
         StringBuilder buffer = new StringBuilder();
 
         // 取消句柄必须在外层持有：abort 从另一个线程打断流后，
@@ -165,7 +173,7 @@ public final class ChatStreamRunner {
         StreamCancelHandle[] handle = {StreamCancelHandle.NONE};
 
         try {
-            AgentRunRequestDTO runReq = new AgentRunRequestDTO(context.build(), null, null);
+            AgentRunRequestDTO runReq = new AgentRunRequestDTO(context.build(), toolCallLimit, null);
 
             handle[0] = pythonAgentClient.run(runReq, event -> {
                 // 必须就地兜住：本方法跑在 Reactor 的事件回调里，异常冒出去后外层

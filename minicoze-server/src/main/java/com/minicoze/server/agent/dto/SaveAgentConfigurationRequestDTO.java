@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -20,5 +21,6 @@ public record SaveAgentConfigurationRequestDTO(
         @DecimalMin("0.0") @DecimalMax("2.0") BigDecimal temperature,
         @DecimalMin(value = "0.0", inclusive = false) @DecimalMax("1.0") BigDecimal topP,
         @Min(1) Integer maxTokens,
-        @Min(value = 0, message = "historyTurns 不能小于 0") Integer historyTurns) {
+        @Min(value = 0, message = "historyTurns 不能小于 0") Integer historyTurns,
+        @Min(1) @Max(10) Integer toolCallLimit) {
 }
