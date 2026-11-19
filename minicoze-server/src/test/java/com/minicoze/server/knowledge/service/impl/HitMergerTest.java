@@ -25,6 +25,8 @@ class HitMergerTest {
         List<HitMerger.ScoredHit> merged = HitMerger.merge(List.of(space), 2);
 
         assertThat(merged).extracting(h -> h.hit().chunkId()).containsExactly("1", "2");
+        // 单空间不走 RRF：rrfScore 恒 null
+        assertThat(merged).allSatisfy(h -> assertThat(h.hit().rrfScore()).isNull());
     }
 
     @Test
@@ -37,6 +39,11 @@ class HitMergerTest {
 
         // a1 与 b1 同为第 1 名 → 按余弦分兜底，a1 在前；b1 的名次优于 a2 → b1 在 a2 之前
         assertThat(merged).extracting(h -> h.hit().chunkId()).containsExactly("11", "21", "12");
+        // 跨空间走 RRF：rrfScore 回填且随名次降序（双路命中的 a2 只有一路名次）
+        assertThat(merged.get(0).hit().rrfScore())
+                .isGreaterThanOrEqualTo(merged.get(1).hit().rrfScore());
+        assertThat(merged.get(1).hit().rrfScore())
+                .isGreaterThanOrEqualTo(merged.get(2).hit().rrfScore());
     }
 
     @Test

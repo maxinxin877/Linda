@@ -92,7 +92,11 @@ final class HitMerger {
                 items.putIfAbsent(item.chunkId(), item);
             }
         }
-        List<ScoredHit> fused = new ArrayList<>(items.values());
+        List<ScoredHit> fused = new ArrayList<>(items.size());
+        for (ScoredHit item : items.values()) {
+            // 跨空间时把 RRF 分回填给命中项（单空间走不到这里，rrfScore 恒 null）
+            fused.add(new ScoredHit(item.hit().withRrfScore(rrf.get(item.chunkId())), item.chunkId()));
+        }
         fused.sort(Comparator
                 .comparingDouble((ScoredHit item) -> rrf.getOrDefault(item.chunkId(), 0.0D)).reversed()
                 .thenComparing(item -> item.hit().score(), Comparator.reverseOrder()));
