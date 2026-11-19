@@ -62,7 +62,7 @@ function HelpPage() {
           帮助与新手引导
         </Title>
         <Paragraph type="secondary" style={{ fontSize: 16, marginTop: 12 }}>
-          欢迎使用 MiniCoze。只需简单的几步，即可打造属于你的专属 AI 智能体。
+          欢迎使用 LingDa。只需简单的几步，即可打造属于你的专属 AI 智能体。
         </Paragraph>
       </div>
 

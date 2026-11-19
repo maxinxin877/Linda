@@ -361,7 +361,6 @@ import {
   SettingOutlined,
   LogoutOutlined,
   KeyOutlined,
-  NodeIndexOutlined,
 } from '@ant-design/icons';
 import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { setModalApi } from '@/utils/confirm';
@@ -490,11 +489,6 @@ function AppLayout() {
         key: '/app/docs',
         icon: <ApiOutlined />,
         label: <Link to="/app/docs">API / SDK</Link>,
-      },
-      {
-        key: '/app/traces',
-        icon: <NodeIndexOutlined />,
-        label: <Link to="/app/traces">链路追踪</Link>,
       },
       {
         key: '/app/keys',

@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Input, Select, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 
-import { getTraces, type TraceItem } from '../api/traces';
+import { getTraces, getTraceStats, type TraceItem, type TraceStats } from '../api/traces';
 import { getAgents, type AgentItem } from '../api/agents';
 import TraceStatusTag from '../components/trace/TraceStatusTag';
+import {
+  MagneticButton,
+  TraceDonutChart,
+  TraceTrendChart,
+  type DonutSegment,
+  type TrendPoint
+} from '../components/trace/TraceDashboardCharts';
 import EmptyState from '../components/status/EmptyState';
 import { errorTextOf } from '../utils/errorType';
 import {
@@ -16,8 +24,9 @@ import {
   sourceText,
 } from '../utils/traceFormat';
 import '../styles/trace.css';
+import '../styles/trace-dashboard.css';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 const STATUS_OPTIONS = [
   { label: '全部状态', value: '' },
@@ -40,13 +49,15 @@ const PAGE_SIZE_OPTIONS = [
   { label: '50 条', value: 50 },
 ];
 
-/** 百分位耗时：小样本直接返回最大值，宁可保守也不编一个好看的数 */
-function percentile(values: number[], ratio: number): number | null {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(ratio * sorted.length) - 1));
-  return sorted[index];
-}
+const RANGE_OPTIONS = [
+  { label: '近 7 天', value: 7 },
+  { label: '近 14 天', value: 14 },
+  { label: '近 30 天', value: 30 },
+  { label: '近 90 天', value: 90 }
+];
+
+const toNumber = (value: string | number | null | undefined): number =>
+  value == null ? 0 : Number(value);
 
 /**
  * 链路列表：按"扫异常"而不是"翻表格"来排。
@@ -72,10 +83,14 @@ export default function TraceListPage() {
   const [source, setSource] = useState('');
   const [agentId, setAgentId] = useState<string>('');
   const [keyword, setKeyword] = useState('');
+  const [days, setDays] = useState(7);
   const [pageSize, setPageSize] = useState(20);
   const [offset, setOffset] = useState(0);
 
   const [agents, setAgents] = useState<AgentItem[]>([]);
+  const [stats, setStats] = useState<TraceStats | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -104,6 +119,23 @@ export default function TraceListPage() {
     void load();
   }, [load]);
 
+  const loadStats = useCallback(async () => {
+    setStatsLoading(true);
+    setStatsError(null);
+    try {
+      setStats(await getTraceStats(days, { silent: true }));
+    } catch (e) {
+      setStats(null);
+      setStatsError(errorTextOf(e, '加载链路统计失败'));
+    } finally {
+      setStatsLoading(false);
+    }
+  }, [days]);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
+
   useEffect(() => {
     // Agent 下拉拿不到就退化成不过滤，不阻塞列表
     void getAgents({ page: 1, pageSize: 100 })
@@ -124,21 +156,82 @@ export default function TraceListPage() {
     });
   }, [rows, source, keyword]);
 
-  const stats = useMemo(() => {
-    const durations = rows.map((r) => r.durationMs).filter((v): v is number => v != null);
-    const succeeded = rows.filter((r) => r.status === 'SUCCEEDED').length;
-    const failed = rows.filter((r) => r.status === 'FAILED' || r.status === 'TIMEOUT').length;
-    return {
-      succeeded,
-      failed,
-      rate: rows.length ? Math.round((succeeded / rows.length) * 100) : null,
-      p50: percentile(durations, 0.5),
-      p95: percentile(durations, 0.95),
-      max: durations.length ? Math.max(...durations) : 0,
-    };
-  }, [rows]);
+  const pageDurations = useMemo(
+    () => rows.map((row) => row.durationMs).filter((value): value is number => value != null),
+    [rows]
+  );
+  const maxDuration = pageDurations.length ? Math.max(...pageDurations) : 0;
+
+  const trendPoints = useMemo<TrendPoint[]>(
+    () =>
+      (stats?.daily ?? []).map((point) => ({
+        day: point.day,
+        count: toNumber(point.count),
+        failed: toNumber(point.failed)
+      })),
+    [stats]
+  );
+
+  const statusSegments = useMemo<DonutSegment[]>(() => {
+    const succeeded = toNumber(stats?.succeededCount);
+    const failed = toNumber(stats?.failedCount);
+    const aborted = toNumber(stats?.abortedCount);
+    const running = toNumber(stats?.runningCount);
+    const other = aborted + running;
+    return [
+      { label: '成功', value: succeeded, color: 'var(--trace-success)' },
+      { label: '失败', value: failed, color: 'var(--trace-failed)' },
+      ...(other > 0 ? [{ label: '其他', value: other, color: 'var(--trace-bar-neutral)' }] : [])
+    ];
+  }, [stats]);
+
+  const callStats = useMemo(() => {
+    const sum = (pick: (row: TraceItem) => number | null) =>
+      filtered.reduce((total, row) => total + (pick(row) ?? 0), 0);
+    return [
+      { label: '模型调用', value: sum((row) => row.llmCallCount), tone: 'primary' },
+      { label: '工具调用', value: sum((row) => row.toolCallCount), tone: 'success' },
+      { label: '知识引用', value: sum((row) => row.referenceCount), tone: 'neutral' }
+    ];
+  }, [filtered]);
+
+  const resetFilters = () => {
+    setStatus('');
+    setSource('');
+    setAgentId('');
+    setKeyword('');
+    setPageSize(20);
+    setOffset(0);
+    setDays(7);
+    setSearchParams({});
+  };
 
   const canNext = rows.length >= pageSize;
+  const callMax = Math.max(...callStats.map((item) => item.value), 1);
+  const metricCards = [
+    {
+      label: '请求总量',
+      value: stats ? toNumber(stats.totalCount).toLocaleString('zh-CN') : '—',
+      hint: `近 ${days} 天`
+    },
+    {
+      label: '成功率',
+      value: stats?.successRate == null ? '—' : `${Math.round(stats.successRate)}%`,
+      hint: stats ? `成功 ${toNumber(stats.succeededCount).toLocaleString('zh-CN')} 条` : '暂无数据',
+      emphasis: true
+    },
+    {
+      label: '平均耗时',
+      value:
+        stats?.avgDurationMs == null ? '—' : formatDuration(toNumber(stats.avgDurationMs)),
+      hint: '已完成请求'
+    },
+    {
+      label: 'Token 总消耗',
+      value: stats ? toNumber(stats.totalTokens).toLocaleString('zh-CN') : '—',
+      hint: `近 ${days} 天累计`
+    }
+  ];
 
   const columns: ColumnsType<TraceItem> = [
     {
@@ -208,7 +301,7 @@ export default function TraceListPage() {
       dataIndex: 'durationMs',
       width: 196,
       render: (v: number | null, row) => {
-        const ratio = v != null && stats.max > 0 ? Math.max(3, (v / stats.max) * 100) : 0;
+        const ratio = v != null && maxDuration > 0 ? Math.max(3, (v / maxDuration) * 100) : 0;
         const stateClass =
           row.status === 'FAILED' || row.status === 'TIMEOUT'
             ? ' trace-dur__fill--failed'
@@ -270,43 +363,131 @@ export default function TraceListPage() {
   ];
 
   return (
-    <div className="trace-page">
+    <div className="trace-page trace-dashboard">
       <div className="trace-shell">
-        <Title level={4} style={{ marginBottom: 4 }}>
-          链路追踪
-        </Title>
-        <Text type="secondary" style={{ fontSize: 13 }}>
-          每一轮对话的执行链路：模型、插件、知识库检索、工作流都在同一条时间轴上。只显示当前账号自己的链路。
-        </Text>
-
-        <div className="trace-strip">
-          <div className="trace-strip__item">
-            <span className="trace-strip__value">{rows.length}</span>
-            <span className="trace-strip__label">条本页</span>
-          </div>
-          <div className="trace-strip__item">
-            <span className="trace-strip__value">{stats.rate ?? '—'}%</span>
-            <span className="trace-strip__label">成功率</span>
-          </div>
-          <div className="trace-strip__item">
-            <span
-              className={`trace-strip__value${stats.failed > 0 ? ' trace-strip__value--failed' : ''}`}
+        <header className="trace-dashboard__header">
+          <div>
+            <Button
+              type="text"
+              size="small"
+              className="trace-dashboard__back"
+              icon={<ArrowLeftOutlined />}
+              onClick={() => navigate('/app/chat')}
             >
-              {stats.failed}
-            </span>
-            <span className="trace-strip__label">条失败</span>
+              返回对话
+            </Button>
+            <div className="trace-dashboard__eyebrow">TRACE ANALYTICS</div>
+            <h1>链路追踪</h1>
+            <p>查看请求趋势、执行状态与调用明细，快速定位慢请求和失败链路。</p>
           </div>
-          <div className="trace-strip__item">
-            <span className="trace-strip__value">{formatDuration(stats.p50)}</span>
-            <span className="trace-strip__label">P50</span>
-          </div>
-          <div className="trace-strip__item">
-            <span className="trace-strip__value">{formatDuration(stats.p95)}</span>
-            <span className="trace-strip__label">P95</span>
-          </div>
-        </div>
 
-        <div className="trace-toolbar">
+          <div className="trace-dashboard__actions">
+            <MagneticButton
+              icon={<ReloadOutlined />}
+              loading={loading || statsLoading}
+              onClick={() => {
+                void load();
+                void loadStats();
+              }}
+            >
+              刷新
+            </MagneticButton>
+          </div>
+        </header>
+
+        {statsError && (
+          <Alert
+            className="trace-dashboard__alert"
+            type="warning"
+            showIcon
+            message="统计暂时不可用"
+            description={statsError}
+          />
+        )}
+
+        <section className="trace-dash-metrics" aria-label="核心指标">
+          {metricCards.map((card) => (
+            <article
+              key={card.label}
+              className={`trace-metric-card${card.emphasis ? ' trace-metric-card--accent' : ''}`}
+            >
+              <span className="trace-metric-card__label">{card.label}</span>
+              <strong>{card.value}</strong>
+              <span className="trace-metric-card__hint">{card.hint}</span>
+            </article>
+          ))}
+        </section>
+
+        <section className="trace-dash-analytics">
+          <article className="trace-dash-card trace-dash-card--wide">
+            <div className="trace-dash-card__head">
+              <div>
+                <h2>请求趋势</h2>
+                <p>近 {days} 天每日请求量</p>
+              </div>
+              <span className="trace-dash-card__badge">DAILY</span>
+            </div>
+            {statsLoading ? (
+              <div className="trace-dash-card__empty">正在汇总趋势数据…</div>
+            ) : trendPoints.length > 0 ? (
+              <TraceTrendChart points={trendPoints} />
+            ) : (
+              <div className="trace-dash-card__empty">当前时间范围内暂无请求</div>
+            )}
+          </article>
+
+          <article className="trace-dash-card">
+            <div className="trace-dash-card__head">
+              <div>
+                <h2>请求状态分布</h2>
+                <p>成功与失败占比</p>
+              </div>
+            </div>
+            {statusSegments.some((segment) => segment.value > 0) ? (
+              <TraceDonutChart
+                segments={statusSegments}
+                centerValue={
+                  stats?.successRate == null ? '—' : `${Math.round(stats.successRate)}%`
+                }
+              />
+            ) : (
+              <div className="trace-dash-card__empty">当前时间范围内暂无状态数据</div>
+            )}
+          </article>
+        </section>
+
+        <section className="trace-dash-card trace-call-card">
+          <div className="trace-dash-card__head">
+            <div>
+              <h2>调用情况分析</h2>
+              <p>当前筛选结果中的实际调用次数</p>
+            </div>
+            <span className="trace-dash-card__badge">本页</span>
+          </div>
+          <div className="trace-call-list">
+            {callStats.map((item) => (
+              <div key={item.label} className="trace-call-item">
+                <span className="trace-call-item__label">{item.label}</span>
+                <span className="trace-call-item__track">
+                  <span
+                    className={`trace-call-item__fill trace-call-item__fill--${item.tone}`}
+                    style={{ width: `${(item.value / callMax) * 100}%` }}
+                  />
+                </span>
+                <strong>{item.value.toLocaleString('zh-CN')}</strong>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <div className="trace-dash-filters" aria-label="链路筛选">
+          <Select
+            options={RANGE_OPTIONS}
+            value={days}
+            style={{ width: 112 }}
+            size="small"
+            onChange={setDays}
+          />
           <Select
             options={STATUS_OPTIONS}
             value={status}
@@ -370,15 +551,35 @@ export default function TraceListPage() {
               仅看会话 {conversationId.slice(0, 8)}…
             </Tag>
           )}
-          <Button size="small" onClick={() => void load()}>
-            刷新
+          <span className="trace-dash-filters__spacer" />
+          <Button size="small" onClick={resetFilters}>
+            重置
           </Button>
+          <MagneticButton
+            size="small"
+            type="primary"
+            onClick={() => {
+              setOffset(0);
+              void load();
+              void loadStats();
+            }}
+          >
+            查询
+          </MagneticButton>
         </div>
 
         {error && <Alert type="error" showIcon message="加载失败" description={error} />}
 
-        <div className="trace-table-wrap">
-          <Table<TraceItem>
+        <section className="trace-dash-card trace-dash-table-card">
+          <div className="trace-dash-card__head">
+            <div>
+              <h2>链路记录</h2>
+              <p>保留原有筛选、分页与详情查看能力</p>
+            </div>
+            <span className="trace-dash-card__badge">本页 {filtered.length} 条</span>
+          </div>
+          <div className="trace-table-wrap">
+            <Table<TraceItem>
             className="trace-table"
             rowKey="traceId"
             size="small"
@@ -400,32 +601,33 @@ export default function TraceListPage() {
               onClick: () => navigate(`/app/traces/${row.traceId}`),
               style: { cursor: 'pointer' },
             })}
-          />
+            />
 
-          <div className="trace-table__footer">
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              第 {Math.floor(offset / pageSize) + 1} 页 · 本页 {filtered.length} 条
-              {filtered.length !== rows.length && `（从 ${rows.length} 条中筛出）`}
-            </Text>
-            <span>
-              <Button
-                size="small"
-                disabled={offset === 0 || loading}
-                onClick={() => setOffset(Math.max(0, offset - pageSize))}
-              >
-                上一页
-              </Button>
-              <Button
-                size="small"
-                disabled={!canNext || loading}
-                onClick={() => setOffset(offset + pageSize)}
-                style={{ marginLeft: 8 }}
-              >
-                下一页
-              </Button>
-            </span>
+            <div className="trace-table__footer">
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                第 {Math.floor(offset / pageSize) + 1} 页 · 本页 {filtered.length} 条
+                {filtered.length !== rows.length && `（从 ${rows.length} 条中筛出）`}
+              </Text>
+              <span>
+                <Button
+                  size="small"
+                  disabled={offset === 0 || loading}
+                  onClick={() => setOffset(Math.max(0, offset - pageSize))}
+                >
+                  上一页
+                </Button>
+                <Button
+                  size="small"
+                  disabled={!canNext || loading}
+                  onClick={() => setOffset(offset + pageSize)}
+                  style={{ marginLeft: 8 }}
+                >
+                  下一页
+                </Button>
+              </span>
+            </div>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );
