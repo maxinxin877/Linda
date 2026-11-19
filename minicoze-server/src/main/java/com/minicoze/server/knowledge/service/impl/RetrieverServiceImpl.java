@@ -18,6 +18,7 @@ import com.minicoze.server.knowledge.vo.HitVO;
 import com.minicoze.server.knowledge.vo.RetrieveResultVO;
 import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.support.RetrieveDefaults;
+import com.minicoze.server.knowledge.support.VectorLiteral;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
 import java.math.BigDecimal;
@@ -303,7 +304,7 @@ public class RetrieverServiceImpl implements RetrieverService {
                         for (KnowledgeBaseEntity kb : space.getValue()) {
                             KbParams kbParams = params.get(kb.getId());
                             List<ChunkVectorMapper.HitRow> rows = chunkVectorMapper.search(
-                                    toVectorLiteral(queryVector), List.of(kb.getId()), agentId,
+                                    VectorLiteral.of(queryVector), List.of(kb.getId()), agentId,
                                     kbParams.minScore(), kbParams.topK(), key.dim());
                             double alpha = alphaByKb.getOrDefault(kb.getId(), 0.0D);
                             Map<Long, Double> vectorScores = new LinkedHashMap<>();
@@ -490,18 +491,6 @@ public class RetrieverServiceImpl implements RetrieverService {
                 sb.append(',');
             }
             sb.append(ids.get(i));
-        }
-        return sb.append(']').toString();
-    }
-
-    private String toVectorLiteral(float[] vector) {
-        StringBuilder sb = new StringBuilder(vector.length * 8 + 2);
-        sb.append('[');
-        for (int i = 0; i < vector.length; i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(vector[i]);
         }
         return sb.append(']').toString();
     }

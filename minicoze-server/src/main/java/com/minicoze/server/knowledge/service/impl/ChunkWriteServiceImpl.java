@@ -18,6 +18,7 @@ import com.minicoze.server.knowledge.parser.ParseConfig;
 import com.minicoze.server.knowledge.service.ChunkWriteService;
 import com.minicoze.server.knowledge.service.Embedder;
 import com.minicoze.server.knowledge.support.Ids;
+import com.minicoze.server.knowledge.support.VectorLiteral;
 import com.minicoze.server.knowledge.vo.ChunkVO;
 import com.minicoze.server.security.CurrentUserHolder;
 import java.time.LocalDateTime;
@@ -114,7 +115,7 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
                 chunkId = writeTransaction.execute(status -> {
                     chunkMapper.insert(row);
                     // 🔴 同事务：切片行 + 向量行
-                    chunkVectorMapper.insertIgnore(row.getId(), kb.getEmbeddingDim(), toVectorLiteral(vector));
+                    chunkVectorMapper.insertIgnore(row.getId(), kb.getEmbeddingDim(), VectorLiteral.of(vector));
                     refreshDocumentStats(docId);
                     return row.getId();
                 });
@@ -160,7 +161,7 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
                     .set("char_count", content.length())
                     .set("updated_at", LocalDateTime.now()));
             // upsert 覆盖旧向量：insertIgnore 的 ON CONFLICT DO NOTHING 会留下旧向量
-            chunkVectorMapper.upsert(chunkId, kb.getEmbeddingDim(), toVectorLiteral(vector));
+            chunkVectorMapper.upsert(chunkId, kb.getEmbeddingDim(), VectorLiteral.of(vector));
             refreshDocumentStats(chunk.getDocumentId());
         });
         return new ChunkVO(Ids.str(chunkId), chunk.getChunkOrd(), content, embedContent,
@@ -234,19 +235,6 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
                     "embedding dim mismatch: expect " + dim + " got " + vector.length);
         }
         return vector;
-    }
-
-    /** pgvector 字面量：[v1,v2,...] */
-    private String toVectorLiteral(float[] vector) {
-        StringBuilder sb = new StringBuilder(vector.length * 8 + 2);
-        sb.append('[');
-        for (int i = 0; i < vector.length; i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(vector[i]);
-        }
-        return sb.append(']').toString();
     }
 
     /** 回写文档的切片数 / 字符数（手工增删改后前端列表要立刻对得上） */
