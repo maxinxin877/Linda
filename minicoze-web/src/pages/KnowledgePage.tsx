@@ -10,7 +10,6 @@ import HoverCard from '@/components/cssComponents/HoverCard';
 import LoadingState from '@/components/status/LoadingState';
 import EmptyState from '@/components/status/EmptyState';
 import ErrorState from '@/components/status/ErrorState';
-import EmbeddingProbeHint from '@/components/EmbeddingProbeHint';
 import KbIconPicker from '@/components/KbIconPicker';
 import KbIconView from '@/components/KbIconView';
 import CreatedKbModal from '@/components/CreatedKbModal';
@@ -19,8 +18,8 @@ import { message } from '@/utils/message';
 import { http, ApiError } from '@/utils/request';
 import { modelApi } from '@/api/model';
 import type { ModelConfig, ModelProvider } from '@/types/model';
-import type { KnowledgeBaseItem, ModelEmbeddingProbe } from '@/api/knowledge';
-import { probeEmbeddingModel } from '@/api/knowledge';
+import type { KnowledgeBaseItem, KnowledgeBaseStats, ModelEmbeddingProbe } from '@/api/knowledge';
+import { getKnowledgeBaseStats, probeEmbeddingModel } from '@/api/knowledge';
 import ChunkConfigForm, {
   CHUNK_CONFIG_DEFAULTS,
   chunkConfigForRequest,
@@ -35,7 +34,7 @@ import RetrievalConfigPanel, {
 } from '@/components/knowledge/RetrievalConfigPanel';
 import { KB_TEMPLATES } from '@/components/knowledge/KbTemplates';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
 const { Title, Text } = Typography;
 
@@ -84,7 +83,6 @@ function formatDateTime(iso?: string | null): string {
 }
 
 function KnowledgePage() {
-  const navigate = useNavigate();
   // 主题令牌：规范 7.3「颜色通过 ConfigProvider 主题配置控制，业务代码不写死颜色值」
   const { token } = theme.useToken();
 
@@ -96,6 +94,7 @@ function KnowledgePage() {
   const watchedModelId = Form.useWatch('embeddingModelId', form) as string | undefined;
 
   const [data, setData] = useState<KnowledgeBaseItem[]>([]);
+  const [docStats, setDocStats] = useState<Record<string, KnowledgeBaseStats>>({});
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -105,6 +104,7 @@ function KnowledgePage() {
   const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
   const searchTimer = useRef<number | undefined>(undefined);
+  const listRequestRef = useRef(0);
 
   // 筛选与排序（服务端过滤/排序，见 spec §2）
   // ⚠️ 不能在前端过滤 status：后端先分页，前端筛的只是页内结果，跨页匹配项会丢。
@@ -242,9 +242,11 @@ function KnowledgePage() {
   // ---------- 列表 ----------
 
   const fetchList = useCallback(async () => {
+    const requestId = ++listRequestRef.current;
     try {
       setLoading(true);
       setLoadFailed(false);
+      setDocStats({});
       const res = await http.get<PageResult<KnowledgeBaseItem>>('/knowledge-bases', {
         params: {
           page,
@@ -254,21 +256,40 @@ function KnowledgePage() {
           sort: sortKey,
         },
       });
+      if (requestId !== listRequestRef.current) return;
       setData(res?.list || []);
       setTotal(res?.total || 0);
     } catch (error) {
+      if (requestId !== listRequestRef.current) return;
       console.error('获取知识库列表失败', error);
       setLoadFailed(true);
       setData([]);
       setTotal(0);
     } finally {
-      setLoading(false);
+      if (requestId === listRequestRef.current) setLoading(false);
     }
   }, [page, keyword, statusFilter, sortKey]);
 
   useEffect(() => {
     void fetchList();
   }, [fetchList]);
+
+  useEffect(() => {
+    if (data.length === 0) return;
+    let cancelled = false;
+    const docs = data;
+    const listRequestId = listRequestRef.current;
+    void Promise.allSettled(docs.map((kb) => getKnowledgeBaseStats(kb.kbId, { silent: true })))
+      .then((results) => {
+        if (cancelled || listRequestId !== listRequestRef.current) return;
+        const next: Record<string, KnowledgeBaseStats> = {};
+        results.forEach((entry, index) => {
+          if (entry.status === 'fulfilled') next[docs[index].kbId] = entry.value;
+        });
+        setDocStats(next);
+      });
+    return () => { cancelled = true; };
+  }, [data]);
 
   // 卸载时清掉未触发的防抖计时器，避免在已卸载组件上 setState
   useEffect(() => () => window.clearTimeout(searchTimer.current), []);
@@ -599,7 +620,7 @@ function KnowledgePage() {
             type="primary"
             size="large"
             icon={<PlusOutlined />}
-            aria-label="open-create-kb"
+            aria-label="新建知识库"
             onClick={openCreateModal}
           >
             新建知识库
@@ -635,8 +656,7 @@ function KnowledgePage() {
                 <Col xs={24} sm={12} lg={8} xl={6} key={item.kbId}>
                   <div
                     data-kb-id={item.kbId}
-                    style={{ height: '100%', cursor: 'pointer' }}
-                    onClick={() => navigate(`/app/knowledge/${item.kbId}`)}
+                    style={{ height: '100%' }}
                   >
                     <HoverCard bodyStyle={{ padding: 0, justifyContent: 'flex-start' }}>
                       <div
@@ -658,10 +678,9 @@ function KnowledgePage() {
                             muted={item.status !== 'ACTIVE'}
                           />
                           <div style={{ flex: 1, minWidth: 0 }}>
-                            {/* 名称用真实 <Link>：键盘可达、可右键新标签打开 */}
+                            {/* 名称用真实 <Link>：它与操作菜单是两个独立的交互入口。 */}
                             <Link
                               to={`/app/knowledge/${item.kbId}`}
-                              onClick={(e) => e.stopPropagation()}
                               style={{ fontSize: 16, fontWeight: 500, color: token.colorText }}
                               title={item.name}
                             >
@@ -677,9 +696,7 @@ function KnowledgePage() {
                               </span>
                             </Link>
                           </div>
-                          {/* 包一层 span 拦掉冒泡，避免点菜单把整卡的路由跳转也触发掉。
-                              菜单放在 HoverCard 内部而非 <a> 内部，是合法 HTML 且键盘可达 */}
-                          <span onClick={(e) => e.stopPropagation()}>
+                          <span>
                             <Dropdown
                               trigger={['click']}
                               menu={{
@@ -755,6 +772,11 @@ function KnowledgePage() {
                               {item.documentCount || 0} 个就绪文档
                             </Text>
                           </Tooltip>
+                          {(docStats[item.kbId]?.failedDocs ?? 0) > 0 && (
+                            <Tag color="error" style={{ marginInlineEnd: 0 }}>
+                              {docStats[item.kbId].failedDocs} 个失败
+                            </Tag>
+                          )}
                         </div>
 
                         {/* 行 4：时间。更新过就显示最后更新时间，否则只显示创建时间 */}
@@ -800,7 +822,7 @@ function KnowledgePage() {
         onCancel={closeModal}
         okText={editing ? '保存修改' : '确认创建'}
         cancelText="取消"
-        okButtonProps={{ 'aria-label': 'submit-kb-form' }}
+        okButtonProps={{ 'aria-label': editing ? '保存修改' : '确认创建' }}
         width={720}
       >
         <Form layout="vertical" form={form} style={{ marginTop: 24 }}>
@@ -901,9 +923,14 @@ function KnowledgePage() {
             </Form.Item>
           )}
 
-          {/* 向量服务探活：只在新建时提示（编辑时模型已冻结，不需要重探）。
-              局部提示用 Alert —— 规范 4.4：局部错误用 <Alert type="error">，不用 ErrorState。 */}
-          {!editing && <EmbeddingProbeHint active={modalOpen} />}
+          {/* 下拉与探活都只基于当前用户可选的模型，避免平台全局计数造成口径冲突。 */}
+          {!editing && !modelsLoading && (
+            <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
+              {embeddingModels.length > 0
+                ? `你有 ${embeddingModels.length} 个可选向量模型。请选择模型查看其探活结果。`
+                : '你还没有可选向量模型，请先到模型管理添加。'}
+            </Text>
+          )}
           {editing ? (
             // 2.4 明确拒绝修改向量模型：改动会导致整库向量维度不一致（44003），
             // 后端要求「换模只能整库重建」，所以这里只读展示，不给交互。
