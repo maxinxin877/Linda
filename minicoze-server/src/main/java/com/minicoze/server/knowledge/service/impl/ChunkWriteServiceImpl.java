@@ -171,7 +171,10 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
     @Override
     public void delete(Long chunkId) {
         KnowledgeChunkEntity chunk = requireWritableChunk(chunkId);
-        Long docId = chunk.getDocumentId();
+        // 🔴 归属校验不能只落到切片本身：切片没有 created_by，归属挂在文档 → 知识库上。
+        //    漏掉这一步，任意登录用户凭 chunkId 就能删他人切片（IDOR）。
+        KnowledgeDocumentEntity doc = requireWritableDocument(chunk.getDocumentId());
+        Long docId = doc.getId();
         writeTransaction.executeWithoutResult(status -> {
             // 软删切片 + 物理删向量：向量必须删，否则成孤儿（切片 join 不上但仍占索引空间）
             chunkMapper.softDeleteById(chunkId);
@@ -184,6 +187,8 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
     @Override
     public ChunkVO setEnabled(Long chunkId, boolean enabled) {
         KnowledgeChunkEntity chunk = requireWritableChunk(chunkId);
+        // 与 delete 同理：禁用他人切片会让它静默退出召回，属于写他人数据
+        requireWritableDocument(chunk.getDocumentId());
         writeTransaction.executeWithoutResult(status -> chunkMapper.update(null,
                 new UpdateWrapper<KnowledgeChunkEntity>()
                         .eq("id", chunkId)
@@ -274,7 +279,7 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
         return doc;
     }
 
-    /** 可写切片：存在、未软删 */
+    /** 可写切片：存在、未软删（归属由调用点查所属文档补全校验） */
     private KnowledgeChunkEntity requireWritableChunk(Long chunkId) {
         KnowledgeChunkEntity chunk = chunkId == null ? null : chunkMapper.selectById(chunkId);
         if (chunk == null || chunk.getDeletedAt() != null) {

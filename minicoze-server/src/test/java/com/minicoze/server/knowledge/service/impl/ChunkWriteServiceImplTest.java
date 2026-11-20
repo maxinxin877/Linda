@@ -49,7 +49,8 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
  * 1) 写切片行与写向量行必须在同一事务里（向量缺失 → 检索静默不命中）；
  * 2) 编辑内容后必须重算向量，且维度等于知识库冻结维度；
  * 3) 删除切片必须连带物理删向量（否则成孤儿向量）；
- * 4) 维度不匹配时必须拒绝，不能写入「永远召不回来」的向量。
+ * 4) 维度不匹配时必须拒绝，不能写入「永远召不回来」的向量；
+ * 5) 切片写接口必须做归属校验（切片无 created_by，归属挂在文档 → 知识库上）。
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -276,6 +277,41 @@ class ChunkWriteServiceImplTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getCode())
                 .isEqualTo(ErrorCode.DOCUMENT_STATUS_ILLEGAL.getCode());
+    }
+
+    @Test
+    @DisplayName("删除他人库的切片必须拒绝，且不删切片、不动向量")
+    void deleteRejectsOtherUsersChunk() {
+        stubReadyDoc();
+        KnowledgeBaseEntity otherKb = kb();
+        otherKb.setCreatedBy(2L);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(otherKb);
+        when(chunkMapper.selectById(CHUNK_ID)).thenReturn(chunk());
+
+        assertThatThrownBy(() -> service.delete(CHUNK_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode())
+                .isEqualTo(ErrorCode.NOT_FOUND.getCode());
+
+        verify(chunkMapper, never()).softDeleteById(anyLong());
+        verify(chunkVectorMapper, never()).physicalDeleteByChunkId(anyLong());
+    }
+
+    @Test
+    @DisplayName("启用/禁用他人库的切片必须拒绝，且不写 enabled")
+    void setEnabledRejectsOtherUsersChunk() {
+        stubReadyDoc();
+        KnowledgeBaseEntity otherKb = kb();
+        otherKb.setCreatedBy(2L);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(otherKb);
+        when(chunkMapper.selectById(CHUNK_ID)).thenReturn(chunk());
+
+        assertThatThrownBy(() -> service.setEnabled(CHUNK_ID, false))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode())
+                .isEqualTo(ErrorCode.NOT_FOUND.getCode());
+
+        verify(chunkMapper, never()).update(any(), any());
     }
 
     @Test

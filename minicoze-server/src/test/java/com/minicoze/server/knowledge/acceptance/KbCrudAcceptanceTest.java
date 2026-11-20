@@ -155,6 +155,62 @@ class KbCrudAcceptanceTest extends RagIntegrationTestBase {
     }
 
     @Test
+    @DisplayName("停用库：详情不可读（44001），但列表仍可见、stats 可查、能重新启用")
+    void disabledKbOwnerContract() {
+        String kbId = createKb("可停用的库");
+
+        Resp disabled = put("/knowledge-bases/" + kbId + "/status", Map.of("status", "DISABLED"));
+        assertThat(disabled.code()).isZero();
+        assertThat(disabled.data().path("status").asText()).isEqualTo("DISABLED");
+
+        // 详情「不可读」是刻意设计（停用即不可读改），不是缺陷：
+        // 前端靠「列表里能不能看见自己这个停用库」来区分「我的库被停了」与「不存在/无权」。
+        Resp detail = get("/knowledge-bases/" + kbId);
+        assertThat(detail.code()).isEqualTo(44001);
+
+        // 但归属者仍能在列表里看到它
+        Resp list = get("/knowledge-bases");
+        assertThat(list.code()).isZero();
+        assertThat(list.data().path("total").asLong()).isEqualTo(1);
+        assertThat(list.data().path("list").get(0).path("status").asText()).isEqualTo("DISABLED");
+
+        // 状态筛选能单独筛出停用库 —— 前端空态判别就靠这条接口
+        Resp disabledList = get("/knowledge-bases?status=DISABLED");
+        assertThat(disabledList.code()).isZero();
+        assertThat(disabledList.data().path("total").asLong()).isEqualTo(1);
+        assertThat(disabledList.data().path("list").get(0).path("kbId").asText()).isEqualTo(kbId);
+
+        // stats 仍可查（停用不等于删除）
+        Resp stats = get("/knowledge-bases/" + kbId + "/stats");
+        assertThat(stats.code()).isZero();
+
+        // 能重新启用 —— 前端空态的「重新启用」按钮依赖这条
+        Resp enabled = put("/knowledge-bases/" + kbId + "/status", Map.of("status", "ACTIVE"));
+        assertThat(enabled.code()).isZero();
+        Resp detailAgain = get("/knowledge-bases/" + kbId);
+        assertThat(detailAgain.code()).isZero();
+        assertThat(detailAgain.data().path("status").asText()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("非归属者既读不到停用库，列表里也看不到（前端判别不泄露存在性）")
+    void disabledKbInvisibleToOtherUser() {
+        String kbId = createKb("A-停用库");
+        put("/knowledge-bases/" + kbId + "/status", Map.of("status", "DISABLED"));
+
+        Resp bList = get("/knowledge-bases", asUser(9002L));
+        assertThat(bList.code()).isZero();
+        assertThat(bList.data().path("total").asLong()).isZero();
+
+        Resp bDisabledList = get("/knowledge-bases?status=DISABLED", asUser(9002L));
+        assertThat(bDisabledList.code()).isZero();
+        assertThat(bDisabledList.data().path("total").asLong()).isZero();
+
+        Resp bDetail = get("/knowledge-bases/" + kbId, asUser(9002L));
+        assertThat(bDetail.code()).isEqualTo(44001);
+    }
+
+    @Test
     @DisplayName("delete cascades: kb/doc/chunk soft-deleted, vectors removed, binding left untouched")
     void deleteCascade() {
         String kbId = createKb("Cascade");

@@ -16,6 +16,7 @@ import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.vo.ChunkPreviewVO;
 import com.minicoze.server.knowledge.vo.ChunkVO;
+import com.minicoze.server.knowledge.vo.ChunkPositionVO;
 import com.minicoze.server.knowledge.vo.BatchResultVO;
 import com.minicoze.server.knowledge.vo.DocImpactVO;
 import com.minicoze.server.knowledge.vo.DocVO;
@@ -133,6 +134,15 @@ public class DocumentController {
                                           @RequestParam(required = false) Boolean enabled) {
         return Result.success(chunkService.listByDocument(Ids.parse(docId, "docId"),
                 page == null ? 1 : page, pageSize == null ? 20 : pageSize, keyword, enabled));
+    }
+
+    @Operation(summary = "定位切片在未筛选文档列表中的页码")
+    @GetMapping("/documents/{docId}/chunks/{chunkId}/position")
+    public Result<ChunkPositionVO> chunkPosition(@PathVariable String docId,
+                                                  @PathVariable String chunkId,
+                                                  @RequestParam(required = false) Integer pageSize) {
+        return Result.success(chunkService.position(Ids.parse(docId, "docId"),
+                Ids.parse(chunkId, "chunkId"), pageSize == null ? 20 : pageSize));
     }
 
     @Operation(summary = "2.16 重新解析（FAILED 可直接调；READY 需 confirmOverwrite=true）",
