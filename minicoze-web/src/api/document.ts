@@ -2,6 +2,8 @@
 // 知识库文档侧的接口封装（只放跨页面复用的部分）。
 // 文档列表/登记/删除等页面内调用仍留在 KnowledgeDetailPage，避免过度抽象。
 import { http } from '@/utils/request';
+import type { ChunkConfigPayload } from '@/components/knowledge/ChunkConfigForm';
+import type { ParseConfigValue } from '@/components/knowledge/ParseConfigForm';
 
 /** 与后端 DocImpactVO 对齐 */
 export interface DocumentImpact {
@@ -52,11 +54,23 @@ export const batchDeleteDocuments = (kbId: string, documentIds: string[]) =>
   });
 
 /**
- * 批量重新解析（仅 FAILED 文档）。
+ * 批量重新解析。
  *
- * 非 FAILED 的文档会在结果里单独返回 44002，不影响其它条目。
+ * FAILED 文档直接重建；READY 文档需要 confirmOverwrite=true（覆盖手工编辑过的切片），
+ * 否则这些条目在结果里单独返回 44002，不影响其它条目。
+ *
+ * chunkConfig：给所有选中文档统一指定切分策略；不传则各自沿用自己的快照。
  */
-export const batchReparseDocuments = (kbId: string, documentIds: string[]) =>
+export const batchReparseDocuments = (
+  kbId: string,
+  documentIds: string[],
+  confirmOverwrite = false,
+  chunkConfig?: ChunkConfigPayload | null,
+  parseConfig?: ParseConfigValue | null
+) =>
   http.post<BatchResult>(`/knowledge-bases/${kbId}/documents/batch-reparse`, {
     documentIds,
+    confirmOverwrite,
+    ...(chunkConfig ? { chunkConfig } : {}),
+    ...(parseConfig ? { parseConfig } : {}),
   });

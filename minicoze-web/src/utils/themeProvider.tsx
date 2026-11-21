@@ -82,8 +82,8 @@
 // export function buildAntdTheme(resolved: ResolvedTheme) {
 //   const dark = resolved === 'dark';
 
-//   const accent = dark ? '#f2a9d0' : '#ed9ac6';
-//   const accentPale = dark ? '#3a2833' : '#fce8f0';
+//   const accent = dark ? '#42a5f5' : '#1e88e5';
+//   const accentPale = dark ? '#1a2a3d' : '#e3f2fd';
 
 //   return {
 //     algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,

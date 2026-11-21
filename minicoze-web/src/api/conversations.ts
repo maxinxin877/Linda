@@ -98,6 +98,18 @@ export const archiveConversation = (conversationId: string, silent = false) =>
 export const deleteConversationToRecycleBin = (conversationId: string) =>
   http.delete<void>(`/conversations/${encodeURIComponent(conversationId)}`);
 
+/**
+ * 彻底删除一条预览会话（物理删除，不进回收站）。
+ *
+ * 只用于 Agent 搭建页预览面板的「清空」：预览会话是临时数据，用户点清空的
+ * 语义就是不要了。走回收站会让它们出现在用户的回收站列表里 ——
+ * 回收站查询并不排除 is_preview。
+ *
+ * 幂等：会话不存在、不属于当前用户、或不是预览会话时，后端同样返回成功。
+ */
+export const purgePreviewConversation = (conversationId: string) =>
+  http.delete<void>(`/conversations/${encodeURIComponent(conversationId)}/preview`);
+
 export const restoreConversation = (conversationId: string, silent = false) =>
   http.post<void>(`/conversations/${encodeURIComponent(conversationId)}/restore`, undefined, {
     silent

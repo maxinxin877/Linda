@@ -11,6 +11,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
+import com.minicoze.server.conversation.service.VisionContext;
 import com.minicoze.server.conversation.service.VisionService;
 
 /**
@@ -24,7 +25,7 @@ import com.minicoze.server.conversation.service.VisionService;
  *   export RUN_VISION_E2E=true
  *   mvn test -Dtest=GlmVisionE2ETest
  *
- * 前置：.env.local 里配好 VISION_API_KEY。
+ * 前置：.env.local 里配好 VISION_API_KEY / VISION_BASE_URL / VISION_MODEL。
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "RUN_VISION_E2E", matches = "true")
@@ -32,6 +33,18 @@ class GlmVisionE2ETest {
 
     @Autowired
     private VisionService visionService;
+
+    @org.springframework.beans.factory.annotation.Value("${minicoze.vision.base-url}")
+    private String baseUrl;
+
+    @org.springframework.beans.factory.annotation.Value("${minicoze.vision.api-key}")
+    private String apiKey;
+
+    @org.springframework.beans.factory.annotation.Value("${minicoze.vision.model}")
+    private String model;
+
+    @org.springframework.beans.factory.annotation.Value("${minicoze.vision.protocol:openai}")
+    private String protocol;
 
     @Test
     @DisplayName("真实调用：能读出图片里的文字")
@@ -41,7 +54,8 @@ class GlmVisionE2ETest {
                 .as("测试图片不存在：先运行生成脚本").isTrue();
 
         byte[] bytes = Files.readAllBytes(img);
-        String desc = visionService.describe(bytes, "image/png", "e2e-vision-test");
+        VisionContext ctx = new VisionContext(baseUrl, apiKey, model, protocol);
+        String desc = visionService.describe(ctx, bytes, "image/png", "e2e-vision-test");
 
         System.out.println("[E2E] 视觉描述 = " + desc);
 

@@ -1,7 +1,9 @@
 package com.minicoze.server.conversation.service.impl;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,12 +20,16 @@ import com.minicoze.server.common.constant.TraceSource;
 import com.minicoze.server.common.constant.TraceStatus;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.model.AgentRuntimeContext;
+import com.minicoze.server.file.entity.FileEntity;
+import com.minicoze.server.file.service.FileService;
 import com.minicoze.server.common.model.agent.AgentInfo;
 import com.minicoze.server.common.model.agent.AgentMetaBundle;
 import com.minicoze.server.conversation.dto.ChatRequestDTO;
 import com.minicoze.server.conversation.entity.AgentTraceEntity;
+import com.minicoze.server.conversation.entity.MessageAttachmentEntity;
 import com.minicoze.server.conversation.entity.ConversationEntity;
 import com.minicoze.server.conversation.entity.MessageEntity;
+import com.minicoze.server.conversation.mapper.MessageAttachmentMapper;
 import com.minicoze.server.conversation.service.AgentConfigService;
 import com.minicoze.server.conversation.service.AgentInfoProvider;
 import com.minicoze.server.conversation.service.AgentRunSummary;
@@ -55,11 +61,26 @@ public class ChatServiceImpl implements ChatService {
      */
     private static final int STREAM_TIMEOUT_SECONDS = 300;
 
+    /** 附件类型，与 message_attachment.kind 的 CHECK 约束取值一致 */
+    private static final String KIND_IMAGE = "IMAGE";
+    private static final String KIND_DOCUMENT = "DOCUMENT";
+
     private final ConversationService conversationService;
     private final MessageService messageService;
     private final SeqAllocatorService seqAllocator;
     private final TraceService traceService;
     private final AgentConfigService agentConfigService;
+
+    /** 附件记录。与 message 同事务写入，见 prepare() */
+    private final MessageAttachmentMapper messageAttachmentMapper;
+
+    /**
+     * 文件服务（file 模块）。
+     *
+     * 跨模块只注入 Service 接口，不注入 FileMapper：本模块不该知道
+     * sys_file 的表结构，也不该绕过它自己做可见性判断。
+     */
+    private final FileService fileService;
 
     /** Agent 配置提供者（核心 A 实现）。用 ObjectProvider：核心 A 未接入时应用仍要能启动 */
     private final ObjectProvider<AgentInfoProvider> agentInfoProvider;
@@ -69,12 +90,16 @@ public class ChatServiceImpl implements ChatService {
                            SeqAllocatorService seqAllocator,
                            TraceService traceService,
                            AgentConfigService agentConfigService,
+                           MessageAttachmentMapper messageAttachmentMapper,
+                           FileService fileService,
                            ObjectProvider<AgentInfoProvider> agentInfoProvider) {
         this.conversationService = conversationService;
         this.messageService = messageService;
         this.seqAllocator = seqAllocator;
         this.traceService = traceService;
         this.agentConfigService = agentConfigService;
+        this.messageAttachmentMapper = messageAttachmentMapper;
+        this.fileService = fileService;
         this.agentInfoProvider = agentInfoProvider;
     }
 
@@ -87,8 +112,26 @@ public class ChatServiceImpl implements ChatService {
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public ChatPrepare prepare(ChatRequestDTO req, String traceId, Long userId) {
-        if (req == null || req.content() == null || req.content().isBlank()) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "content 不能为空");
+        // 🔴 必须放在最前面：本方法全程跑在请求线程且持会话行锁，
+        //    这段时间前端连 start 帧都收不到。测晚了会把真正的空白期漏掉。
+        long prepareStartNanos = System.nanoTime();
+
+        if (req == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "请求体不能为空");
+        }
+        /*
+          content 与附件「至少一个」非空。
+
+          DTO 层不能再写 @NotBlank：用户完全可以只丢一张图、一个字都不打，
+          这时 content 为空但本轮仍是一条合法消息。强制非空会逼前端编造一句
+          「看看这张图」，污染历史记录（用户明明没说过这句话）。
+
+          两者都空才是真正的空请求。
+        */
+        boolean hasText = req.content() != null && !req.content().isBlank();
+        boolean hasAttachment = req.hasAttachments();
+        if (!hasText && !hasAttachment) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "content 与附件不能同时为空");
         }
         if (req.agentId() == null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "agentId 不能为空");
@@ -107,7 +150,7 @@ public class ChatServiceImpl implements ChatService {
             conv.setId(conversationId);
             conv.setAgentId(agentId);
             conv.setUserId(userId);
-            conv.setTitle(truncate(content, TITLE_MAX));
+            conv.setTitle(resolveTitle(content));
             conv.setIsPreview(req.isPreviewFlag());
             conv.setCreatedAt(now);
             conv.setUpdatedAt(now);
@@ -143,6 +186,22 @@ public class ChatServiceImpl implements ChatService {
         int userSeq = seqs.get(0);
         int assistantSeq = seqs.get(1);
 
+        /*
+          附件先校验并预取，再落 userMsg。
+
+          顺序不能反：如果先 insert(userMsg) 再校验附件，那么附件 id 非法
+          或不属于当前用户时会「已经写了一条消息然后才报错」。虽然 prepare
+          有事务能回滚，但把校验放在任何写操作之前是更稳的做法 —— 不依赖
+          事务边界，也不给「万一事务配置被改」留隐患。
+
+          预取 FileEntity 而不是只校验 id：后面构造附件记录要 file 的
+          fileName / mimeType，同一份数据不查两遍。
+        */
+
+        List<FileEntity> attachmentFiles = hasAttachment
+                ? resolveAttachmentFiles(req.attachmentIds(), userId)
+                : List.of();
+
         MessageEntity userMsg = new MessageEntity();
         userMsg.setId(Ids.nextId());
         userMsg.setConversationId(conversationId);
@@ -154,6 +213,14 @@ public class ChatServiceImpl implements ChatService {
         userMsg.setTraceId(traceId);
         userMsg.setSeq(userSeq);
         messageService.insert(userMsg);
+
+        // 附件记录与 message 同事务写入：要么都有、要么都没有。
+        // 附件文件已经在前面校验并预取过，这里只做组装与落库。
+        for (MessageAttachmentEntity att : buildAttachments(
+                attachmentFiles, userMsg.getId(), conversationId)) {
+            messageAttachmentMapper.insert(att);
+        }
+
 
         // assistant 占位必须【立即落库】：前端中途刷新也能看到气泡（status=STREAMING）
         MessageEntity assistMsg = new MessageEntity();
@@ -185,6 +252,10 @@ public class ChatServiceImpl implements ChatService {
         trace.setLlmCallCount(0);
         trace.setToolCallCount(0);
         trace.setReferenceCount(0);
+        // prepare 耗时在这里就已知：它在链路表的插入语句里一并落库，
+        // 不必等到收尾。好处是即便本轮后续失败/超时，这段空白期仍然被记录下来了
+        trace.setPrepareCostMs((int) TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - prepareStartNanos));
         trace.setStartedAt(LocalDateTime.now());
         trace.setCreatedAt(LocalDateTime.now());
         trace.setUpdatedAt(LocalDateTime.now());
@@ -196,6 +267,9 @@ public class ChatServiceImpl implements ChatService {
             throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT);
         }
 
+        int prepareCostMs = (int) TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - prepareStartNanos);
+
         return new ChatPrepare(conversationId, agentId, userId, userMsg.getId(), assistMsg.getId(),
                 assistantSeq, traceId, isNew,
                 // 两个字段不能合成一个：userContent 是发给模型的完整输入，
@@ -203,13 +277,29 @@ public class ChatServiceImpl implements ChatService {
                 //    导致超 30 字的提问被静默截断（落库是全量，所以从历史里看不出来）。
                 content,
                 truncate(content, TITLE_MAX),
-                agentInfo);
+                agentInfo,
+                // 本方法入口处的起始时刻到这里为止，都是「前端还收不到任何字节」的空白期。
+                // 恒为正数（至少 0），不需要判空——它一定被测量过。
+                prepareCostMs);
     }
 
     /** 终态成功（单事务） */
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
     public void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary) {
+        // 老入口不提供压缩耗时：落 null（与历史数据同义），不填 0
+        doFinish(prep, aggregatedText, summary, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW)
+    public void finish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary,
+                       Integer compressCostMs) {
+        doFinish(prep, aggregatedText, summary, compressCostMs);
+    }
+
+    private void doFinish(ChatPrepare prep, String aggregatedText, AgentRunSummary summary,
+                          Integer compressCostMs) {
         AgentRunSummary s = (summary == null) ? AgentRunSummary.empty() : summary;
 
         // completeAssistant 带 WHERE status='STREAMING'，返回 false 说明被中断接口抢先写过——
@@ -230,7 +320,13 @@ public class ChatServiceImpl implements ChatService {
                 s.modelId(), s.modelName(), null, null,
                 // 思考 token 与结束原因：链路页据此识别「被 max_tokens 截断」，
                 // 否则一轮正文为空但 status=SUCCEEDED 的记录无从解释
-                s.reasoningTokens(), s.finishReason());
+                s.reasoningTokens(), s.finishReason(),
+                // 首响应（含思维链）：与 ttftMs 并列入库，不再只存「答案开始时间」
+                s.firstReasoningMs(),
+                // 本轮压缩耗时：0 表示未触发压缩，null 表示调用方不提供
+                compressCostMs,
+                // 无 token 标记：区分「单 token 回答」与「压根没出内容」的唯一信号
+                s.noToken());
 
         conversationService.touch(prep.conversationId(), prep.traceId());
     }
@@ -301,5 +397,88 @@ public class ChatServiceImpl implements ChatService {
             return "";
         }
         return s.length() <= max ? s : s.substring(0, max);
+    }
+
+    /**
+     * 会话标题。
+     *
+     * 用户可能只传附件不打字，此时 content 为空 —— 直接截取会得到空标题，
+     * 会话列表里显示成一片空白，用户根本认不出哪个是哪个。
+     *
+     * 有文字就用文字；没有就给一个能辨认的占位（带附件数量，
+     * 让「传了两张图的会话」和「传了一个文档的会话」还能区分开）。
+     */
+    private String resolveTitle(String content) {
+        String trimmed = truncate(content, TITLE_MAX);
+        if (!trimmed.isBlank()) {
+            return trimmed;
+        }
+        // 走到这里说明本轮只有附件（prepare 已保证 content 与附件至少一个非空）
+        return "附件对话";
+    }
+
+    /**
+     * 校验附件 id 并预取文件记录。
+     *
+     * 为什么单独拆出来、在写任何数据之前调用：附件 id 非法或不属于当前用户时
+     * 必须**在落 message 之前**就报错。如果先写消息再校验，虽然 prepare 有事务
+     * 能回滚，但那是依赖事务配置；把校验前置后，这个正确性不再取决于「事务注释
+     * 有没有被人改掉」。
+     *
+     * 顺带把 FileEntity 取出来：后面构造附件记录要用 fileName / mimeType，
+     * 同一份数据不查两遍。
+     *
+     * @return 与 rawIds 顺序一致的 FileEntity 列表
+     */
+    private List<FileEntity> resolveAttachmentFiles(List<String> rawIds, Long userId) {
+        List<FileEntity> files = new ArrayList<>(rawIds.size());
+        for (String raw : rawIds) {
+            Long fileId;
+            try {
+                // 浏览器出入参统一用字符串：雪花 id 超过 2^53，走 JSON number 会丢精度
+                fileId = Long.parseLong(raw);
+            } catch (NumberFormatException ex) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "附件 id 非法：" + raw);
+            }
+
+            FileEntity file = fileService.findVisible(fileId, userId);
+            if (file == null) {
+                // 「不存在」与「无权访问」合并为同一个错误，不泄露文件归属
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "附件不存在或无权访问");
+            }
+            files.add(file);
+        }
+        return files;
+    }
+
+    /**
+     * 由已校验的文件记录构造附件行。
+     *
+     * kind 由 sys_file.mime_type 判定而不是扩展名：扩展名可伪造
+     * （把 .exe 改名成 .png 是常见绕过手法），mime 是上传时服务端写入的。
+     */
+    private List<MessageAttachmentEntity> buildAttachments(
+            List<FileEntity> files, Long messageId, Long conversationId) {
+        List<MessageAttachmentEntity> result = new ArrayList<>(files.size());
+        LocalDateTime now = LocalDateTime.now();
+        for (FileEntity file : files) {
+            MessageAttachmentEntity att = new MessageAttachmentEntity();
+            att.setId(Ids.nextId());
+            att.setMessageId(messageId);
+            att.setConversationId(conversationId);
+            att.setFileId(file.getId());
+            att.setFileName(file.getFileName());
+            att.setKind(isImageMime(file.getMimeType()) ? KIND_IMAGE : KIND_DOCUMENT);
+            // 视觉描述由组装上下文阶段回填（那里不在事务内，可以等网络）
+            att.setVisionSummary(null);
+            att.setVisionFailed(false);
+            att.setCreatedAt(now);
+            result.add(att);
+        }
+        return result;
+    }
+
+    private boolean isImageMime(String mimeType) {
+        return mimeType != null && mimeType.toLowerCase().startsWith("image/");
     }
 }

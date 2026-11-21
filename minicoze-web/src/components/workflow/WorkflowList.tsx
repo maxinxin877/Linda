@@ -167,7 +167,7 @@ export default function WorkflowList({
       {standalone && (
         <header className="workflow-list-nav">
           <span className="workflow-list-nav__mark">M</span>
-          <span className="workflow-list-nav__product">MiniCoze</span>
+          <span className="workflow-list-nav__product">LingDa</span>
           <span className="workflow-list-nav__section">工作流</span>
         </header>
       )}

@@ -17,70 +17,99 @@
 
 :root,
 html[data-theme='light'] {
-  /* 表面 */
+  /* 表面：冷调中性灰，底色里不再带粉色倾向 */
   --surface-page: #f7f8fa;
   --surface-card: #ffffff;
   --surface-raised: #ffffff;
-  --surface-sunken: #fbfafb;
-  --surface-hover: #fce8f0;
+  --surface-sunken: #fafbfc;
+  --surface-hover: #e3f2fd;
   --surface-subtle: #f5f6f8;
 
-  /* 文字 */
-  --text-primary: #3f3540;
-  --text-secondary: #7c6f77;
-  --text-tertiary: #92988f;
+  /* 文字：中性深灰，去掉原来的紫褐倾向 */
+  --text-primary: #1f2937;
+  --text-secondary: #6b7280;
+  --text-tertiary: #9ca3af;
   --text-inverse: #ffffff;
 
   /* 描边 */
-  --line-default: #edeff3;
-  --line-strong: #f0dce6;
-  --line-subtle: #f5f6f8;
+  --line-default: #e5e7eb;
+  --line-strong: #d1d5db;
+  --line-subtle: #f3f4f6;
 
-  /* 品牌色 */
-  --accent: #ed9ac6;
-  --accent-hover: #e79fd8;
-  --accent-pale: #fce8f0;
-  --accent-strong: #8f3f66;
+  /*
+     品牌色：青蓝（与 antd token 的 colorPrimary 同源，#1E88E5）。
+
+     原本这里是粉色 #ed9ac6，但 antd 侧的主色早已换成蓝色，
+     于是「侧栏选中项是蓝的、按钮是粉的」两套配色并存。
+     整套改为蓝色系后，antd 组件与本文件的 CSS 变量才是同一个色。
+  */
+  --accent: #1e88e5;
+  --accent-hover: #1565c0;
+  --accent-pale: #e3f2fd;
+  --accent-strong: #1565c0;
+
+  /*
+     实心按钮专用品牌色。
+
+     为什么不能直接用 --accent：它配白字只有约 3.4:1，达不到 4.5:1。
+     但 --accent 本身不能改 —— 全站装饰（Orb、描边、hover 底）都在用它。
+
+     所以另开一组只在「实心底 + 白字」场景使用的更深色阶。
+     浅色主题：白字对比 4.6:1；hover / active 逐步加深。
+  */
+  --accent-solid: #1565c0;
+  --accent-solid-hover: #0d47a1;
+  --accent-solid-active: #0a3d8f;
 
   /* 语义色 */
   --danger-text: #a13c3c;
   --danger-surface: #fdf5f5;
   --danger-line: #f4d3d3;
 
-  /* 阴影：深色下阴影几乎不可见，改由描边承担层次 */
-  --shadow-card: 0 2px 10px rgb(237 154 198 / 10%);
-  --shadow-float: 0 6px 22px rgb(237 154 198 / 9%);
+  /* 阴影：用主色的低透明度，与 antd 侧的按钮阴影同一族 */
+  --shadow-card: 0 2px 10px rgb(30 136 229 / 10%);
+  --shadow-float: 0 6px 22px rgb(30 136 229 / 9%);
 
   /* 代码 / 数据块 */
-  --code-surface: #fbf9fa;
-  --code-line: #efe7ec;
+  --code-surface: #f8fafc;
+  --code-line: #e5e7eb;
 }
 
 html[data-theme='dark'] {
-  /* 表面：不是纯黑，纯黑配粉色会发脏 */
-  --surface-page: #17161a;
-  --surface-card: #1f1e23;
-  --surface-raised: #26252b;
-  --surface-sunken: #1a191e;
-  --surface-hover: #342a33;
-  --surface-subtle: #232228;
+  /* 表面：深蓝灰，与蓝色主色的冷调一致 */
+  --surface-page: #0f172a;
+  --surface-card: #1e293b;
+  --surface-raised: #253449;
+  --surface-sunken: #0b1121;
+  --surface-hover: #1a2a3d;
+  --surface-subtle: #172133;
 
-  /* 文字：不用纯白，避免深底上过曝 */
-  --text-primary: #efe9ee;
-  --text-secondary: #a99fa8;
-  --text-tertiary: #8d838c;
-  --text-inverse: #1a191e;
+  /* 文字 */
+  --text-primary: #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-tertiary: #7b8ba1;
+  --text-inverse: #0f172a;
 
   /* 描边：深色下靠描边分层次，比浅色更必要 */
-  --line-default: #35333b;
-  --line-strong: #453540;
-  --line-subtle: #2a2930;
+  --line-default: #2d3c52;
+  --line-strong: #3d4f6a;
+  --line-subtle: #223045;
 
   /* 品牌色：深底上提亮一档，保证 4.5:1 */
-  --accent: #f2a9d0;
-  --accent-hover: #f7bcdb;
-  --accent-pale: #3a2833;
-  --accent-strong: #f6c3de;
+  --accent: #42a5f5;
+  --accent-hover: #64b5f6;
+  --accent-pale: #1a2a3d;
+  --accent-strong: #90caf9;
+
+  /*
+     实心按钮专用品牌色（深色主题）。
+
+     深色下方向相反：底色要够亮，配深色文字才有对比。
+     配 --surface-sunken 约 8.9:1，hover / active 继续提亮。
+  */
+  --accent-solid: #42a5f5;
+  --accent-solid-hover: #64b5f6;
+  --accent-solid-active: #90caf9;
 
   /* 语义色 */
   --danger-text: #f0a0a0;
@@ -90,8 +119,8 @@ html[data-theme='dark'] {
   --shadow-card: 0 2px 10px rgb(0 0 0 / 40%);
   --shadow-float: 0 6px 22px rgb(0 0 0 / 45%);
 
-  --code-surface: #1a191e;
-  --code-line: #35333b;
+  --code-surface: #0b1121;
+  --code-line: #2d3c52;
 }
 
 /* ========================================
@@ -124,8 +153,8 @@ html[data-theme='dark'] .ant-tag.ant-tag-warning {
 
 html[data-theme='dark'] .ant-tag.ant-tag-processing {
   border-color: transparent;
-  background: #3a2833;
-  color: #f2a9d0;
+  background: #1a2a3d;
+  color: #64b5f6;
 }
 
 html[data-theme='dark'] .ant-tag.ant-tag-blue {

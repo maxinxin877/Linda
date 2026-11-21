@@ -122,7 +122,9 @@ public class AgentConfigServiceImpl implements AgentConfigService {
             return new AgentRuntimeContext.AgentConfig(
                     // 空配置也要带 agentId：工具流水按它归属，与配置是否接入无关
                     agentId, null, null, null, null, null,
-                    "", null, null, 8192, null, Map.of());
+                    "", null, null, 8192, null, Map.of(),
+                      // 空配置没有协议：null 让下游按 openai 处理，与历史数据口径一致
+                      null);
         }
 
         // baseUrl / apiKey 是密文，必须由基础 D 解密
@@ -147,7 +149,10 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 // 推理模型的思考 token 也占 max_tokens，4096 长推理时易被截断，故 8192 兜底
                 info.maxTokens() != null ? info.maxTokens() : 8192,
                 info.modelProvider(),
-                buildExtra(bundle));
+                buildExtra(bundle),
+                // 协议必须透传给 Python：决定端点、鉴权头与流式帧解析。
+                // 丢掉它 anthropic 模型会被按 OpenAI 调，报 404/401 却看不出根因
+                conn == null ? null : conn.protocol());
     }
 
     /**
@@ -166,7 +171,9 @@ public class AgentConfigServiceImpl implements AgentConfigService {
         if (info == null) {
             return new AgentRuntimeContext.AgentConfig(
                     agentId, null, null, null, null, null,
-                    "", null, null, 8192, null, Map.of());
+                    "", null, null, 8192, null, Map.of(),
+                      // 空配置没有协议：null 让下游按 openai 处理，与历史数据口径一致
+                      null);
         }
         return new AgentRuntimeContext.AgentConfig(
                 agentId,
@@ -183,7 +190,11 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 info.maxTokens() != null ? info.maxTokens() : 8192,
                 info.modelProvider(),
                 // 工具元数据同理：prepare 阶段不查（AgentMetaBundle.empty() 由调用方传）
-                Map.of());
+                Map.of(),
+                // 协议与 baseUrl / apiKey 同一处境：本方法专供事务 + 行锁内的 prepare，
+                // 刻意不解密凭据，自然也拿不到 protocol。null 由下游按 openai 处理。
+                // 这条路径不参与真正的模型调用（只填落库字段），不影响 anthropic。
+                null);
     }
 
 
@@ -408,8 +419,9 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                             ? EMPTY_PARAMETERS : t.parameters(),
                     t.pluginId(),   // refId 必填：invoke 路径要 pluginId
                     // pluginCode 也要下发：工具名是两段拼接，Python 只有拿到前缀
-                    //    才能精确剥出 tool.code。缺了它，当 plugin.code 与 tool.code
-                    //    相同时（http__request / math__calculator）会反推出错误结果。
+                    //    才能精确剥出 tool.code，不依赖「按第一个 __ 盲切」这种命名巧合。
+                    //    V1.5.8 之后两侧 code 都不含 __，盲切碰巧也对，
+                    //    但约束挡不住没跑迁移的环境，这层兜底要保留。
                     t.pluginCode()));
         }
 

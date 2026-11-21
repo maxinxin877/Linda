@@ -104,6 +104,7 @@ public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
      */
     @Select({"<script>",
             "SELECT c.id AS chunkId, c.content AS content,",
+            "       c.page_start AS pageStart, c.page_end AS pageEnd,",
             "       d.id AS documentId, d.original_name AS documentName,",
             "       kb.id AS kbId, kb.name AS kbName,",
             "       (cv.embedding::vector(${dim}) &lt;=&gt; CAST(#{queryVector} AS vector)) AS distance",
@@ -138,6 +139,8 @@ public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
     class HitRow {
         private Long chunkId;
         private String content;
+        private Integer pageStart;
+        private Integer pageEnd;
         private Long documentId;
         private String documentName;
         private Long kbId;
@@ -148,6 +151,10 @@ public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
         public void setChunkId(Long chunkId) { this.chunkId = chunkId; }
         public String getContent() { return content; }
         public void setContent(String content) { this.content = content; }
+        public Integer getPageStart() { return pageStart; }
+        public void setPageStart(Integer pageStart) { this.pageStart = pageStart; }
+        public Integer getPageEnd() { return pageEnd; }
+        public void setPageEnd(Integer pageEnd) { this.pageEnd = pageEnd; }
         public Long getDocumentId() { return documentId; }
         public void setDocumentId(Long documentId) { this.documentId = documentId; }
         public String getDocumentName() { return documentName; }

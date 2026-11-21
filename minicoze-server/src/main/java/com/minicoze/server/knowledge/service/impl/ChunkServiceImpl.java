@@ -37,7 +37,7 @@ public class ChunkServiceImpl implements ChunkService {
     }
 
     @Override
-    public PageVO<ChunkVO> listByDocument(Long docId, int page, int pageSize) {
+    public PageVO<ChunkVO> listByDocument(Long docId, int page, int pageSize, String keyword, Boolean enabled) {
         // 内部服务通道豁免归属：内部身份没有 userId（principal 非数字），
         // 强行比较会把内部调用全部打成 404
         boolean internal = InternalCaller.isInternalService();
@@ -54,6 +54,14 @@ public class ChunkServiceImpl implements ChunkService {
                 .eq(KnowledgeChunkEntity::getDocumentId, docId)
                 .isNull(KnowledgeChunkEntity::getDeletedAt)
                 .orderByAsc(KnowledgeChunkEntity::getChunkOrd);
+        // 筛选下推服务端：前端原来「拉 100 条再本地过滤」，切片超过 100 条就漏结果，
+        // 而且过滤与分页无法共存（过滤后总数与分页口径都不对）
+        if (keyword != null && !keyword.isBlank()) {
+            wrapper.like(KnowledgeChunkEntity::getContent, keyword.trim());
+        }
+        if (enabled != null) {
+            wrapper.eq(KnowledgeChunkEntity::getEnabled, enabled);
+        }
         Page<KnowledgeChunkEntity> result = chunkMapper.selectPage(
                 new Page<>(safePage, safePageSize), wrapper);
         List<ChunkVO> list = result.getRecords().stream()
@@ -61,7 +69,10 @@ public class ChunkServiceImpl implements ChunkService {
                         Ids.str(row.getId()),
                         row.getChunkOrd(),
                         row.getContent(),
+                        row.getEmbedContent(),
                         row.getCharCount(),
+                        row.getPageStart(),
+                        row.getPageEnd(),
                         row.getEnabled()))
                 .toList();
         return new PageVO<>(result.getTotal(), result.getCurrent(), result.getSize(), list);

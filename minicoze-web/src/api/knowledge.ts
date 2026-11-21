@@ -3,6 +3,8 @@
 // 之前这些调用散落在各页面里（KnowledgePage / KnowledgeDetailPage 直接 http.get），
 // 抽出来是为了让 Agent 的知识库绑定面板能复用同一份类型与调用。
 import { http } from '@/utils/request';
+import type { ChunkConfigValue } from '@/components/knowledge/ChunkConfigForm';
+import type { ParseConfigValue } from '@/components/knowledge/ParseConfigForm';
 
 /** 与后端 KbVO 对齐 */
 export interface KnowledgeBaseItem {
@@ -31,6 +33,14 @@ export interface KnowledgeBaseItem {
   effectiveTopK?: number | null;
   /** 当前生效的最小相似度（库级优先，否则全局默认） */
   effectiveMinScore?: number | null;
+  /** 库级默认切片配置；null = 不设默认，新登记文档走全局默认档 */
+  chunkConfig?: ChunkConfigValue | null;
+  /** 库级解析配置；null = 全关（与上线前一致） */
+  parseConfig?: ParseConfigValue | null;
+  /** 混合检索权重 0~1；null = 继承全局默认 0（纯向量） */
+  hybridAlpha?: number | null;
+  /** 当前生效的混合检索权重（库级优先，否则全局默认 0） */
+  effectiveHybridAlpha?: number | null;
   createdAt: string;
   /** 最后更新时间：改名/改描述/状态变更/文档增删都会刷新 */
   updatedAt?: string | null;
@@ -99,6 +109,12 @@ export const createKnowledgeBase = (body: {
   iconType?: string;
   /** 图标值：emoji 字符或图片 URL */
   iconValue?: string;
+  /** 库级默认切片配置；不传 = 用全局默认档 */
+  chunkConfig?: ChunkConfigValue | null;
+  /** 库级解析配置；不传 = 全关 */
+  parseConfig?: ParseConfigValue | null;
+  /** 混合检索权重 0~1；不传 = 继承全局默认 0（纯向量） */
+  hybridAlpha?: number | null;
 }) => http.post<KnowledgeBaseItem>('/knowledge-bases', body);
 
 /** ⚠️ 后端禁止改 embeddingModelId/Dim（传了即 40000），这里只开放名称、描述与图标 */
@@ -108,15 +124,25 @@ export const updateKnowledgeBase = (
 ) => http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}`, body);
 
 /**
- * 更新库级检索配置（topK / 阈值）。
+ * 更新库级检索配置（topK / 阈值 / 混合检索权重 α）。
  *
- * ⚠️ 独立端点：这里两个字段传 null 的语义是「清空库级值、恢复继承全局默认」，
+ * ⚠️ 独立端点：这里字段传 null 的语义是「清空库级值、恢复继承全局默认」，
  * 与 updateKnowledgeBase 里「null = 不改」不同。
  */
 export const updateKnowledgeBaseRetrieveConfig = (
   kbId: string,
-  body: { topK?: number | null; scoreThreshold?: number | null }
+  body: { topK?: number | null; scoreThreshold?: number | null; hybridAlpha?: number | null }
 ) => http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}/retrieve-config`, body);
+
+/**
+ * 更新库级解析配置（五个开关）。
+ *
+ * ⚠️ 独立端点：传空对象 = 清空库级值，恢复「全关」。
+ */
+export const updateKnowledgeBaseParseConfig = (
+  kbId: string,
+  body: ParseConfigValue | Record<string, never>
+) => http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}/parse-config`, body);
 
 export const deleteKnowledgeBase = (kbId: string) =>
   http.delete<void>(`/knowledge-bases/${kbId}`);

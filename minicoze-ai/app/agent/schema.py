@@ -75,6 +75,11 @@ class AgentConfig(BaseModel):
     :param top_p:         核采样阈值。与 temperature 同级，**不是**放进 ``extra``
     :param max_tokens:    单次生成上限
     :param model_provider: 模型供应商标识（仅展示与排障，不参与调用）
+    :param protocol:      接入协议：``openai``（默认）/ ``anthropic``。
+                          🔴 **参与调用**：决定端点路径、鉴权头、请求体结构与
+                          流式帧解析方式。为空或未知值按 openai 处理
+                          （历史数据的 model_config 没这个字段，判错会让存量
+                          Agent 全部不可用）
     :param extra:         其余透传参数（如 knowledgeEnabled / kbIds / kbInfos）
     """
 
@@ -91,6 +96,10 @@ class AgentConfig(BaseModel):
     top_p: Optional[float] = Field(default=None, alias="topP")
     max_tokens: Optional[int] = Field(default=None, alias="maxTokens")
     model_provider: Optional[str] = Field(default=None, alias="modelProvider")
+    # 🔴 与 model_provider 不同，这个字段**参与调用**，不能当展示信息忽略。
+    #    不加的话会被 extra="allow" 静默吞掉，表现为「配了 anthropic 但还在按
+    #    OpenAI 拼端点」——报 404 却看不出原因。
+    protocol: Optional[str] = Field(default=None, alias="protocol")
     extra: Optional[Dict[str, Any]] = Field(default=None)
 
     # 🔴 protected_namespaces 必须置空：pydantic 默认把 ``model_`` 前缀视为

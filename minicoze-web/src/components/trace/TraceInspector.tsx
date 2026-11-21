@@ -221,13 +221,16 @@ function buildVerdict(span: TraceSpan, timeline: TraceTimeline): string | null {
   const total = timeline.totalMs;
   if (total <= 0) return null;
 
-  // 对话行：首 token 占比是最有解释力的数字（实测这类链路 90% 在等首 token）
+  // 对话行：正文首字前的等待占比是最有解释力的数字
+  // （实测这类链路 90% 在等模型开始出正文）。
+  // 文案用「等正文」而不是「等首 token」：这个分段的起点是 firstTokenMs，
+  // 即第一个**正文** token，思维链在此之前已经发出去了。
   if (span.kind === 'conversation' && timeline.ttftMs != null) {
     const share = Math.round((timeline.ttftMs / total) * 100);
     if (share >= 70) {
-      return `总耗时里 ${share}% 在等首 token，模型开始吐字前几乎没有并行工作`;
+      return `总耗时里 ${share}% 在等正文，模型开始吐正文前几乎没有并行工作`;
     }
-    return `首 token 用了 ${formatDuration(timeline.ttftMs)}，其余 ${formatDuration(
+    return `等正文用了 ${formatDuration(timeline.ttftMs)}，其余 ${formatDuration(
       timeline.totalMs - timeline.ttftMs
     )} 在生成`;
   }

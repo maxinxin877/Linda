@@ -5,15 +5,19 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.chunk.ChunkConfig;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
+import com.minicoze.server.knowledge.parser.ParseConfig;
 import com.minicoze.server.knowledge.mapper.KbStatsMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
 import com.minicoze.server.knowledge.service.ModelCatalogClient;
+import com.minicoze.server.knowledge.vo.ChunkConfigVO;
 import com.minicoze.server.knowledge.vo.KbStatsVO;
 import com.minicoze.server.knowledge.vo.KbVO;
 import com.minicoze.server.knowledge.vo.PageVO;
+import com.minicoze.server.knowledge.vo.ParseConfigVO;
 import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.support.KbConfigValidator;
 import com.minicoze.server.knowledge.support.RetrieveDefaults;
@@ -126,6 +130,23 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         KbConfigValidator.Icon icon = KbConfigValidator.checkIcon(dto.iconType(), dto.iconValue());
         entity.setIconType(icon.type());
         entity.setIconValue(icon.value());
+        // 混合检索权重：null = 继承全局默认 0（纯向量），存量库行为不变
+        entity.setHybridAlpha(checkHybridAlpha(dto.hybridAlpha()));
+        // 库级切分配置：不传 = 用全局默认档；校验规则与独立端点一致
+        if (dto.chunkConfig() != null) {
+            entity.setChunkConfig(com.minicoze.server.knowledge.chunk.ChunkConfig.resolve(
+                    dto.chunkConfig().strategy(), dto.chunkConfig().chunkSize(),
+                    dto.chunkConfig().overlap(), dto.chunkConfig().boundary()).toMap());
+        }
+        // 库级解析配置：不传 = 全关（与上线前一致）
+        if (dto.parseConfig() != null) {
+            entity.setParseConfig(new com.minicoze.server.knowledge.parser.ParseConfig(
+                    Boolean.TRUE.equals(dto.parseConfig().removeHeaderFooter()),
+                    Boolean.TRUE.equals(dto.parseConfig().removePageNumbers()),
+                    Boolean.TRUE.equals(dto.parseConfig().removeDuplicateBlocks()),
+                    Boolean.TRUE.equals(dto.parseConfig().tableDualVersion()),
+                    Boolean.TRUE.equals(dto.parseConfig().contextEnhancement())).toMap());
+        }
         entity.setCreatedBy(CurrentUserHolder.requireUserId());
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
@@ -296,15 +317,107 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         KnowledgeBaseEntity entity = requireOwned(kbId);
         Integer topK = KbConfigValidator.checkDefaultTopK(dto.topK());
         Double threshold = KbConfigValidator.checkDefaultScoreThreshold(dto.scoreThreshold());
+        BigDecimal alpha = checkHybridAlpha(dto.hybridAlpha());
         LambdaUpdateWrapper<KnowledgeBaseEntity> update = new LambdaUpdateWrapper<KnowledgeBaseEntity>()
                 .eq(KnowledgeBaseEntity::getId, kbId)
                 .set(KnowledgeBaseEntity::getDefaultTopK, topK)
                 .set(KnowledgeBaseEntity::getDefaultScoreThreshold,
                         threshold == null ? null : BigDecimal.valueOf(threshold))
+                .set(KnowledgeBaseEntity::getHybridAlpha, alpha)
                 .set(KnowledgeBaseEntity::getUpdatedAt, LocalDateTime.now());
         knowledgeBaseMapper.update(null, update);
         entity.setDefaultTopK(topK);
         entity.setDefaultScoreThreshold(threshold == null ? null : BigDecimal.valueOf(threshold));
+        entity.setHybridAlpha(alpha);
+        return toVO(entity);
+    }
+
+    /**
+     * α 合法区间：0~1；越界 → 40000。
+     *
+     * <p>🔴 存两位小数：库里是 NUMERIC(3,2)，精度更高会存不进去。
+     * 有效数字本身也会带来「库里是 0.33、页面上显示 0.33」这类对不上的噪音。
+     */
+    private BigDecimal checkHybridAlpha(Double alpha) {
+        if (alpha == null) {
+            return null;
+        }
+        if (alpha < 0.0D || alpha > 1.0D) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "hybridAlpha 必须为 0~1");
+        }
+        return BigDecimal.valueOf(alpha).setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    /**
+     * 更新库级默认切片配置。
+     *
+     * <p>全空 = 清空库级默认（恢复继承全局默认档）。
+     *
+     * <p>🔴 chunk_config 是 JSONB 列：必须走实体更新（@TableField 上的 typeHandler），
+     * 用 UpdateWrapper.set 传 Map 会被当成 varchar 塞进去，PG 报类型错。
+     * 清空同理不能用 set(null)：MyBatis-Plus 默认不更新 null 字段，
+     * 而且 Map 类型的 null 参数没有 jdbcType，PG 会当成 varchar。
+     */
+    @Override
+    public KbVO updateChunkConfig(Long kbId, com.minicoze.server.knowledge.dto.ChunkConfigDTO dto) {
+        KnowledgeBaseEntity entity = requireOwned(kbId);
+        boolean clear = dto == null || (dto.strategy() == null && dto.chunkSize() == null
+                && dto.overlap() == null && dto.boundary() == null);
+        if (clear) {
+            knowledgeBaseMapper.update(null, new LambdaUpdateWrapper<KnowledgeBaseEntity>()
+                    .eq(KnowledgeBaseEntity::getId, kbId)
+                    .setSql("chunk_config = NULL")
+                    .set(KnowledgeBaseEntity::getUpdatedAt, LocalDateTime.now()));
+            entity.setChunkConfig(null);
+            return toVO(entity);
+        }
+        Map<String, Object> config = ChunkConfig.resolve(
+                dto.strategy(), dto.chunkSize(), dto.overlap(), dto.boundary()).toMap();
+        KnowledgeBaseEntity patch = new KnowledgeBaseEntity();
+        patch.setChunkConfig(config);
+        knowledgeBaseMapper.update(patch, new LambdaUpdateWrapper<KnowledgeBaseEntity>()
+                .eq(KnowledgeBaseEntity::getId, kbId)
+                .set(KnowledgeBaseEntity::getUpdatedAt, LocalDateTime.now()));
+        entity.setChunkConfig(config);
+        return toVO(entity);
+    }
+
+    /**
+     * 更新库级解析配置。
+     *
+     * <p>🔴 写 JSONB 必须走**实体 patch**（{@code @TableField(typeHandler = JsonbTypeHandler.class)}）：
+     * 用 {@code UpdateWrapper.set} 传 Map 会被当 varchar 写进 jsonb 列，PG 直接报错。
+     * 清空要用 {@code setSql("parse_config = NULL")} —— {@code set(col, null)} 会被 MyBatis-Plus
+     * 当成「不更新该字段」而静默跳过。
+     */
+    @Override
+    @Transactional
+    public KbVO updateParseConfig(Long kbId, com.minicoze.server.knowledge.dto.ParseConfigDTO dto) {
+        KnowledgeBaseEntity entity = requireOwned(kbId);
+        boolean clear = dto == null || (dto.removeHeaderFooter() == null && dto.removePageNumbers() == null
+                && dto.removeDuplicateBlocks() == null && dto.tableDualVersion() == null
+                && dto.contextEnhancement() == null);
+        if (clear) {
+            knowledgeBaseMapper.update(null, new LambdaUpdateWrapper<KnowledgeBaseEntity>()
+                    .eq(KnowledgeBaseEntity::getId, kbId)
+                    .setSql("parse_config = NULL")
+                    .set(KnowledgeBaseEntity::getUpdatedAt, LocalDateTime.now()));
+            entity.setParseConfig(null);
+            return toVO(entity);
+        }
+        ParseConfig config = new ParseConfig(
+                Boolean.TRUE.equals(dto.removeHeaderFooter()),
+                Boolean.TRUE.equals(dto.removePageNumbers()),
+                Boolean.TRUE.equals(dto.removeDuplicateBlocks()),
+                Boolean.TRUE.equals(dto.tableDualVersion()),
+                Boolean.TRUE.equals(dto.contextEnhancement()));
+        Map<String, Object> raw = config.toMap();
+        KnowledgeBaseEntity patch = new KnowledgeBaseEntity();
+        patch.setParseConfig(raw);
+        knowledgeBaseMapper.update(patch, new LambdaUpdateWrapper<KnowledgeBaseEntity>()
+                .eq(KnowledgeBaseEntity::getId, kbId)
+                .set(KnowledgeBaseEntity::getUpdatedAt, LocalDateTime.now()));
+        entity.setParseConfig(raw);
         return toVO(entity);
     }
 
@@ -438,19 +551,61 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 entity.getDefaultTopK(),
                 entity.getDefaultScoreThreshold() == null
                         ? null : entity.getDefaultScoreThreshold().doubleValue(),
+                toChunkConfigVO(entity.getChunkConfig()),
+                toParseConfigVO(entity.getParseConfig()),
+                entity.getHybridAlpha() == null ? null : entity.getHybridAlpha().doubleValue(),
                 entity.getIconType(),
                 entity.getIconValue(),
                 // 生效值：库级优先，库级为 null 时继承全局默认。
                 // 前端直接用它展示，不用在前端复算优先级链。
                 effectiveTopK(entity),
                 effectiveMinScore(entity),
+                effectiveHybridAlpha(entity),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt());
+    }
+
+    /** 库级默认切片配置 → 视图；库里没配就是 null（前端展示「跟随全局默认」） */
+    private ChunkConfigVO toChunkConfigVO(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        ChunkConfig config = ChunkConfig.fromMap(raw);
+        if (config == null) {
+            return null;
+        }
+        return new ChunkConfigVO(config.strategy(), config.chunkSize(), config.overlap(),
+                config.boundary().name().toLowerCase(java.util.Locale.ROOT));
     }
 
     /** 库级 topK 优先，否则全局默认。 */
     private Integer effectiveTopK(KnowledgeBaseEntity entity) {
         return entity.getDefaultTopK() != null ? entity.getDefaultTopK() : RetrieveDefaults.TOP_K;
+    }
+
+    /** 库级解析配置 → 视图；库里没配就是 null（前端展示「全关」） */
+    private ParseConfigVO toParseConfigVO(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        ParseConfig config = ParseConfig.fromMap(raw);
+        if (config == null) {
+            return null;
+        }
+        return new ParseConfigVO(config.removeHeaderFooter(), config.removePageNumbers(),
+                config.removeDuplicateBlocks(), config.tableDualVersion(), config.contextEnhancement());
+    }
+
+    /**
+     * 生效的混合检索权重：库级优先，否则全局默认 0。
+     *
+     * <p>🔴 全局默认是 0（纯向量）而不是 0.5：混合检索没有评估基线，
+     * 上线即降级不等于「上线了但没人发现它没生效」。
+     */
+    private Double effectiveHybridAlpha(KnowledgeBaseEntity entity) {
+        return entity.getHybridAlpha() != null
+                ? entity.getHybridAlpha().doubleValue()
+                : RetrieveDefaults.HYBRID_ALPHA;
     }
 
     /** 库级阈值优先，否则全局默认。 */

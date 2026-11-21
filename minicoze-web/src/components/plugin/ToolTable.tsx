@@ -17,7 +17,8 @@ interface ToolTableProps {
 
 /** 后端给了值就以后端为准，只有 null 才用前端那份兜底。{} 是「声明了输出但没写内容」，不能被兜底盖掉 */
 function outputSchemaOf(tool: PluginToolVO): JsonSchema | null {
-  // 兜底表的 key 就是 tool.code：库里这一列已经存成全名（math__calculator），不用再拼插件前缀
+  // 兜底表的 key 就是 tool.code。V1.5.8 之后库里这一列是裸名（get_weather），
+  // 与 BUILTIN_OUTPUT_SCHEMAS 的键一致，不需要再拼插件前缀。
   return tool.outputSchema ?? BUILTIN_OUTPUT_SCHEMAS[tool.code] ?? null;
 }
 

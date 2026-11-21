@@ -48,7 +48,9 @@ class AgentRuntimeContextContractTest {
                 0.9,              // topP
                 1024,
                 "bailian",        // modelProvider
-                Map.of());
+                Map.of(),
+                // protocol 放末尾（record 按位置传参），null 表示按 openai 处理
+                null);
 
         String json = objectMapper.writeValueAsString(config);
 
@@ -62,7 +64,7 @@ class AgentRuntimeContextContractTest {
     @DisplayName("🔴 字段名必须与 Python 侧 alias 一致（baseUrl / apiKey，不是 base_url / api_key）")
     void fieldNamesMatchPythonAlias() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
-                1L, null, null, "m", "http://x/v1", "k", "", 0.7, null, 1024, null, Map.of());
+                1L, null, null, "m", "http://x/v1", "k", "", 0.7, null, 1024, null, Map.of(), null);
 
         String json = objectMapper.writeValueAsString(config);
 
@@ -79,7 +81,7 @@ class AgentRuntimeContextContractTest {
     void agentIdIsSerializedAsNumber() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
                 1234567890123456789L, null, null, null, null, null, null, null, null, null, null,
-                Map.of());
+                Map.of(), null);
 
         String json = objectMapper.writeValueAsString(config);
 
@@ -98,7 +100,7 @@ class AgentRuntimeContextContractTest {
     @DisplayName("AgentConfig 为空时各连接字段都是 null（不报异常）")
     void nullConnectionFieldsAreSafe() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
-                1L, null, null, null, null, null, null, null, null, null, null, Map.of());
+                1L, null, null, null, null, null, null, null, null, null, null, Map.of(), null);
 
         String json = objectMapper.writeValueAsString(config);
 
@@ -109,7 +111,7 @@ class AgentRuntimeContextContractTest {
     @DisplayName("🔴 topP 必须在顶层字段（不是塞在 extra 里），Python 靠它读模型参数")
     void topPIsTopLevelField() throws Exception {
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
-                1L, null, null, "m", "http://x/v1", "k", "", 0.7, 0.9, 1024, "deepseek", Map.of());
+                1L, null, null, "m", "http://x/v1", "k", "", 0.7, 0.9, 1024, "deepseek", Map.of(), null);
 
         String json = objectMapper.writeValueAsString(config);
 
@@ -152,17 +154,17 @@ class AgentRuntimeContextContractTest {
     @Test
     @DisplayName("🔴 AgentTool 必须带 pluginCode（Python 靠它精确剥出 tool.code）")
     void agentToolCarriesPluginCode() throws Exception {
-        // 内置插件的 plugin.code 与 tool.code 相同，工具名是 math__calculator__math__calculator。
-        // 没有 pluginCode，Python 按第一个 __ 切会得到 calculator__math__calculator，
-        // 核心 F 按 (plugin_id, code) 查不到工具 → 404，且失败连流水都写不进去。
+        // V1.5.8 之后两侧 code 都不含 __，完整名形如 math_calculator__calculator。
+        // pluginCode 仍然必须下发：数据库约束挡不住没跑迁移的环境，
+        // 精确剥离是兜底手段，不依赖命名是否规范。
         AgentRuntimeContext.AgentTool tool = new AgentRuntimeContext.AgentTool(
-                "math__calculator__math__calculator", "计算器", Map.of(),
-                2000000000000000005L, "math__calculator");
+                "math_calculator__calculator", "计算器", Map.of(),
+                2000000000000000005L, "math_calculator");
 
         String json = objectMapper.writeValueAsString(tool);
 
         assertTrue(json.contains("\"pluginCode\""), "缺 pluginCode 字段：" + json);
-        assertTrue(json.contains("\"math__calculator\""), "缺 pluginCode 值：" + json);
+        assertTrue(json.contains("\"math_calculator\""), "缺 pluginCode 值：" + json);
         // Python 侧 pydantic 是 alias=pluginCode，下划线形式读不到
         assertFalse(json.contains("plugin_code"), "不应出现下划线形式 plugin_code：" + json);
     }

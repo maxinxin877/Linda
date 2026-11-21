@@ -19,6 +19,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from app.agent.context import prepare_chunks
 from app.agent.events import RuntimeEvent
+from app.agent.sandbox import SANDBOX_TOOL_NAME, SandboxRunner
 from app.agent.schema import AgentConfig, AgentRuntimeContext, AgentTool, SseEventType
 from app.client.llm import ToolCallDelta
 from app.knowledge import service as knowledge_service
@@ -82,6 +83,9 @@ class ToolExecutor:
         try:
             if tool_name == KNOWLEDGE_TOOL_NAME:
                 output, references = await self._run_knowledge_tool(arguments, call_id)
+            elif tool_name == SANDBOX_TOOL_NAME:
+                output = await self._run_sandbox_tool(arguments)
+                references = []
             else:
                 output = await self._run_external_tool(
                     tool_name, arguments, tool_specs, call_id)
@@ -183,6 +187,23 @@ class ToolExecutor:
             )
         return payload, references
 
+    async def _run_sandbox_tool(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """执行代码沙箱工具（内置，直接调 E2B，不回调 Java）。
+
+        🔴 **刻意不再包 try/except**：
+        - ``execute()`` 外层已有兜底（见上面那个 except）
+        - ``SandboxRunner.run()`` 自身保证永不抛
+        三层 try 只会让失败原因难以定位，而收益为零。
+
+        与 ``_run_knowledge_tool`` 的差别是**不产出引用**：
+        沙箱执行没有「来源」概念，前端不该给它挂引用卡片。
+        """
+        code = arguments.get("code")
+        if not isinstance(code, str) or not code.strip():
+            # 抛出去由 execute() 折成 FAILED 回灌，模型看到后能自己改参数
+            raise ValueError("code 不能为空")
+        return await SandboxRunner().run(code)
+
     async def _run_external_tool(self, tool_name: str, arguments: Dict[str, Any],
                                  tool_specs: Dict[str, AgentTool],
                                  tool_call_id: str) -> Any:
@@ -234,8 +255,9 @@ class ToolExecutor:
         #    （Python 不查库；工具名里只有 code，没有 id）
         plugin_id = self._ref_id_of(tool_name, tool_specs, what="插件")
         # 🔴 pluginCode 同样由 Java 下发。工具名是两段拼接，
-        #    没有前缀就无法在 plugin.code == tool.code 时正确反推 tool.code，
-        #    内置的 http__request / math__calculator 正好踩中这个坑。
+        #    没有前缀就只能按第一个 __ 盲切 —— 那依赖「plugin.code 与 tool.code
+        #    都不含 __」这个命名约定，而约定只能靠数据库约束维持，
+        #    挡不住没跑迁移的环境。精确剥离是兜底，不要因为约束生效就删掉。
         spec = tool_specs.get(tool_name)
         plugin_code = getattr(spec, "plugin_code", None) if spec else None
         client = PluginClient()

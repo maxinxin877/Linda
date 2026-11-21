@@ -74,6 +74,19 @@ class Settings(BaseSettings):
     # 没有超时就是一个卡死拖垮整批。取 30s：Java 侧 readTimeout 是 10s，留 3 倍余量。
     tool_timeout_seconds: float = 30.0
 
+    # ---- E2B 代码沙箱 ----
+    # 模型写 Python 代码、在 E2B 云端隔离沙箱里执行、拿结果继续推理。
+    #
+    # 🔴 默认关闭，且必须**同时**满足「开关打开」与「API Key 非空」才生效：
+    #    一旦打开，模型就能执行任意 Python 代码。在 Agent 级开关（docs/73 第七章，
+    #    归 agent 模块）落地前，这是唯一的闸门。
+    e2b_enabled: bool = False
+    e2b_api_key: str = ""
+    # 沙箱存活上限（秒）。🔴 E2B 的 timeout 单位是**秒**（JS SDK 是毫秒）。
+    # 按秒计费，且 Hobby 账户单次最长 1 小时。
+    # 取 60 而非放开：对话场景里没人会等一个跑一分钟的代码解释器。
+    e2b_timeout_seconds: int = 60
+
     # ---- 工具执行回调 ----
     # 插件（核心 F）与工作流（核心 C）的执行器在 Java 侧，两个独立接口：
     #   插件 POST /tools/{toolName}/invoke → app/client/tool.py PluginClient

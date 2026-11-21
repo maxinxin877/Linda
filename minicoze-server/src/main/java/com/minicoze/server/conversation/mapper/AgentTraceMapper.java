@@ -5,6 +5,7 @@ import com.minicoze.server.conversation.entity.AgentTraceEntity;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -101,7 +102,6 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                    COUNT(*) FILTER (WHERE status = 'RUNNING') AS runningCount,
                    COALESCE(SUM(total_tokens), 0) AS totalTokens,
                    COALESCE(ROUND(AVG(total_tokens)), 0) AS avgTokens,
-                   COALESCE(ROUND(AVG(first_token_ms)), 0) AS avgFirstTokenMs,
                    COALESCE(ROUND(AVG(duration_ms)), 0) AS avgDurationMs,
                    COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY duration_ms), 0) AS p50DurationMs,
                    COALESCE(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY duration_ms), 0) AS p95DurationMs
@@ -161,6 +161,9 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                 tool_failed_count = COALESCE(#{toolFailedCount}, tool_failed_count),
                 reference_count = COALESCE(#{referenceCount}, reference_count),
                 first_token_ms = COALESCE(#{firstTokenMs}, first_token_ms),
+                first_reasoning_ms = COALESCE(#{firstReasoningMs}, first_reasoning_ms),
+                compress_cost_ms = COALESCE(#{compressCostMs}, compress_cost_ms),
+                no_token = COALESCE(#{noToken}, no_token),
                 duration_ms = COALESCE(#{durationMs}, duration_ms),
                 model_id = COALESCE(#{modelId}, model_id),
                 model_name = COALESCE(#{modelName}, model_name),
@@ -182,6 +185,7 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                @Param("toolFailedCount") Integer toolFailedCount,
                @Param("referenceCount") Integer referenceCount,
                @Param("firstTokenMs") Integer firstTokenMs,
+               @Param("firstReasoningMs") Integer firstReasoningMs,
                @Param("durationMs") Integer durationMs,
                @Param("modelId") Long modelId,
                @Param("modelName") String modelName,
@@ -189,6 +193,8 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                @Param("errorMessage") String errorMessage,
                @Param("reasoningTokens") Integer reasoningTokens,
                @Param("finishReason") String finishReason,
+               @Param("compressCostMs") Integer compressCostMs,
+               @Param("noToken") Boolean noToken,
                @Param("finishedAt") LocalDateTime finishedAt);
 
     /**
@@ -242,4 +248,26 @@ public interface AgentTraceMapper extends BaseMapper<AgentTraceEntity> {
                          @Param("errorCode") String errorCode,
                          @Param("errorMessage") String errorMessage,
                          @Param("now") LocalDateTime now);
+
+    /**
+     * 删除某条**预览**会话的全部链路记录。
+     *
+     * 与 ConversationPurgeJob「agent_trace 刻意不删」的原则不冲突：
+     * 那条原则针对正式会话 —— 用户删了会话，但那段调用历史对排查仍有价值。
+     * 预览会话不同：它是 Agent 搭建页「试聊」的产物，用户点清空就是要全部丢弃，
+     * 这些记录既不承载业务价值，又会在链路追踪页制造噪音
+     * （列表查询只按 user_id 过滤，预览记录会直接显示出来）。
+     *
+     * 必须 JOIN conversation 限定 is_preview = TRUE，不能只按 conversation_id 删：
+     * 传进来的 id 来自请求，单靠上层判断不足以兜住误删正式会话链路的风险。
+     */
+    @Delete("""
+            DELETE FROM agent_trace
+            WHERE conversation_id = #{conversationId}
+              AND EXISTS (
+                  SELECT 1 FROM conversation c
+                  WHERE c.id = #{conversationId} AND c.is_preview = TRUE
+              )
+            """)
+    int deleteByPreviewConversation(@Param("conversationId") Long conversationId);
 }

@@ -122,7 +122,7 @@ class ChunkOwnershipTest {
         when(documentMapper.selectById(DOC_ID)).thenReturn(doc());
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb(OTHER_USER_ID));
 
-        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20))
+        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20, null, null))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.NOT_FOUND);
@@ -141,7 +141,7 @@ class ChunkOwnershipTest {
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb(OWNER_ID));
         stubOneChunk();
 
-        PageVO<ChunkVO> result = service().listByDocument(DOC_ID, 1, 20);
+        PageVO<ChunkVO> result = service().listByDocument(DOC_ID, 1, 20, null, null);
 
         assertThat(result.total()).isEqualTo(1L);
         assertThat(result.list()).hasSize(1);
@@ -156,7 +156,7 @@ class ChunkOwnershipTest {
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb(OTHER_USER_ID));
         stubOneChunk();
 
-        PageVO<ChunkVO> result = service().listByDocument(DOC_ID, 1, 20);
+        PageVO<ChunkVO> result = service().listByDocument(DOC_ID, 1, 20, null, null);
 
         assertThat(result.list()).hasSize(1);
     }
@@ -167,7 +167,7 @@ class ChunkOwnershipTest {
         loginUser(OWNER_ID);
         when(documentMapper.selectById(DOC_ID)).thenReturn(null);
 
-        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20))
+        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20, null, null))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.NOT_FOUND);
@@ -181,7 +181,7 @@ class ChunkOwnershipTest {
         deleted.setDeletedAt(java.time.LocalDateTime.now());
         when(documentMapper.selectById(DOC_ID)).thenReturn(deleted);
 
-        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20))
+        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20, null, null))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.NOT_FOUND);
@@ -194,7 +194,7 @@ class ChunkOwnershipTest {
         when(documentMapper.selectById(DOC_ID)).thenReturn(doc());
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(null);
 
-        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20))
+        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20, null, null))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.NOT_FOUND);
@@ -209,7 +209,7 @@ class ChunkOwnershipTest {
         disabled.setStatus("DISABLED");
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(disabled);
 
-        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20))
+        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20, null, null))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.NOT_FOUND);
@@ -218,7 +218,7 @@ class ChunkOwnershipTest {
     @Test
     @DisplayName("未登录 → 401，且不查文档（不泄露文档是否存在）")
     void anonymousGetsUnauthorized() {
-        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20))
+        assertThatThrownBy(() -> service().listByDocument(DOC_ID, 1, 20, null, null))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.UNAUTHORIZED);

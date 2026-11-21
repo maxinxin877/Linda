@@ -23,14 +23,14 @@ export const STATUS_LABEL: Record<PluginStatus, { text: string; color: string }>
  * 它只影响这张表的显示，后端接口返回的仍然是 null。
  */
 export const BUILTIN_OUTPUT_SCHEMAS: Record<string, JsonSchema> = {
-  system__echo_text: {
+  echo_text: {
     type: 'object',
     properties: {
       echo: { type: 'string', description: '原样回显的文本' }
     },
     required: ['echo']
   },
-  search__web_search: {
+  web_search: {
     type: 'object',
     properties: {
       query: { type: 'string', description: '搜索关键词' },
@@ -43,7 +43,7 @@ export const BUILTIN_OUTPUT_SCHEMAS: Record<string, JsonSchema> = {
     },
     required: ['query', 'results']
   },
-  math__calculator: {
+  calculator: {
     type: 'object',
     properties: {
       expression: { type: 'string', description: '原样回传的表达式，例如 1+1' },
@@ -52,7 +52,7 @@ export const BUILTIN_OUTPUT_SCHEMAS: Record<string, JsonSchema> = {
     },
     required: ['expression', 'result']
   },
-  http__request: {
+  request: {
     type: 'object',
     properties: {
       status_code: { type: 'integer', description: 'HTTP 响应状态码，例如 200' },

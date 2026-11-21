@@ -19,6 +19,10 @@ public record DocVO(
         @Schema(description = "解析字符数") Long parsedChars,
         @Schema(description = "切片总数") Integer totalChunks,
         @Schema(description = "切片总字符数") Long totalChars,
+        @Schema(description = "切片配置快照：{strategy,chunkSize,overlap,boundary}；为空按全局默认档处理")
+        ChunkConfigVO chunkConfig,
+        @Schema(description = "解析配置快照；null = 全关（不清理、不做表格双版本、不加上下文）")
+        ParseConfigVO parseConfig,
         @Schema(description = "创建时间") LocalDateTime createdAt,
         @Schema(description = "最后更新时间（解析/切片/向量化推进时刷新）") LocalDateTime updatedAt) {
 }

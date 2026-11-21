@@ -50,7 +50,7 @@ class HitMergerTest {
 
     private HitMerger.ScoredHit hit(long chunkId, double score) {
         HitVO hit = new HitVO(String.valueOf(chunkId), "content-" + chunkId, "doc-" + chunkId,
-                "doc.docx", "kb-1", "kb", score);
+                "doc.docx", "kb-1", "kb", null, null, score);
         return new HitMerger.ScoredHit(hit, chunkId);
     }
 }

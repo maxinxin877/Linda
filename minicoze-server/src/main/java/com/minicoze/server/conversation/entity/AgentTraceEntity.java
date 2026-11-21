@@ -76,6 +76,40 @@ public class AgentTraceEntity {
     /** 首字耗时（毫秒） */
     private Integer firstTokenMs;
 
+    /**
+     * 首个任意 token（含思维链）耗时（毫秒）。
+     *
+     * 与 {@link #firstTokenMs} 并列而非替代：前者是「答案开始输出」，
+     * 这一项是「屏幕上有反应」。推理模型思考久但响应快时两者相差很大，
+     * 只保留一个会把两种完全不同的体验混成同一个数字（见 docs/74 第三章）。
+     */
+    private Integer firstReasoningMs;
+
+    /**
+     * prepare 阶段耗时（毫秒）：请求线程内落库 + 持会话行锁的时间。
+     *
+     * 这段在 firstTokenMs / firstReasoningMs **之前**——它们从 Python 开始执行算起。
+     * 两者相加才是用户从点击到看到反应的完整时长（见 docs/74 第四章 4.5）。
+     */
+    private Integer prepareCostMs;
+
+    /**
+     * 上下文压缩耗时（毫秒）。
+     *
+     * 0 表示本轮未触发压缩，null 表示历史数据未测量。这个区分不能省：
+     * 把「没压缩」记成 null 会让人误以为「没测」。
+     */
+    private Integer compressCostMs;
+
+    /**
+     * 本轮是否**一个 token 都没产出**。
+     *
+     * 为 true 时 {@code firstTokenMs} 会被兜底成 durationMs，
+     * 单看时间戳会误以为是「单 token 回答」。区分这两种情况只能靠本字段
+     * （见 docs/75 问题四）。
+     */
+    private Boolean noToken;
+
     /** 总耗时（毫秒） */
     private Integer durationMs;
 
@@ -248,6 +282,38 @@ public class AgentTraceEntity {
 
     public void setFirstTokenMs(Integer firstTokenMs) {
         this.firstTokenMs = firstTokenMs;
+    }
+
+    public Integer getFirstReasoningMs() {
+        return firstReasoningMs;
+    }
+
+    public void setFirstReasoningMs(Integer firstReasoningMs) {
+        this.firstReasoningMs = firstReasoningMs;
+    }
+
+    public Integer getPrepareCostMs() {
+        return prepareCostMs;
+    }
+
+    public void setPrepareCostMs(Integer prepareCostMs) {
+        this.prepareCostMs = prepareCostMs;
+    }
+
+    public Integer getCompressCostMs() {
+        return compressCostMs;
+    }
+
+    public void setCompressCostMs(Integer compressCostMs) {
+        this.compressCostMs = compressCostMs;
+    }
+
+    public Boolean getNoToken() {
+        return noToken;
+    }
+
+    public void setNoToken(Boolean noToken) {
+        this.noToken = noToken;
     }
 
     public Integer getDurationMs() {

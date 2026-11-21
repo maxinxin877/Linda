@@ -18,6 +18,7 @@ import com.minicoze.server.knowledge.dto.RetrieveDTO;
 import com.minicoze.server.knowledge.dto.RetrieveTestDTO;
 import com.minicoze.server.knowledge.entity.KnowledgeBaseEntity;
 import com.minicoze.server.knowledge.mapper.AgentKbBindingReadMapper;
+import com.minicoze.server.knowledge.mapper.ChunkLexicalMapper;
 import com.minicoze.server.knowledge.mapper.ChunkVectorMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeBaseMapper;
 import com.minicoze.server.knowledge.mapper.RetrieveTraceMapper;
@@ -58,6 +59,8 @@ class RetrieverOwnershipTest {
     @Mock
     private ChunkVectorMapper chunkVectorMapper;
     @Mock
+    private ChunkLexicalMapper chunkLexicalMapper;
+    @Mock
     private RetrieveTraceMapper retrieveTraceMapper;
     @Mock
     private AgentKbBindingReadMapper bindingMapper;
@@ -75,7 +78,8 @@ class RetrieverOwnershipTest {
     private PlatformTransactionManager transactionManager;
 
     private RetrieverServiceImpl service() {
-        RetrieverServiceImpl service = new RetrieverServiceImpl(chunkVectorMapper, bindingMapper,
+        RetrieverServiceImpl service = new RetrieverServiceImpl(chunkVectorMapper, chunkLexicalMapper,
+                new LexicalQuery(), new ScoreFusion(), bindingMapper,
                 knowledgeBaseService, knowledgeBaseMapper, directEmbedder, envEmbedderProvider,
                 traceWriter, transactionManager);
         // @Value 字段在单测里不会注入，默认分数阈值手动给一个与线上一致的值

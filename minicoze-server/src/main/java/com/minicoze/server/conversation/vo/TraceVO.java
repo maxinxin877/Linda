@@ -82,8 +82,28 @@ public record TraceVO(
                 allowableValues = {"stop", "length", "tool_limit"}, example = "stop")
         String finishReason,
 
-        @Schema(description = "首 token 耗时（整数毫秒）。未产出任何 token 时为 null", example = "412")
+        @Schema(description = "首 token 耗时（整数毫秒）。未产出任何 token 时为 null。"
+                + "注意语义是「第一个正文 token」，不含思维链——"
+                + "推理模型思考 6 秒才出正文时这里会显示 6000，而用户其实早就在看思考过程。"
+                + "判断「用户多久看到反应」应看 firstReasoningMs",
+                example = "412")
         Integer firstTokenMs,
+
+        @Schema(description = "首响应耗时（整数毫秒）：第一个任意 token（含思维链）的时间。"
+                + "这是用户真正感知到的「屏幕开始有反应」。"
+                + "非推理模型下与 firstTokenMs 相等；历史数据为 null（当时未记录）",
+                example = "180")
+        Integer firstReasoningMs,
+
+        @Schema(description = "prepare 阶段耗时（整数毫秒）：请求线程内落库 + 持会话行锁的时间。"
+                + "它在首字指标之前，两者相加才是用户从点击到看到反应的完整时长",
+                example = "14")
+        Integer prepareCostMs,
+
+        @Schema(description = "上下文压缩耗时（整数毫秒）。0 表示本轮未触发压缩，"
+                + "null 表示历史数据未测量——两者含义不同，不能混用",
+                example = "0")
+        Integer compressCostMs,
 
         @Schema(description = "链路总耗时（整数毫秒），从开始到写终态。RUNNING 状态时为 null", example = "2860")
         Integer durationMs,
@@ -123,6 +143,9 @@ public record TraceVO(
                 e.getReasoningTokens(),
                 e.getFinishReason(),
                 e.getFirstTokenMs(),
+                e.getFirstReasoningMs(),
+                e.getPrepareCostMs(),
+                e.getCompressCostMs(),
                 e.getDurationMs(),
                 e.getErrorCode(),
                 e.getErrorMessage(),

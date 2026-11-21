@@ -67,6 +67,8 @@ public final class FakeEmbeddingProviderServer {
     private final AtomicReference<String> failMarker = new AtomicReference<>(null);
     private final AtomicReference<String> wrongDimMarker = new AtomicReference<>(null);
     private final AtomicInteger calls = new AtomicInteger();
+    /** 最近一次请求体（用来断言客户端确实显式传了 dimensions） */
+    private final AtomicReference<JsonNode> lastBody = new AtomicReference<>(null);
 
     public FakeEmbeddingProviderServer(VectorFn vectorFn, DimFn dimFn) {
         this.vectorFn = vectorFn;
@@ -103,6 +105,27 @@ public final class FakeEmbeddingProviderServer {
         return calls.get();
     }
 
+    /**
+     * 最近一次请求体。
+     *
+     * <p>用来断言客户端真的显式传了 {@code dimensions} —— 这是本替身与真实服务商的
+     * 一处关键一致：OpenAI 兼容接口在<b>不传</b> dimensions 时会用服务商的默认维度，
+     * 而默认维度会随模型版本漂移。所以替身也必须「传了就用传的」。
+     */
+    public JsonNode lastBody() {
+        return lastBody.get();
+    }
+
+    /** 最近一次请求里显式带的 dimensions；没传返回 null */
+    public Integer lastRequestedDim() {
+        JsonNode body = lastBody.get();
+        if (body == null) {
+            return null;
+        }
+        JsonNode dim = body.path("dimensions");
+        return dim.isInt() ? dim.asInt() : null;
+    }
+
     public void stop() {
         server.stop(0);
     }
@@ -132,6 +155,8 @@ public final class FakeEmbeddingProviderServer {
         }
         String modelName = root.path("model").asText("");
 
+        lastBody.set(root);
+
         Mode current = mode.get();
         if (current == Mode.HTTP_500) {
             write(exchange, 500, errorBody("internal error"));
@@ -143,6 +168,12 @@ public final class FakeEmbeddingProviderServer {
         }
 
         int dim = current == Mode.WRONG_DIM_1536 ? 1536 : dimFn.dim(modelName);
+        // 🔴 与真实 OpenAI 兼容接口一致：显式传了 dimensions 就用它，没传才用模型默认维度。
+        //    直接Embedder 必须显式传 —— 否则上游默认维度与库维度错位，入库会被 44003 拦下。
+        JsonNode requestedDim = root.path("dimensions");
+        if (current != Mode.WRONG_DIM_1536 && requestedDim.isInt()) {
+            dim = requestedDim.asInt();
+        }
         String wrongMarker = wrongDimMarker.get();
         if (wrongMarker != null && texts.stream().anyMatch(t -> t.contains(wrongMarker))) {
             dim = 1536;

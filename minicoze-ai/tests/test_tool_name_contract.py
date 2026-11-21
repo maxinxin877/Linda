@@ -8,13 +8,23 @@
 三者必须一致，否则会出现「白名单里有、Python 没实现」或反过来的静默失效：
 调用返回 404 却不报错，模型拿到一个「成功但没结果」的假象。
 
-———— 命名约定（与核心 F / humei 对齐，别再各写一套）————
+———— 命名约定（docs/46 终版，V1.5.8 落地）————
 - ``plugin.code`` **不含** ``__``（如 ``http_request``、``math_calculator``）
-- ``tool.code`` **保留** 双下划线（如 ``http__request``、``math__calculator``）
-- 模型看到的完整名是 ``${plugin.code}__${tool.code}``
+- ``tool.code``   **不含** ``__``（如 ``request``、``calculator``）
+- 模型看到的完整名是 ``${plugin.code}__${tool.code}``，plugin.code 只出现一次
 
-为什么 ``java`` 那份要单独测：它是最容易漂移的一处 —— 只看 Python 和 DB
-会漏掉「Java 白名单没同步」，而那条路径会让工具在组装阶段就被过滤掉。
+———— 为什么这条约定反复改过 ————
+V1.5.6 做过一次去前缀，23 分钟后被 V1.5.7 回滚，理由是
+「核心 F 的约定是 tool.code 保持原样」。但那个理由的依据是一句错话：
+它把 ``http_request__http__request`` 描述成「前缀不重复」，而该串里
+``http`` 出现了两次。
+
+回滚后出现真实故障（2026-11-18 实测）：模型看到
+``weather__weather__get_weather`` 这种重复形态，返回的 function.name
+是空串，Python 侧报「未注册的工具」，24 次工具调用全部失败，
+plugin_invocation 一条都没写进去。
+
+所以本文件现在守的是「两侧都不含 __」这个终版约定。
 """
 
 from __future__ import annotations
@@ -28,7 +38,8 @@ import pytest
 from app.agent.plugin_tools import _BARE_TOOLS, _BASE_TOOLS
 
 
-_JAVA_LIST_ENTRY = re.compile(r'"([a-z0-9_]+__[a-z0-9_]+)"')
+# 白名单里现在是纯裸名（get_weather），不再含 __，所以正则放宽到单词
+_JAVA_LIST_ENTRY = re.compile(r'"([a-z0-9_]+)"')
 
 
 def _repo_root() -> Path:
@@ -77,22 +88,29 @@ def test_bare_tool_codes_match_java_whitelist():
 
 
 def test_base_tool_names_are_plugin_code_joined_with_tool_code():
-    """完整名必须是 ${plugin.code}__${tool.code}，且 plugin.code 不含 __。"""
+    """完整名必须是 ${plugin.code}__${tool.code}，且两侧都不含 __。"""
     for full_name in _BASE_TOOLS:
-        parts = full_name.split("__")
-        assert len(parts) >= 3, f"{full_name} 不符合 plugin__tool 结构"
-
-        plugin_code = parts[0]
-        assert "__" not in plugin_code, (
-            f"{full_name} 的 plugin.code 含双下划线：{plugin_code}。"
-            "约定是 plugin.code 不含 __，否则无法从完整名反推 tool.code。"
+        # 终版约定下完整名里只有**一个** __ 分隔符。
+        # 写成 >= 3 段是旧约定的产物，正是双前缀的温床。
+        assert full_name.count("__") == 1, (
+            f"{full_name} 应恰好含一个 __ 分隔符；"
+            "多出来通常意味着 plugin.code 被拼了两次。"
         )
 
-        tool_code = "__".join(parts[1:])
+        plugin_code, tool_code = full_name.split("__")
+
+        assert "__" not in plugin_code, (
+            f"{full_name} 的 plugin.code 含双下划线：{plugin_code}"
+        )
+        assert "__" not in tool_code, (
+            f"{full_name} 的 tool.code 含双下划线：{tool_code}。"
+            "约定是两层都不含 __，否则拼出的完整名会出现重复前缀，"
+            "模型面对重复前缀会返回空的 function.name。"
+        )
+
         assert tool_code in _BARE_TOOLS, f"{full_name} 的裸 tool.code {tool_code} 未注册"
-        # 断言「同一个类」而不是 `is` 同一实例：_BASE_TOOLS 与 _BARE_TOOLS 是
-        # 两次独立构造，两个实例并存。这不构成缺陷的前提是所有 Tool 类
-        # **无实例状态**（都没有 __init__、不写 self.xxx）——由下一条用例守。
+        # 断言「同一个类」而不是 `is` 同一实例：两个映射表可以各自构造实例。
+        # 这不构成缺陷的前提是所有 Tool 类**无实例状态**——由下一条用例守。
         assert type(_BASE_TOOLS[full_name]) is type(_BARE_TOOLS[tool_code]), (
             f"{full_name} 与裸名 {tool_code} 指向了不同种类的工具"
         )
@@ -116,20 +134,20 @@ def test_tool_classes_are_stateless():
 
 
 def test_plugin_code_never_contains_double_underscore():
-    """约定回归：内置 plugin.code 不含 __（2026-11-12 与核心 F/humei 对齐）。"""
+    """约定回归：内置 plugin.code 不含 __。"""
     for full_name in _BASE_TOOLS:
         plugin_code = full_name.split("__")[0]
         assert "__" not in plugin_code, f"{plugin_code} 违反命名约定"
 
 
-def test_tool_code_keeps_double_underscore():
-    """约定回归：tool.code **保留** 双下划线，de-prefix 方案已被否决。
+def test_tool_code_never_contains_double_underscore():
+    """约定回归：tool.code 也不含 __（docs/46 终版，V1.5.8）。
 
-    这条防的是「有人回头又去把 tool.code 的 __ 也去掉」——
-    V1.5.6 试过，V1.5.7 已回滚。
+    这条防的是「有人又把前缀加回去」——
+    V1.5.7 干过，代价是 24 次工具调用全部失败。
     """
     for tool_code in _BARE_TOOLS:
-        assert "__" in tool_code, (
-            f"{tool_code} 不含双下划线。tool.code 应保留 __，"
-            "如 http__request / math__calculator。"
+        assert "__" not in tool_code, (
+            f"{tool_code} 含双下划线。tool.code 应为裸名，"
+            "如 request / calculator / get_weather。"
         )

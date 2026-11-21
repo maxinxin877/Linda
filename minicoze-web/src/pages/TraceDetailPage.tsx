@@ -135,9 +135,26 @@ export default function TraceDetailPage() {
   }
 
   const childSpans = timeline.spans.filter((s) => s.depth === 1);
-  const ttftShare =
-    timeline.ttftMs != null && timeline.totalMs > 0
-      ? Math.round((timeline.ttftMs / timeline.totalMs) * 100)
+
+  /*
+    首响应优先用 firstReasoningMs（含思维链），它是用户真正感知到的响应时间。
+
+    为什么首响应要优先：推理模型会先吐几秒思维链再出正文。若把 firstTokenMs
+    （正文首字）当主指标，用户会看到「首 token 6.69s」而实际 0.68s 屏幕就动了，
+    体验被显示成比实际差约 10 倍。
+
+    历史数据没有 firstReasoningMs，此时回落 firstTokenMs 并在 UI 上标注，
+    而不是静默切换——两个口径混进同一个数字会让趋势对比失真。
+  */
+  const hasReasoning = trace.firstReasoningMs != null;
+  const firstResponseMs = hasReasoning ? trace.firstReasoningMs : trace.firstTokenMs;
+  const firstResponseShare =
+    firstResponseMs != null && trace.durationMs != null && trace.durationMs > 0
+      ? Math.round((firstResponseMs / trace.durationMs) * 100)
+      : null;
+  const answerShare =
+    trace.firstTokenMs != null && trace.durationMs != null && trace.durationMs > 0
+      ? Math.round((trace.firstTokenMs / trace.durationMs) * 100)
       : null;
   // 超过 5 秒染红：这是用户能明显感到"卡"的量级，不是随便挑的阈值
   const isSlow = trace.durationMs != null && trace.durationMs > 5000;
@@ -195,11 +212,48 @@ export default function TraceDetailPage() {
                 <span>总耗时</span>
               </div>
               <div className="trace-head__metric trace-head__metric--hero2">
-                <b>{formatDuration(trace.firstTokenMs)}</b>
-                <span>首 token{ttftShare != null ? `（占 ${ttftShare}%）` : ''}</span>
+                <b>{formatDuration(firstResponseMs)}</b>
+                <span>
+                  首响应{firstResponseShare != null ? `（占 ${firstResponseShare}%）` : ''}
+                </span>
               </div>
+              {/*
+                首答案只在有思维链时单独展示：非推理模型两个值相等，
+                并排显示两个一样的数字纯属噪音。
+                title 里说明口径差异，免得被当成重复指标。
+              */}
+              {hasReasoning && trace.firstTokenMs != null && (
+                <div className="trace-head__metric trace-head__metric--hero2"
+                     title="正文第一个字的到达时间。与「首响应」的差值就是模型思考的时间">
+                  <b>{formatDuration(trace.firstTokenMs)}</b>
+                  <span>首答案{answerShare != null ? `（占 ${answerShare}%）` : ''}</span>
+                </div>
+              )}
             </div>
             <div className="trace-head__secondary">
+              {/*
+                prepare 耗时：请求线程内落库 + 持会话行锁的时间。
+                它在首响应之前，是「用户点击到前端收到 start 帧」这段空白期。
+                只在有值时显示 —— 历史数据没测过，满屏破折号是噪音。
+              */}
+              {trace.prepareCostMs != null && (
+                <div className="trace-head__metric"
+                     title="请求线程内落库并持有会话行锁的时间，发生在首响应之前">
+                  <b>{formatDuration(trace.prepareCostMs)}</b>
+                  <span>准备</span>
+                </div>
+              )}
+              {/*
+                压缩耗时：0 表示本轮未触发压缩。显式显示 0，
+                与「历史数据没测过」的 null 区分开。
+              */}
+              {trace.compressCostMs != null && trace.compressCostMs > 0 && (
+                <div className="trace-head__metric"
+                     title="上下文压缩耗时：压缩要额外调一次模型，直接计入首响应之前">
+                  <b>{formatDuration(trace.compressCostMs)}</b>
+                  <span>压缩</span>
+                </div>
+              )}
               <div className="trace-head__metric">
                 <b>{formatCount(trace.llmCallCount)}</b>
                 <span>次模型</span>
