@@ -175,10 +175,14 @@ class PluginInvocationWriteOrderTest {
           BUILT_IN_TOOLS 校验的是「要写入 plugin_tool.code 的值」，
           所以必须逐字等于真实数据里的 tool.code，不能写 plugin.code。
 
-          这两个值极易写错：plugin.code 是 http_request / math_calculator（单下划线），
-          真实 tool.code 是 http__request / math__calculator（双下划线）。
-          按单下划线改白名单，会让真正的内置工具被判成「非内置自定义工具」而拒绝创建 ——
-          而这条路径不会抛异常，只是工具静默失效，排查起来非常绕。
+          命名约定（docs/46 终版，V1.5.8 落地）：两侧都不含 __，
+          所以白名单里是纯裸名 get_weather / request / calculator。
+
+          曾经这里断言的是 weather__get_weather 这种形态 ——
+             那正是双前缀故障的来源：Java 再拼一次 plugin.code 就变成
+             weather__weather__get_weather，模型返回空 function.name，
+             24 次工具调用全部失败。这条测试当时「通过」只是因为
+             它和错误的数据是自洽的，没有检验「拼出来的名字好不好用」。
         */
         try {
             var field = PluginServiceImpl.class.getDeclaredField("BUILT_IN_TOOLS");
@@ -188,9 +192,14 @@ class PluginInvocationWriteOrderTest {
 
             assertThat(whitelist)
                     .as("白名单必须与 plugin_tool.code 的真实取值逐字一致")
-                    .contains("http__request", "math__calculator",
-                            "system__get_current_time", "system__echo_text",
-                            "weather__get_weather", "search__web_search");
+                    .contains("request", "calculator",
+                            "get_current_time", "echo_text",
+                            "get_weather", "web_search");
+
+            // 对照断言：任何一项含 __ 都会在拼接后产生双前缀
+            assertThat(whitelist)
+                    .as("白名单不能含 __，否则拼出的工具名会出现重复插件前缀")
+                    .noneMatch(code -> code.contains("__"));
         } catch (ReflectiveOperationException e) {
             throw new AssertionError("读取 BUILT_IN_TOOLS 失败", e);
         }

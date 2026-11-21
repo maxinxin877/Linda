@@ -265,7 +265,7 @@
 //                 components: {
 //                   Dropdown: {
 //                     // 菜单项 hover 时背景色 = 樱花粉
-//                     controlItemBgHover: '#ed9ac6'
+//                     controlItemBgHover: '#1e88e5'
 //                   }
 //                 }
 //               }}
@@ -361,7 +361,6 @@ import {
   SettingOutlined,
   LogoutOutlined,
   KeyOutlined,
-  NodeIndexOutlined,
 } from '@ant-design/icons';
 import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { setModalApi } from '@/utils/confirm';
@@ -490,11 +489,6 @@ function AppLayout() {
         key: '/app/docs',
         icon: <ApiOutlined />,
         label: <Link to="/app/docs">API / SDK</Link>,
-      },
-      {
-        key: '/app/traces',
-        icon: <NodeIndexOutlined />,
-        label: <Link to="/app/traces">链路追踪</Link>,
       },
       {
         key: '/app/keys',
@@ -626,7 +620,7 @@ function AppLayout() {
         components: {
           Dropdown: {
             // 菜单项 hover 时背景色 = 樱花粉
-            controlItemBgHover: '#ed9ac6'
+            controlItemBgHover: '#1e88e5'
           }
         }
       }}

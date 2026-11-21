@@ -87,11 +87,70 @@ public class TraceServiceImpl implements TraceService {
                           Long modelId, String modelName,
                           String errorCode, String errorMessage,
                           Integer reasoningTokens, String finishReason) {
-        return agentTraceMapper.finish(traceId, status, promptTokens, completionTokens, totalTokens,
+        // 老调用方不提供首响应时间：落 null 而不是拿 firstTokenMs 顶替。
+        // 顶替会把「未知」伪装成「已知」，两类指标混成一个，统计就失去意义
+        return finish(traceId, status, promptTokens, completionTokens, totalTokens,
                 llmCallCount, toolCallCount, toolFailedCount, referenceCount,
                 firstTokenMs, durationMs,
                 modelId, modelName, errorCode, errorMessage,
-                reasoningTokens, finishReason,
+                reasoningTokens, finishReason, null);
+    }
+
+    @Override
+    public boolean finish(String traceId, String status,
+                          Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                          Integer llmCallCount, Integer toolCallCount, Integer toolFailedCount,
+                          Integer referenceCount,
+                          Integer firstTokenMs, Integer durationMs,
+                          Long modelId, String modelName,
+                          String errorCode, String errorMessage,
+                          Integer reasoningTokens, String finishReason,
+                          Integer firstReasoningMs) {
+        // 老调用方不提供压缩耗时：落 null（与历史数据同义），不填 0 ——
+        // 0 的含义是「没触发压缩」，那是另一回事
+        return finish(traceId, status, promptTokens, completionTokens, totalTokens,
+                llmCallCount, toolCallCount, toolFailedCount, referenceCount,
+                firstTokenMs, durationMs,
+                modelId, modelName, errorCode, errorMessage,
+                reasoningTokens, finishReason, firstReasoningMs, null);
+    }
+
+    @Override
+    public boolean finish(String traceId, String status,
+                          Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                          Integer llmCallCount, Integer toolCallCount, Integer toolFailedCount,
+                          Integer referenceCount,
+                          Integer firstTokenMs, Integer durationMs,
+                          Long modelId, String modelName,
+                          String errorCode, String errorMessage,
+                          Integer reasoningTokens, String finishReason,
+                          Integer firstReasoningMs, Integer compressCostMs) {
+        // 老调用方不提供无 token 标记：落 null（COALESCE 会保留原值，
+        // 而该列默认 false），不传 false —— 传 false 等于「断言有产出」，
+        // 但调用方其实并不知情
+        return finish(traceId, status, promptTokens, completionTokens, totalTokens,
+                llmCallCount, toolCallCount, toolFailedCount, referenceCount,
+                firstTokenMs, durationMs,
+                modelId, modelName, errorCode, errorMessage,
+                reasoningTokens, finishReason, firstReasoningMs, compressCostMs, null);
+    }
+
+    @Override
+    public boolean finish(String traceId, String status,
+                          Integer promptTokens, Integer completionTokens, Integer totalTokens,
+                          Integer llmCallCount, Integer toolCallCount, Integer toolFailedCount,
+                          Integer referenceCount,
+                          Integer firstTokenMs, Integer durationMs,
+                          Long modelId, String modelName,
+                          String errorCode, String errorMessage,
+                          Integer reasoningTokens, String finishReason,
+                          Integer firstReasoningMs, Integer compressCostMs,
+                          Boolean noToken) {
+        return agentTraceMapper.finish(traceId, status, promptTokens, completionTokens, totalTokens,
+                llmCallCount, toolCallCount, toolFailedCount, referenceCount,
+                firstTokenMs, firstReasoningMs, durationMs,
+                modelId, modelName, errorCode, errorMessage,
+                reasoningTokens, finishReason, compressCostMs, noToken,
                 LocalDateTime.now()) > 0;
     }
 

@@ -1140,6 +1140,97 @@ body {
 }
 
 /*
+ * 登录 / 注册整屏底：蓝渐变打底，上面叠柔光团、两圈虚线轨道环和一组漂浮圆点。
+ * 圈的排布沿用上一版粉色背景图（assets/login-hero.svg）的构图语言：
+ * 左半屏放轨道环和节点，右半屏卡片要落的位置只留柔光团、不放具体形状，
+ * 否则白卡压在有形状的图上会脏。
+ *
+ * 色值全部收在变量里、深色整组重定义，不写成固定色：
+ * 卡片标题和正文的颜色是 antd token 给的，深色模式下它是浅色字，
+ * 底一旦换成恒浅的图就是浅字压浅底，看不清。
+ */
+.auth-shell {
+  --auth-bg: linear-gradient(135deg, #e6f1fe 0%, #f3f8ff 46%, #dbeafc 100%);
+  --auth-glow-a: rgb(191 219 254 / 62%);
+  --auth-glow-b: rgb(96 165 250 / 34%);
+  --auth-dot: rgb(59 130 246 / 45%);
+  --auth-ring: rgb(96 165 250 / 45%);
+  /*
+   * 整组品牌区（两个轨道环 + logo + Welcome 文字）的垂直锚点，唯一一处。
+   * 轨道环的 top 和 AuthPageShell.tsx 里 padding-top 都读这一个变量，
+   * 想让整组上下移动只改这里。用 vh 而不是 % 是因为 .auth-shell 顶到页面顶，
+   * 两者等价，而 vh 与 padding 那边同单位，内容撑出滚动条时也不会各走各路。
+   * 这个数不能一味往下降：logo 头顶要留出「外圈半径 + 16 呼吸 + logo 高 146」，
+   * 再往上就要先缩圈，或者让 logo 压进圈里。
+   */
+  --auth-orbit-y: 55vh;
+  position: relative;
+  /* isolate 让下面那个 z-index: -1 的装饰层只压在本层背景上，不会穿到页面底下 */
+  isolation: isolate;
+  background: var(--auth-bg);
+}
+html[data-theme='dark'] .auth-shell {
+  --auth-bg: linear-gradient(135deg, #0c1626 0%, #12203a 50%, #0d1a2e 100%);
+  --auth-glow-a: rgb(30 136 229 / 30%);
+  --auth-glow-b: rgb(14 165 233 / 20%);
+  --auth-dot: rgb(100 181 246 / 45%);
+  --auth-ring: rgb(66 165 245 / 34%);
+}
+
+/*
+ * 柔光团、实心点、空心环都塞进同一层 background-image：
+ * 比在 DOM 里摆十几个 div 好读，也省掉逐个定位，且 pointer-events 一次就关掉。
+ * 空心环用硬断点做：半径内先透明、留 2px 给描边色、再透明出去。
+ * 这一层的形状吃不到元素 opacity，浓淡全靠上面那批变量里的 alpha 通道调。
+ */
+.auth-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background-image:
+    radial-gradient(420px 420px at 13.9% 20%, var(--auth-glow-a) 0, transparent 70%),
+    radial-gradient(380px 380px at 43.1% 65%, var(--auth-glow-b) 0, transparent 72%),
+    radial-gradient(360px 360px at 19.4% 88.9%, var(--auth-glow-a) 0, transparent 70%),
+    radial-gradient(440px 440px at 81.9% 33.3%, var(--auth-glow-b) 0, transparent 74%),
+    radial-gradient(360px 360px at 91.7% 84.4%, var(--auth-glow-a) 0, transparent 72%),
+    radial-gradient(30px 30px at 43.1% 16.7%, var(--auth-dot) 0 99%, transparent 100%),
+    radial-gradient(20px 20px at 5.6% 36.7%, var(--auth-dot) 0 99%, transparent 100%),
+    radial-gradient(16px 16px at 52.8% 73.3%, var(--auth-dot) 0 99%, transparent 100%),
+    radial-gradient(12px 12px at 61.1% 22.2%, var(--auth-dot) 0 99%, transparent 100%),
+    radial-gradient(18px 18px at 59.7% 86.7%, var(--auth-dot) 0 99%, transparent 100%),
+    radial-gradient(14px 14px at 95.8% 13.3%, var(--auth-dot) 0 99%, transparent 100%),
+    radial-gradient(10px 10px at 10.4% 26.7%, var(--auth-dot) 0 99%, transparent 100%),
+    radial-gradient(34px 34px at 34.7% 10%, transparent 0 32px, var(--auth-ring) 32px 34px, transparent 34px),
+    radial-gradient(44px 44px at 4.9% 52.2%, transparent 0 42px, var(--auth-ring) 42px 44px, transparent 44px),
+    radial-gradient(22px 22px at 45.8% 56.7%, transparent 0 20px, var(--auth-ring) 20px 22px, transparent 22px),
+    radial-gradient(30px 30px at 62.5% 68.9%, transparent 0 28px, var(--auth-ring) 28px 30px, transparent 30px);
+}
+
+/*
+ * 轨道环：呼应首页「智能体工坊」的节点连线，圆心压在左半屏。
+ * 上下移动整组改上面的 --auth-orbit-y 就行；直径内 320 / 外 420 这两个数不只是装饰，
+ * AuthPageShell.tsx 里 logo 的 padding-top 与 marginBottom 是按「外圈半径」反推的，
+ * 只有改直径才需要重算那两个常量。
+ */
+.auth-bg__orbit {
+  position: absolute;
+  left: 25%;
+  top: var(--auth-orbit-y);
+  width: 320px;
+  height: 320px;
+  border: 1.5px dashed var(--auth-ring);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.auth-bg__orbit--outer {
+  width: 420px;
+  height: 420px;
+  border-width: 1px;
+}
+
+/*
  * 登录页左半屏品牌文案：逐字浮现。
  * 每个字一个 span，靠 animation-delay 排队，所以初始态必须自己写 opacity: 0 ——
  * delay 期间元素用的是自身样式，不写这行就会整句先亮出来、再被动画重新演一遍。

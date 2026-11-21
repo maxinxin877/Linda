@@ -51,6 +51,10 @@ class ChatServiceImplTest {
     private TraceService traceService;
     @Mock
     private AgentConfigService agentConfigService;
+    @Mock
+    private com.minicoze.server.conversation.mapper.MessageAttachmentMapper messageAttachmentMapper;
+    @Mock
+    private com.minicoze.server.file.service.FileService fileService;
 
     /** 核心 A 未接入 → provider 为 null，prepare 里会走占位分支 */
     @Mock
@@ -60,7 +64,7 @@ class ChatServiceImplTest {
     private ChatServiceImpl service;
 
     private ChatRequestDTO req(Boolean isPreview) {
-        return new ChatRequestDTO(null, 1L, "你好", Map.of(), isPreview);
+        return new ChatRequestDTO(null, 1L, "你好", Map.of(), isPreview, null);
     }
 
     private void stubPrepareDeps() {
@@ -74,7 +78,7 @@ class ChatServiceImplTest {
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new com.minicoze.server.common.model.AgentRuntimeContext.AgentConfig(
-                        1L, 7L, null, null, null, null, "", 0.7, null, 4096, null, Map.of()));
+                        1L, 7L, null, null, null, null, "", 0.7, null, 4096, null, Map.of(), null));
     }
 
     @Test
@@ -132,7 +136,7 @@ class ChatServiceImplTest {
     @Test
     @DisplayName("content 为空 → 40000")
     void blankContentRejected() {
-        ChatRequestDTO bad = new ChatRequestDTO(null, 1L, "   ", Map.of(), Boolean.FALSE);
+        ChatRequestDTO bad = new ChatRequestDTO(null, 1L, "   ", Map.of(), Boolean.FALSE, null);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.prepare(bad, "e".repeat(32), 1L));
@@ -158,7 +162,7 @@ class ChatServiceImplTest {
         stubPrepareDeps();
         String long40 = "一".repeat(40);
 
-        service.prepare(new ChatRequestDTO(null, 1L, long40, Map.of(), Boolean.FALSE),
+        service.prepare(new ChatRequestDTO(null, 1L, long40, Map.of(), Boolean.FALSE, null),
                 "a".repeat(32), 1L);
 
         ArgumentCaptor<ConversationEntity> captor =
@@ -175,7 +179,7 @@ class ChatServiceImplTest {
         String longText = "一".repeat(200);
 
         var prep = service.prepare(
-                new ChatRequestDTO(null, 1L, longText, Map.of(), Boolean.FALSE),
+                new ChatRequestDTO(null, 1L, longText, Map.of(), Boolean.FALSE, null),
                 "a".repeat(32), 1L);
 
         // 断言「两者长度不同」而不是「userContent 非空」——
@@ -196,7 +200,7 @@ class ChatServiceImplTest {
         stubPrepareDeps();
 
         ChatRequestDTO withConv =
-                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE);
+                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE, null);
         var prep = service.prepare(withConv, "a".repeat(32), 1L);
 
         assertEquals(123L, prep.conversationId());
@@ -213,7 +217,7 @@ class ChatServiceImplTest {
         when(conversationService.requireActiveForUpdate(123L, 1L)).thenReturn(existing);
 
         ChatRequestDTO withConv =
-                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE);
+                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE, null);
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.prepare(withConv, "a".repeat(32), 1L));
         assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
@@ -226,7 +230,7 @@ class ChatServiceImplTest {
                 .thenThrow(new BusinessException(ErrorCode.NOT_FOUND));
 
         ChatRequestDTO withConv =
-                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE);
+                new ChatRequestDTO(123L, 1L, "继续", Map.of(), Boolean.FALSE, null);
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.prepare(withConv, "a".repeat(32), 1L));
         assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
@@ -235,10 +239,85 @@ class ChatServiceImplTest {
     @Test
     @DisplayName("agentId 为 null → 40000")
     void nullAgentIdRejected() {
-        ChatRequestDTO bad = new ChatRequestDTO(null, null, "你好", Map.of(), Boolean.FALSE);
+        ChatRequestDTO bad = new ChatRequestDTO(null, null, "你好", Map.of(), Boolean.FALSE, null);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.prepare(bad, "a".repeat(32), 1L));
         assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex.getCode());
     }
-}
+
+    // ------------------------------------------------------------------
+    // 附件落库（任务 C）
+    // ------------------------------------------------------------------
+
+    private ChatRequestDTO reqWithAttachments(String... fileIds) {
+        return new ChatRequestDTO(null, 1L, "看下这个", Map.of(), Boolean.FALSE,
+                java.util.List.of(fileIds));
+    }
+
+    private com.minicoze.server.file.entity.FileEntity file(long id, String mime, String name) {
+        com.minicoze.server.file.entity.FileEntity f =
+                new com.minicoze.server.file.entity.FileEntity();
+        f.setId(id);
+        f.setMimeType(mime);
+        f.setFileName(name);
+        f.setFileUrl("https://minicoze.oss-cn-beijing.aliyuncs.com/x/" + name);
+        return f;
+    }
+
+    @Test
+    @DisplayName("带附件：同事务落 message_attachment，image/ 的 mime 记为 IMAGE")
+    void attachmentsInsertedWithCorrectKind() {
+        stubPrepareDeps();
+        when(fileService.findVisible(anyLong(), anyLong()))
+                .thenAnswer(inv -> file(inv.getArgument(0), "image/png", "a.png"));
+
+        service.prepare(reqWithAttachments("2119411200187756546"), "a".repeat(32), 1L);
+
+        ArgumentCaptor<com.minicoze.server.conversation.entity.MessageAttachmentEntity> captor =
+                ArgumentCaptor.forClass(
+                        com.minicoze.server.conversation.entity.MessageAttachmentEntity.class);
+        verify(messageAttachmentMapper).insert(captor.capture());
+        var att = captor.getValue();
+        assertEquals("IMAGE", att.getKind(), "image/png 应记为 IMAGE");
+        assertEquals(2119411200187756546L, att.getFileId());
+        assertEquals("a.png", att.getFileName());
+        // message_id 必须是本轮 user 消息的 id，不能是别的
+        assertEquals(att.getMessageId() != null, true);
+    }
+
+    @Test
+    @DisplayName("非 image/ 的 mime 记为 DOCUMENT")
+    void nonImageMimeRecordedAsDocument() {
+        stubPrepareDeps();
+        when(fileService.findVisible(anyLong(), anyLong()))
+                .thenAnswer(inv -> file(inv.getArgument(0), "application/pdf", "r.pdf"));
+
+        service.prepare(reqWithAttachments("2119411200187756547"), "a".repeat(32), 1L);
+
+        ArgumentCaptor<com.minicoze.server.conversation.entity.MessageAttachmentEntity> captor =
+                ArgumentCaptor.forClass(
+                        com.minicoze.server.conversation.entity.MessageAttachmentEntity.class);
+        verify(messageAttachmentMapper).insert(captor.capture());
+        assertEquals("DOCUMENT", captor.getValue().getKind());
+    }
+
+    @Test
+    @DisplayName("附件 fileId 非法/不可见时 40000，且一条 message 都不落（校验先于落库）")
+    void invalidAttachmentRejectedBeforeAnyInsert() {
+        stubPrepareDeps();
+        // findVisible 返回 null = 不存在或无权访问
+        when(fileService.findVisible(anyLong(), anyLong())).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.prepare(reqWithAttachments("2119411200187756548"),
+                        "a".repeat(32), 1L));
+
+        assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex.getCode());
+        // 这条最关键：证明校验发生在落库之前，而不是先写脏数据再回滚
+        verify(messageService, org.mockito.Mockito.never())
+                .insert(org.mockito.ArgumentMatchers.any(MessageEntity.class));
+        verify(messageAttachmentMapper, org.mockito.Mockito.never())
+                .insert(org.mockito.ArgumentMatchers.any(
+                        com.minicoze.server.conversation.entity.MessageAttachmentEntity.class));
+    }}

@@ -64,12 +64,15 @@ public class ModelConnectionAdapter implements ModelConnectionProvider {
                     "模型凭据不存在或已停用: " + modelConfigId);
         }
 
-        log.info("[model-connection-adapter] 取得模型连接 modelConfigId={} modelName={}",
-                modelConfigId, credentials.modelName());
+        log.info("[model-connection-adapter] 取得模型连接 modelConfigId={} modelName={} protocol={}",
+                modelConfigId, credentials.modelName(), credentials.protocol());
 
         return new ModelConnection(
                 credentials.baseUrl(),
                 credentials.modelName(),
-                credentials.apiKey());
+                credentials.apiKey(),
+                // protocol 必须透传：丢掉它，anthropic 模型会被按 OpenAI 的
+                // 端点与鉴权去调，报 404 / 401 却看不出根因。
+                credentials.protocol());
     }
 }

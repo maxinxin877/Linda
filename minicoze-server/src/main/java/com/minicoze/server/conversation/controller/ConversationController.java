@@ -192,4 +192,30 @@ public class ConversationController {
         conversationService.moveToRecycleBin(id, userId);
         return Result.success(null);
     }
-}
+
+    /**
+     * DELETE /api/conversations/{id}/preview 彻底删除一条预览会话。
+     *
+     * 与上面的 delete 不同：这里是物理删除，不进回收站。
+     *
+     * 为什么预览会话要单独一条路径：它是 Agent 搭建页「试聊」产生的临时数据，
+     * 用户点「清空」的语义就是「不要了」。走回收站会让这些临时会话涌进用户的
+     * 回收站列表 —— 而回收站查询并不排除 is_preview，那反而制造了脏数据。
+     *
+     * 为什么不能像以前那样只丢前端 id：ConversationPurgeJob 只处理
+     * deleted_at IS NOT NULL 的会话，预览会话从没进过回收站，留着永远不会被清掉，
+     * 实测库里已积压 20 条。
+     *
+     * 幂等：id 不存在、不属于本人、或不是预览会话，一律返回成功 ——
+     * 用户连点两次或网络重试都不该报错，同时不通过响应差异泄露会话是否存在。
+     */
+    @Operation(summary = "删除预览会话（物理删除）",
+            description = "仅供 Agent 搭建页的预览面板使用。物理删除会话及其消息，不进回收站。"
+                    + "非预览会话或不属于当前用户时同样返回成功。")
+    @DeleteMapping("/{id}/preview")
+    public Result<Void> purgePreview(
+            @Parameter(description = "预览会话 id", required = true) @PathVariable Long id) {
+        Long userId = CurrentUserHolder.requireUserId();
+        conversationService.purgePreviewConversation(id, userId);
+        return Result.success(null);
+    }}

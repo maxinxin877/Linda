@@ -38,6 +38,12 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from app.agent.context import prepare_chunks
 from app.agent.events import RuntimeEvent as RuntimeEventBase
+from app.agent.sandbox import (
+    SANDBOX_PARAMETERS,
+    SANDBOX_TOOL_DESCRIPTION,
+    SANDBOX_TOOL_NAME,
+    is_available as sandbox_is_available,
+)
 from app.agent.messages import (
     assistant_tool_call_message,
     merge_tool_calls,
@@ -107,12 +113,14 @@ class AgentRuntime:
         self.tool_call_limit = request.tool_call_limit_or_default()
         self.timeout_seconds = request.timeout_seconds_or_default()
 
-        # 🔴 模型连接信息**按 Agent 动态取**（base_url / api_key / model_name），
+        # 🔴 模型连接信息**按 Agent 动态取**（base_url / api_key / model_name / protocol），
         #    来自核心 E 装配的 agent_config —— 不同 Agent 可挂不同服务商，
         #    用固定配置项就锁死成一家了。
+        #    protocol 决定端点路径、鉴权头与流式帧解析，必须一起传下去。
         self.llm = LlmClient(
             base_url=self.config.base_url,
             api_key=self.config.api_key,
+            protocol=self.config.protocol,
         )
         # 推理模型把思考也算进 max_tokens，配置过小的预算会被思考整段吃光，
         # 正文一个 token 都不剩（实测 1024 时 5 次里 ttft 全等于 duration）。
@@ -132,7 +140,15 @@ class AgentRuntime:
         # 🔴 推理模型的思考过程 token 数（DeepSeek 的 reasoning_tokens）
         self._reasoning_tokens = 0
         self._started_at = time.monotonic()
+        #: 首个**正文** token 的时间。语义是「答案开始输出」。
         self._ttft_ms: Optional[int] = None
+        #: 首个**任意** token（含思维链）的时间。语义是「用户看到画面在动」。
+        #:
+        #: 🔴 为什么必须与 _ttft_ms 分开记（2026-11-18 定案，见 docs/74 第三章）：
+        #:    思维链也是推给前端的（reasoning=true 的 token 帧），用户屏幕上真的在动。
+        #:    只记正文首字，等于把「思考久但响应快」的模型误判成慢。
+        #:    对这一项而言，思维链和正文没有区别——都是「屏幕上有反应」。
+        self._first_reasoning_ms: Optional[int] = None
         # 降级轮空正文的补偿只做一次，避免模型持续吐标记导致死循环
         self._degraded_compensated = False
 
@@ -246,8 +262,12 @@ class AgentRuntime:
                 max_tokens=effective_max_tokens,
             ):
                 if delta.content:
+                    # 正文首字：代表「答案开始输出」
                     if self._ttft_ms is None:
                         self._ttft_ms = int((time.monotonic() - self._started_at) * 1000)
+                    # 正文当然也是「屏幕上有反应」，两个指标一起记
+                    if self._first_reasoning_ms is None:
+                        self._first_reasoning_ms = self._ttft_ms
                     visible = text_guard.feed(delta.content)
                     if visible:
                         assistant_text_parts.append(visible)
@@ -259,6 +279,13 @@ class AgentRuntime:
                     #    Java 侧见到这个标记**不累加进 message.content**
                     #    （思维链不是正文），只推给前端显示。
                     #    不推的话，用户面对的是「长时间空白 → 突然蹦出答案」。
+                    #
+                    # 🔴 思维链是用户看到的第一样东西，必须计入首响应时间。
+                    #    只记正文首字的话，思考 10s 才出答案的模型
+                    #    与真的卡了 10s 的模型，指标上完全一样——这是两种体验。
+                    if self._first_reasoning_ms is None:
+                        self._first_reasoning_ms = int(
+                            (time.monotonic() - self._started_at) * 1000)
                     yield RuntimeEvent(SseEventType.TOKEN, {
                         "text": delta.reasoning,
                         "reasoning": True,
@@ -554,6 +581,18 @@ class AgentRuntime:
                 },
             })
 
+        # 代码沙箱：与知识库同理是**按需暴露**的内置工具。
+        # 不露出来模型就不会去调，也就不会产生沙箱计费。
+        if self._sandbox_enabled():
+            definitions.append({
+                "type": "function",
+                "function": {
+                    "name": SANDBOX_TOOL_NAME,
+                    "description": SANDBOX_TOOL_DESCRIPTION,
+                    "parameters": SANDBOX_PARAMETERS,
+                },
+            })
+
         return definitions
 
     def _knowledge_description(self) -> str:
@@ -604,6 +643,25 @@ class AgentRuntime:
         if isinstance(kb_ids, (list, tuple)):
             return len(kb_ids) > 0
         return bool(extra.get("knowledgeEnabled"))
+
+    def _sandbox_enabled(self) -> bool:
+        """该 Agent 是否可以用代码沙箱。
+
+        🔴 **三重闸门缺一不可**：
+        - ``settings.e2b_enabled``：服务级总闸，默认关闭
+        - ``settings.e2b_api_key`` 非空：没 Key 调不通，露给模型只会每次都失败
+        - SDK 已安装：容器里可能没装 ``e2b-code-interpreter``，
+          露出来会变成「每次都报未安装」的噪音
+
+        todo Agent 级开关（docs/73 第七章，归 agent 模块）：落地后这里应改为
+        先读 ``extra.codeInterpreterEnabled``，显式 False 能压掉服务级总闸。
+        现在只有服务级，意味着**打开后全平台所有 Agent 都能跑代码**。
+        """
+        if not settings.e2b_enabled:
+            return False
+        if not settings.e2b_api_key:
+            return False
+        return sandbox_is_available()
 
     def _prefetch_enabled(self) -> bool:
         """是否开启预检索。
@@ -772,7 +830,7 @@ class AgentRuntime:
 
         🔴 **字段名必须与 Java 侧 :meth:`AgentRunSummary.from` 对齐**：
         ``model`` / ``modelId`` / ``tokenUsage`` / ``durationMs`` / ``ttftMs`` /
-        ``promptTokens`` / ``completionTokens`` / ``totalTokens`` /
+        ``firstReasoningMs`` / ``promptTokens`` / ``completionTokens`` / ``totalTokens`` /
         ``llmCallCount`` / ``toolCallCount`` / ``referenceCount``。
         少一个 Java 侧就记不上库（该字段落 null）。
         """
@@ -796,6 +854,24 @@ class AgentRuntime:
             "tokenUsage": token_usage,
             "durationMs": duration_ms,
             "ttftMs": self._ttft_ms if self._ttft_ms is not None else duration_ms,
+            # 首响应：首个任意 token（含思维链）。
+            # 🔴 与 ttftMs 并列下发，**不要**用它替换 ttftMs ——
+            #    两者语义不同，下游统计要能分别取用：
+            #    对外看首响应，对内看答案开始时间。
+            #    兜底口径同 ttftMs：没有任何 token 时用 duration，表示「一直没响应」。
+            "firstReasoningMs": (self._first_reasoning_ms
+                                 if self._first_reasoning_ms is not None else duration_ms),
+            # 🔴 本轮是否**一个 token 都没产出**。
+            #
+            # 为什么需要它：上面两项在无 token 时会兜底成 duration_ms，
+            # 于是 firstTokenMs == durationMs 有两种完全不同的解释：
+            #   - 单 token 回答（第一个字就是全文）
+            #   - 压根没出 token（模型只吐了被过滤的工具调用标记）
+            # 只看时间戳无法区分，而后者是**质量问题**，必须能被单独识别出来。
+            #
+            # 用独立布尔而不是让时间字段落 null：落 null 会改掉既有统计口径
+            # （AVG 会更低），而这里只是**增加**一个信号，不影响任何现有字段。
+            "noToken": self._first_reasoning_ms is None,
             "promptTokens": self._prompt_tokens,
             "completionTokens": self._completion_tokens,
             "totalTokens": self._total_tokens,

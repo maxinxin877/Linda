@@ -234,33 +234,32 @@ class HttpRequestTool(BaseTool):
 # 🔴 键必须与「Java 下发的完整工具名」plugin.code 两下划线 tool.code 逐字一致：
 #    chat_routes 组装 function schema 时用这个完整名。
 #
-# 约定（与核心 F 对齐）：plugin.code 不含双下划线，tool.code 保持原样。
-# 所以内置插件的完整名是 http_request__http__request 这种形态，
-# 前缀不重复，但 tool.code 自身带下划线。
+# 约定（docs/46 最终方案，2026-11-18 落地）：plugin.code 与 tool.code 都不含 __，
+# 所以完整名里 plugin.code 只出现一次，形态是 system__get_current_time。
 #
-# 🔴 同时注册一份**裸 tool.code** 别名：plugin_routes 的
-#    POST /ai/tools/{tool_code}/invoke 收的是裸 code（Java 侧
-#    PluginServiceImpl 拼的路径是 /ai/tools/{toolCode}/invoke），
-#    与完整名不是同一个键。只留完整名会让核心 F 的调用 404。
-#    两条路径指向同一个工具实例，不会出现两份状态。
+# 曾经这里写的是双前缀（system__system__get_current_time），那是错的：
+#    V1.5.6 已把 plugin_tool.code 改成裸名（get_current_time），
+#    于是 Java 拼出的完整名就是 system__get_current_time。
+#    这里若还留着双前缀键，chat_routes 会让模型看到一份「数据里不存在」的工具名。
 _BASE_TOOLS = {
-    "system__system__get_current_time": TimeTool(),
-    "system__system__echo_text": EchoTool(),
-    "weather__weather__get_weather": WeatherTool(),
-    "search__search__web_search": SearchTool(),
-    "math_calculator__math__calculator": CalculatorTool(),
-    "http_request__http__request": HttpRequestTool(),
-}
-
-# 裸 tool.code -> 工具实例。直接手写而不是从完整名切：
-# tool.code 自身含双下划线，按分隔符切会切错。
-_BARE_TOOLS = {
     "system__get_current_time": TimeTool(),
     "system__echo_text": EchoTool(),
     "weather__get_weather": WeatherTool(),
     "search__web_search": SearchTool(),
-    "math__calculator": CalculatorTool(),
-    "http__request": HttpRequestTool(),
+    "math_calculator__calculator": CalculatorTool(),
+    "http_request__request": HttpRequestTool(),
+}
+
+# 裸 tool.code -> 工具实例。直接手写而不是从完整名切：
+# 只保留这一份，是因为改造后 plugin_tool.code 就是裸名，
+# /ai/tools/{tool_code}/invoke 与完整名两条路径可以共用同一个实例表。
+_BARE_TOOLS = {
+    "get_current_time": _BASE_TOOLS["system__get_current_time"],
+    "echo_text": _BASE_TOOLS["system__echo_text"],
+    "get_weather": _BASE_TOOLS["weather__get_weather"],
+    "web_search": _BASE_TOOLS["search__web_search"],
+    "calculator": _BASE_TOOLS["math_calculator__calculator"],
+    "request": _BASE_TOOLS["http_request__request"],
 }
 
 AVAILABLE_TOOLS = {

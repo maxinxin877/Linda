@@ -15,7 +15,7 @@ interface UsageRecord {
 function UsagePage() {
   // 顶部指标数据
   const metrics = [
-    { title: '总调用量', value: 12345, suffix: '次', icon: <ApiOutlined />, color: '#ed9ac6' },
+    { title: '总调用量', value: 12345, suffix: '次', icon: <ApiOutlined />, color: '#1e88e5' },
     { title: '成功调用', value: 12300, suffix: '次', icon: <CheckCircleOutlined />, color: '#52c41a' },
     { title: 'Token 消耗', value: '45.6K', suffix: '', icon: <ThunderboltOutlined />, color: '#faad14' },
     { title: '平均耗时', value: 1.2, suffix: 's', icon: <ClockCircleOutlined />, color: '#69c0ff' },

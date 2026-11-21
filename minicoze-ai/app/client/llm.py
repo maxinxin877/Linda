@@ -1,4 +1,4 @@
-"""调用大模型的客户端（OpenAI 兼容协议）。
+"""调用大模型的客户端（OpenAI 兼容 / Anthropic Messages 双协议）。
 
 🔴 **为什么 Python 直连而不是让 Java 转发**：
 核心编排（ReAct 循环、工具调度）在 Python，若模型调用再绕回 Java，
@@ -6,26 +6,30 @@
 且流式要跨两次进程边界。故 Python 直连，Java 只负责业务数据与鉴权。
 
 🔴 **连接信息按 Agent 动态下发，不读固定配置**：
-``base_url`` / ``api_key`` / ``model_name`` 全部来自
+``base_url`` / ``api_key`` / ``model_name`` / ``protocol`` 全部来自
 ``context.agent_config``（核心 E 装配、基础 D 解密后给出）——
 不同 Agent 可以挂不同服务商（百炼 / DeepSeek / Kimi…），
 用固定配置项就锁死成一家了。
 
-使用的端点是 **OpenAI 兼容模式**：
-``POST {base_url}/chat/completions``，请求体字段与 OpenAI 一致
-（``messages`` / ``tools`` / ``stream`` / ``temperature`` / ``max_tokens``），
-这样换厂商不用改代码。
+———— 两套协议 ————
+- ``openai``（默认）：``POST {baseUrl}/chat/completions``，鉴权 ``Authorization: Bearer``
+- ``anthropic``：``POST {baseUrl}/v1/messages``，鉴权 ``x-api-key`` + ``anthropic-version``
+
+两套协议的**请求结构与流式帧形状都不同**，差异全部收敛在
+:mod:`app.client.protocols`，本模块只负责「发请求 + 逐帧产出 LlmDelta」。
 
 ———— 流式响应格式 ————
-上游返回的是 **SSE 风格**的文本流，每行形如 ``data: {json}``，
-最后一行是 ``data: [DONE]``。注意这与 Java↔Python 链路 B 的 NDJSON
-是**两回事**：链路 B 是 Java 解析本模块产出的 NDJSON；
-本模块是对**外部厂商**说话，用的是厂商的 SSE 格式，两者不要混。
+两种协议的 SSE 都是「``data: {json}`` 行 + 空行分隔」，但：
+- OpenAI 结束是 ``data: [DONE]``
+- Anthropic 结束是 ``{"type":"message_stop"}` 事件，**没有 [DONE]**
+
+注意这与 Java↔Python 链路 B 的 NDJSON 是**两回事**：
+链路 B 是 Java 解析本模块产出的 NDJSON；本模块是对**外部厂商**说话。
 
 ———— Function Calling ————
-``tools`` 传 OpenAI 格式的函数定义；模型决定调用时，
-响应里出现 ``tool_calls`` 而非 ``content``。
-流式下 tool_calls 的参数是**分片到达**的，必须按 ``index`` 累积拼接。
+``tools`` 统一传 OpenAI 格式；anthropic 协议下由 protocols 转成
+``{name, description, input_schema}``。流式下工具参数是**分片到达**的，
+必须按 ``index`` 累积拼接。
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 
 import httpx
 
+from app.client import protocols
 from app.core.config import settings
 from app.core.http_pool import shared_client
 from app.errors import LLMError, LLMNotConfiguredError, LLMTimeoutError
@@ -114,14 +119,19 @@ class LlmClient:
 
     def __init__(self, *, base_url: Optional[str] = None,
                  api_key: Optional[str] = None,
-                 timeout: Optional[float] = None) -> None:
-        """🔴 ``base_url`` / ``api_key`` 来自 ``context.agent_config``，
+                 timeout: Optional[float] = None,
+                 protocol: Optional[str] = None) -> None:
+        """🔴 ``base_url`` / ``api_key`` / ``protocol`` 来自 ``context.agent_config``，
         每次调用可能不同（不同 Agent 挂不同服务商），**不从配置项读**——
         配置项只留超时这类与服务商无关的参数。
+
+        ``protocol`` 为空或未知值一律按 openai 处理：历史数据的 model_config
+        没有该字段，判成未知再报错会让存量 Agent 全部不可用。
         """
         self._api_key = api_key
         self._base_url = (base_url or "").rstrip("/")
         self._timeout = timeout if timeout is not None else settings.llm_timeout_seconds
+        self._protocol = protocols.resolve_protocol(protocol)
 
     def _ensure_configured(self) -> None:
         if not self._base_url:
@@ -136,10 +146,7 @@ class LlmClient:
             )
 
     def _headers(self) -> Dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-        }
+        return protocols.headers(self._api_key or "", self._protocol)
 
     async def stream_chat(
         self,
@@ -153,7 +160,8 @@ class LlmClient:
     ) -> AsyncIterator[LlmDelta]:
         """发起一次流式对话，逐块 yield :class:`LlmDelta`。
 
-        :param messages:    OpenAI 格式的消息列表
+        :param messages:    OpenAI 格式的消息列表。anthropic 协议下会由
+                            :mod:`app.client.protocols` 转成 Anthropic 的块结构
         :param model:       模型标识（如 {@code qwen-plus}）。🔴 来自
                             ``context.agent_config.model_name``，不读配置项
         :param tools:       OpenAI 格式的函数定义列表；为空则不带 tools 参数
@@ -173,35 +181,25 @@ class LlmClient:
                 code=50000,
             )
 
-        payload: Dict[str, Any] = {
-            "model": model,
-            "messages": messages,
-            "stream": True,
-            # 让厂商在流式最后一帧回传 token 用量，否则 done 事件的计数永远是 0
-            "stream_options": {"include_usage": True},
-        }
-        if tools:
-            payload["tools"] = tools
-            # 🔴 工具模式下 temperature 必须为 0，否则同一条输入两次调用会得到不同的
-            #    参数选择，模型反复调同一个工具，死循环
-            payload["temperature"] = 0.0
-        else:
-            payload["temperature"] = (
-                temperature if temperature is not None else settings.llm_temperature
-            )
+        # 协议无关的默认值在这里补齐，两套协议共用同一套兜底语义：
+        # 未显式给 max_tokens 时用配置里的默认值（anthropic 下该字段必填）。
+        effective_max_tokens = max_tokens
+        if effective_max_tokens is None:
+            effective_max_tokens = settings.llm_max_tokens or None
+        effective_temperature = temperature
+        if effective_temperature is None and not tools:
+            effective_temperature = settings.llm_temperature
 
-        # 🔴 top_p 与 temperature 不同：工具模式下**照常生效**。
-        #    top_p 只截断概率分布尾部，不影响函数调用的确定性，
-        #    没必要跟着 temperature 一起被清零。
-        if top_p is not None:
-            payload["top_p"] = top_p
-
-        if max_tokens is not None:
-            payload["max_tokens"] = max_tokens
-        elif settings.llm_max_tokens:
-            payload["max_tokens"] = settings.llm_max_tokens
-
-        url = f"{self._base_url}/chat/completions"
+        payload = protocols.build_payload(
+            model=model,
+            messages=messages,
+            tools=tools,
+            temperature=effective_temperature,
+            top_p=top_p,
+            max_tokens=effective_max_tokens,
+            protocol=self._protocol,
+        )
+        url = protocols.chat_url(self._base_url, self._protocol)
 
         # 🔴 用进程级共享客户端，不要每次 httpx.AsyncClient(...)。
         #    每建一个客户端 = 一次全新的 TCP + TLS 握手（本机实测 60-70ms），
@@ -230,15 +228,22 @@ class LlmClient:
 
         ⚠️ **单行解析失败必须跳过而不是中断整条流**：厂商偶尔会插入
         空行或注释行（``: keep-alive``），一条脏行不该让整轮对话失败。
+
+        两套协议的帧形状不同，差异全部收敛在 :func:`protocols.parse_frame`：
+        - OpenAI 是单行 ``data: {...}``，结束标记 ``data: [DONE]``
+        - Anthropic 是 ``event:`` + ``data:`` 两行，结束标记 ``message_stop`` 事件，
+          **没有 [DONE]**（实测 2026-11-17 确认）
         """
         async for raw_line in response.aiter_lines():
             line = raw_line.strip()
             if not line:
                 continue
             if not line.startswith("data:"):
-                # 非 data 行（注释、心跳）直接跳过
+                # 非 data 行（event: / 注释 / 心跳）直接跳过。
+                # 帧类型从 data 里的 type 字段取，不依赖 event: 行。
                 continue
             payload = line[len("data:"):].strip()
+
             if payload == "[DONE]":
                 return
             try:
@@ -252,32 +257,39 @@ class LlmClient:
             if chunk.get("error"):
                 raise LLMError(f"大模型返回错误: {chunk.get('error')}")
 
-            usage = chunk.get("usage")
-            for choice in chunk.get("choices") or []:
-                delta = choice.get("delta") or {}
-                content = delta.get("content")
-                # 🔴 推理模型的思考过程在 reasoning_content，与 content 是两个字段。
-                #    不取它 → 推理阶段（往往是绝大多数帧）全部丢失，
-                #    用户看到的是「长时间空白 → 突然蹦出答案」。
-                reasoning = delta.get("reasoning_content")
-                tool_calls = self._extract_tool_calls(delta.get("tool_calls"))
-                finish_reason = choice.get("finish_reason")
-                if content or reasoning or tool_calls or finish_reason or usage:
-                    yield LlmDelta(
-                        content=content,
-                        reasoning=reasoning,
-                        tool_calls=tool_calls,
-                        finish_reason=finish_reason,
-                        usage=usage,
-                    )
+            if protocols.is_stream_end(payload, chunk, self._protocol):
+                return
+
+            kind, value = protocols.parse_frame(chunk, self._protocol)
+            if kind is None:
+                continue
+
+            if kind == "content":
+                yield LlmDelta(content=value)
+            elif kind == "reasoning":
+                yield LlmDelta(reasoning=value)
+            elif kind == "tool_call":
+                yield LlmDelta(tool_calls=self._to_tool_call_deltas(value))
+            elif kind == "finish":
+                yield LlmDelta(
+                    finish_reason=value,
+                    usage=protocols.normalize_usage(chunk.get("usage"), self._protocol),
+                )
+            elif kind == "usage":
+                yield LlmDelta(usage=protocols.normalize_usage(value, self._protocol))
 
     @staticmethod
-    def _extract_tool_calls(raw: Any) -> List[ToolCallDelta]:
-        """从 ``delta.tool_calls`` 提取本帧的工具调用分片。
+    def _to_tool_call_deltas(raw: Any) -> List[ToolCallDelta]:
+        """把协议层的工具调用分片转成 :class:`ToolCallDelta`。
 
         🔴 **必须保留 index**：流式下同一个工具调用的 id/name/arguments
         会分多帧到达，每帧只带一部分。没有 index 就无法判断哪些分片属于同一次调用，
         会拼出乱七八糟的参数。
+
+        OpenAI 的分片是 ``{id, function:{name, arguments}, index}``（已归一成
+        ``{id, name, arguments, index}`` 由 protocols 完成）；
+        Anthropic 的 ``input_json_delta`` 只有参数分片，id/name 来自前面的
+        ``content_block_start``，所以这里允许 None。
         """
         if not raw:
             return []
@@ -285,13 +297,13 @@ class LlmClient:
         for item in raw:
             if not isinstance(item, dict):
                 continue
-            function = item.get("function") or {}
             result.append(
                 ToolCallDelta(
                     id=item.get("id"),
-                    name=function.get("name") or "",
-                    arguments=function.get("arguments") or "",
+                    name=item.get("name") or "",
+                    arguments=item.get("arguments") or "",
                     index=item.get("index") if isinstance(item.get("index"), int) else 0,
                 )
             )
         return result
+

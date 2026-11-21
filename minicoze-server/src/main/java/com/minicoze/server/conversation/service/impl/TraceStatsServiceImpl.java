@@ -72,7 +72,6 @@ public class TraceStatsServiceImpl implements TraceStatsService {
                 successRate,
                 longOf(row == null ? null : row.getTotalTokens()),
                 row == null ? null : row.getAvgTokens(),
-                row == null ? null : row.getAvgFirstTokenMs(),
                 row == null ? null : row.getAvgDurationMs(),
                 roundOf(row == null ? null : row.getP50DurationMs()),
                 roundOf(row == null ? null : row.getP95DurationMs()),

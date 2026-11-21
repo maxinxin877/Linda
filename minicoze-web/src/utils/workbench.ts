@@ -21,7 +21,6 @@ export interface WorkbenchStats {
   successRate: number | null;
   totalTokens: number;
   avgTokens: number | null;
-  avgFirstTokenMs: number | null;
   avgDurationMs: number | null;
   p50Ms: number | null;
   p95Ms: number | null;
@@ -51,7 +50,6 @@ export function normalizeStats(raw: TraceStats | null | undefined): WorkbenchSta
     successRate: raw.successRate == null ? null : Number(raw.successRate),
     totalTokens: numOrZero(raw.totalTokens),
     avgTokens: num(raw.avgTokens),
-    avgFirstTokenMs: num(raw.avgFirstTokenMs),
     avgDurationMs: num(raw.avgDurationMs),
     p50Ms: num(raw.p50DurationMs),
     p95Ms: num(raw.p95DurationMs),

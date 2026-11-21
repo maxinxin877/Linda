@@ -49,7 +49,6 @@ class TraceStatsServiceTest {
         r.setRunningCount(running);
         r.setTotalTokens(1000L);
         r.setAvgTokens(200L);
-        r.setAvgFirstTokenMs(500L);
         r.setAvgDurationMs(2000L);
         r.setP50DurationMs(1800.4);
         r.setP95DurationMs(5000.6);

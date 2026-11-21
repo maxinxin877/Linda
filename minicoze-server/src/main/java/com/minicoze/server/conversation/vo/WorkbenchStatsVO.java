@@ -24,7 +24,6 @@ import java.util.List;
  * @param successRate      成功率百分比（0-100 的整数）；无已结束链路时为 null
  * @param totalTokens      窗口内 token 总量
  * @param avgTokens        单次平均 token
- * @param avgFirstTokenMs  平均首 token 耗时
  * @param avgDurationMs    平均总耗时
  * @param p50DurationMs    总耗时中位数
  * @param p95DurationMs    总耗时 P95
@@ -40,7 +39,6 @@ public record WorkbenchStatsVO(
         Integer successRate,
         long totalTokens,
         Long avgTokens,
-        Long avgFirstTokenMs,
         Long avgDurationMs,
         Long p50DurationMs,
         Long p95DurationMs,

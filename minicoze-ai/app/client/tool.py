@@ -109,15 +109,16 @@ def plugin_tool_code(tool_name: str, plugin_code: Optional[str] = None) -> str:
     路径里放的是**裸 ``plugin_tool.code``**，直接把编码名发过去会命中 0 行。
 
     🔴 优先按 ``plugin_code`` 精确剥离（Java 现在会下发它）。
-    为什么必须这样做：内置插件 ``http__request`` / ``math__calculator`` 的
-    plugin.code 与 tool.code **完全相同**，拼出来的名字是
-    ``math__calculator__math__calculator``。按第一个 ``__`` 盲切会得到
-    ``calculator__math__calculator``，核心 F 按 (plugin_id, code) 查不到该工具，
-    直接 404「该插件下工具不存在」——而且这条失败连 plugin_invocation 都写不进去
-    （异常早于 insert），用户只能在链路页看到一片空白。
 
-    兼容分支（未下发 plugin_code 时）仍按第一个分隔符切：
-    约定是 ``plugin.code`` 不含 ``__``，只有老版本 Java 会走到这里。
+    V1.5.8 之后 ``plugin.code`` 与 ``tool.code`` 都不含 ``__``，
+    完整名形如 ``weather__get_weather``，盲切第一个分隔符也能得到正确结果。
+    但精确剥离仍要保留：数据库约束只能挡住新写入，挡不住没跑迁移的环境，
+    也挡不住历史数据。历史上 ``math__calculator__math__calculator`` 这种
+    双前缀名，盲切会得到 ``calculator__math__calculator``，
+    核心 F 按 (plugin_id, code) 查不到该工具 → 404，而且这条失败连
+    plugin_invocation 都写不进去（异常早于 insert），用户只能看到一片空白。
+
+    兼容分支（未下发 plugin_code 时）仍按第一个分隔符切。
     """
     if not tool_name:
         return tool_name

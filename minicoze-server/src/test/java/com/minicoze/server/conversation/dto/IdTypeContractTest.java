@@ -61,7 +61,7 @@ class IdTypeContractTest {
     @DisplayName("出参形态不变：Long 序列化成字符串（前端无感）")
     void longIsSerializedAsString() throws Exception {
         ChatRequestDTO dto = new ChatRequestDTO(
-                1857394857386752000L, 1857394857386752001L, "你好", null, false);
+                1857394857386752000L, 1857394857386752001L, "你好", null, false, null);
 
         String json = browserMapper.writeValueAsString(dto);
 

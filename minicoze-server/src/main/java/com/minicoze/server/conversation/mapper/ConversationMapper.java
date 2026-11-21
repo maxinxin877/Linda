@@ -314,6 +314,21 @@ public interface ConversationMapper extends BaseMapper<ConversationEntity> {
     int purgeById(@Param("id") Long id);
 
     /**
+     * 物理删除一条**预览**会话。
+     *
+     * 与 purgeById 分开的理由是防误删：这里是用户主动触发的，传进来的 id 来自请求，
+     * 必须靠 WHERE 条件兜住，不能依赖调用方判断。条件里写死 is_preview = TRUE ——
+     * 即便上层逻辑出错把正式会话 id 传进来，这条 SQL 也不会删掉任何正式会话。
+     *
+     * 带 user_id 是越权防线：预览会话同样是用户的私有数据。
+     */
+    @Delete("""
+            DELETE FROM conversation
+            WHERE id = #{id} AND user_id = #{userId} AND is_preview = TRUE
+            """)
+    int purgePreviewById(@Param("id") Long id, @Param("userId") Long userId);
+
+    /**
      * 回写压缩摘要。
      *
      * 带条件更新，不用无脑覆盖：两个请求可能同时触发压缩，

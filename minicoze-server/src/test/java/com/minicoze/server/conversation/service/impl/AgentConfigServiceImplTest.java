@@ -177,7 +177,7 @@ class AgentConfigServiceImplTest {
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id ->
                         new ModelConnectionProvider.ModelConnection(
-                                "https://api.deepseek.com/v1", "deepseek-chat", "sk-test")));
+                                "https://api.deepseek.com/v1", "deepseek-chat", "sk-test", "openai")));
 
         AgentRuntimeContext.AgentConfig config = service.build(infoOf(3L, null), AgentMetaBundle.empty(), AGENT_ID);
 
@@ -193,7 +193,7 @@ class AgentConfigServiceImplTest {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id ->
-                        new ModelConnectionProvider.ModelConnection("http://x/v1", "d-model", "k")));
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "d-model", "k", "openai")));
 
         AgentRuntimeContext.AgentConfig config = service.build(
                 infoWithBindings(List.of(), List.of(), List.of()), AgentMetaBundle.empty(), AGENT_ID);
@@ -212,7 +212,7 @@ class AgentConfigServiceImplTest {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id ->
-                        new ModelConnectionProvider.ModelConnection("http://x/v1", "d-model", "k")));
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "d-model", "k", "openai")));
 
         AgentRuntimeContext.AgentConfig config = service.build(
                 infoWithBindings(List.of(), List.of(), List.of()), AgentMetaBundle.empty(), AGENT_ID);
@@ -227,7 +227,7 @@ class AgentConfigServiceImplTest {
         AgentConfigServiceImpl service = serviceOf(
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id ->
-                        new ModelConnectionProvider.ModelConnection("http://x/v1", "d-model", "k")));
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "d-model", "k", "openai")));
 
         // AgentInfo.modelName = null
         AgentRuntimeContext.AgentConfig config = service.build(infoOf(3L, null), AgentMetaBundle.empty(), AGENT_ID);
@@ -329,7 +329,7 @@ class AgentConfigServiceImplTest {
         AgentConfigServiceImpl service = new AgentConfigServiceImpl(
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id ->
-                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k")),
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k", "openai")),
                 providerOf(pluginPort),
                 providerOf(workflowPort),
                 providerOf((KnowledgeBasePort) null),
@@ -397,7 +397,7 @@ class AgentConfigServiceImplTest {
         AgentConfigServiceImpl service = new AgentConfigServiceImpl(
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id ->
-                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k")),
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k", "openai")),
                 providerOf((PluginToolPort) null),
                 providerOf((WorkflowPort) null),
                 providerOf(knowledgePort),
@@ -424,7 +424,7 @@ class AgentConfigServiceImplTest {
         AgentConfigServiceImpl service = new AgentConfigServiceImpl(
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id ->
-                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k")),
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k", "openai")),
                 providerOf((PluginToolPort) null),
                 providerOf((WorkflowPort) null),
                 providerOf((KnowledgeBasePort) null),
@@ -451,7 +451,7 @@ class AgentConfigServiceImplTest {
         AgentConfigServiceImpl service = new AgentConfigServiceImpl(
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id ->
-                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k")),
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k", "openai")),
                 providerOf(failingPlugin),
                 providerOf(workflowPort),
                 providerOf((KnowledgeBasePort) null),
@@ -494,7 +494,7 @@ class AgentConfigServiceImplTest {
             AgentConfigServiceImpl service = new AgentConfigServiceImpl(
                     providerOf((AgentInfoProvider) null),
                     providerOf((ModelConnectionProvider) id ->
-                            new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k")),
+                            new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k", "openai")),
                     providerOf(slowPlugin),
                     providerOf(slowWorkflow),
                     providerOf(slowKb),
@@ -538,7 +538,7 @@ class AgentConfigServiceImplTest {
         AgentConfigServiceImpl service = new AgentConfigServiceImpl(
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id ->
-                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k")),
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k", "openai")),
                 providerOf(failingPlugin),
                 providerOf(new WorkflowPortStub()),   // 工作流正常
                 providerOf((KnowledgeBasePort) null),
@@ -562,7 +562,7 @@ class AgentConfigServiceImplTest {
         AgentConfigServiceImpl service = new AgentConfigServiceImpl(
                 providerOf((AgentInfoProvider) null),
                 providerOf((ModelConnectionProvider) id ->
-                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k")),
+                        new ModelConnectionProvider.ModelConnection("http://x/v1", "m", "k", "openai")),
                 providerOf(new PluginToolPortStub()),
                 providerOf(new WorkflowPortStub()),
                 providerOf((KnowledgeBasePort) null),

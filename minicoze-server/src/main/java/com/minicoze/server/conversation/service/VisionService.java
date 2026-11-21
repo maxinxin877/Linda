@@ -18,17 +18,20 @@ public interface VisionService {
     /**
      * 描述图片内容。
      *
+     * @param ctx        视觉模型凭据，由调用方按 Agent 版本解析后传入。
+     *                   null 或字段不全时直接返回 null，不发起调用
      * @param imageBytes 图片原始字节
      * @param mimeType   如 image/png、image/jpeg
      * @param traceId    仅用于日志，便于把一次视觉调用与整轮链路对上
-     * @return 中文描述；未配置视觉模型、调用失败、超时一律返回 null
+     * @return 中文描述；凭据不可用、调用失败、超时一律返回 null
      */
-    String describe(byte[] imageBytes, String mimeType, String traceId);
+    String describe(VisionContext ctx, byte[] imageBytes, String mimeType, String traceId);
 
     /**
-     * 视觉能力是否可用。
+     * 该凭据是否可用于调用。
      *
-     * 未配置 VISION_API_KEY 时返回 false，调用方据此跳过图片处理而不用真的去调一次。
+     * 调用方据此跳过图片处理而不用真的去调一次 —— 例如 Agent 没绑视觉模型时，
+     * 传 null 进来即可，不需要先判空再调。
      */
-    boolean available();
+    boolean available(VisionContext ctx);
 }
