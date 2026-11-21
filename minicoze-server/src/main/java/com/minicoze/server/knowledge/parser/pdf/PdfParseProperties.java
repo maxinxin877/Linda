@@ -176,7 +176,7 @@ public class PdfParseProperties {
 
     /** OCR（阿里云通用文字识别；缺省关闭，需库级许可 + 全局开关同时打开） */
     public static class Ocr {
-        private boolean enabled = false;
+        private boolean enabled = true;
         private String engine = "aliyun";
         /** 单文档最多送去 OCR 的页数（成本上限；超出的页保留原文） */
         private int maxPagesPerDoc = 50;
@@ -280,11 +280,16 @@ public class PdfParseProperties {
         }
     }
 
-    /** VLM（Phase 3 才实现；本轮只保留开关） */
+    /** VLM（视觉模型兜底；全局总闸，库级还需选模型） */
     public static class Vlm {
-        private boolean enabled = false;
+        private boolean enabled = true;
         private Long modelConfigId;
         private int maxPagesPerDoc = 20;
+        /** 单页输出上限，防止模型返回超长文本把切片撑爆 */
+        private int maxTokens = 2_000;
+        private int dpi = 200;
+        private int connectTimeoutMs = 5_000;
+        private int readTimeoutMs = 60_000;
 
         public boolean isEnabled() {
             return enabled;
@@ -308,6 +313,38 @@ public class PdfParseProperties {
 
         public void setMaxPagesPerDoc(int maxPagesPerDoc) {
             this.maxPagesPerDoc = maxPagesPerDoc;
+        }
+
+        public int getMaxTokens() {
+            return maxTokens;
+        }
+
+        public void setMaxTokens(int maxTokens) {
+            this.maxTokens = maxTokens;
+        }
+
+        public int getDpi() {
+            return dpi;
+        }
+
+        public void setDpi(int dpi) {
+            this.dpi = dpi;
+        }
+
+        public int getConnectTimeoutMs() {
+            return connectTimeoutMs;
+        }
+
+        public void setConnectTimeoutMs(int connectTimeoutMs) {
+            this.connectTimeoutMs = connectTimeoutMs;
+        }
+
+        public int getReadTimeoutMs() {
+            return readTimeoutMs;
+        }
+
+        public void setReadTimeoutMs(int readTimeoutMs) {
+            this.readTimeoutMs = readTimeoutMs;
         }
     }
 }

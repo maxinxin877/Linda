@@ -257,7 +257,7 @@ minicoze:
         max-pages-per-call: 30
       ocr:
         # 全局总闸：库级「云端识别」开关打开后，还必须这里开启且配了 AK 才会真正调用
-        enabled: ${KNOWLEDGE_PDF_OCR_ENABLED:false}
+        enabled: ${KNOWLEDGE_PDF_OCR_ENABLED:true}
         max-pages-per-doc: ${KNOWLEDGE_PDF_OCR_MAX_PAGES:50}
         # 与 OSS 可复用同一把 AccessKey，前提是该 RAM 身份有 OCR 权限
         access-key-id: ${ALIYUN_OCR_ACCESS_KEY_ID:}
@@ -270,7 +270,7 @@ minicoze:
         # 单页调用最小间隔，避免触发厂商 QPS 限流
         min-interval-ms: 200
       vlm:
-        enabled: ${KNOWLEDGE_PDF_VLM_ENABLED:false}
+        enabled: ${KNOWLEDGE_PDF_VLM_ENABLED:true}
         model-config-id: ${KNOWLEDGE_PDF_VLM_MODEL_CONFIG_ID:}
         max-pages-per-doc: 20
   cors:
