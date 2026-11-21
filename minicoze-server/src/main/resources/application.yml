@@ -235,6 +235,30 @@ minicoze:
       # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，
       # 生产必须 false —— 打开等于允许 SSRF 打内网与云元数据地址
       allow-private-addresses: ${KNOWLEDGE_FILE_FETCH_ALLOW_PRIVATE_ADDRESSES:false}
+    # PDF 解析策略（二期）：探测 → 按复杂度路由。缺省只开 fast，行为与改造前一致。
+    # 🔴 打开 standard 会调用 minicoze-ai 的表格子服务；ocr/vlm 默认关闭（未实现）。
+    pdf:
+      max-pages: ${KNOWLEDGE_PDF_MAX_PAGES:500}
+      strategy-timeout-ms: ${KNOWLEDGE_PDF_STRATEGY_TIMEOUT_MS:120000}
+      enabled-strategies: ${KNOWLEDGE_PDF_STRATEGIES:fast}
+      detect:
+        text-chars-per-page: ${KNOWLEDGE_PDF_TEXT_CHARS_PER_PAGE:300}
+        scan-chars-per-page: ${KNOWLEDGE_PDF_SCAN_CHARS_PER_PAGE:50}
+        garbled-ratio-max: ${KNOWLEDGE_PDF_GARBLED_RATIO_MAX:0.02}
+        image-coverage-scan: ${KNOWLEDGE_PDF_IMAGE_COVERAGE_SCAN:0.5}
+      table-service:
+        enabled: ${KNOWLEDGE_PDF_TABLE_SERVICE_ENABLED:true}
+        base-url: ${AI_SERVICE_URL:http://localhost:8000}
+        path: /internal/parse/pdf-tables
+        connect-timeout-ms: 3000
+        read-timeout-ms: 60000
+        max-pages-per-call: 30
+      ocr:
+        enabled: ${KNOWLEDGE_PDF_OCR_ENABLED:false}
+      vlm:
+        enabled: ${KNOWLEDGE_PDF_VLM_ENABLED:false}
+        model-config-id: ${KNOWLEDGE_PDF_VLM_MODEL_CONFIG_ID:}
+        max-pages-per-doc: 20
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

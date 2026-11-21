@@ -112,7 +112,7 @@ public class DocumentIndexJob {
             // 🔴 parse_config 为 null（存量库）时 fromMap 返回 null = 全关，行为与上线前一致。
             ParseConfig parseConfig = ParseConfig.fromMap(doc.getParseConfig());
             ParsedDocument effective = parsed.withBlocks(cleaner.clean(parsed.blocks(), parseConfig));
-            updateParsedStats(docId, parsed.pageCount(), (long) effective.toPlainText().length());
+            updateParsedStats(docId, parsed, (long) effective.toPlainText().length());
 
             stage = "CHUNKING";
             // 状态推进失败 = 文档已被软删：本次运行到此为止，不再往下写切片
@@ -306,13 +306,30 @@ public class DocumentIndexJob {
         return doc != null && doc.getDeletedAt() == null && expected.equals(doc.getStatus());
     }
 
-    private void updateParsedStats(Long docId, int pageCount, long parsedChars) {
+    private void updateParsedStats(Long docId, ParsedDocument parsed, long parsedChars) {
         documentMapper.update(null, new UpdateWrapper<KnowledgeDocumentEntity>()
                 .eq("id", docId)
                 .isNull("deleted_at")
-                .set("page_count", pageCount)
+                .set("page_count", parsed.pageCount())
                 .set("parsed_chars", parsedChars)
+                // 解析策略/耗时/警告是「运行事实」：前端据此解释「为什么这篇效果差」，
+                // 也便于统计「多少文档走了 OCR/降级」。非 PDF 时 strategy 为 null，照写即可。
+                .set("parse_strategy", parsed.strategy())
+                .set("parse_ms", parsed.parseMs())
+                .set("parse_warnings", joinWarnings(parsed.warnings()))
                 .set("updated_at", LocalDateTime.now()));
+    }
+
+    /**
+     * 警告落库：一行一条，限长避免异常信息撑爆 TEXT。
+     * <p>空列表写 null 而不是 ""，这样「没有警告」和「警告为空字符串」在查询时不会混淆。
+     */
+    private static String joinWarnings(java.util.List<String> warnings) {
+        if (warnings == null || warnings.isEmpty()) {
+            return null;
+        }
+        String joined = String.join("\n", warnings);
+        return joined.length() > 2000 ? joined.substring(0, 2000) : joined;
     }
 
     /**

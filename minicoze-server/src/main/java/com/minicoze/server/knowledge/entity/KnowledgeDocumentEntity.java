@@ -48,6 +48,12 @@ public class KnowledgeDocumentEntity {
     private Map<String, Object> parseConfig;
     private Integer pageCount;
     private Long parsedChars;
+    /** PDF 实际解析策略（FAST/STANDARD/OCR/PRECISE）；非 PDF 为 null */
+    private String parseStrategy;
+    /** 解析耗时（毫秒，含检测与策略执行） */
+    private Integer parseMs;
+    /** 非致命解析提示（质量门/降级），一行一条 */
+    private String parseWarnings;
     private Integer totalChunks;
     private Long totalChars;
     private Long createdBy;
@@ -86,6 +92,12 @@ public class KnowledgeDocumentEntity {
     public void setPageCount(Integer pageCount) { this.pageCount = pageCount; }
     public Long getParsedChars() { return parsedChars; }
     public void setParsedChars(Long parsedChars) { this.parsedChars = parsedChars; }
+    public String getParseStrategy() { return parseStrategy; }
+    public void setParseStrategy(String parseStrategy) { this.parseStrategy = parseStrategy; }
+    public Integer getParseMs() { return parseMs; }
+    public void setParseMs(Integer parseMs) { this.parseMs = parseMs; }
+    public String getParseWarnings() { return parseWarnings; }
+    public void setParseWarnings(String parseWarnings) { this.parseWarnings = parseWarnings; }
     public Integer getTotalChunks() { return totalChunks; }
     public void setTotalChunks(Integer totalChunks) { this.totalChunks = totalChunks; }
     public Long getTotalChars() { return totalChars; }

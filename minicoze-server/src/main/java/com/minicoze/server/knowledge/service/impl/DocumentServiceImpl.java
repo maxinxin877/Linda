@@ -491,7 +491,10 @@ public class DocumentServiceImpl implements DocumentService {
                 doc.getTotalChunks(),
                 doc.getTotalChars(),
                 doc.getPageCount(),
-                doc.getParsedChars());
+                doc.getParsedChars(),
+                doc.getParseStrategy(),
+                doc.getParseMs(),
+                doc.getParseWarnings());
     }
 
     private DocVO toVO(KnowledgeDocumentEntity entity) {
