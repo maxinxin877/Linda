@@ -22,6 +22,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -55,9 +56,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class AgentRunController {
     //SLF4日志对象
     private static final Logger log = LoggerFactory.getLogger(AgentRunController.class);
-    //同步超时
-    private static final long RUN_TIMEOUT_SECONDS = 60L;
-    //sse流式输出超时
+    //sse流式输出超时（SseEmitter 对客户端的超时，与 service 里对上游 E 的 stream-timeout-ms 是两回事）
     private static final long STREAM_TIMEOUT_MS = 300_000L;
     //sse心跳
     private static final long HEART_INTERVAL_SECONDS = 15L;
@@ -71,10 +70,23 @@ public class AgentRunController {
 
     private final ApiCallLogWriter apiCallLogWriter;
 
-    public AgentRunController(AgentRunService agentRunService, ObjectMapper objectMapper, ApiCallLogWriter apiCallLogWriter) {
+    /**
+     * 同步 /run 的聚合超时（毫秒）。
+     *
+     * <p>原本硬编码 60 秒，长文档分析 / 多轮检索场景不够用又改不了。
+     * 改成配置项后默认值仍是 60000 —— **默认值不要动**，它是对外契约的一部分，
+     * 改了会让既有调用方的超时预期跟着变。
+     */
+    private final long runTimeoutMs;
+
+    public AgentRunController(AgentRunService agentRunService,
+                              ObjectMapper objectMapper,
+                              ApiCallLogWriter apiCallLogWriter,
+                              @Value("${minicoze.core-e.run-timeout-ms:60000}") long runTimeoutMs) {
         this.agentRunService = agentRunService;
         this.objectMapper = objectMapper;
         this.apiCallLogWriter = apiCallLogWriter;
+        this.runTimeoutMs = runTimeoutMs;
     }
 
     //心跳用的共享调度器，线程是daemon，不堵塞jvm退出
@@ -132,8 +144,10 @@ public class AgentRunController {
         RunRequestDTO normalized = normalize(request);
         //调用上流拿到帧
         Flux<AgentSseFrame> upstream = agentRunService.stream(userId, agentId, normalized)
-                .timeout(Duration.ofSeconds(RUN_TIMEOUT_SECONDS))
-                .onErrorMap(TimeoutException.class, ex -> new BusinessException(ErrorCode.AGENT_TIMEOUT, "上游60s未返回完整结果"));
+                .timeout(Duration.ofMillis(runTimeoutMs))
+                .onErrorMap(TimeoutException.class,
+                        ex -> new BusinessException(ErrorCode.AGENT_TIMEOUT,
+                                "上游 " + runTimeoutMs + "ms 未返回完整结果"));
         RunAggregator aggregator = new RunAggregator(objectMapper, agentId, traceId);
         try {
             RunResponseVO vo = upstream.reduce(aggregator, RunAggregator::accept)
