@@ -2,7 +2,7 @@
   "openapi": "3.0.1",
   "info": {
     "title": "miniCoze 后端接口文档",
-    "description": "核心 D 开放平台接口：API Key 管理（列表/创建/详情/改名改配额/撤销/轮换）与 Agent 调用（/run 同步聚合、/stream 流式 SSE）。\n\n鉴权分两个域：/v1/agents/** 与 /v1/usage 使用 Authorization: Bearer sk-xxxxxxxx（明文只在创建或轮换时返回一次）；/v1/api-keys/** 与 /auth/** 使用网页登录态（httpOnly Cookie），供控制台管理密钥，不接受 API Key。\n\n错误码约定：所有响应都先判 body.code，0 为成功。HTTP 状态码分两个口径。对外开放面（/v1/agents/**、/v1/usage）用真实语义：参数错误 400 + 40000、鉴权失败 401 + 40100/40101、资源不存在 404 + 40400、限流 429 + 42900（附 Retry-After）、上游故障 502 + 50201、上游超时 504 + 50401。管理面（/v1/api-keys/**、/auth/**）沿用项目内部约定：4xxxx 业务码返回 HTTP 200，靠 body.code 区分，客户端必须以 body.code 判断成败。\n\n调用地址：推荐 POST /v1/agents/run 与 POST /v1/agents/stream，智能体由 API Key 的授权范围决定，地址不再拼接 agentId；带 agentId 的旧地址仍兼容。",
+    "description": "核心 D 开放平台接口：API Key 管理（列表/创建/详情/改名改配额/撤销/轮换）与 Agent 调用（/run 同步聚合、/stream 流式 SSE）。\n\n鉴权分两个域：/v1/agents/** 与 /v1/usage 使用 Authorization: Bearer sk-xxxxxxxx（明文只在创建或轮换时返回一次）；/v1/api-keys/** 与 /auth/** 使用网页登录态（httpOnly Cookie），供控制台管理密钥，不接受 API Key。\n\n错误码约定：所有响应都先判 body.code，0 为成功。HTTP 状态码分两个口径。对外开放面（/v1/agents/**、/v1/usage）用真实语义：参数错误 400 + 40000、鉴权失败 401 + 40100/40101、资源不存在 404 + 40400、限流 429 + 42900（附 Retry-After）、上游故障 502 + 50201、上游超时 504 + 50401。管理面（/v1/api-keys/**、/auth/**）沿用项目内部约定：4xxxx 业务码返回 HTTP 200，靠 body.code 区分，客户端必须以 body.code 判断成败。\n\n调用地址：推荐 POST /v1/agents/run 与 POST /v1/agents/stream，智能体由 API Key 的授权范围决定，地址不再拼接 agentId；带 agentId 的旧地址仍兼容。\\n\\n注意：ErrorCode 枚举里的 httpStatus 是「管理面默认值」，对外开放面的参数错误由 GlobalExceptionHandler.paramErrorStatus() 按域改判为 400，所以同一个 40000 在对外域是 HTTP 400、在管理面是 HTTP 200。",
     "contact": {
       "name": "minicoze"
     },
@@ -1521,6 +1521,16 @@
       },
       "UpstreamTimeout": {
         "description": "核心 E 超时或未收到 done 帧（50401），可重试",
+        "content": {
+          "*/*": {
+            "schema": {
+              "$ref": "#/components/schemas/ResultVoid"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "服务内部错误（50000）：未预期的异常，响应带 traceId，提交问题时附上",
         "content": {
           "*/*": {
             "schema": {
