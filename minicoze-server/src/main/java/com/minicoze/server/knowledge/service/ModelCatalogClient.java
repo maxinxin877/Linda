@@ -34,4 +34,23 @@ public interface ModelCatalogClient {
 
     /** 建库校验：不存在/已删 → 40401；停用 → 44007；非 embedding/维度非法 → 40000 */
     EmbeddingModel requireEmbeddingModel(Long modelConfigId);
+
+    /**
+     * 视觉模型（用于「视觉模型兜底」的库级选择；只读元数据，不含凭据）。
+     */
+    record VisionModel(Long id, String name, String modelName, String providerCode,
+                       String status, String modelType) {
+    }
+
+    /**
+     * 选择视觉模型时的校验：null → 40000；不存在/已删 → 40401；停用 → 44007；
+     * 类型不是 vision → 40000。
+     *
+     * <p>默认实现直接拒绝：历史测试桩只关心 embedding 目录，不应因为接口新增方法就编译失败；
+     * 真实现见 {@code ModelManagementCatalogProvider}。
+     */
+    default VisionModel requireVisionModel(Long modelConfigId) {
+        throw new com.minicoze.server.common.exception.BusinessException(
+                com.minicoze.server.common.ErrorCode.PARAM_INVALID, "视觉模型校验未实现");
+    }
 }
