@@ -106,11 +106,13 @@ public class DocumentIndexJob {
         try {
             // 抢占已把状态置成 PARSING，这里不再重复写
             byte[] bytes = fileFetcher.fetch(doc.getFileUrl());
-            ParsedDocument parsed = parserRegistry.parse(bytes, doc.getFileType());
-            // 清洗在 parse 之后、chunk 之前：清洗只删块，不改块类型与页码，
-            // 所以切片溯源（页码）不受影响。解析配置取文档上的快照（登记/reparse 时写下的）。
-            // 🔴 parse_config 为 null（存量库）时 fromMap 返回 null = 全关，行为与上线前一致。
+            // 解析配置取文档上的快照（登记/reparse 时写下的）。
+            // 🔴 必须在 parse 之前取：云端识别许可（cloudOcr/cloudVlm）是「解析时」的开关，
+            //    parse_config 为 null（存量库）时 fromMap 返回 null = 全关，行为与上线前一致。
             ParseConfig parseConfig = ParseConfig.fromMap(doc.getParseConfig());
+            ParsedDocument parsed = parserRegistry.parse(bytes, doc.getFileType(), parseConfig);
+            // 清洗在 parse 之后、chunk 之前：清洗只删块，不改块类型与页码，
+            // 所以切片溯源（页码）不受影响。
             ParsedDocument effective = parsed.withBlocks(cleaner.clean(parsed.blocks(), parseConfig));
             updateParsedStats(docId, parsed, (long) effective.toPlainText().length());
 

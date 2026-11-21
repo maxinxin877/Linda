@@ -192,7 +192,7 @@ class KbCompatMatrixTest {
             when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb());
             when(documentMapper.update(any(), any())).thenReturn(1);
             when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-            when(parserRegistry.parse(any(), eq("txt")))
+            when(parserRegistry.parse(any(), eq("txt"), any()))
                     .thenReturn(new ParsedDocument("txt", 1, List.of(DocBlock.paragraph("普通正文", 1))));
             when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("普通正文", null, null)));
             when(chunkMapper.insert(any(KnowledgeChunkEntity.class))).thenAnswer(inv -> {

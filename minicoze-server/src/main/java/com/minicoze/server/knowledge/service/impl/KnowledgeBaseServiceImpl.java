@@ -150,7 +150,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                     Boolean.TRUE.equals(dto.parseConfig().removePageNumbers()),
                     Boolean.TRUE.equals(dto.parseConfig().removeDuplicateBlocks()),
                     Boolean.TRUE.equals(dto.parseConfig().tableDualVersion()),
-                    Boolean.TRUE.equals(dto.parseConfig().contextEnhancement())).toMap());
+                    Boolean.TRUE.equals(dto.parseConfig().contextEnhancement()),
+                    Boolean.TRUE.equals(dto.parseConfig().cloudOcr()),
+                    Boolean.TRUE.equals(dto.parseConfig().cloudVlm()), dto.parseConfig().vlmModelConfigId()).toMap());
         }
         entity.setCreatedBy(CurrentUserHolder.requireUserId());
         entity.setCreatedAt(LocalDateTime.now());
@@ -418,7 +420,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 Boolean.TRUE.equals(dto.removePageNumbers()),
                 Boolean.TRUE.equals(dto.removeDuplicateBlocks()),
                 Boolean.TRUE.equals(dto.tableDualVersion()),
-                Boolean.TRUE.equals(dto.contextEnhancement()));
+                Boolean.TRUE.equals(dto.contextEnhancement()),
+                Boolean.TRUE.equals(dto.cloudOcr()),
+                Boolean.TRUE.equals(dto.cloudVlm()), dto.vlmModelConfigId());
         Map<String, Object> raw = config.toMap();
         KnowledgeBaseEntity patch = new KnowledgeBaseEntity();
         patch.setParseConfig(raw);
@@ -603,7 +607,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             return null;
         }
         return new ParseConfigVO(config.removeHeaderFooter(), config.removePageNumbers(),
-                config.removeDuplicateBlocks(), config.tableDualVersion(), config.contextEnhancement());
+                config.removeDuplicateBlocks(), config.tableDualVersion(), config.contextEnhancement(),
+                config.cloudOcr(), config.cloudVlm(), config.vlmModelConfigId());
     }
 
     /**

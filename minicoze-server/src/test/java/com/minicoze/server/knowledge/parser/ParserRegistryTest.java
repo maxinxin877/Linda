@@ -83,7 +83,9 @@ class ParserRegistryTest {
                         new com.minicoze.server.knowledge.parser.pdf.PdfTypeDetector(),
                         new com.minicoze.server.knowledge.parser.pdf.PdfQualityGate(properties),
                         properties,
-                        java.util.List.of(new com.minicoze.server.knowledge.parser.pdf.FastPdfStrategy()));
+                        java.util.List.of(new com.minicoze.server.knowledge.parser.pdf.FastPdfStrategy()),
+                        java.util.Optional.empty(),
+                        java.util.Optional.empty());
 
         ParserRegistry registry = new ParserRegistry(java.util.List.of(
                 new MarkdownDocumentParser(),

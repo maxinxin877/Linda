@@ -3,24 +3,31 @@ package com.minicoze.server.knowledge.parser.pdf;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.knowledge.parser.DocBlock;
+import com.minicoze.server.knowledge.parser.ParseConfig;
 import com.minicoze.server.knowledge.parser.ParsedDocument;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * PDF 解析编排：探测 → 路由 → 执行 → 质量门 → 降级。
+ * PDF 解析编排：探测 → 路由 → 执行 → 质量门 → 页级云端补扫 → 降级。
  *
- * <p>只做 PDF 内部的事，对外仍返回 {@link ParsedDocument}（块序列），
- * 因此 {@code ParserRegistry}、切片器、切分预览都不需要知道这里的存在。
+ * <p>对外仍返回 {@link ParsedDocument}（块序列），因此 {@code ParserRegistry}、切片器、
+ * 切分预览都不需要知道这里的存在。
  *
- * <p>失败语义保持与改造前一致：
- * 加载/解析异常 → 44017；有页但完全没有文本层 → 44018（消息里点明「疑似扫描件，OCR 未启用」）。
- * 新增的只有 warnings（不阻断）与 strategy / parseMs（可观测字段）。
+ * <p>页级补扫（Phase 3）：只有**该知识库允许云端识别**（{@link ParseConfig#cloudOcr()}）时，
+ * 才把「没有文本层 / 文本过稀」的页面交给云端 OCR；OCR 后仍低质量的页再交给视觉模型兜底
+ * （{@link ParseConfig#cloudVlm()}）。两者都是可选 Bean：没有实现时静默跳过。
+ *
+ * <p>失败语义保持与改造前一致：加载/解析异常 → 44017；有页但完全没有文本层 → 44018。
+ * 云端补扫失败只记 warning，不改变整篇结果。
  */
 @Service
 public class PdfParseService {
@@ -31,14 +38,20 @@ public class PdfParseService {
     private final PdfQualityGate qualityGate;
     private final PdfParseProperties properties;
     private final Map<PdfStrategyKind, PdfParserStrategy> strategies;
+    private final Optional<CloudOcrClient> ocrClient;
+    private final Optional<CloudVlmClient> vlmClient;
 
     public PdfParseService(PdfTypeDetector detector,
                            PdfQualityGate qualityGate,
                            PdfParseProperties properties,
-                           List<PdfParserStrategy> strategyList) {
+                           List<PdfParserStrategy> strategyList,
+                           Optional<CloudOcrClient> ocrClient,
+                           Optional<CloudVlmClient> vlmClient) {
         this.detector = detector;
         this.qualityGate = qualityGate;
         this.properties = properties;
+        this.ocrClient = ocrClient == null ? Optional.empty() : ocrClient;
+        this.vlmClient = vlmClient == null ? Optional.empty() : vlmClient;
         Map<PdfStrategyKind, PdfParserStrategy> map = new EnumMap<>(PdfStrategyKind.class);
         for (PdfParserStrategy strategy : strategyList) {
             map.put(strategy.kind(), strategy);
@@ -46,7 +59,12 @@ public class PdfParseService {
         this.strategies = map;
     }
 
+    /** 兼容入口：没有库级配置时按「全关」处理（行为与改造前一致） */
     public ParsedDocument parse(byte[] bytes) {
+        return parse(bytes, ParseConfig.defaults());
+    }
+
+    public ParsedDocument parse(byte[] bytes, ParseConfig config) {
         long startedAt = System.currentTimeMillis();
         PdfProbe probe = detector.probe(bytes);
 
@@ -58,19 +76,28 @@ public class PdfParseService {
 
         List<String> warnings = new ArrayList<>(qualityGate.evaluate(probe));
         PdfStrategyKind chosen = route(probe);
-        PdfStrategyResult result = run(chosen, probe, warnings);
+        PdfStrategyResult base = run(chosen, probe, bytes, warnings);
 
-        if (result.blocks().isEmpty() && probe.pages() > 0) {
+        Supplement supplement = supplement(base.blocks(), probe, config, bytes, warnings);
+        List<DocBlock> blocks = supplement.blocks();
+
+        if (blocks.isEmpty() && probe.pages() > 0) {
             throw new BusinessException(ErrorCode.DOCUMENT_NO_TEXT_LAYER,
-                    "PDF 无可提取文本（疑似扫描件，OCR 未启用；开启后可重新解析）");
+                    "PDF 无可提取文本（疑似扫描件，云端识别未启用或未识别出内容；开启后可重新解析）");
         }
 
+        String strategy = supplement.usedVlm() ? PdfStrategyKind.PRECISE.name()
+                : supplement.usedOcr() ? PdfStrategyKind.OCR.name()
+                : base.kind().name();
         int parseMs = (int) (System.currentTimeMillis() - startedAt);
-        log.info("[knowledge] PDF 解析完成 strategy={} pages={} charsPerPage={} parseMs={} warnings={}",
-                result.kind(), probe.pages(), Math.round(probe.charsPerPage()), parseMs, warnings.size());
-        return new ParsedDocument("pdf", probe.pages(), result.blocks(),
-                result.kind().name(), parseMs, warnings);
+        log.info("[knowledge] PDF 解析完成 strategy={} base={} pages={} charsPerPage={} parseMs={} warnings={}",
+                strategy, base.kind(), probe.pages(), Math.round(probe.charsPerPage()), parseMs, warnings.size());
+        return new ParsedDocument("pdf", probe.pages(), blocks, strategy, parseMs, warnings);
     }
+
+    // ------------------------------------------------------------------
+    // 策略路由
+    // ------------------------------------------------------------------
 
     /**
      * 选策略：按 enabled-strategies 的顺序尝试，第一个「已启用且 supports」的胜出；
@@ -106,17 +133,18 @@ public class PdfParseService {
      * 执行策略；非 FAST 策略失败时降级回 FAST 并记 warning。
      * <p>FAST 自身失败不降级（它就是兜底），直接抛出。
      */
-    private PdfStrategyResult run(PdfStrategyKind chosen, PdfProbe probe, List<String> warnings) {
+    private PdfStrategyResult run(PdfStrategyKind chosen, PdfProbe probe, byte[] pdfBytes,
+                                  List<String> warnings) {
         PdfParserStrategy strategy = strategies.get(chosen);
         if (strategy == null) {
             if (chosen != PdfStrategyKind.FAST && strategies.containsKey(PdfStrategyKind.FAST)) {
                 warnings.add(chosen + " 策略未装配，已降级为 FAST");
-                return strategies.get(PdfStrategyKind.FAST).parse(probe);
+                return strategies.get(PdfStrategyKind.FAST).parse(probe, pdfBytes);
             }
             throw new BusinessException(ErrorCode.DOCUMENT_PARSE_FAILED, "PDF 解析策略未装配：" + chosen);
         }
         try {
-            return strategy.parse(probe);
+            return strategy.parse(probe, pdfBytes);
         } catch (RuntimeException e) {
             if (chosen == PdfStrategyKind.FAST) {
                 throw e;
@@ -124,7 +152,151 @@ public class PdfParseService {
             // 降级不是失败：Python 服务挂了不应该让整篇文档入不了库
             log.warn("[knowledge] PDF 策略 {} 失败，降级 FAST：{}", chosen, e.getMessage());
             warnings.add(chosen + " 策略失败，已降级为 FAST：" + e.getMessage());
-            return strategies.get(PdfStrategyKind.FAST).parse(probe);
+            return strategies.get(PdfStrategyKind.FAST).parse(probe, pdfBytes);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 页级云端补扫（OCR → VLM）
+    // ------------------------------------------------------------------
+
+    private record Supplement(List<DocBlock> blocks, boolean usedOcr, boolean usedVlm) {
+    }
+
+    private Supplement supplement(List<DocBlock> base, PdfProbe probe, ParseConfig config,
+                                  byte[] pdfBytes, List<String> warnings) {
+        boolean ocrAllowed = config != null && config.cloudOcr();
+        boolean vlmAllowed = config != null && config.cloudVlm();
+        if ((!ocrAllowed && !vlmAllowed) || probe.pages() <= 0) {
+            return new Supplement(base, false, false);
+        }
+
+        double threshold = properties.getDetect().getScanCharsPerPage();
+        List<DocBlock> current = base;
+        boolean usedOcr = false;
+        boolean usedVlm = false;
+
+        if (ocrAllowed) {
+            if (ocrClient.isEmpty() || !ocrClient.get().available()) {
+                warnings.add("已允许云端识别，但 OCR 客户端未配置，跳过");
+            } else {
+                List<Integer> pages = pagesBelow(current, probe.pages(), threshold,
+                        properties.getOcr().getMaxPagesPerDoc());
+                if (!pages.isEmpty()) {
+                    try {
+                        List<CloudOcrClient.OcrPage> recognized = ocrClient.get().recognize(pdfBytes, pages);
+                        List<DocBlock> blocks = ocrBlocks(recognized);
+                        if (!blocks.isEmpty()) {
+                            current = mergeByPage(current, blocks, probe.pages());
+                            usedOcr = true;
+                            warnings.add("云端 OCR 补充识别 " + pages.size() + " 页");
+                        } else {
+                            warnings.add("云端 OCR 未识别出内容（" + pages.size() + " 页）");
+                        }
+                    } catch (RuntimeException e) {
+                        log.warn("[knowledge] 云端 OCR 失败：{}", e.getMessage());
+                        warnings.add("云端 OCR 失败，已保留原文：" + e.getMessage());
+                    }
+                }
+            }
+        }
+
+        if (vlmAllowed) {
+            Long vlmModelId = config.vlmModelConfigId();
+            if (!usedOcr) {
+                warnings.add("未启用云端 OCR 或 OCR 未产出内容，视觉模型兜底跳过");
+            } else if (vlmModelId == null || vlmModelId <= 0) {
+                // 只认库级选择：没选模型就不启用，不猜、不回落全局默认
+                warnings.add("已开启视觉模型兜底但未选择视觉模型，跳过");
+            } else if (vlmClient.isEmpty() || !vlmClient.get().available()) {
+                warnings.add("已允许视觉模型兜底，但客户端未配置，跳过");
+            } else {
+                List<Integer> pages = pagesBelow(current, probe.pages(), threshold,
+                        properties.getVlm().getMaxPagesPerDoc());
+                if (!pages.isEmpty()) {
+                    try {
+                        List<CloudVlmClient.VlmPage> described =
+                                vlmClient.get().describe(pdfBytes, pages, vlmModelId);
+                        List<DocBlock> blocks = vlmBlocks(described);
+                        if (!blocks.isEmpty()) {
+                            current = mergeByPage(current, blocks, probe.pages());
+                            usedVlm = true;
+                            warnings.add("视觉模型补充识别 " + pages.size() + " 页");
+                        } else {
+                            warnings.add("视觉模型未产出内容（" + pages.size() + " 页）");
+                        }
+                    } catch (RuntimeException e) {
+                        log.warn("[knowledge] 视觉模型兜底失败：{}", e.getMessage());
+                        warnings.add("视觉模型兜底失败，已保留现有结果：" + e.getMessage());
+                    }
+                }
+            }
+        }
+        return new Supplement(current, usedOcr, usedVlm);
+    }
+
+    /** 每页有效字符数（按块文本累加）低于阈值的页，按上限截断 */
+    private static List<Integer> pagesBelow(List<DocBlock> blocks, int pages,
+                                            double threshold, int cap) {
+        Map<Integer, Integer> chars = new HashMap<>();
+        for (DocBlock block : blocks) {
+            if (block.page() != null) {
+                chars.merge(block.page(), block.text().length(), Integer::sum);
+            }
+        }
+        List<Integer> result = new ArrayList<>();
+        for (int page = 1; page <= pages && result.size() < Math.max(1, cap); page++) {
+            if (chars.getOrDefault(page, 0) < threshold) {
+                result.add(page);
+            }
+        }
+        return result;
+    }
+
+    private static List<DocBlock> ocrBlocks(List<CloudOcrClient.OcrPage> pages) {
+        List<DocBlock> blocks = new ArrayList<>();
+        for (CloudOcrClient.OcrPage page : pages) {
+            String text = page.text() == null ? "" : page.text().strip();
+            if (!text.isEmpty()) {
+                blocks.add(DocBlock.paragraph(text, page.page()));
+            }
+        }
+        return blocks;
+    }
+
+    private static List<DocBlock> vlmBlocks(List<CloudVlmClient.VlmPage> pages) {
+        List<DocBlock> blocks = new ArrayList<>();
+        for (CloudVlmClient.VlmPage page : pages) {
+            String text = page.text() == null ? "" : page.text().strip();
+            if (!text.isEmpty()) {
+                blocks.add(DocBlock.paragraph(text, page.page()));
+            }
+        }
+        return blocks;
+    }
+
+    /** 按页合并：原有块在前，补扫块在后（保持页码顺序，切片可继续用页码溯源） */
+    private static List<DocBlock> mergeByPage(List<DocBlock> base, List<DocBlock> supplement, int pages) {
+        Map<Integer, List<DocBlock>> baseByPage = new TreeMap<>();
+        Map<Integer, List<DocBlock>> addByPage = new TreeMap<>();
+        List<DocBlock> result = new ArrayList<>();
+        for (DocBlock block : base) {
+            if (block.page() == null) {
+                result.add(block);
+            } else {
+                baseByPage.computeIfAbsent(block.page(), key -> new ArrayList<>()).add(block);
+            }
+        }
+        for (DocBlock block : supplement) {
+            if (block.page() == null) {
+                continue;
+            }
+            addByPage.computeIfAbsent(block.page(), key -> new ArrayList<>()).add(block);
+        }
+        for (int page = 1; page <= pages; page++) {
+            result.addAll(baseByPage.getOrDefault(page, List.of()));
+            result.addAll(addByPage.getOrDefault(page, List.of()));
+        }
+        return result;
     }
 }

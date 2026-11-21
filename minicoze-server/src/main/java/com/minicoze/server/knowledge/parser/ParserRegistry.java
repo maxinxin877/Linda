@@ -39,16 +39,25 @@ public class ParserRegistry {
     }
 
     /**
-     * 解析文件字节为块序列。
+     * 解析文件字节为块序列（带库级解析配置）。
      *
      * @throws BusinessException 不支持的类型（44017）
      */
-    public ParsedDocument parse(byte[] bytes, String fileType) {
+    public ParsedDocument parse(byte[] bytes, String fileType, ParseConfig config) {
         String type = fileType == null ? "" : fileType.toLowerCase();
         DocumentParser parser = parsers.get(type);
         if (parser == null) {
             throw new BusinessException(ErrorCode.DOCUMENT_PARSE_FAILED, "不支持的文件类型：" + fileType);
         }
-        return parser.parse(bytes, type);
+        return parser.parse(bytes, type, config);
+    }
+
+    /**
+     * 解析文件字节为块序列（无库级配置，等价于全关）。
+     *
+     * @throws BusinessException 不支持的类型（44017）
+     */
+    public ParsedDocument parse(byte[] bytes, String fileType) {
+        return parse(bytes, fileType, ParseConfig.defaults());
     }
 }

@@ -47,13 +47,27 @@ class ParseConfigTest {
     }
 
     @Test
-    @DisplayName("落库：toMap 五个字段齐全，便于前端回显")
+    @DisplayName("落库：toMap 字段齐全（含两个云端开关），便于前端回显")
     void toMapHasAllFields() {
         Map<String, Object> map = ParseConfig.defaults().toMap();
 
         assertThat(map).containsOnlyKeys("removeHeaderFooter", "removePageNumbers",
-                "removeDuplicateBlocks", "tableDualVersion", "contextEnhancement");
+                "removeDuplicateBlocks", "tableDualVersion", "contextEnhancement",
+                "cloudOcr", "cloudVlm", "vlmModelConfigId");
         assertThat(map.get("removeHeaderFooter")).isEqualTo(false);
+        assertThat(map.get("cloudOcr")).isEqualTo(false);
+    }
+
+    @Test
+    @DisplayName("云端开关：VLM 依赖 OCR，只存 VLM=true 时读回视为关闭")
+    void cloudVlmRequiresCloudOcr() {
+        ParseConfig onlyVlm = ParseConfig.fromMap(Map.of("cloudVlm", true));
+        assertThat(onlyVlm.cloudOcr()).isFalse();
+        assertThat(onlyVlm.cloudVlm()).isFalse();
+
+        ParseConfig both = ParseConfig.fromMap(Map.of("cloudOcr", true, "cloudVlm", true));
+        assertThat(both.cloudOcr()).isTrue();
+        assertThat(both.cloudVlm()).isTrue();
     }
 
     @Test

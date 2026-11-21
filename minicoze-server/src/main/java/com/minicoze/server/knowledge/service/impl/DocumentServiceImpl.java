@@ -532,7 +532,8 @@ public class DocumentServiceImpl implements DocumentService {
             return null;
         }
         return new ParseConfigVO(config.removeHeaderFooter(), config.removePageNumbers(),
-                config.removeDuplicateBlocks(), config.tableDualVersion(), config.contextEnhancement());
+                config.removeDuplicateBlocks(), config.tableDualVersion(), config.contextEnhancement(),
+                config.cloudOcr(), config.cloudVlm(), config.vlmModelConfigId());
     }
 
     /**
@@ -598,7 +599,10 @@ public class DocumentServiceImpl implements DocumentService {
                 && config.removePageNumbers() == null
                 && config.removeDuplicateBlocks() == null
                 && config.tableDualVersion() == null
-                && config.contextEnhancement() == null;
+                && config.contextEnhancement() == null
+                && config.cloudOcr() == null
+                && config.cloudVlm() == null
+                && config.vlmModelConfigId() == null;
         if (allBlank) {
             return null;
         }
@@ -607,7 +611,9 @@ public class DocumentServiceImpl implements DocumentService {
                 Boolean.TRUE.equals(config.removePageNumbers()),
                 Boolean.TRUE.equals(config.removeDuplicateBlocks()),
                 Boolean.TRUE.equals(config.tableDualVersion()),
-                Boolean.TRUE.equals(config.contextEnhancement()));
+                Boolean.TRUE.equals(config.contextEnhancement()),
+                Boolean.TRUE.equals(config.cloudOcr()),
+                Boolean.TRUE.equals(config.cloudVlm()), config.vlmModelConfigId());
     }
 
     private String sha256(byte[] bytes) {

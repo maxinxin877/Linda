@@ -36,11 +36,28 @@ class PdfDocumentParserTest {
 
     private final PdfParseProperties properties = new PdfParseProperties();
 
+    /** 缺省配置只开 fast：Standard 的客户端不可用，保证不会被路由到 */
+    private final com.minicoze.server.knowledge.parser.pdf.PdfTableClient unavailableTableClient =
+            new com.minicoze.server.knowledge.parser.pdf.PdfTableClient() {
+                @Override
+                public boolean available() {
+                    return false;
+                }
+
+                @Override
+                public TableExtraction extract(byte[] pdfBytes, java.util.List<Integer> pages) {
+                    throw new IllegalStateException("表格服务未启用");
+                }
+            };
+
     private final PdfParseService pdfParseService = new PdfParseService(
             new PdfTypeDetector(),
             new PdfQualityGate(properties),
             properties,
-            List.of(new FastPdfStrategy(), new StandardPdfStrategy()));
+            List.of(new FastPdfStrategy(),
+                    new StandardPdfStrategy(unavailableTableClient, properties)),
+            java.util.Optional.empty(),
+            java.util.Optional.empty());
 
     private final PdfDocumentParser parser = new PdfDocumentParser(pdfParseService);
 

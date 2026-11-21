@@ -240,7 +240,9 @@ minicoze:
     pdf:
       max-pages: ${KNOWLEDGE_PDF_MAX_PAGES:500}
       strategy-timeout-ms: ${KNOWLEDGE_PDF_STRATEGY_TIMEOUT_MS:120000}
-      enabled-strategies: ${KNOWLEDGE_PDF_STRATEGIES:fast}
+      # 缺省 fast+standard：表格候选页会调 minicoze-ai 的 pdfplumber 子服务；
+      # 子服务不可用时自动降级为 fast 并记 warning，不影响入库。
+      enabled-strategies: ${KNOWLEDGE_PDF_STRATEGIES:fast,standard}
       detect:
         text-chars-per-page: ${KNOWLEDGE_PDF_TEXT_CHARS_PER_PAGE:300}
         scan-chars-per-page: ${KNOWLEDGE_PDF_SCAN_CHARS_PER_PAGE:50}
@@ -254,7 +256,19 @@ minicoze:
         read-timeout-ms: 60000
         max-pages-per-call: 30
       ocr:
+        # 全局总闸：库级「云端识别」开关打开后，还必须这里开启且配了 AK 才会真正调用
         enabled: ${KNOWLEDGE_PDF_OCR_ENABLED:false}
+        max-pages-per-doc: ${KNOWLEDGE_PDF_OCR_MAX_PAGES:50}
+        # 与 OSS 可复用同一把 AccessKey，前提是该 RAM 身份有 OCR 权限
+        access-key-id: ${ALIYUN_OCR_ACCESS_KEY_ID:}
+        access-key-secret: ${ALIYUN_OCR_ACCESS_KEY_SECRET:}
+        endpoint: ${ALIYUN_OCR_ENDPOINT:ocr-api.cn-hangzhou.aliyuncs.com}
+        region-id: ${ALIYUN_OCR_REGION_ID:cn-hangzhou}
+        dpi: ${KNOWLEDGE_PDF_OCR_DPI:200}
+        connect-timeout-ms: 3000
+        read-timeout-ms: 15000
+        # 单页调用最小间隔，避免触发厂商 QPS 限流
+        min-interval-ms: 200
       vlm:
         enabled: ${KNOWLEDGE_PDF_VLM_ENABLED:false}
         model-config-id: ${KNOWLEDGE_PDF_VLM_MODEL_CONFIG_ID:}

@@ -31,6 +31,12 @@ public class PdfDocumentParser implements DocumentParser {
 
     @Override
     public ParsedDocument parse(byte[] bytes, String fileType) {
-        return pdfParseService.parse(bytes);
+        return parse(bytes, fileType, com.minicoze.server.knowledge.parser.ParseConfig.defaults());
+    }
+
+    @Override
+    public ParsedDocument parse(byte[] bytes, String fileType,
+                                com.minicoze.server.knowledge.parser.ParseConfig config) {
+        return pdfParseService.parse(bytes, config);
     }
 }

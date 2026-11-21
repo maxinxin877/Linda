@@ -24,8 +24,8 @@ public class PdfParseProperties {
     /** 单策略超时（毫秒）；留出余量给 30 分钟的索引超时兜底 */
     private long strategyTimeoutMs = 120_000L;
 
-    /** 已启用的策略（小写）：fast / standard / ocr / precise。缺省只开 fast */
-    private List<String> enabledStrategies = new ArrayList<>(List.of("fast"));
+    /** 已启用的策略（小写）：fast / standard / ocr / precise。缺省 fast+standard */
+    private List<String> enabledStrategies = new ArrayList<>(List.of("fast", "standard"));
 
     private final Detect detect = new Detect();
     private final TableService tableService = new TableService();
@@ -174,10 +174,22 @@ public class PdfParseProperties {
         }
     }
 
-    /** OCR（Phase 2 才实现；本轮只保留开关） */
+    /** OCR（阿里云通用文字识别；缺省关闭，需库级许可 + 全局开关同时打开） */
     public static class Ocr {
         private boolean enabled = false;
-        private String engine = "tesseract";
+        private String engine = "aliyun";
+        /** 单文档最多送去 OCR 的页数（成本上限；超出的页保留原文） */
+        private int maxPagesPerDoc = 50;
+        private String accessKeyId;
+        private String accessKeySecret;
+        private String endpoint = "ocr-api.cn-hangzhou.aliyuncs.com";
+        private String regionId = "cn-hangzhou";
+        /** 页面渲染 DPI：太高会显著增加识别时间与请求体大小，150~200 足够 */
+        private int dpi = 200;
+        private int connectTimeoutMs = 3_000;
+        private int readTimeoutMs = 15_000;
+        /** 单页调用之间的最小间隔（毫秒），避免触发厂商 QPS 限流 */
+        private long minIntervalMs = 200L;
 
         public boolean isEnabled() {
             return enabled;
@@ -193,6 +205,78 @@ public class PdfParseProperties {
 
         public void setEngine(String engine) {
             this.engine = engine;
+        }
+
+        public int getMaxPagesPerDoc() {
+            return maxPagesPerDoc;
+        }
+
+        public void setMaxPagesPerDoc(int maxPagesPerDoc) {
+            this.maxPagesPerDoc = maxPagesPerDoc;
+        }
+
+        public String getAccessKeyId() {
+            return accessKeyId;
+        }
+
+        public void setAccessKeyId(String accessKeyId) {
+            this.accessKeyId = accessKeyId;
+        }
+
+        public String getAccessKeySecret() {
+            return accessKeySecret;
+        }
+
+        public void setAccessKeySecret(String accessKeySecret) {
+            this.accessKeySecret = accessKeySecret;
+        }
+
+        public String getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(String endpoint) {
+            this.endpoint = endpoint;
+        }
+
+        public String getRegionId() {
+            return regionId;
+        }
+
+        public void setRegionId(String regionId) {
+            this.regionId = regionId;
+        }
+
+        public int getDpi() {
+            return dpi;
+        }
+
+        public void setDpi(int dpi) {
+            this.dpi = dpi;
+        }
+
+        public int getConnectTimeoutMs() {
+            return connectTimeoutMs;
+        }
+
+        public void setConnectTimeoutMs(int connectTimeoutMs) {
+            this.connectTimeoutMs = connectTimeoutMs;
+        }
+
+        public int getReadTimeoutMs() {
+            return readTimeoutMs;
+        }
+
+        public void setReadTimeoutMs(int readTimeoutMs) {
+            this.readTimeoutMs = readTimeoutMs;
+        }
+
+        public long getMinIntervalMs() {
+            return minIntervalMs;
+        }
+
+        public void setMinIntervalMs(long minIntervalMs) {
+            this.minIntervalMs = minIntervalMs;
         }
     }
 

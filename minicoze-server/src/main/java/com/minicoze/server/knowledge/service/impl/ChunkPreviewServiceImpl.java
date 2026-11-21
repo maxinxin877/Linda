@@ -84,7 +84,6 @@ public class ChunkPreviewServiceImpl implements ChunkPreviewService {
 
         long start = System.currentTimeMillis();
         byte[] bytes = fileFetcher.fetch(doc.getFileUrl());
-        ParsedDocument parsed = parserRegistry.parse(bytes, doc.getFileType());
 
         KnowledgeBaseEntity kb = knowledgeBaseMapper.selectById(doc.getKbId());
         ChunkConfigDTO chunkConfigDto = dto == null ? null : dto.chunkConfig();
@@ -98,6 +97,8 @@ public class ChunkPreviewServiceImpl implements ChunkPreviewService {
                 toParseConfig(parseConfigDto), doc.getParseConfig(),
                 kb == null ? null : kb.getParseConfig());
 
+        // 🔴 先解析出配置再 parse：云端识别开关是「解析时」的许可，预览必须与索引同一口径
+        ParsedDocument parsed = parserRegistry.parse(bytes, doc.getFileType(), parseConfig);
         ParsedDocument effective = parsed.withBlocks(cleaner.clean(parsed.blocks(), parseConfig));
         int limit = resolveLimit(dto == null ? null : dto.limit());
 
@@ -179,7 +180,10 @@ public class ChunkPreviewServiceImpl implements ChunkPreviewService {
                 && config.removePageNumbers() == null
                 && config.removeDuplicateBlocks() == null
                 && config.tableDualVersion() == null
-                && config.contextEnhancement() == null;
+                && config.contextEnhancement() == null
+                && config.cloudOcr() == null
+                && config.cloudVlm() == null
+                && config.vlmModelConfigId() == null;
         if (allBlank) {
             return null;
         }
@@ -188,6 +192,8 @@ public class ChunkPreviewServiceImpl implements ChunkPreviewService {
                 Boolean.TRUE.equals(config.removePageNumbers()),
                 Boolean.TRUE.equals(config.removeDuplicateBlocks()),
                 Boolean.TRUE.equals(config.tableDualVersion()),
-                Boolean.TRUE.equals(config.contextEnhancement()));
+                Boolean.TRUE.equals(config.contextEnhancement()),
+                Boolean.TRUE.equals(config.cloudOcr()),
+                Boolean.TRUE.equals(config.cloudVlm()), config.vlmModelConfigId());
     }
 }
