@@ -487,9 +487,9 @@ function AppLayout() {
         label: <Link to="/app/plugin">插件市场</Link>,
       },
       {
-        key: '/app/docs',
+        key: '/app/openapi',
         icon: <ApiOutlined />,
-        label: <Link to="/app/docs">API / SDK</Link>,
+        label: <Link to="/app/openapi">开放平台</Link>,
       },
       {
         key: '/app/traces',
@@ -573,10 +573,23 @@ function AppLayout() {
       ];
     }
 
-    if (pathname === '/app/sdk' || pathname === '/app/docs') {
+    if (pathname === '/app/openapi') {
       return [
         { title: <Link to="/app">首页</Link> },
-        { title: 'API/SDK' },
+        { title: '开放平台' },
+      ];
+    }
+
+    // 文档 / 试用 / SDK 都是开放平台下的二级页，面包屑带上级入口可返回
+    if (
+      pathname === '/app/sdk' ||
+      pathname === '/app/docs' ||
+      pathname === '/app/try'
+    ) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/openapi">开放平台</Link> },
+        { title: pathname === '/app/docs' ? 'API 文档' : pathname === '/app/try' ? 'API 试用' : 'SDK' },
       ];
     }
 
@@ -598,14 +611,8 @@ function AppLayout() {
     if (pathname === '/app/keys') {
       return [
         { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/openapi">开放平台</Link> },
         { title: 'API Key' },
-      ];
-    }
-
-    if (pathname === '/app/try') {
-      return [
-        { title: <Link to="/app">首页</Link> },
-        { title: 'API 试用' },
       ];
     }
 

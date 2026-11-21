@@ -158,3 +158,133 @@ export async function sendDebugRequest(options: {
     };
   }
 }
+
+// ==================== 代码生成 ====================
+
+export interface Snippet {
+  lang: string;
+  code: string;
+}
+
+/**
+ * 把调试面板当前填的方法 / 路径 / 请求头 / 请求体，生成四种语言的调用代码。
+ *
+ * URL 约定：相对路径（/api/... 开头）会补成本机后端地址；完整 URL 原样用。
+ * 开发环境后端在 8080，生产环境要替换。
+ */
+export function generateSnippets(options: {
+  method: string;
+  url: string;
+  headers: DebugHeader[];
+  body?: string;
+}): Snippet[] {
+  const { method, url, headers, body } = options;
+  const verb = method.toUpperCase();
+
+  const resolvedUrl = url.startsWith('http') ? url : `http://localhost:8080${url}`;
+
+  const enabledHeaders = headers.filter((h) => h.enabled && h.key.trim());
+
+  return [
+    { lang: 'curl', code: curlSnippet(verb, resolvedUrl, enabledHeaders, body) },
+    { lang: 'Python', code: pythonSnippet(verb, resolvedUrl, enabledHeaders, body) },
+    { lang: 'Node.js', code: nodeSnippet(verb, resolvedUrl, enabledHeaders, body) },
+    { lang: 'Java', code: javaSnippet(verb, resolvedUrl, enabledHeaders, body) }
+  ];
+}
+
+function curlSnippet(
+  verb: string,
+  url: string,
+  headers: DebugHeader[],
+  body?: string
+): string {
+  const lines = [`curl -X ${verb} '${url}'`];
+  for (const h of headers) {
+    lines.push(`  -H "${h.key.trim()}: ${h.value}"`);
+  }
+  if (body && verb !== 'GET' && verb !== 'HEAD') {
+    lines.push(`  -d '${body.replace(/'/g, `'\\''`)}'`);
+  }
+  return lines.join(' \\\n');
+}
+
+function pythonSnippet(
+  verb: string,
+  url: string,
+  headers: DebugHeader[],
+  body?: string
+): string {
+  const headerDict = headers
+    .map((h) => `    "${h.key.trim()}": "${h.value}",`)
+    .join('\n');
+  const hasBody = body && verb !== 'GET' && verb !== 'HEAD';
+  const jsonArg = hasBody ? `,\n    json=${body}` : '';
+  return `import requests
+
+response = requests.request(
+    "${verb}",
+    "${url}",
+    headers={
+${headerDict}
+    }${jsonArg},
+    timeout=120,
+)
+
+print(response.status_code)
+print(response.text)`;
+}
+
+function nodeSnippet(
+  verb: string,
+  url: string,
+  headers: DebugHeader[],
+  body?: string
+): string {
+  const headerObj = headers
+    .map((h) => `    "${h.key.trim()}": "${h.value}",`)
+    .join('\n');
+  const hasBody = body && verb !== 'GET' && verb !== 'HEAD';
+  const bodyArg = hasBody ? `\n  body: ${body.replace(/\n/g, '')},\n` : '';
+  return `const res = await fetch("${url}", {
+  method: "${verb}",
+  headers: {
+${headerObj}
+  },${bodyArg}
+});
+
+console.log(res.status);
+console.log(await res.text());`;
+}
+
+function javaSnippet(
+  verb: string,
+  url: string,
+  headers: DebugHeader[],
+  body?: string
+): string {
+  const headerLines = headers
+    .map((h) => `        .header("${h.key.trim()}", "${h.value}")`)
+    .join('\n');
+  const hasBody = body && verb !== 'GET' && verb !== 'HEAD';
+  const methodName = verb.charAt(0) + verb.slice(1).toLowerCase();
+  const bodyPart = hasBody
+    ? `        .method("${verb}", HttpRequest.BodyPublishers.ofString(${JSON.stringify(body)}))`
+    : `        .${methodName}()`;
+  return `import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+
+HttpRequest request = HttpRequest.newBuilder(URI.create("${url}"))
+${headerLines}
+${bodyPart}
+        .build();
+
+HttpResponse<String> response = HttpClient.newHttpClient()
+        .send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+
+System.out.println(response.statusCode());
+System.out.println(response.body());`;
+}
