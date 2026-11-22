@@ -1717,8 +1717,8 @@ html[data-theme='dark'] .workflow-run-detail-page {
 }
 
 .workflow-run-result-panel__status--success {
-  background: var(--workflow-primary-bg);
-  color: var(--workflow-primary-active);
+  background: color-mix(in srgb, var(--workflow-success) 12%, transparent);
+  color: var(--workflow-success);
 }
 
 .workflow-run-result-panel__status--error {
