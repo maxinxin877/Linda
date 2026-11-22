@@ -75,6 +75,11 @@ class AdapterTest {
             }
 
             @Override
+            public void deletePlugin(String pluginId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public Map<String, Object> testTool(String pluginId, String toolId,
                     com.minicoze.server.plugin.dto.TestToolRequestDTO request) {
                 throw new UnsupportedOperationException();

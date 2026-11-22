@@ -361,7 +361,6 @@ import {
   SettingOutlined,
   LogoutOutlined,
   KeyOutlined,
-  NodeIndexOutlined,
 } from '@ant-design/icons';
 import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { setModalApi } from '@/utils/confirm';
@@ -487,14 +486,9 @@ function AppLayout() {
         label: <Link to="/app/plugin">插件市场</Link>,
       },
       {
-        key: '/app/docs',
+        key: '/app/openapi',
         icon: <ApiOutlined />,
-        label: <Link to="/app/docs">API / SDK</Link>,
-      },
-      {
-        key: '/app/traces',
-        icon: <NodeIndexOutlined />,
-        label: <Link to="/app/traces">链路追踪</Link>,
+        label: <Link to="/app/openapi">开放平台</Link>,
       },
       {
         key: '/app/keys',
@@ -573,10 +567,23 @@ function AppLayout() {
       ];
     }
 
-    if (pathname === '/app/sdk' || pathname === '/app/docs') {
+    if (pathname === '/app/openapi') {
       return [
         { title: <Link to="/app">首页</Link> },
-        { title: 'API/SDK' },
+        { title: '开放平台' },
+      ];
+    }
+
+    // 文档 / 试用 / SDK 都是开放平台下的二级页，面包屑带上级入口可返回
+    if (
+      pathname === '/app/sdk' ||
+      pathname === '/app/docs' ||
+      pathname === '/app/try'
+    ) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/openapi">开放平台</Link> },
+        { title: pathname === '/app/docs' ? 'API 文档' : pathname === '/app/try' ? 'API 试用' : 'SDK' },
       ];
     }
 
@@ -598,14 +605,8 @@ function AppLayout() {
     if (pathname === '/app/keys') {
       return [
         { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/openapi">开放平台</Link> },
         { title: 'API Key' },
-      ];
-    }
-
-    if (pathname === '/app/try') {
-      return [
-        { title: <Link to="/app">首页</Link> },
-        { title: 'API 试用' },
       ];
     }
 
@@ -837,7 +838,7 @@ function AppLayout() {
         {/* 页面内容 */}
         <Content
           // 对话页要让内容区铺满（它自己管滚动与背景），
-          // 其他页面保留 20px 卡片式留白
+          // 其他页面保留 20px 卡片式留白；Agent 编辑页需要整幅铺开
           className={
             location.pathname.startsWith('/app/agents/')
               ? 'app-content-agent-edit'

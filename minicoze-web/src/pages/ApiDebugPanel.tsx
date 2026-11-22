@@ -7,20 +7,22 @@
 //
 // 与「智能体调用」页签的分工：那边填 Key 加提问，验智能体的行为；
 // 这边是裸 HTTP，验协议本身：状态码、错误体、限流头。
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Alert,
   Button,
   Collapse,
   Input,
+  Segmented,
   Select,
   Space,
   Table,
   Tag,
   Typography
 } from 'antd';
-import { DeleteOutlined, PlusOutlined, SendOutlined } from '@ant-design/icons';
+import { CopyOutlined, DeleteOutlined, PlusOutlined, SendOutlined } from '@ant-design/icons';
 import {
+  generateSnippets,
   sendDebugRequest,
   type DebugHeader,
   type DebugResult
@@ -136,6 +138,23 @@ export default function ApiDebugPanel() {
     }
   };
 
+  /** 按当前参数生成四种语言代码 */
+  const snippets = useMemo(
+    () => generateSnippets({ method, url, headers, body }),
+    [method, url, headers, body]
+  );
+
+  const [codeLang, setCodeLang] = useState<string>('curl');
+  const currentSnippet = snippets.find((s) => s.lang === codeLang) ?? snippets[0];
+
+  const copyCode = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(currentSnippet.code);
+    } catch {
+      // 剪贴板不可用时静默失败
+    }
+  };
+
   return (
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
       <Space wrap>
@@ -228,6 +247,43 @@ export default function ApiDebugPanel() {
         placeholder="请求体（JSON）"
         style={{ fontFamily: 'monospace' }}
       />
+
+      {/* 一键生成调用代码 */}
+      <div>
+        <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 6 }}>
+          <Text strong>生成调用代码</Text>
+          <Button size="small" icon={<CopyOutlined />} onClick={() => void copyCode()}>
+            复制当前语言
+          </Button>
+        </Space>
+        <Segmented
+          size="small"
+          value={codeLang}
+          onChange={(v) => setCodeLang(String(v))}
+          options={snippets.map((s) => s.lang)}
+          style={{ marginBottom: 6 }}
+        />
+        <pre
+          style={{
+            margin: 0,
+            padding: 12,
+            maxHeight: 320,
+            overflow: 'auto',
+            background: 'rgba(127,127,127,0.08)',
+            borderRadius: 6,
+            fontSize: 12,
+            lineHeight: 1.6,
+            fontFamily:
+              "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
+            whiteSpace: 'pre'
+          }}
+        >
+          {currentSnippet.code}
+        </pre>
+        <Paragraph type="secondary" style={{ fontSize: 12, marginTop: 4 }}>
+          相对路径会补成本机后端地址（http://localhost:8080），生成后按你的服务地址替换。
+        </Paragraph>
+      </div>
 
       {result && (
         <div>

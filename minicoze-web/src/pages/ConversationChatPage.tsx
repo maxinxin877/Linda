@@ -1852,9 +1852,9 @@ export default function ChatPage() {
                     className="chat-welcome__orb"
                     state="reasoning"
                     size={72}
-                    label="MiniCoze 智能体"
+                    label="LingDa 智能体"
                   />
-                  <h1>你好，我是 MiniCoze</h1>
+                  <h1>你好，我是 LingDa</h1>
                   <p>选择一个智能体，开始你的创作与探索</p>
 
                   {/*

@@ -50,6 +50,22 @@ export function createPluginTool(
 }
 
 /**
+ * 删除插件：DELETE /plugins/{id}
+ *
+ * 软删，写 plugin.deleted_at，同时把该插件名下的 plugin_tool 一起标删 ——
+ * 工具是按全局 tool.code 反查的，不一起标删的话删掉插件工具照样能被调到。
+ * 数据不物理消失，plugin_invocation 流水照旧保留。
+ *
+ * 三种失败（提示已由 request.ts 拦截器 / unwrap 弹出来了，调用方只负责别当成功处理）：
+ * - 内置插件（type='builtin'）→ 40300，HTTP 403
+ * - 仍被 Agent 绑定 → 44009，HTTP 200 + body.code，文案里带绑定条数，要求先去解绑
+ * - id 不存在或已经删过 → 40400，HTTP 200 + body.code
+ */
+export function deletePlugin(id: string, config?: RequestConfig): Promise<void> {
+  return http.delete<void>(`/plugins/${id}`, config);
+}
+
+/**
  * 测试工具执行：POST /plugins/{id}/tools/{toolId}/test
  *
  * 真实执行：后端 PluginServiceImpl.testTool 会把 args 转发到本机 Python 执行器

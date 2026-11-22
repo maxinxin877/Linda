@@ -47,6 +47,7 @@ const WelcomePage = lazy(() => import('../pages/AppWelcomePage'));
 const NotFoundPage = lazy(() => import('../pages/NoFoundPage'));
 
 // API 管理与文档
+import ApiPortalPage from '@/pages/ApiPortalPage';
 import ApiKeysPage from '@/pages/ApiKeysPage';
 import ApiDocPage from '@/pages/ApiDocPage';
 import ApiTryPage from '@/pages/ApiTryPage';
@@ -142,6 +143,7 @@ const router = createBrowserRouter([
           { path: 'settings', element: withSuspense(<SettingPage />) },
 
           // API 管理
+          { path: 'openapi', element: withSuspense(<ApiPortalPage />) },
           { path: 'keys', element: withSuspense(<ApiKeysPage />) },
           { path: 'docs', element: withSuspense(<ApiDocPage />) },
           { path: 'try', element: withSuspense(<ApiTryPage />) },
