@@ -18,6 +18,7 @@ import com.minicoze.server.plugin.mapper.PluginInvocationMapper;
 import com.minicoze.server.plugin.mapper.PluginMapper;
 import com.minicoze.server.plugin.mapper.PluginToolMapper;
 import com.minicoze.server.plugin.service.PluginService;
+import com.minicoze.server.plugin.support.PluginArgsValidator;
 import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
@@ -123,7 +124,11 @@ public class PluginServiceImpl implements PluginService {
         this.objectMapper = objectMapper;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(3000);
-        factory.setReadTimeout(10000);      // 工具调用不该等太久
+        // 读超时必须比 Python 侧最慢的工具更长，否则会「Java 先放弃、Python 还在跑」：
+        // 天气工具是 15s（plugin_tools.py），原来这里只有 10s，慢一点的天气请求
+        // 必然被本端掐断，流水落 failed 而工具其实成功了，事后对不上账。
+        // 取 20s = Python 侧最长 15s + 5s 网络/序列化余量。
+        factory.setReadTimeout(20000);
         this.restTemplate = new RestTemplate(factory);
     }
 
@@ -591,20 +596,15 @@ public class PluginServiceImpl implements PluginService {
         return tool;
     }
 
+    /**
+     * 入参校验统一交给 PluginArgsValidator。
+     *
+     * <p>原来的实现只检查 required，类型不看 —— 传 {"city": 123} 也会发到 Python，
+     * 最后由工具自己抛错，流水里记成一次「工具执行失败」。抽出去之后
+     * 必填 / 类型 / 枚举三件事一处维护，也能脱离 Spring 直接写单测。
+     */
     private void validateArgs(PluginToolEntity tool, JsonNode args) {
-        JsonNode parameters = tool.getParameters();
-        if (parameters == null || parameters.isNull()) return;
-
-        JsonNode required = parameters.get("required");
-        if (required == null || !required.isArray() || required.isEmpty()) return;
-
-        for (JsonNode field : required) {
-            String fieldName = field.asText();
-            JsonNode value = (args == null) ? null : args.get(fieldName);
-            if (value == null || value.isNull() || (value.isTextual() && value.asText().isBlank())) {
-                throw new BusinessException(ErrorCode.PARAM_INVALID, "缺少必填参数: " + fieldName);
-            }
-        }
+        PluginArgsValidator.validate(tool.getParameters(), args);
     }
 
     private PluginEntity getPluginOrThrow(String idStr) {
