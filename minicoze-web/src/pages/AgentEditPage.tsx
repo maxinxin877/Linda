@@ -17,7 +17,7 @@ import {
   Tag,
   Typography
 } from 'antd';
-import { ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, EyeOutlined, HddOutlined, PartitionOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
+import { ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, DownOutlined, EditOutlined, ExpandOutlined, EyeInvisibleOutlined, EyeOutlined, HddOutlined, PartitionOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { streamChat } from '../api/chat';
 import { message } from '@/utils/message';
@@ -65,6 +65,7 @@ export default function AgentEditPage() {
   const [publishing, setPublishing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(true);
   const [modeSelectOpen, setModeSelectOpen] = useState(false);
+  const [visionSelectOpen, setVisionSelectOpen] = useState(false);
   const [expandedTextField, setExpandedTextField] = useState<'systemPrompt' | 'welcomeMessage' | null>(null);
   const [expandedTextDrafts, setExpandedTextDrafts] = useState({ systemPrompt: '', welcomeMessage: '' });
   const { modal } = App.useApp();
@@ -158,6 +159,9 @@ export default function AgentEditPage() {
         // 已有草稿（含模型与提示词）才允许直接预览
         setPreviewReady(Boolean(d && (d.modelConfigId !== undefined || d.systemPrompt !== undefined)));
         setModels(modelPage.items ?? modelPage.list ?? []);
+        const availableVisionModels = (modelPage.items ?? modelPage.list ?? [])
+          .filter((model) => model.modelType === 'vision');
+        const savedVisionConfigId = d.visionConfigId ?? null;
         form.setFieldsValue({
           ...a,
           ...d,
@@ -166,7 +170,11 @@ export default function AgentEditPage() {
           maxTokens: d.maxTokens ?? 1024,
           historyTurns: d.historyTurns ?? 10,
           // 未单独配置时展示运行时默认值，避免刷新后输入框看起来像丢失配置。
-          toolCallLimit: d.toolCallLimit ?? 3
+          toolCallLimit: d.toolCallLimit ?? 3,
+          // 停用或不可见的模型不会出现在 options 中，不能让 Select 把旧 ID 当作标签显示。
+          visionConfigId: savedVisionConfigId && availableVisionModels.some((model) => model.id === savedVisionConfigId)
+            ? savedVisionConfigId
+            : null
         });
         void loadResourceNames()
           .catch(() => message.error('资源名称加载失败，请刷新后重试'));
@@ -227,6 +235,7 @@ export default function AgentEditPage() {
         systemPrompt: values.systemPrompt,
         welcomeMessage: values.welcomeMessage,
         modelConfigId: values.modelConfigId || null,
+        visionConfigId: values.visionConfigId || null,
         temperature: values.temperature,
         topP: values.topP,
         maxTokens: values.maxTokens,
@@ -234,8 +243,10 @@ export default function AgentEditPage() {
         toolCallLimit: values.toolCallLimit
       });
       setAgent(result.agent);
+      form.setFieldValue('visionConfigId', result.draft.visionConfigId ?? null);
       setPreviewReady(true);
-      message.success('配置已保存');
+      message.success(result.agent.revision === agent.revision ? '配置未发生变化' : '配置已保存');
+      return result;
     } finally {
       setSaving(false);
     }
@@ -274,7 +285,11 @@ export default function AgentEditPage() {
   const publish = async () => {
     setPublishing(true);
     try {
-      const result = await publishAgent(agentId, agent?.revision ?? '0');
+      if (!agent) return;
+      const values = await form.validateFields();
+      const saved = await save(values as AgentInput & AgentDraft);
+      const revision = saved?.agent.revision ?? agent.revision;
+      const result = await publishAgent(agentId, revision);
       setAgent((current) =>
         current
           ? { ...current, status: 'PUBLISHED', publishedVersionId: result.versionId }
@@ -561,6 +576,30 @@ export default function AgentEditPage() {
                   </div>
                 </section>
                 <div className="model-config-divider" />
+                <section className="model-config-section">
+                  <h3><span className="model-config-bar" />视觉理解</h3>
+                  <Form.Item label="视觉模型" className="vision-model-field">
+                    <Form.Item name="visionConfigId" noStyle>
+                      <Select
+                        className="vision-model-select"
+                        allowClear={{ clearIcon: <CloseOutlined /> }}
+                        suffixIcon={<DownOutlined className={visionSelectOpen ? 'vision-select-arrow is-open' : 'vision-select-arrow'} />}
+                        onDropdownVisibleChange={setVisionSelectOpen}
+                        onChange={(value) => form.setFieldValue('visionConfigId', value ?? null)}
+                        onClear={() => form.setFieldsValue({ visionConfigId: null })}
+                        optionLabelProp="title"
+                        placeholder="不选则不支持读图"
+                        options={models.filter((model) => model.modelType === 'vision').map((model) => ({
+                          value: model.id,
+                          title: `${model.name} · ${model.modelName}`,
+                          label: <span className="model-option"><strong>{model.name}</strong><small>{model.modelName}</small></span>
+                        }))}
+                      />
+                    </Form.Item>
+                    <div className="vision-model-help">Agent 读图时使用；不选择则不支持图片理解</div>
+                  </Form.Item>
+                </section>
+                <div className="model-config-divider" />
                 <section className="model-config-section model-sampling-section">
                   <h3><span className="model-config-bar" />采样参数</h3>
                   <div className="model-slider-field">
@@ -667,7 +706,7 @@ export default function AgentEditPage() {
       </Space>
       <Modal
         className="agent-long-text-modal"
-        title={<div className="agent-long-text-editor__header"><div><strong>{expandedTextLabel}</strong><span>在此编辑 Agent 的行为设定</span></div></div>}
+        title={<div className="agent-long-text-editor__header"><span className="agent-long-text-editor__icon"><EditOutlined /></span><div><strong>编辑 {expandedTextLabel}</strong><span>{expandedTextField === 'systemPrompt' ? '定义 Agent 的身份、行为和规则' : '设置 Agent 首次对话时的欢迎内容'}</span></div></div>}
         open={expandedTextField !== null}
         onCancel={() => closeExpandedText()}
         maskClosable
@@ -684,13 +723,14 @@ export default function AgentEditPage() {
         centered
         width={1000}
         destroyOnClose={false}
-        styles={{ body: { padding: 0, height: 'min(650px, 72vh)' }, header: { margin: 0, padding: 0, borderBottom: '1px solid #e5eaf2' }, footer: { margin: 0, padding: 0, borderTop: '1px solid #e5eaf2' } }}
+        styles={{ body: { padding: 0 }, header: { margin: 0, padding: 0, borderBottom: 0 }, footer: { margin: 0, padding: '16px 24px 20px', borderTop: 0 } }}
       >
         {expandedTextField && (
           <div className="agent-long-text-editor">
             <Input.TextArea
               className="agent-long-text-editor__input"
               autoFocus
+              autoSize={{ minRows: 8, maxRows: 18 }}
               value={expandedTextValue}
               onChange={(event) => setExpandedTextDrafts((current) => ({ ...current, [expandedTextField]: event.target.value }))}
               aria-label={`编辑${expandedTextLabel}`}
