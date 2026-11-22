@@ -53,6 +53,7 @@ import type {
   WorkflowUpdatePayload
 } from '../../types/workflow';
 import {
+  getRunOutcome,
   normalizeWorkflowNodeStatus,
   summarizeWorkflowRunResult,
 } from '../../utils/workflowRunResult';
@@ -154,26 +155,6 @@ function createSnapshot(
     status,
     definition
   });
-}
-
-function getRunOutcome(summary: ReturnType<typeof summarizeWorkflowRunResult>) {
-  const status = summary.report.status?.toLowerCase();
-  if (
-    summary.success === false ||
-    status === 'failed' ||
-    status === 'error'
-  ) {
-    return 'failed' as const;
-  }
-  if (
-    summary.success === true ||
-    status === 'success' ||
-    status === 'succeeded' ||
-    summary.primaryOutput !== undefined
-  ) {
-    return 'success' as const;
-  }
-  return 'running' as const;
 }
 
 function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowEditorProps) {
