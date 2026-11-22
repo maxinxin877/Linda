@@ -90,6 +90,18 @@ public interface KnowledgeBaseService {
     /** 模块内其它 Service 使用：存在且 ACTIVE，否则 44001 */
     KnowledgeBaseEntity requireActive(Long kbId);
 
+    /**
+     * 归属校验：库存在、未软删，且属于当前用户；否则 44001。
+     *
+     * 与 {@link #requireActive} 的区别有两处，缺一不可：
+     *
+     * - 不要求 ACTIVE —— 停用库仍然属于创建者，仍然允许改数据
+     *   （否则停用后就再也救不回这个库）；
+     * - 要求归属 —— {@link #requireActive} 只判存在性，给它用等于没做归属校验，
+     *   会让他人库的数据被当前用户改写。
+     */
+    KnowledgeBaseEntity requireOwnedByCurrentUser(Long kbId);
+
     /** 批量取有效库（一次 IN 查询，避免 N+1）；顺序与入参一致，缺失的库不在返回中 */
     List<KnowledgeBaseEntity> listActiveByIds(List<Long> kbIds);
 }

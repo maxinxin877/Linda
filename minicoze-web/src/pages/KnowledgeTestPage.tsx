@@ -13,8 +13,13 @@ import {
 } from 'antd';
 import { SearchOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { http } from '@/utils/request';
-import { getKnowledgeBase } from '@/api/knowledge';
+import { http, ApiError } from '@/utils/request';
+import {
+  getKnowledgeBase,
+  classifyUnavailableKb,
+  businessCode,
+  type UnavailableKind,
+} from '@/api/knowledge';
 import { message } from '@/utils/message';
 import EmptyState from '@/components/status/EmptyState';
 import LoadingState from '@/components/status/LoadingState';
@@ -38,6 +43,8 @@ interface HitItem {
   fusedScore?: number | null;
   /** 词法分；null = 未启用混合检索（α=0） */
   lexicalScore?: number | null;
+  /** 跨向量空间检索时的名次融合分；单库通常为空 */
+  rrfScore?: number | null;
 }
 
 interface RetrieveResult {
@@ -96,6 +103,8 @@ function KnowledgeTestPage() {
   const [result, setResult] = useState<RetrieveResult | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [failed, setFailed] = useState(false);
+  /** 库读不到时的成因；null = 可读。停用的库检索本来就不该跑。 */
+  const [kbUnavailable, setKbUnavailable] = useState<UnavailableKind | null>(null);
 
   /**
    * 本库真实生效的向量模型。
@@ -106,6 +115,7 @@ function KnowledgeTestPage() {
    *    不同模型的分数分布差异很大，调阈值时必须知道用的是哪个。
    */
   const [modelInfo, setModelInfo] = useState<EmbeddingModelInfo | null>(null);
+  const [modelReadFailed, setModelReadFailed] = useState(false);
   /**
    * 本库实际使用的向量维度。
    *
@@ -119,7 +129,8 @@ function KnowledgeTestPage() {
     let cancelled = false;
     (async () => {
       try {
-        const kb = await getKnowledgeBase(id);
+        // 静默：库读不到时由本页渲染准确的空态，而不是弹一个「知识库不存在」
+        const kb = await getKnowledgeBase(id, { silent: true });
         if (cancelled) return;
         // 库级生效值：库级配置优先，没配则继承全局默认（后端已算好）
         const effTopK = kb?.effectiveTopK ?? 5;
@@ -144,10 +155,29 @@ function KnowledgeTestPage() {
         if (!cancelled) setKbDim(kb?.embeddingDim ?? null);
 
         if (!kb?.embeddingModelId) return;
-        const m = await http.get<EmbeddingModelInfo>(`/models/${kb.embeddingModelId}`);
-        if (!cancelled) setModelInfo(m);
+        try {
+          const m = await http.get<EmbeddingModelInfo>(
+            `/models/${kb.embeddingModelId}`, { silent: true }
+          );
+          if (!cancelled) {
+            setModelInfo(m);
+            setModelReadFailed(false);
+          }
+        } catch (error) {
+          if (!cancelled) {
+            setModelInfo(null);
+            setModelReadFailed(true);
+          }
+          console.error('读取知识库关联模型失败', businessCode(error), error);
+        }
       } catch (error) {
-        // 模型信息拿不到不影响检索本身，只是不展示
+        if (error instanceof ApiError && error.code === 44001) {
+          // 44001 有四种成因（不存在 / 已软删 / 已停用 / 不属于你），
+          // 后端刻意不区分，所以这里也不猜：查自己的停用库列表来判别。
+          if (!cancelled) setKbUnavailable(await classifyUnavailableKb(id));
+          return;
+        }
+        // 库加载失败与模型不可读分开处理。
         console.error('获取向量模型信息失败', error);
       }
     })();
@@ -161,6 +191,16 @@ function KnowledgeTestPage() {
       const q = (keyword ?? query).trim();
       if (!q) {
         message.warning('请输入检索内容');
+        return;
+      }
+      if (kbUnavailable) {
+        // 库都读不到，检索必然也是 44001：不发这个请求，
+        // 直接告诉用户原因（省一次往返，也避免弹一个红 toast）。
+        message.warning(
+          kbUnavailable === 'DISABLED'
+            ? '该知识库已停用，检索不参与召回'
+            : '知识库不可用，无法检索'
+        );
         return;
       }
 
@@ -188,7 +228,7 @@ function KnowledgeTestPage() {
         setLoading(false);
       }
     },
-    [query, topK, minScore, hybridAlpha, id]
+    [query, topK, minScore, hybridAlpha, id, kbUnavailable]
   );
 
   const hits = result?.hits || [];
@@ -315,6 +355,11 @@ function KnowledgeTestPage() {
         </div>
 
         {/* 本库使用的向量模型：分数分布随模型而异，调阈值前得先知道用的是哪个 */}
+        {modelReadFailed && (
+          <div role="status" style={{ marginBottom: 16 }}>
+            <Text type="warning">当前账号无法读取知识库关联的向量模型。请联系管理员核查模型归属，或用自己的模型新建知识库。</Text>
+          </div>
+        )}
         {modelInfo && (
           <div
             style={{
@@ -349,6 +394,28 @@ function KnowledgeTestPage() {
       {/* 结果区 */}
       {loading && !result ? (
         <LoadingState mode="card" />
+      ) : kbUnavailable === 'DISABLED' ? (
+        <EmptyState
+          type="custom"
+          title="该知识库已停用"
+          description="停用后该库不再参与检索召回，检索测试不会有结果。可到详情页重新启用。"
+          action={
+            <Button type="primary" onClick={() => navigate(`/app/knowledge/${id}`)}>
+              去详情页重新启用
+            </Button>
+          }
+        />
+      ) : kbUnavailable === 'MISSING' ? (
+        <EmptyState
+          type="custom"
+          title="知识库不可用"
+          description="它可能已被删除，或你没有访问权限。"
+          action={
+            <Button type="primary" onClick={() => navigate('/app/knowledge')}>
+              返回知识库列表
+            </Button>
+          }
+        />
       ) : failed ? (
         <ErrorState type="network" onRetry={() => void handleSearch()} />
       ) : !hasSearched ? (
@@ -382,6 +449,16 @@ function KnowledgeTestPage() {
             </Card>
             <Card
               size="small"
+              style={{ borderRadius: 12, flex: '0 0 140px' }}
+              styles={{ body: { padding: '12px 16px' } }}
+            >
+              <div style={{ fontSize: 12, color: token.colorTextTertiary }}>命中文档数</div>
+              <div style={{ fontSize: 24, fontWeight: 500, color: token.colorText }}>
+                {new Set(hits.map((hit) => hit.documentId)).size}
+              </div>
+            </Card>
+            <Card
+              size="small"
               style={{ borderRadius: 12, flex: '0 0 160px' }}
               styles={{ body: { padding: '12px 16px' } }}
             >
@@ -391,6 +468,10 @@ function KnowledgeTestPage() {
               </div>
             </Card>
           </div>
+
+          <Text type="secondary" style={{ display: 'block', marginBottom: 12, fontSize: 12 }}>
+            每条结果对应一个切片；同一文档可能贡献多条。相似度是原始向量分，开启混合检索后按融合分排序。
+          </Text>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {hits.map((item, index) => (
@@ -459,6 +540,11 @@ function KnowledgeTestPage() {
                           {item.lexicalScore != null && ` · 词法分 ${item.lexicalScore.toFixed(3)}`}
                         </div>
                       </Tooltip>
+                    )}
+                    {item.rrfScore != null && (
+                      <Text type="secondary" style={{ display: 'block', fontSize: 12 }}>
+                        排序依据：RRF {item.rrfScore.toFixed(3)}
+                      </Text>
                     )}
                   </div>
                 </div>

@@ -2,8 +2,8 @@
 // 知识库（RAG）模块的接口封装。
 // 之前这些调用散落在各页面里（KnowledgePage / KnowledgeDetailPage 直接 http.get），
 // 抽出来是为了让 Agent 的知识库绑定面板能复用同一份类型与调用。
-import { http } from '@/utils/request';
-import type { ChunkConfigValue } from '@/components/knowledge/ChunkConfigForm';
+import { http, ApiError } from '@/utils/request';
+import type { ChunkConfigPayload, ChunkConfigValue } from '@/components/knowledge/ChunkConfigForm';
 import type { ParseConfigValue } from '@/components/knowledge/ParseConfigForm';
 
 /** 与后端 KbVO 对齐 */
@@ -88,12 +88,71 @@ export interface KnowledgeQuery {
 /**
  * 知识库分页列表。
  * ⚠️ 后端单页上限 100（超出按 100 截断），需要更多请分页拉。
+ *
+ * @param options.silent 传 true 时失败不弹全局错误提示，由调用方自己处理
+ *   （详情页用它探测「我的库是不是被停用了」，那次探测失败不该变成红 toast）
  */
-export const listKnowledgeBases = (params?: KnowledgeQuery) =>
-  http.get<PageResult<KnowledgeBaseItem>>('/knowledge-bases', { params });
+export const listKnowledgeBases = (
+  params?: KnowledgeQuery,
+  options?: { silent?: boolean }
+) =>
+  http.get<PageResult<KnowledgeBaseItem>>('/knowledge-bases', {
+    ...options,
+    params,
+  });
 
-export const getKnowledgeBase = (kbId: string) =>
-  http.get<KnowledgeBaseItem>(`/knowledge-bases/${kbId}`);
+export const getKnowledgeBase = (kbId: string, options?: { silent?: boolean }) =>
+  http.get<KnowledgeBaseItem>(`/knowledge-bases/${kbId}`, options);
+
+/**
+ * 从任意异常里取业务错误码。
+ *
+ * ⚠️ 后端有一部分业务错误走的是 **HTTP 4xx + body.code**（比如「文档不存在」是
+ * HTTP 404 + code 40400）。这种响应 axios 走的是 HTTP 错误分支，抛出来的是
+ * AxiosError 而不是 ApiError，直接读 error.code 读不到业务码 ——
+ * 必须回落到 error.response.data.code，否则「文档没了」会被误当成「网络异常」。
+ */
+export function businessCode(error: unknown): number | undefined {
+  if (error instanceof ApiError) return error.code;
+  const resp = (error as { response?: { data?: { code?: number } } })?.response;
+  const code = resp?.data?.code;
+  return typeof code === 'number' ? code : undefined;
+}
+
+/**
+ * 库读不到时的两种成因。
+ *
+ * - DISABLED：这是我的库，只是被停用了（停用后详情接口按设计返回 44001）；
+ * - MISSING：库不存在 / 已删除 / 不属于当前用户。
+ */
+export type UnavailableKind = 'DISABLED' | 'MISSING';
+
+/**
+ * 库读不到时，区分「我的库被停了」与「不存在 / 无权访问」。
+ *
+ * 后端 44001 刻意不区分这四种成因（不存在 / 已软删 / 已停用 / 不属于你）——
+ * 区分开等于对外暴露库的存在性，所以后端拒绝替调用方判断。
+ * 前端也不能猜（猜错就会对着别人的库说「已停用，去重新启用」）。
+ *
+ * 判别办法：查**自己的**停用库列表。列表里只可能有自己的库，
+ * 命中就是「我的库被停了」，没命中就是「不存在或无权访问」——探测本身不泄露任何信息。
+ *
+ * 兜底：探测失败一律按 MISSING 渲染（宁可说得含糊，也不能对别人的库乱断言）。
+ */
+export async function classifyUnavailableKb(
+  kbId: string
+): Promise<UnavailableKind> {
+  try {
+    const res = await listKnowledgeBases(
+      { status: 'DISABLED', page: 1, pageSize: 100 },
+      { silent: true }
+    );
+    const hit = (res?.list || []).some((k) => k.kbId === kbId);
+    return hit ? 'DISABLED' : 'MISSING';
+  } catch {
+    return 'MISSING';
+  }
+}
 
 export const createKnowledgeBase = (body: {
   name: string;
@@ -155,19 +214,48 @@ export const deleteKnowledgeBase = (kbId: string) =>
  *
  * ⚠️ 停用后 GET /knowledge-bases/{id} 返回 44001（库“不可读”），
  * 但列表页仍能看到它，stats 端点也仍可查。
+ *
+ * @param options.silent 传 true 时失败不弹全局错误提示，由调用方自己处理
  */
 export const setKnowledgeBaseStatus = (
   kbId: string,
-  status: 'ACTIVE' | 'DISABLED'
-) => http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}/status`, { status });
+  status: 'ACTIVE' | 'DISABLED',
+  options?: { silent?: boolean }
+) =>
+  http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}/status`, { status }, options);
+
+/** 库级重建是同步接口；超时只代表客户端未拿到结果，不能据此重试。 */
+export interface ReindexResult {
+  kbId: string;
+  processed: number;
+  processedChunks: number;
+  skipped: number;
+  failed: number;
+  failedDocIds: string[];
+  issues: Array<{
+    documentId: string | null;
+    stage: 'SKIP' | 'FAIL' | 'KB';
+    code: number | null;
+    reason: string;
+  }>;
+  costMs: number;
+}
+
+export const reindexKnowledgeBase = (
+  kbId: string,
+  body: { force?: boolean; chunkConfig?: ChunkConfigPayload; confirmOverwrite?: boolean }
+) => http.post<ReindexResult>(`/knowledge-bases/${kbId}/reindex`, body, {
+  silent: true,
+  timeout: 300000,
+});
 
 /**
  * 知识库统计：文档 5 态分布 + 切片/向量体量。
  *
  * 停用的库也能查（停用不等于删除）。
  */
-export const getKnowledgeBaseStats = (kbId: string) =>
-  http.get<KnowledgeBaseStats>(`/knowledge-bases/${kbId}/stats`);
+export const getKnowledgeBaseStats = (kbId: string, options?: { silent?: boolean }) =>
+  http.get<KnowledgeBaseStats>(`/knowledge-bases/${kbId}/stats`, options);
 
 /** 与后端 EmbeddingProbeVO 对齐 */
 export interface EmbeddingProbe {

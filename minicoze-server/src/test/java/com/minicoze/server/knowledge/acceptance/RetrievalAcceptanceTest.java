@@ -265,4 +265,181 @@ class RetrievalAcceptanceTest extends RagIntegrationTestBase {
         assertThat(resp.code()).isZero();
         assertThat(resp.data().path("returnedCount").asInt()).isZero();
     }
+
+    // ---------------------------------------------------------------
+    // C2：库级重建索引（reindex）
+    // ---------------------------------------------------------------
+
+    @Test
+    @DisplayName("reindex 增量重建只补缺向量/维度不符的切片，不动健康的行")
+    void 增量重建应只补缺向量的切片() {
+        String kbId = createKb("ReindexIncremental");
+        String docId = createReadyTextDoc(kbId, Fixtures.text1200());
+        long before = vectorCount(docId);
+        assertThat(before).isEqualTo(3L);
+
+        List<Long> chunkIds = chunkIds(docId);
+        assertThat(chunkIds).hasSize(3);
+        Long missing = chunkIds.get(0);
+        Long wrongDim = chunkIds.get(1);
+        Long healthy = chunkIds.get(2);
+
+        // 1) 缺向量：索引只写了一半
+        jdbc.update("DELETE FROM chunk_vector WHERE chunk_id = ?", missing);
+        assertThat(vectorCount(docId)).isEqualTo(2L);
+        // 2) 维度与库不符：换了 embedding 模型但旧向量还在
+        jdbc.update("UPDATE chunk_vector SET dim = 999 WHERE chunk_id = ?", wrongDim);
+        // 3) 行在、维度对、内容被改坏：增量重建不认这种行，不该顺手改它
+        //    维度必须还是 1024：chunk_vector 上有按 dim 建的表达式部分索引，
+        //    维度对不上时 PG 会在写索引项时报「expected 1024 dimensions」
+        String corrupted = "[" + "0.25,".repeat(1023) + "0.25]";
+        jdbc.update("UPDATE chunk_vector SET embedding = CAST(? AS vector) WHERE chunk_id = ?",
+                corrupted, healthy);
+
+        Resp resp = post("/knowledge-bases/" + kbId + "/reindex", Map.of("force", false));
+        assertThat(resp.code()).as("reindex: %s", resp.body()).isZero();
+        assertThat(resp.data().path("processed").asInt()).isEqualTo(1);
+        // 只重建了缺向量与维度不符的两个切片
+        assertThat(resp.data().path("processedChunks").asInt()).isEqualTo(2);
+        assertThat(resp.data().path("failed").asInt()).isZero();
+
+        // 缺的补回来了，维度也修正回库维度
+        assertThat(vectorCount(docId)).isEqualTo(before);
+        assertThat(vectorDim(missing)).isEqualTo(1024);
+        assertThat(vectorDim(wrongDim)).isEqualTo(1024);
+        // 健康的行没被碰过（内容仍是那个被改坏的向量）
+        assertThat(vectorText(healthy)).isEqualTo(corrupted);
+        // 增量重建不动切片本身
+        assertThat(chunkCount(docId)).isEqualTo(3L);
+    }
+
+    @Test
+    @DisplayName("reindex force 重建先清后写：向量全部重建，检索结果不变")
+    void force重建应先清后写() {
+        String kbId = createKb("ReindexForce");
+        String docId = createReadyTextDoc(kbId, Fixtures.text1200());
+        long before = vectorCount(docId);
+        assertThat(before).isEqualTo(3L);
+        List<String> beforeVectors = vectorTexts(docId);
+        List<String> beforeCreated = vectorCreatedAts(docId);
+
+        Resp resp = post("/knowledge-bases/" + kbId + "/reindex", Map.of("force", true));
+        assertThat(resp.code()).as("reindex: %s", resp.body()).isZero();
+        assertThat(resp.data().path("processed").asInt()).isEqualTo(1);
+        assertThat(resp.data().path("processedChunks").asInt()).isEqualTo(3);
+        assertThat(resp.data().path("failed").asInt()).isZero();
+
+        // 先清后写：行被物理删掉又重新插入（created_at 变了），内容与原来一致
+        // （同一文本 + 同一模型 → 同一向量）
+        assertThat(vectorCount(docId)).isEqualTo(before);
+        assertThat(vectorTexts(docId)).isEqualTo(beforeVectors);
+        assertThat(vectorCreatedAts(docId)).isNotEqualTo(beforeCreated);
+
+        // 检索结果不变
+        Resp search = post("/knowledge-bases/" + kbId + "/retrieve-test",
+                Map.of("query", Fixtures.QUERY, "topK", 5, "minScore", 0.7));
+        assertThat(search.code()).isZero();
+        assertThat(search.data().path("returnedCount").asInt()).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("reindex 重切未确认时 READY 文档逐条失败 44002，且不动原切片")
+    void 重切未确认应逐条失败() {
+        String kbId = createKb("ReindexNoConfirm");
+        String docId = createReadyTextDoc(kbId, Fixtures.text1200());
+
+        Resp resp = post("/knowledge-bases/" + kbId + "/reindex",
+                Map.of("chunkConfig", Map.of("strategy", "markdown")));
+        assertThat(resp.code()).as("reindex: %s", resp.body()).isZero();
+        assertThat(resp.data().path("failed").asInt()).isEqualTo(1);
+        assertThat(resp.data().path("processed").asInt()).isZero();
+        assertThat(resp.data().path("failedDocIds").get(0).asText()).isEqualTo(docId);
+        JsonNode issue = resp.data().path("issues").get(0);
+        assertThat(issue.path("stage").asText()).isEqualTo("FAIL");
+        assertThat(issue.path("code").asInt()).isEqualTo(44002);
+
+        // 未确认就不许动：原切片与文档状态都不变
+        assertThat(chunkCount(docId)).isEqualTo(3L);
+        assertThat(indexStatus(docId).path("status").asText()).isEqualTo("READY");
+        assertThat(vectorCount(docId)).isEqualTo(3L);
+    }
+
+    @Test
+    @DisplayName("reindex 重切确认后按新策略重切，文档回到 READY 且向量齐全")
+    void 重切确认后应重建() {
+        String kbId = createKb("ReindexRechunk");
+        String docId = createReadyTextDoc(kbId, Fixtures.text1200());
+
+        Resp resp = post("/knowledge-bases/" + kbId + "/reindex", Map.of(
+                "chunkConfig", Map.of("strategy", "markdown"),
+                "confirmOverwrite", true));
+        assertThat(resp.code()).as("reindex: %s", resp.body()).isZero();
+        assertThat(resp.data().path("processed").asInt()).isEqualTo(1);
+        assertThat(resp.data().path("failed").asInt()).isZero();
+        assertThat(indexStatus(docId).path("status").asText()).isEqualTo("READY");
+        assertThat(vectorCount(docId)).isGreaterThan(0L);
+        // 重切后的切片带着新的配置快照
+        assertThat(docChunkStrategy(docId)).isEqualTo("markdown");
+    }
+
+    @Test
+    @DisplayName("reindex 他人库返回 44001")
+    void reindex他人库应拒绝() {
+        String kbId = createKb("ReindexOwnership");
+        createReadyTextDoc(kbId, Fixtures.text1200());
+
+        Resp resp = post("/knowledge-bases/" + kbId + "/reindex",
+                Map.of("force", true), asUser(9002L));
+        assertThat(resp.code()).isEqualTo(44001);
+    }
+
+    // ---------------------------------------------------------------
+    // C2 helpers
+    // ---------------------------------------------------------------
+
+    private List<Long> chunkIds(String docId) {
+        return jdbc.queryForList(
+                "SELECT c.id FROM knowledge_chunk c WHERE c.document_id = ? AND c.deleted_at IS NULL "
+                        + "ORDER BY c.chunk_ord",
+                Long.class, Long.parseLong(docId));
+    }
+
+    private long chunkCount(String docId) {
+        Long count = jdbc.queryForObject(
+                "SELECT count(*) FROM knowledge_chunk WHERE document_id = ? AND deleted_at IS NULL",
+                Long.class, Long.parseLong(docId));
+        return count == null ? 0L : count;
+    }
+
+    private List<String> vectorTexts(String docId) {
+        return jdbc.queryForList(
+                "SELECT cv.embedding::text FROM chunk_vector cv JOIN knowledge_chunk c ON c.id = cv.chunk_id "
+                        + "WHERE c.document_id = ? ORDER BY c.chunk_ord",
+                String.class, Long.parseLong(docId));
+    }
+
+    private List<String> vectorCreatedAts(String docId) {
+        return jdbc.queryForList(
+                "SELECT cv.created_at::text FROM chunk_vector cv JOIN knowledge_chunk c ON c.id = cv.chunk_id "
+                        + "WHERE c.document_id = ? ORDER BY c.chunk_ord",
+                String.class, Long.parseLong(docId));
+    }
+
+    private String vectorText(Long chunkId) {
+        return jdbc.queryForObject(
+                "SELECT embedding::text FROM chunk_vector WHERE chunk_id = ?",
+                String.class, chunkId);
+    }
+
+    private Integer vectorDim(Long chunkId) {
+        return jdbc.queryForObject(
+                "SELECT dim FROM chunk_vector WHERE chunk_id = ?",
+                Integer.class, chunkId);
+    }
+
+    private String docChunkStrategy(String docId) {
+        return jdbc.queryForObject(
+                "SELECT chunk_config->>'strategy' FROM knowledge_document WHERE id = ?",
+                String.class, Long.parseLong(docId));
+    }
 }

@@ -74,3 +74,32 @@ export const batchReparseDocuments = (
     ...(chunkConfig ? { chunkConfig } : {}),
     ...(parseConfig ? { parseConfig } : {}),
   });
+
+/** 只读切分预览；不传配置时沿用文档快照。 */
+export interface ChunkPreviewResult {
+  totalChunks: number;
+  totalChars: number;
+  truncated: boolean;
+  chunks: Array<{
+    chunkOrd: number;
+    content: string;
+    charCount: number;
+    pageStart: number | null;
+    pageEnd: number | null;
+    blockTypes: string[];
+  }>;
+}
+
+export const chunkPreview = (
+  kbId: string,
+  docId: string,
+  body: {
+    chunkConfig?: ChunkConfigPayload;
+    parseConfig?: ParseConfigValue;
+    limit?: number;
+  }
+) => http.post<ChunkPreviewResult>(
+  `/knowledge-bases/${kbId}/documents/${docId}/chunk-preview`,
+  body,
+  { silent: true, timeout: 60000 }
+);
