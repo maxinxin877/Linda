@@ -1,4 +1,5 @@
 import type { AgentItem } from '../api/agents';
+import type { ChatAttachmentRef } from '../types/api';
 import {
   ChatStreamError,
   dispatchSseEnvelope,
@@ -66,6 +67,14 @@ export type ChatMessage = {
    * 只留 message 的话，前端无从判断该不该给跳转入口。
    */
   errorCode?: number;
+  /**
+   * 本轮附件。
+   *
+   * 用户消息才有值；assistant 消息恒为空。
+   * 刚发出去时来自上传结果（无行 id），从历史拉回来时来自接口（有行 id），
+   * 渲染层两者都要能处理。
+   */
+  attachments?: ChatAttachmentRef[];
 };
 
 export type ChatSession = {

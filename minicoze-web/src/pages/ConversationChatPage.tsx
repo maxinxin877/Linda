@@ -11,8 +11,10 @@ import {
 } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  CloseOutlined,
   DeleteOutlined,
   DownOutlined,
+  FileTextOutlined,
   HistoryOutlined,
   InboxOutlined,
   NodeIndexOutlined,
@@ -26,6 +28,7 @@ import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { Lexer, type Token, type Tokens } from 'marked';
 import { getAgents, type AgentItem } from '../api/agents';
 import { streamChat } from '../api/chat';
+import { fileRawUrl } from '../api/file';
 import {
   archiveConversation,
   deleteConversationToRecycleBin,
@@ -50,6 +53,8 @@ import {
   type ChatToolCall
 } from '../mocks/chatMock';
 import { ConfirmDelete } from '../utils/confirm';
+import ChatAttachmentPicker, { MAX_CHAT_ATTACHMENTS } from '../components/chat/ChatAttachmentPicker';
+import type { ChatAttachmentRef } from '../types/api';
 import { errorHintFor } from '../utils/errorHints';
 import { errorTextOf } from '../utils/errorType';
 import { message } from '../utils/message';
@@ -57,6 +62,7 @@ import { readReasoningExpanded } from '../utils/theme';
 import { ChatStreamError, type SseHandlers } from '../utils/sse';
 import { formatCount } from '../utils/traceFormat';
 import '../styles/ChatPage.css';
+import '../styles/chat-attachment.css';
 
 const USE_MOCK_CHAT = import.meta.env.VITE_CHAT_MODE === 'mock';
 
@@ -862,7 +868,17 @@ function toChatMessages(messages: ConversationMessage[]): ChatMessage[] {
         toolCalls,
         references,
         usage,
-        errorMessage: message.errorMessage ?? undefined
+        errorMessage: message.errorMessage ?? undefined,
+        // 老数据没有 attachments 字段，取不到时就不挂，渲染层不渲染附件区
+        ...(message.attachments && message.attachments.length > 0
+          ? {
+              attachments: message.attachments.map((item) => ({
+                fileId: item.fileId,
+                fileName: item.fileName,
+                kind: item.kind
+              }))
+            }
+          : {})
       } satisfies ChatMessage;
     });
 }
@@ -886,6 +902,10 @@ export default function ChatPage() {
   const previewMode = searchParams.get('preview') === 'true';
   const previewAgentId = searchParams.get('agentId');
   const [text, setText] = useState('');
+  /**
+   * 待发送的附件。与输入框同步清空（见 send 里 setText 那一步）。
+   */
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachmentRef[]>([]);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationsPage, setConversationsPage] = useState(1);
@@ -1341,8 +1361,10 @@ export default function ChatPage() {
 
   const send = async (): Promise<void> => {
     const content = text.trim();
+    // 允许「只丢一个附件不打字」：后端 ChatRequestDTO 的契约就是
+    // content 与 attachmentIds 至少一样，两样都空才拒绝。
     if (
-      !content ||
+      (!content && pendingAttachments.length === 0) ||
       requestInFlightRef.current ||
       loadingConversationId ||
       agentsLoading ||
@@ -1360,11 +1382,14 @@ export default function ChatPage() {
     }
 
     const baseMessages = activeSession?.messages ?? [];
+    const sentAttachments = pendingAttachments;
     const userMessage: ChatMessage = {
       id: createMessageId(),
       role: 'user',
       content,
-      status: 'completed'
+      status: 'completed',
+      // 立刻挂到气泡上：上传后到服务端回包之间，用户要能看见自己附了什么
+      ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {})
     };
     const assistantMessageId = createMessageId();
     const assistantMessage: ChatMessage = {
@@ -1406,6 +1431,9 @@ export default function ChatPage() {
     }
 
     setText('');
+    // 附件与输入框同一步清空：fileId 已经交给服务端，留着反而会让用户
+    // 以为「再点一次发送会重新发送这些文件」，造成重复附件。
+    setPendingAttachments([]);
     setError(null);
     setRunning(true);
     requestInFlightRef.current = true;
@@ -1594,6 +1622,10 @@ export default function ChatPage() {
             agentId,
             ...(activeSession?.conversationId
               ? { conversationId: activeSession.conversationId }
+              : {}),
+            // 只传 fileId：URL 由后端按归属反查，前端给 URL 等于把 SSRF 面打开
+            ...(sentAttachments.length > 0
+              ? { attachmentIds: sentAttachments.map((item) => item.fileId) }
               : {}),
             isPreview: previewMode
           },
@@ -1948,7 +1980,47 @@ export default function ChatPage() {
                             <AssistantOutput item={item} />
                           ) : (
                             <div className="chat-message__bubble">
-                              <ChatMarkdown content={item.content} />
+                              {/*
+                                附件在正文之上：图片本身是问题的一部分，
+                                先看到图再读文字才符合阅读顺序。
+                                纯附件消息（用户没打字）此时 content 为空，
+                                ChatMarkdown 渲染空串即可，不必特判。
+                              */}
+                              {item.attachments && item.attachments.length > 0 && (
+                                <div className="chat-attach-result">
+                                  {item.attachments.map((attachment) =>
+                                    attachment.kind === 'IMAGE' ? (
+                                      <a
+                                        key={attachment.fileId}
+                                        href={fileRawUrl(attachment.fileId)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="chat-attach-result__image"
+                                        title={attachment.fileName}
+                                      >
+                                        <img
+                                          src={fileRawUrl(attachment.fileId)}
+                                          alt={attachment.fileName}
+                                          loading="lazy"
+                                        />
+                                      </a>
+                                    ) : (
+                                      <a
+                                        key={attachment.fileId}
+                                        href={fileRawUrl(attachment.fileId)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="chat-attach-result__doc"
+                                        title={attachment.fileName}
+                                      >
+                                        <FileTextOutlined />
+                                        <span>{attachment.fileName}</span>
+                                      </a>
+                                    )
+                                  )}
+                                </div>
+                              )}
+                              {item.content ? <ChatMarkdown content={item.content} /> : null}
                             </div>
                           )}
                         </div>
@@ -1964,6 +2036,43 @@ export default function ChatPage() {
 
         <div className="chat-composer">
           <div className="chat-composer__controls">
+            {/*
+              待发送附件。放在输入框上方而不是内部：
+              antd TextArea 的 autoSize 会算高度，塞进去会让光标位置抖动。
+            */}
+            {pendingAttachments.length > 0 && (
+              <ul className="chat-attach-list">
+                {pendingAttachments.map((attachment) => (
+                  <li key={attachment.fileId} className="chat-attach-chip">
+                    {attachment.kind === 'IMAGE' ? (
+                      <img
+                        className="chat-attach-chip__thumb"
+                        src={fileRawUrl(attachment.fileId)}
+                        alt={attachment.fileName}
+                      />
+                    ) : (
+                      <FileTextOutlined className="chat-attach-chip__icon" />
+                    )}
+                    <span className="chat-attach-chip__name" title={attachment.fileName}>
+                      {attachment.fileName}
+                    </span>
+                    <button
+                      type="button"
+                      className="chat-attach-chip__remove"
+                      aria-label={`移除 ${attachment.fileName}`}
+                      onClick={() =>
+                        setPendingAttachments((current) =>
+                          current.filter((item) => item.fileId !== attachment.fileId)
+                        )
+                      }
+                    >
+                      <CloseOutlined />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
             <Input.TextArea
               ref={textareaRef}
               className="chat-input"
@@ -1977,7 +2086,7 @@ export default function ChatPage() {
                   !loadingConversationId &&
                   !agentsLoading &&
                   agents.length > 0 &&
-                  text.trim()
+                  (text.trim() || pendingAttachments.length > 0)
                 ) {
                   void send();
                 }
@@ -1993,6 +2102,20 @@ export default function ChatPage() {
               —— 那样在「停止」与「发送」切换时，提示文字会跟着左右跳。
             */}
             <div className="chat-composer__footer">
+              <ChatAttachmentPicker
+                count={pendingAttachments.length}
+                disabled={requestInFlightRef.current}
+                onUploaded={(attachment) =>
+                  // 按 fileId 去重：重复选同一个文件不该出现两个 chip
+                  setPendingAttachments((current) =>
+                    current.some((item) => item.fileId === attachment.fileId)
+                      ? current
+                      : current.length >= MAX_CHAT_ATTACHMENTS
+                        ? current
+                        : [...current, attachment]
+                  )
+                }
+              />
               <span className="chat-composer__hint">Enter 发送 · Shift+Enter 换行</span>
               {running ? (
                 <Button danger className="chat-stop-button" onClick={cancelCurrentRequest}>
@@ -2003,7 +2126,8 @@ export default function ChatPage() {
                   type="primary"
                   className="chat-send-button"
                   disabled={
-                    !text.trim() ||
+                    // 只传附件、不打字也是合法一轮
+                    (!text.trim() && pendingAttachments.length === 0) ||
                     loadingConversationId !== null ||
                     agentsLoading ||
                     agents.length === 0
