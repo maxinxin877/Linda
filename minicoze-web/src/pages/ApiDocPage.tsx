@@ -1,4 +1,4 @@
-﻿// minicoze-web/src/pages/ApiDocPage.tsx
+// minicoze-web/src/pages/ApiDocPage.tsx
 // 开放平台 API 文档：对外调用方看的文档站。
 //
 // 版式对标 DeepSeek 的 API 文档站：顶部横幅 + 左侧二级导航 + 正文 + 右侧本页目录，
@@ -268,6 +268,9 @@ POST /v1/agents/stream —— SSE 逐帧推送，请求体与同步调用一致�
 - 40400 资源不存在或无权访问（HTTP 404）
 - 42900 超出限流（HTTP 429，附 Retry-After）
 - 50201 Agent 服务不可用（HTTP 502）
+- 50202 模型账户额度不足，充值或换 Key 后可恢复（HTTP 402）
+- 50203 模型 API Key 无效或无权限（HTTP 401）
+- 50204 模型服务商限流，退避后重试（HTTP 429）
 - 50401 Agent 服务超时（HTTP 504）
 - 50000 服务内部错误（HTTP 500）
 
@@ -303,6 +306,9 @@ const ERROR_ROWS: ParamRow[] = [
   { name: '40400', type: '资源不存在', required: 'HTTP 404', desc: '智能体不存在，或该 API Key 无权访问它' },
   { name: '42900', type: '超出限流', required: 'HTTP 429', desc: 'QPS 或日配额超限，响应头带 Retry-After（建议重试的秒数）' },
   { name: '50201', type: 'Agent 服务不可用', required: 'HTTP 502', desc: '上游故障，可重试' },
+  { name: '50202', type: '模型账户额度不足', required: 'HTTP 402', desc: '所配模型的账号余额耗尽。充值或更换 API Key 后即可恢复，重试无用' },
+  { name: '50203', type: '模型 Key 无效或无权限', required: 'HTTP 401', desc: '模型服务商拒绝该 API Key。去模型管理检查 Key 是否填错、是否被停用' },
+  { name: '50204', type: '模型服务商限流', required: 'HTTP 429', desc: '模型侧触发频率限制。退避后重试，不要立刻重发' },
   { name: '50401', type: 'Agent 服务超时', required: 'HTTP 504', desc: '上游 60 秒未返回完整结果，可重试' },
   { name: '50000', type: '服务内部错误', required: 'HTTP 500', desc: '未预期的异常，带 traceId 提交问题' }
 ];

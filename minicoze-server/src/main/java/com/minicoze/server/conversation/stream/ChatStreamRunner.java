@@ -245,9 +245,19 @@ public final class ChatStreamRunner {
                 // 与 50000（内部错误），硬编码会让前端看到的诊断方向是错的。
                 int code = intCode(data, "code", ErrorCode.UPSTREAM_ERROR.getCode());
                 String msg = str(data, "message");
+                // 上游原文与浏览器看到的文案必须分开走：
+                // 浏览器要人话（「余额不足，请充值」），库里要凭据（厂商 request_id）。
+                // 早先两者合一，结果气泡里直接显示厂商 JSON，而落库也只剩那句 JSON，
+                // 拿不到 request_id 就没法找厂商对账。
+                String upstream = upstreamDetail(data);
+                if (upstream != null) {
+                    log.warn("[{}] 本轮失败 code={} 上游详情={} traceId={}",
+                            tag, code, upstream, port.traceId());
+                }
+                String persistMsg = persistMessage(msg, upstream);
                 ssePublisher.sendError(emitter, code, msg);
                 if (outcome.claim()) {
-                    port.fail(code, msg);
+                    port.fail(code, persistMsg);
                 }
             }
             default -> log.debug("[{}] 忽略未知事件类型 type={}", tag, type);
@@ -397,5 +407,47 @@ public final class ChatStreamRunner {
         }
         Object v = data.get("reasoning");
         return Boolean.TRUE.equals(v) || "true".equals(String.valueOf(v));
+    }
+
+    /**
+     * 提取上游失败详情，拼成一行可读文本；没有则返回 null。
+     *
+     * Python 把厂商原始响应体放在 {@code detail} 里（见 app/errors.py 的
+     * {@code AgentError.to_payload}）。这里只取两个已知键，不整包序列化：
+     * 一是避免把未知结构原样泄进日志，二是这两个键已够定位
+     * 「哪家、什么状态、request_id 是多少」。
+     */
+    private String upstreamDetail(Map<String, Object> data) {
+        if (data == null || !(data.get("detail") instanceof Map<?, ?> detail)) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        Object status = detail.get("httpStatus");
+        if (status != null) {
+            sb.append("httpStatus=").append(status);
+        }
+        Object body = detail.get("upstreamBody");
+        if (body != null) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append("upstreamBody=").append(body);
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
+    /**
+     * 拼出落库用的错误信息：面向用户的那句 + 上游诊断详情。
+     *
+     * 为什么落库要带详情而 SSE 不带：同一个错误有两个读者。
+     * 用户只需要知道「该去充值/换 Key」；而三个月后有人查
+     * 「这家厂商到底报了什么」时，需要原文里的 request_id。
+     * 早先两者共用一句，结果气泡里显示厂商 JSON，落库也只剩那句 JSON。
+     */
+    private String persistMessage(String message, String upstream) {
+        if (upstream == null || upstream.isEmpty()) {
+            return message;
+        }
+        return message + " | " + upstream;
     }
 }
