@@ -426,7 +426,7 @@ export default function NodeConfigPanel({
           <>
             <label>知识库 ID</label>
             <input
-              type="text"
+              type="number"
               value={node.data.kbId ?? ""}
               placeholder="请输入知识库 ID"
               onChange={(event) =>
@@ -435,7 +435,7 @@ export default function NodeConfigPanel({
                   "kbId",
                   event.target.value === ""
                     ? undefined
-                    : event.target.value,
+                    : Number(event.target.value),
                 )
               }
             />

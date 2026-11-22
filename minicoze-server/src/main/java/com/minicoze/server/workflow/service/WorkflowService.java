@@ -5,7 +5,6 @@ import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
-import com.minicoze.server.workflow.vo.WorkflowVersionVO;
 
 import java.util.List;
 import java.util.Map;
@@ -71,36 +70,4 @@ public interface WorkflowService {
     }
 
     List<Map<String, Object>> getWorkflowsByIds(List<Long> workflowIds);
-
-    /**
-     * 发布工作流：把当前画布固化成一条不可变快照，并置为 active。
-     *
-     * <p>为什么要把「发布」和「保存」分开：保存是在草稿上反复试，
-     * 发布是「这版确认能用」。Agent 只跑已发布的版本，否则用户在编辑器里
-     * 改错一个变量，线上的 Agent 立刻跟着坏。
-     *
-     * <p>default 的原因同 {@link #startWorkflowRunAsync}：接口新增抽象方法会
-     * 打断别人写好的测试桩。
-     *
-     * @param definition 可选。前端想发布「未保存的画布」时直接传上来，
-     *                   不传就发布库里已保存的草稿
-     * @param note       发布说明，可空
-     */
-    default WorkflowVersionVO publishWorkflow(String workflowId, JsonNode definition, String note) {
-        throw new UnsupportedOperationException("publishWorkflow 仅由 WorkflowServiceImpl 实现");
-    }
-
-    /**
-     * 版本列表（不含画布内容，按版本号倒序）。
-     */
-    default List<WorkflowVersionVO> listWorkflowVersions(String workflowId) {
-        throw new UnsupportedOperationException("listWorkflowVersions 仅由 WorkflowServiceImpl 实现");
-    }
-
-    /**
-     * 单个发布版本的完整内容（含画布与入参 schema），用于回溯与对比。
-     */
-    default Map<String, Object> getWorkflowVersion(String workflowId, Integer versionNo) {
-        throw new UnsupportedOperationException("getWorkflowVersion 仅由 WorkflowServiceImpl 实现");
-    }
 }

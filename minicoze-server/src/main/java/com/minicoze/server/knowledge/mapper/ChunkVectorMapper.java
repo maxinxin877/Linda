@@ -73,6 +73,40 @@ public interface ChunkVectorMapper extends BaseMapper<ChunkVectorEntity> {
     int physicalDeleteByChunkIds(@Param("chunkIds") List<Long> chunkIds);
 
     /**
+     * 查某文档的切片及其向量状态（库级重建索引用）。
+     *
+     * 左连 chunk_vector：没有向量的切片 {@code vectorDim} 为 null；
+     * 维度与库不符的切片 {@code vectorDim} 不等于库维度 —— 这两种都要重算。
+     *
+     * 一次查完而不是逐切片查：重建索引天然是全库规模的扫描，
+     * N+1 会把一次重建拖成上万次往返。
+     */
+    @Select("SELECT c.id AS chunkId, c.content AS content, c.embed_content AS embedContent, "
+            + "cv.dim AS vectorDim "
+            + "FROM knowledge_chunk c LEFT JOIN chunk_vector cv ON cv.chunk_id = c.id "
+            + "WHERE c.kb_id = #{kbId} AND c.document_id = #{docId} AND c.deleted_at IS NULL "
+            + "ORDER BY c.chunk_ord")
+    List<ChunkVectorStateRow> listChunkVectorStates(@Param("kbId") Long kbId,
+                                                     @Param("docId") Long docId);
+
+    /** 切片与其向量状态（仅重建索引用，不对外暴露）。 */
+    class ChunkVectorStateRow {
+        private Long chunkId;
+        private String content;
+        private String embedContent;
+        private Integer vectorDim;
+
+        public Long getChunkId() { return chunkId; }
+        public void setChunkId(Long chunkId) { this.chunkId = chunkId; }
+        public String getContent() { return content; }
+        public void setContent(String content) { this.content = content; }
+        public String getEmbedContent() { return embedContent; }
+        public void setEmbedContent(String embedContent) { this.embedContent = embedContent; }
+        public Integer getVectorDim() { return vectorDim; }
+        public void setVectorDim(Integer vectorDim) { this.vectorDim = vectorDim; }
+    }
+
+    /**
      * pgvector 扩展版本（如 0.8.0）；未安装返回 null。
      * <p>用于判断能否开启 hnsw.iterative_scan：先查版本再开开关，避免在事务里执行一条
      * 可能失败的 SET（PostgreSQL 中事务内语句出错会让整个事务进入 aborted 状态）。

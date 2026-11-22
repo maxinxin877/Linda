@@ -26,14 +26,6 @@ public interface PluginService {
     /** 在插件下新建工具 */
     PluginDetailVO addTool(String pluginId, CreatePluginToolRequestDTO request);
 
-    /**
-     * 软删除插件，并连带软删它名下的工具。
-     *
-     * 三条拦截：内置插件由平台维护不可删；仍被 Agent 绑定时要求先解绑；
-     * 已删除或不存在的插件一律按「不存在」处理。
-     */
-    void deletePlugin(String pluginId);
-
     // ==================== 工具执行 ====================
     Map<String, Object> testTool(String pluginId, String toolId, TestToolRequestDTO request);
 

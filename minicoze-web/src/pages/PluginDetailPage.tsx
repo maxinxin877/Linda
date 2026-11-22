@@ -10,11 +10,10 @@ import {
   Typography,
   theme
 } from 'antd';
-import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { deletePlugin, getPluginDetail } from '../api/plugin';
+import { ArrowLeftOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { getPluginDetail } from '../api/plugin';
 import type { PluginDetailVO, PluginToolVO } from '../types/plugin';
 import { EmptyState, ErrorState, LoadingState } from '../components/status';
-import { confirmDelete } from '../components/status/confirmDelete';
 import { errorTypeOf } from '../utils/errorType';
 import { formatDateTime } from '../utils/formatDateTime';
 import { message } from '../utils/message';
@@ -112,21 +111,6 @@ function PluginDetailPage() {
   }
 
   const status = STATUS_LABEL[detail.status];
-
-  const removePlugin = () => {
-    // 提示与 loading 都由 confirmDelete 统一处理，这里不再自己弹一次
-    confirmDelete({
-      title: `删除插件「${detail.name}」？`,
-      content:
-        '软删除：这个插件和它名下的工具会从列表里消失，已经产生的调用流水保留。' +
-        '若仍被 Agent 绑定，后端会拒绝删除，需要先到 Agent 编辑页解绑。',
-      onOk: async () => {
-        await deletePlugin(detail.id);
-        navigate('/app/plugin');
-      }
-    });
-  };
-
   const newToolButton = (
     <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateToolOpen(true)}>
       新增工具
@@ -179,16 +163,10 @@ function PluginDetailPage() {
             )}
           </div>
           {/*
-            删除只对自建（custom）插件渲染：内置插件由种子脚本维护，后端 40300 直接拒，
-            按钮摆出来等于必然失败。设计稿上的「编辑」「停用」后端仍然没有接口，
-            所以那两个照旧一个都不渲染，不做禁用占位。
+            顶栏只有「刷新」和「返回」：后端没有插件更新 / 删除 / 状态切换接口，
+            所以设计稿上的「编辑」「停用」两个按钮一个都不渲染，不做禁用占位。
           */}
           <Space>
-            {detail.type === 'custom' && (
-              <Button danger icon={<DeleteOutlined />} onClick={removePlugin}>
-                删除插件
-              </Button>
-            )}
             <Button icon={<ReloadOutlined />} onClick={() => setReloadKey((key) => key + 1)}>
               刷新
             </Button>

@@ -20,6 +20,7 @@ import com.minicoze.server.knowledge.parser.ParseConfig;
 import com.minicoze.server.knowledge.parser.ParsedDocument;
 import com.minicoze.server.knowledge.parser.ParserRegistry;
 import com.minicoze.server.knowledge.service.Embedder;
+import com.minicoze.server.knowledge.support.VectorLiteral;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -262,7 +263,7 @@ public class DocumentIndexJob {
             // dim 取向量实际长度：冻结维度来自模型目录，实际长度来自上游返回，
             // 二者不一致时 embedder 已先抛 44003，这里不会写入脏数据
             chunkVectorMapper.insertIgnore(rows.get(i).getId(), vector.length,
-                    toVectorLiteral(vector));
+                    VectorLiteral.of(vector));
         }
     }
 
@@ -270,19 +271,6 @@ public class DocumentIndexJob {
     private String embedText(KnowledgeChunkEntity row) {
         String embedContent = row.getEmbedContent();
         return (embedContent == null || embedContent.isBlank()) ? row.getContent() : embedContent;
-    }
-
-    /** pgvector 字面量：[v1,v2,...] */
-    private String toVectorLiteral(float[] vector) {
-        StringBuilder sb = new StringBuilder(vector.length * 8 + 2);
-        sb.append('[');
-        for (int i = 0; i < vector.length; i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(vector[i]);
-        }
-        return sb.append(']').toString();
     }
 
     /**

@@ -40,7 +40,6 @@ import java.util.List;
  *                      刻意放末尾：record 按位置传参，本期插中间会因类型不兼容
  *                      编译失败（能拦住）；但将来若有同类型字段就能静默串位，
  *                      放末尾是没有歧义的约定。
- * @param toolCallLimit Agent 级工具调用轮数上限；null 表示由对话链路使用默认值 3。
  */
 public record AgentInfo(
         Long versionId,
@@ -55,14 +54,5 @@ public record AgentInfo(
         List<Long> workflows,
         List<Long> kbs,
         List<Long> plugins,
-        Integer toolCallLimit,
         Long createdBy) {
-    /** 兼容未配置工具轮数的旧构造点；NULL 由下游统一回退到默认值。 */
-    public AgentInfo(Long versionId, String systemPrompt, Long modelConfigId, String modelProvider,
-                     String modelName, Double temperature, Double topP, Integer maxTokens,
-                     Integer historyTurns, List<Long> workflows, List<Long> kbs,
-                     List<Long> plugins, Long createdBy) {
-        this(versionId, systemPrompt, modelConfigId, modelProvider, modelName, temperature, topP,
-                maxTokens, historyTurns, workflows, kbs, plugins, null, createdBy);
-    }
 }

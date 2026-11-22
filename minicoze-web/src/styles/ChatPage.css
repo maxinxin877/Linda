@@ -2337,30 +2337,3 @@ html[data-chat-font='comfortable'] .chat-page {
   color: var(--chat-text-secondary);
   white-space: nowrap;
 }
-
-/* 失败气泡下的动作入口（去模型管理充值/检查 Key）。
-   用原生 button 而不是 antd Button：这里跟在 Tag 后面，
-   Button 自带的外边距与行高会把 Tag 挤到单独一行。
-   只给可解决问题的错误码用，普通失败不出现。 */
-.chat-error-action {
-  margin-left: 8px;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--chat-primary);
-  font-size: inherit;
-  line-height: inherit;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.chat-error-action:hover {
-  color: var(--chat-primary-hover);
-}
-
-.chat-error-action:focus-visible {
-  outline: 2px solid var(--chat-primary);
-  outline-offset: 2px;
-  border-radius: 2px;
-}

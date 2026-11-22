@@ -3,16 +3,20 @@ package com.minicoze.server.knowledge.controller;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.knowledge.dto.ChunkEnabledDTO;
+import com.minicoze.server.knowledge.dto.ChunkPreviewDTO;
 import com.minicoze.server.knowledge.dto.CreateChunkDTO;
 import com.minicoze.server.knowledge.dto.BatchDocDTO;
 import com.minicoze.server.knowledge.dto.RegisterDocDTO;
 import com.minicoze.server.knowledge.dto.ReparseDocDTO;
 import com.minicoze.server.knowledge.dto.UpdateChunkDTO;
+import com.minicoze.server.knowledge.service.ChunkPreviewService;
 import com.minicoze.server.knowledge.service.ChunkService;
 import com.minicoze.server.knowledge.service.ChunkWriteService;
 import com.minicoze.server.knowledge.service.DocumentService;
 import com.minicoze.server.knowledge.support.Ids;
+import com.minicoze.server.knowledge.vo.ChunkPreviewVO;
 import com.minicoze.server.knowledge.vo.ChunkVO;
+import com.minicoze.server.knowledge.vo.ChunkPositionVO;
 import com.minicoze.server.knowledge.vo.BatchResultVO;
 import com.minicoze.server.knowledge.vo.DocImpactVO;
 import com.minicoze.server.knowledge.vo.DocVO;
@@ -44,13 +48,16 @@ public class DocumentController {
     private final DocumentService documentService;
     private final ChunkService chunkService;
     private final ChunkWriteService chunkWriteService;
+    private final ChunkPreviewService chunkPreviewService;
 
     public DocumentController(DocumentService documentService,
                                ChunkService chunkService,
-                               ChunkWriteService chunkWriteService) {
+                               ChunkWriteService chunkWriteService,
+                               ChunkPreviewService chunkPreviewService) {
         this.documentService = documentService;
         this.chunkService = chunkService;
         this.chunkWriteService = chunkWriteService;
+        this.chunkPreviewService = chunkPreviewService;
     }
 
     @Operation(summary = "2.6 登记文档并投递异步索引 Job（同库同 file_hash 幂等返回原 docId）")
@@ -129,6 +136,15 @@ public class DocumentController {
                 page == null ? 1 : page, pageSize == null ? 20 : pageSize, keyword, enabled));
     }
 
+    @Operation(summary = "定位切片在未筛选文档列表中的页码")
+    @GetMapping("/documents/{docId}/chunks/{chunkId}/position")
+    public Result<ChunkPositionVO> chunkPosition(@PathVariable String docId,
+                                                  @PathVariable String chunkId,
+                                                  @RequestParam(required = false) Integer pageSize) {
+        return Result.success(chunkService.position(Ids.parse(docId, "docId"),
+                Ids.parse(chunkId, "chunkId"), pageSize == null ? 20 : pageSize));
+    }
+
     @Operation(summary = "2.16 重新解析（FAILED 可直接调；READY 需 confirmOverwrite=true）",
             description = "FAILED 文档直接重建；READY 文档会覆盖手工编辑过的切片，"
                     + "必须带 confirmOverwrite=true，否则返回 44002。PARSING/CHUNKING/EMBEDDING 拒绝。")
@@ -139,6 +155,18 @@ public class DocumentController {
         return Result.success(documentService.reparse(Ids.parse(docId, "docId"), confirm,
                 dto == null ? null : dto.chunkConfig(),
                 dto == null ? null : dto.parseConfig()));
+    }
+
+    @Operation(summary = "切分预览（D2′，只读不落库）",
+            description = "跑一遍「拉文件 → 解析 → 清洗 → 切分」，预览该文档在给定配置下会切出什么。"
+                    + "配置快照链与 reparse 同语义：不传配置 = 沿用文档当前快照。"
+                    + "limit 默认 200（1..1000），超出 truncated=true。")
+    @PostMapping("/knowledge-bases/{kbId}/documents/{docId}/chunk-preview")
+    public Result<ChunkPreviewVO> chunkPreview(@PathVariable String kbId,
+                                                @PathVariable String docId,
+                                                @RequestBody(required = false) ChunkPreviewDTO dto) {
+        return Result.success(chunkPreviewService.preview(
+                Ids.parse(kbId, "kbId"), Ids.parse(docId, "docId"), dto));
     }
 
     // ===== 切片写接口 =====

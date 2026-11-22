@@ -18,6 +18,7 @@ import com.minicoze.server.knowledge.vo.HitVO;
 import com.minicoze.server.knowledge.vo.RetrieveResultVO;
 import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.support.RetrieveDefaults;
+import com.minicoze.server.knowledge.support.VectorLiteral;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
 import java.math.BigDecimal;
@@ -83,6 +84,13 @@ public class RetrieverServiceImpl implements RetrieverService {
     @Value("${minicoze.knowledge.retrieve.default-min-score:0.35}")
     private double defaultMinScore;
 
+    /**
+     * 按文档限额全局默认（E2）：每个文档最多占 N 条命中，防单一文档独占 topK。
+     * 0 = 关限额（回滚开关：与现网行为一致）；库级 {@code max_hits_per_document} 可覆盖。
+     */
+    @Value("${minicoze.knowledge.retrieve.per-doc-limit:2}")
+    private int perDocLimitDefault;
+
     public RetrieverServiceImpl(ChunkVectorMapper chunkVectorMapper,
                                 ChunkLexicalMapper chunkLexicalMapper,
                                 LexicalQuery lexicalQuery,
@@ -118,7 +126,8 @@ public class RetrieverServiceImpl implements RetrieverService {
                 : (kb.getDefaultScoreThreshold() != null
                         ? checkMinScore(kb.getDefaultScoreThreshold().doubleValue())
                         : checkMinScore(null));
-        return doRetrieve(dto.query(), List.of(kb), Map.of(kb.getId(), new KbParams(topK, minScore)),
+        return doRetrieve(dto.query(), List.of(kb),
+                Map.of(kb.getId(), new KbParams(topK, minScore, resolvePerDocLimit(kb))),
                 null, topK, minScore, null, dto.hybridAlpha());
     }
 
@@ -238,9 +247,18 @@ public class RetrieverServiceImpl implements RetrieverService {
                             ? binding.getScoreThreshold().doubleValue()
                             : (kb.getDefaultScoreThreshold() != null
                                     ? kb.getDefaultScoreThreshold().doubleValue() : defaultMinScore));
-            params.put(kb.getId(), new KbParams(topK, minScore));
+            params.put(kb.getId(), new KbParams(topK, minScore, resolvePerDocLimit(kb)));
         }
         return params;
+    }
+
+    /**
+     * 单文档命中上限：库级 {@code max_hits_per_document} 优先，未配置继承全局
+     * {@code per-doc-limit}（默认 2；配 0 = 关限额，整条输出与现网一致）。
+     */
+    private int resolvePerDocLimit(KnowledgeBaseEntity kb) {
+        Integer kbLimit = kb.getMaxHitsPerDocument();
+        return kbLimit != null ? kbLimit : perDocLimitDefault;
     }
 
     private RetrieveResultVO doRetrieve(String query,
@@ -258,9 +276,14 @@ public class RetrieverServiceImpl implements RetrieverService {
         //    词法查询放在检索事务之外：它是独立的普通 SELECT，不该占着检索的短事务。
         Map<Long, Double> alphaByKb = new HashMap<>();
         Map<Long, Map<Long, Double>> lexicalByKb = new HashMap<>();
+        Map<Long, Map<Long, ChunkLexicalMapper.LexicalRow>> lexicalRowsByKb = new HashMap<>();
         int lexicalHitCount = 0;
         // 计数在检索事务的 lambda 里累加 → 必须用可变容器（局部变量不能被 lambda 捕获后改写）
         java.util.concurrent.atomic.AtomicInteger vectorHitCount = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger lexicalOnlyCount =
+                new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger dualHitCount =
+                new java.util.concurrent.atomic.AtomicInteger();
         List<String> terms = lexicalQuery.terms(query);
         for (KnowledgeBaseEntity kb : kbs) {
             double alpha = effectiveAlpha(kb, alphaOverride);
@@ -271,11 +294,14 @@ public class RetrieverServiceImpl implements RetrieverService {
             List<ChunkLexicalMapper.LexicalRow> rows = chunkLexicalMapper.search(
                     kb.getId(), lexicalQuery.escapeAll(terms), LEXICAL_CANDIDATE_LIMIT);
             Map<Long, Double> scores = new HashMap<>();
+            Map<Long, ChunkLexicalMapper.LexicalRow> rowById = new HashMap<>();
             for (ChunkLexicalMapper.LexicalRow row : rows) {
                 // 词法分 = 命中词数 / 检索词总数（与 Java 侧 contains 计数等价，但不用拉正文）
                 scores.put(row.getChunkId(), (double) row.getHitCount() / terms.size());
+                rowById.put(row.getChunkId(), row);
             }
             lexicalByKb.put(kb.getId(), scores);
+            lexicalRowsByKb.put(kb.getId(), rowById);
             lexicalHitCount += rows.size();
         }
 
@@ -302,28 +328,37 @@ public class RetrieverServiceImpl implements RetrieverService {
                         List<HitMerger.ScoredHit> hits = new ArrayList<>();
                         for (KnowledgeBaseEntity kb : space.getValue()) {
                             KbParams kbParams = params.get(kb.getId());
+                            // E2 候选池扩拉：限额要在库内做多样性，向量路按名额扩拉
+                            // （min(topK*4, 50)，minScore 不变），截断交给 HitMerger 的限额
+                            int candidateTopK = kbParams.perDocLimit() > 0
+                                    ? Math.min(kbParams.topK() * 4, 50)
+                                    : kbParams.topK();
                             List<ChunkVectorMapper.HitRow> rows = chunkVectorMapper.search(
-                                    toVectorLiteral(queryVector), List.of(kb.getId()), agentId,
-                                    kbParams.minScore(), kbParams.topK(), key.dim());
+                                    VectorLiteral.of(queryVector), List.of(kb.getId()), agentId,
+                                    kbParams.minScore(), candidateTopK, key.dim());
                             double alpha = alphaByKb.getOrDefault(kb.getId(), 0.0D);
                             Map<Long, Double> vectorScores = new LinkedHashMap<>();
                             for (ChunkVectorMapper.HitRow row : rows) {
                                 vectorScores.put(row.getChunkId(),
                                         1.0D - (row.getDistance() == null ? 1.0D : row.getDistance()));
                             }
-                            // 🔴 词法表要裁到向量候选集内：只出现在词法路的 chunk 进不了输出
-                            //    （没有文档名/页码，构不成 HitVO），留着会参与 min-max 归一化，
-                            //    把真实候选的归一化值压低。
-                            Map<Long, Double> lexicalScores = restrictToVectorCandidates(
-                                    lexicalByKb.get(kb.getId()), vectorScores.keySet());
+                            Map<Long, Double> lexicalScores =
+                                    lexicalByKb.get(kb.getId()) == null
+                                            ? Map.of() : lexicalByKb.get(kb.getId());
                             Map<Long, Double> fused = alpha > 0.0D
                                     ? scoreFusion.fuse(vectorScores, lexicalScores, alpha)
                                     : Map.of();
+                            Map<Long, ChunkLexicalMapper.LexicalRow> lexicalRows =
+                                    lexicalRowsByKb.get(kb.getId());
                             vectorHitCount.addAndGet(rows.size());
                             for (ChunkVectorMapper.HitRow row : rows) {
                                 double score = vectorScores.get(row.getChunkId());
                                 Double fusedScore = fused.isEmpty() ? null : fused.get(row.getChunkId());
-                                Double lexicalScore = alpha > 0.0D ? lexicalScores.get(row.getChunkId()) : null;
+                                Double lexicalScore = alpha > 0.0D
+                                        ? lexicalScores.get(row.getChunkId()) : null;
+                                if (lexicalScore != null) {
+                                    dualHitCount.incrementAndGet();
+                                }
                                 hits.add(new HitMerger.ScoredHit(new HitVO(
                                         Ids.str(row.getChunkId()),
                                         row.getContent(),
@@ -336,6 +371,31 @@ public class RetrieverServiceImpl implements RetrieverService {
                                         score,
                                         fusedScore,
                                         lexicalScore), row.getChunkId()));
+                            }
+                            // 词法扩召回（3.1）：只出现在词法路的 chunk 也构命中项
+                            // （文档名/页码/正文由词法查询 JOIN 回带），向量分按 0 计。
+                            // α=0 时词法路根本不跑，lexicalRows 为 null，这段零执行。
+                            if (lexicalRows != null) {
+                                for (ChunkLexicalMapper.LexicalRow lrow : lexicalRows.values()) {
+                                    if (vectorScores.containsKey(lrow.getChunkId())) {
+                                        continue;
+                                    }
+                                    lexicalOnlyCount.incrementAndGet();
+                                    Double fusedScore = fused.get(lrow.getChunkId());
+                                    hits.add(new HitMerger.ScoredHit(new HitVO(
+                                            Ids.str(lrow.getChunkId()),
+                                            lrow.getContent(),
+                                            Ids.str(lrow.getDocumentId()),
+                                            lrow.getDocumentName(),
+                                            Ids.str(lrow.getKbId()),
+                                            lrow.getKbName(),
+                                            lrow.getPageStart(),
+                                            lrow.getPageEnd(),
+                                            0.0D,
+                                            fusedScore,
+                                            lexicalByKb.get(kb.getId()).get(lrow.getChunkId())),
+                                            lrow.getChunkId()));
+                                }
                             }
                         }
                         // 同一向量空间内余弦分可比，直接降序；
@@ -350,7 +410,15 @@ public class RetrieverServiceImpl implements RetrieverService {
                 });
 
         List<List<HitMerger.ScoredHit>> spaceLists = new ArrayList<>(spaceHits.values());
-        List<HitMerger.ScoredHit> merged = HitMerger.merge(spaceLists, topK);
+        // E2：限额按 kbId 施加（库级 > 全局），0 = 该库不限额；全 0 时输出与旧版逐条一致
+        Map<String, Integer> perDocLimits = new HashMap<>();
+        for (KnowledgeBaseEntity kb : kbs) {
+            KbParams kbParams = params.get(kb.getId());
+            if (kbParams != null && kbParams.perDocLimit() > 0) {
+                perDocLimits.put(Ids.str(kb.getId()), kbParams.perDocLimit());
+            }
+        }
+        List<HitMerger.ScoredHit> merged = HitMerger.merge(spaceLists, topK, perDocLimits);
         List<HitVO> hits = new ArrayList<>(merged.size());
         List<Long> hitChunkIds = new ArrayList<>(merged.size());
         for (HitMerger.ScoredHit item : merged) {
@@ -359,6 +427,16 @@ public class RetrieverServiceImpl implements RetrieverService {
         }
         Float top1Score = hits.isEmpty() ? null : (float) hits.get(0).score();
         long latency = System.currentTimeMillis() - start;
+        if (!perDocLimits.isEmpty()) {
+            log.info("[knowledge] 检索限额 kbId={} candidates={} perDocDropped={} latencyMs={}",
+                    perDocLimits.keySet(), spaceLists.stream().mapToInt(List::size).sum(),
+                    merged.size() - hits.size(), latency);
+        }
+        if (lexicalHitCount > 0) {
+            log.info("[knowledge] 混合检索 lexicalOnly={} vectorOnly={} dual={} lexicalHits={} latencyMs={}",
+                    lexicalOnlyCount.get(), vectorHitCount.get() - dualHitCount.get(),
+                    dualHitCount.get(), lexicalHitCount, latency);
+        }
 
         writeTrace(query, kbIds, topK, minScore, agentId, conversationId, hitChunkIds, top1Score, latency,
                 maxAlpha(alphaByKb.values()), lexicalHitCount, vectorHitCount.get());
@@ -434,8 +512,13 @@ public class RetrieverServiceImpl implements RetrieverService {
     private record EmbedKey(Long modelId, int dim) {
     }
 
-    /** 单库的检索参数：topK + 最小相似度 */
-    private record KbParams(int topK, double minScore) {
+    /**
+     * 单库的检索参数：topK + 最小相似度 + 单文档命中上限。
+     *
+     * <p>perDocLimit：0 = 不限额（回滚开关）；库级 {@code max_hits_per_document} 优先，
+     * 库级未配置时继承全局 {@code per-doc-limit}。
+     */
+    private record KbParams(int topK, double minScore, int perDocLimit) {
     }
 
     private void writeTrace(String query,
@@ -490,18 +573,6 @@ public class RetrieverServiceImpl implements RetrieverService {
                 sb.append(',');
             }
             sb.append(ids.get(i));
-        }
-        return sb.append(']').toString();
-    }
-
-    private String toVectorLiteral(float[] vector) {
-        StringBuilder sb = new StringBuilder(vector.length * 8 + 2);
-        sb.append('[');
-        for (int i = 0; i < vector.length; i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(vector[i]);
         }
         return sb.append(']').toString();
     }
@@ -614,21 +685,6 @@ public class RetrieverServiceImpl implements RetrieverService {
         }
         // α 全为 0 = 纯向量，记 null（与「未配置」同义）
         return max > 0.0D ? max : null;
-    }
-
-    /** 词法表裁到向量候选集内 */
-    private Map<Long, Double> restrictToVectorCandidates(Map<Long, Double> lexical,
-                                                           Set<Long> vectorChunkIds) {
-        if (lexical == null || lexical.isEmpty()) {
-            return Map.of();
-        }
-        Map<Long, Double> restricted = new HashMap<>();
-        for (Map.Entry<Long, Double> entry : lexical.entrySet()) {
-            if (vectorChunkIds.contains(entry.getKey())) {
-                restricted.put(entry.getKey(), entry.getValue());
-            }
-        }
-        return restricted;
     }
 
     private int checkTopK(Integer topK) {

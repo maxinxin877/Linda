@@ -23,12 +23,13 @@ import org.springframework.web.client.RestClientResponseException;
 /**
  * 一期正式实现：直连模型服务商取向量。
  *
- * <p>凭据来自模型管理（基础 D）注入的 {@link EmbeddingCredentialProvider}：
+ * 凭据来自模型管理（基础 D）注入的 {@link EmbeddingCredentialProvider}：
  * 传 modelConfigId，对方返回 (apiKey, baseUrl, modelName)，本类按 OpenAI 兼容协议
  * 直连 —— {@code POST {baseUrl}/embeddings}，{@code Authorization: Bearer {apiKey}}，
  * body {@code {"model": ..., "input": [...]}}，响应 {@code data[].embedding}。
  *
- * <p>职责：分批（默认 32）、指数退避重试（仅可重试类失败）、维度校验（≠ 冻结维度 → 44003）。
+ * 职责：分批（每批不超过 {@link EmbeddingBatchLimit#MAX_INPUTS_PER_REQUEST} 条）、
+ * 指数退避重试（仅可重试类失败）、维度校验（≠ 冻结维度 → 44003）。
  * 日志只记 modelConfigId / 批次数 / 字符数，禁止记向量内容与 Key。
  */
 @Component
@@ -45,6 +46,13 @@ public class DirectEmbedder implements Embedder {
     private final ObjectProvider<EmbeddingCredentialProvider> credentialProvider;
     private final RestClient embeddingRestClient;
 
+    /**
+     * 配置的批大小，只作「想用多大」的意图表达。
+     *
+     * 实际生效值还要再过一道 {@link EmbeddingBatchLimit} 闸门：
+     * 服务商对单次 input 条数有上限（DashScope 是 10 条），超了就是 HTTP 400，
+     * 而 400 不可重试 —— 整批判失败会把整篇文档判成 FAILED。
+     */
     @Value("${minicoze.knowledge.embed-batch-size:32}")
     private int batchSize;
 
@@ -69,7 +77,7 @@ public class DirectEmbedder implements Embedder {
             return List.of();
         }
         EmbeddingCredentialProvider.EmbeddingCredential credential = resolveCredential(modelConfigId);
-        int size = batchSize <= 0 ? 32 : batchSize;
+        int size = EmbeddingBatchLimit.effectiveBatchSize(batchSize);
         List<float[]> result = new ArrayList<>(texts.size());
         for (int from = 0; from < texts.size(); from += size) {
             List<String> batch = texts.subList(from, Math.min(from + size, texts.size()));

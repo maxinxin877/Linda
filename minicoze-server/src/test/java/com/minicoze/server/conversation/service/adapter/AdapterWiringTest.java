@@ -125,11 +125,6 @@ class AdapterWiringTest {
             }
 
             @Override
-            public void deletePlugin(String pluginId) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
             public Map<String, Object> testTool(String pluginId, String toolId,
                     TestToolRequestDTO request) {
                 throw new UnsupportedOperationException();

@@ -4,8 +4,6 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.FieldStrategy;
-import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
@@ -22,13 +20,10 @@ public class AgentVersionEntity {
     private Long modelConfigId;
     private String modelProvider;
     private String modelName;
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private Long visionConfigId;
     private BigDecimal temperature;
     private BigDecimal topP;
     private Integer maxTokens;
     private Integer historyTurns;
-    private Integer toolCallLimit;
     private Long createdBy;
     private LocalDateTime createdAt;
     private LocalDateTime publishedAt;
@@ -51,8 +46,6 @@ public class AgentVersionEntity {
     public void setModelProvider(String modelProvider) { this.modelProvider = modelProvider; }
     public String getModelName() { return modelName; }
     public void setModelName(String modelName) { this.modelName = modelName; }
-    public Long getVisionConfigId() { return visionConfigId; }
-    public void setVisionConfigId(Long visionConfigId) { this.visionConfigId = visionConfigId; }
     public BigDecimal getTemperature() { return temperature; }
     public void setTemperature(BigDecimal temperature) { this.temperature = temperature; }
     public BigDecimal getTopP() { return topP; }
@@ -61,8 +54,6 @@ public class AgentVersionEntity {
     public void setMaxTokens(Integer maxTokens) { this.maxTokens = maxTokens; }
     public Integer getHistoryTurns() { return historyTurns; }
     public void setHistoryTurns(Integer historyTurns) { this.historyTurns = historyTurns; }
-    public Integer getToolCallLimit() { return toolCallLimit; }
-    public void setToolCallLimit(Integer toolCallLimit) { this.toolCallLimit = toolCallLimit; }
     public Long getCreatedBy() { return createdBy; }
     public void setCreatedBy(Long createdBy) { this.createdBy = createdBy; }
     public LocalDateTime getCreatedAt() { return createdAt; }

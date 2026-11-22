@@ -22,6 +22,10 @@ public final class KbConfigValidator {
     public static final double MIN_SCORE_MIN = 0.0D;
     public static final double MIN_SCORE_MAX = 1.0D;
 
+    /** 库级单文档命中上限合法区间（0 = 该库不限额，与现状一致） */
+    public static final int MAX_HITS_PER_DOCUMENT_MIN = 0;
+    public static final int MAX_HITS_PER_DOCUMENT_MAX = 50;
+
     /** 图标类型白名单 */
     public static final Set<String> ICON_TYPES = Set.of("emoji", "image");
 
@@ -62,6 +66,22 @@ public final class KbConfigValidator {
                     "库级分数阈值必须在 " + MIN_SCORE_MIN + ".." + MIN_SCORE_MAX + " 之间，当前值 " + threshold);
         }
         return threshold;
+    }
+
+    /**
+     * 校验库级单文档命中上限。null 直接放过（= 继承全局默认）。
+     * 0 = 该库显式关闭限额；越界 40000。
+     */
+    public static Integer checkMaxHitsPerDocument(Integer value) {
+        if (value == null) {
+            return null;
+        }
+        if (value < MAX_HITS_PER_DOCUMENT_MIN || value > MAX_HITS_PER_DOCUMENT_MAX) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "单文档命中上限必须在 " + MAX_HITS_PER_DOCUMENT_MIN
+                            + ".." + MAX_HITS_PER_DOCUMENT_MAX + " 之间，当前值 " + value);
+        }
+        return value;
     }
 
     /**

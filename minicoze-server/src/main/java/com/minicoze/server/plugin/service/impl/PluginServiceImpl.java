@@ -1,7 +1,6 @@
 package com.minicoze.server.plugin.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -9,7 +8,6 @@ import com.minicoze.server.agent.entity.AgentEntity;
 import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
-import com.minicoze.server.common.support.JsonTruncator;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
 import com.minicoze.server.plugin.dto.CreatePluginToolRequestDTO;
 import com.minicoze.server.plugin.dto.TestToolRequestDTO;
@@ -21,7 +19,6 @@ import com.minicoze.server.plugin.mapper.PluginMapper;
 import com.minicoze.server.plugin.mapper.PluginToolMapper;
 import com.minicoze.server.plugin.service.PluginService;
 import com.minicoze.server.plugin.support.PluginArgsValidator;
-import com.minicoze.server.plugin.support.PluginInvokeRetrier;
 import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
@@ -36,7 +33,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.client.RestTemplate;
 
@@ -81,19 +77,6 @@ public class PluginServiceImpl implements PluginService {
      */
     @Value("${minicoze.internal.token:}")
     private String internalToken;
-
-    /**
-     * 插件调用总尝试次数（含首次），默认 2 表示失败后重试一次。
-     *
-     * 为什么默认只重试一次：工具侧耗时以秒计（天气 ~15s），多试几次会把
-     * 一次对话的总时长拖到分钟级；一次重试已能覆盖绝大多数瞬时抖动。
-     */
-    @Value("${minicoze.plugin.max-attempts:2}")
-    private int pluginMaxAttempts;
-
-    /** 重试退避基数（毫秒），第 n 次重试等待 n 倍，避免立刻重试又撞上同一个故障 */
-    @Value("${minicoze.plugin.retry-backoff-ms:300}")
-    private long pluginRetryBackoffMs;
 
     /**
      * 内置工具白名单，比对的是 {@code plugin_tool.code}（裸 tool.code）。
@@ -165,9 +148,7 @@ public class PluginServiceImpl implements PluginService {
         entity.setCode(request.getCode());
         entity.setDescription(request.getDescription());
         entity.setIcon(request.getIcon());
-        // 'builtin' 只归 V1.5.x 种子脚本写，用户走这里建的一律是 'custom'。
-        // 前端据此区分「内置插件 / 自定义插件」，并只在 custom 上给删除入口。
-        entity.setType("custom");
+        entity.setType("builtin");
         entity.setStatus("active");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
@@ -228,42 +209,6 @@ public class PluginServiceImpl implements PluginService {
     }
 
     @Override
-    @Transactional
-    public void deletePlugin(String pluginId) {
-        PluginEntity plugin = requireNotDeleted(pluginId);
-
-        // 内置插件由 V1.5.x 种子脚本维护、Python 侧有对应实现，
-        // 放开删除等于任何一个登录账号都能砍掉一段平台功能
-        if ("builtin".equals(plugin.getType())) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "内置插件由平台维护，不可删除");
-        }
-
-        long boundAgents = pluginMapper.countAliveAgentBindings(plugin.getId());
-        if (boundAgents > 0) {
-            throw new BusinessException(ErrorCode.RESOURCE_IN_USE,
-                    "该插件已被 " + boundAgents + " 个 Agent 使用，请先在 Agent 编辑页解绑");
-        }
-
-        LocalDateTime now = LocalDateTime.now();
-        // 工具行必须跟着软删：invokeTool 与 getPluginIdByToolCode 是按全局 tool.code 反查的，
-        // 只标 plugin 那一行的话，这些工具照样能被解析到、照样写流水，等于删了个寂寞。
-        int deletedTools = toolMapper.update(null, new LambdaUpdateWrapper<PluginToolEntity>()
-                .eq(PluginToolEntity::getPluginId, plugin.getId())
-                .isNull(PluginToolEntity::getDeletedAt)
-                .set(PluginToolEntity::getDeletedAt, now)
-                .set(PluginToolEntity::getUpdatedAt, now));
-
-        pluginMapper.update(null, new LambdaUpdateWrapper<PluginEntity>()
-                .eq(PluginEntity::getId, plugin.getId())
-                .isNull(PluginEntity::getDeletedAt)
-                .set(PluginEntity::getDeletedAt, now)
-                .set(PluginEntity::getUpdatedAt, now));
-
-        log.info("插件已软删除: pluginId={}, code={}, type={}, 连带工具 {} 条",
-                plugin.getId(), plugin.getCode(), plugin.getType(), deletedTools);
-    }
-
-    @Override
     public Map<String, Object> testTool(String pluginId, String toolId, TestToolRequestDTO request) {
         PluginEntity plugin = getPluginOrThrow(pluginId);
         PluginToolEntity tool = requireTool(pluginId, toolId);
@@ -319,9 +264,7 @@ public class PluginServiceImpl implements PluginService {
         invocation.setToolCallId(toolCallId);
         invocation.setToolCode(toolCode);
         invocation.setStatus("running");
-        // 入参可能是整段上游输出（HTTP 节点、大 JSON），落库前压到 100KB；
-        // 超限时换成截断标记对象，流水详情仍能判断「这份参数不全」
-        invocation.setArgsSummary(JsonTruncator.truncate(args));
+        invocation.setArgsSummary(args);
         invocation.setStartedAt(LocalDateTime.now());
         invocationMapper.insert(invocation);
 
@@ -351,19 +294,8 @@ public class PluginServiceImpl implements PluginService {
             headers.set("X-Service-Token", resolveInternalToken());
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
-            // 只有传输层失败才重试（连不上、读超时、连接重置）；工具返回
-            // success=false 属于业务失败，重试只会把错误放大，这里原样往外抛
-            // invokeUrl 是 final 中转：pythonUrl 在外层被赋过初始值 null，
-            // 不能直接在 lambda 里引用（非 effectively final）
-            final String invokeUrl = pythonUrl;
             @SuppressWarnings("unchecked")
-            Map<String, Object> response = PluginInvokeRetrier.execute(
-                    () -> restTemplate.postForObject(invokeUrl, entity, Map.class),
-                    pluginMaxAttempts,
-                    pluginRetryBackoffMs,
-                    (attempt, attempts, cause, sleepMs) -> log.warn(
-                            "插件调用将重试 toolCode={} attempt={}/{} backoffMs={} reason={}",
-                            toolCode, attempt, attempts, sleepMs, cause.toString()));
+            Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
 
             long duration = System.currentTimeMillis() - startTime;
 
@@ -378,9 +310,7 @@ public class PluginServiceImpl implements PluginService {
 
             invocation.setStatus(succeeded ? "success" : "failed");
             invocation.setDurationMs((int) duration);
-            // 流水里只存摘要：小工具返回整段没问题，但 HTTP 类工具能回几百 KB，
-            // 整段入库会让流水表迅速膨胀；返回值本身仍完整给调用方
-            if (response != null) invocation.setOutputSummary(JsonTruncator.truncate(objectMapper.valueToTree(response)));
+            if (response != null) invocation.setOutputSummary(objectMapper.valueToTree(response));
             if (!succeeded) {
                 String error = (vo == null) ? "Python 返回为空" : String.valueOf(vo.error());
                 invocation.setErrorSummary(safeSubstring(error, 1000));
@@ -678,36 +608,20 @@ public class PluginServiceImpl implements PluginService {
     }
 
     private PluginEntity getPluginOrThrow(String idStr) {
-        PluginEntity entity = pluginMapper.selectById(parsePluginId(idStr));
+        if (idStr == null || idStr.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 不能为空");
+        Long id;
+        try {
+            id = Long.valueOf(idStr);
+        } catch (NumberFormatException e) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 格式非法");
+        }
+        PluginEntity entity = pluginMapper.selectById(id);
         // 归属校验②：已删除/已禁用一律按「不存在」处理，不向调用方区分
         // 「没有这个插件」和「这个插件被平台下线了」，避免探测平台配置状态
         if (entity == null || entity.getDeletedAt() != null || !"active".equals(entity.getStatus())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "插件不存在");
         }
         return entity;
-    }
-
-    /**
-     * 删除专用的取回：只把「查不到」和「已经删过」算不存在。
-     *
-     * 不能复用 getPluginOrThrow：它把已停用也当成不存在，于是停用的自建插件删不掉，
-     * 「停用」就成了单向门，用户只能让自己建的东西一直留在库里。
-     */
-    private PluginEntity requireNotDeleted(String idStr) {
-        PluginEntity entity = pluginMapper.selectById(parsePluginId(idStr));
-        if (entity == null || entity.getDeletedAt() != null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "插件不存在或已删除");
-        }
-        return entity;
-    }
-
-    private Long parsePluginId(String idStr) {
-        if (idStr == null || idStr.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 不能为空");
-        try {
-            return Long.valueOf(idStr);
-        } catch (NumberFormatException e) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 格式非法");
-        }
     }
 
     /**

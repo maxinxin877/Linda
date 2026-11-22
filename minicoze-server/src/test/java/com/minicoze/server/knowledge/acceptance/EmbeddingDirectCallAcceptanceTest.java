@@ -148,7 +148,7 @@ class EmbeddingDirectCallAcceptanceTest extends RagInfraTestBase {
                 }
 
                 @Override
-                public EmbeddingModel requireEmbeddingModel(Long modelConfigId) {
+                public EmbeddingModel requireEmbeddingModel(Long modelConfigId, Long viewerId) {
                     return all.stream()
                             .filter(m -> m.id().equals(modelConfigId))
                             .findFirst()

@@ -55,6 +55,25 @@ class KbConfigValidatorTest {
     }
 
     @Test
+    @DisplayName("单文档命中上限：null 放过、0（关限额）与 50 边界合法")
+    void maxHitsPerDocumentBoundariesValid() {
+        assertThat(KbConfigValidator.checkMaxHitsPerDocument(null)).isNull();
+        assertThat(KbConfigValidator.checkMaxHitsPerDocument(0)).isZero();
+        assertThat(KbConfigValidator.checkMaxHitsPerDocument(50)).isEqualTo(50);
+    }
+
+    @Test
+    @DisplayName("单文档命中上限越界抛 40000")
+    void maxHitsPerDocumentOutOfRangeThrows() {
+        assertThatThrownBy(() -> KbConfigValidator.checkMaxHitsPerDocument(-1))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("命中上限");
+        assertThatThrownBy(() -> KbConfigValidator.checkMaxHitsPerDocument(51))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("命中上限");
+    }
+
+    @Test
     @DisplayName("图标缺省时用默认 emoji")
     void iconDefaults() {
         KbConfigValidator.Icon icon = KbConfigValidator.checkIcon(null, null);

@@ -59,7 +59,6 @@ public class AgentInfoAdapter implements AgentInfoProvider {
                 config.workflows(),
                 config.kbs(),
                 config.plugins(),
-                config.toolCallLimit(),
                 // createdBy 是 agent 表的列，外部 SDK 链路靠它做越权校验。
                 // 它在 VO 里排第 2 位而不是末尾，用的是访问器按名取值，
                 // 所以 A 侧以后改字段顺序也不会串位。
