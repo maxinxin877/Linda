@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CloseOutlined, SendOutlined } from '@ant-design/icons';
 import { AnswerUsageLine } from './AnswerUsageLine';
 import { MarkdownBlock } from './PreviewMarkdown';
@@ -26,9 +26,7 @@ interface AgentPreviewPanelProps {
 /**
  * 预览与调试面板。
  *
- * 设计口径与对话页保持一致（同一套粉色 token、同一种气泡圆角、同一组状态图标），
- * 因为用户在两处做的是同一件事：读 Agent 的回复。差别只在尺寸 ——
- * 这是编辑器右侧的一列，所以字号小一档、留白收紧。
+ * 编辑器右侧的预览列复用对话内容组件，但保留独立的尺寸和滚动边界。
  */
 export default function AgentPreviewPanel({
   agentName,
@@ -46,12 +44,28 @@ export default function AgentPreviewPanel({
   onClose
 }: AgentPreviewPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollPinnedRef = useRef(true);
+  const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
+  const [composerHeight, setComposerHeight] = useState(130);
 
-  // 每次内容变化都贴到底部：调试时最关心的是最新那条回复，不该手动滚
   useEffect(() => {
     const node = scrollRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
+    if (node && scrollPinnedRef.current) node.scrollTop = node.scrollHeight;
   }, [messages, running, error]);
+
+  const updateComposerHeight = (height: number) => {
+    const node = scrollRef.current?.parentElement;
+    const available = node?.clientHeight ?? 0;
+    const maxByPanel = available > 0 ? Math.max(80, available - 220) : 240;
+    setComposerHeight(Math.min(240, maxByPanel, Math.max(80, Math.round(height))));
+  };
+
+  const endResize = (event?: PointerEvent) => {
+    const target = event?.currentTarget as HTMLElement | undefined;
+    if (event && target?.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+    dragRef.current = null;
+    document.body.style.userSelect = '';
+  };
 
   const canSend = saved && input.trim().length > 0 && !running;
 
@@ -89,7 +103,14 @@ export default function AgentPreviewPanel({
         </details>
       )}
 
-      <div className="agent-preview__scroll" ref={scrollRef}>
+      <div
+        className="agent-preview__scroll"
+        ref={scrollRef}
+        onScroll={(event) => {
+          const node = event.currentTarget;
+          scrollPinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+        }}
+      >
         {restoring ? (
           // 明确告诉用户「在找历史」，而不是先闪一下空白再跳出来
           <div className="agent-preview__empty">
@@ -136,7 +157,33 @@ export default function AgentPreviewPanel({
         )}
       </div>
 
-      <div className="agent-preview__composer">
+      <div className={`agent-preview__composer${composerHeight < 100 ? ' is-compact' : ''}`} style={{ height: composerHeight }}>
+        <button
+          type="button"
+          className="agent-preview__resize-handle"
+          role="slider"
+          aria-label="调整消息输入模块高度"
+          aria-valuemin={80}
+          aria-valuemax={240}
+          aria-valuenow={composerHeight}
+          onDoubleClick={() => setComposerHeight(130)}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              event.preventDefault();
+              updateComposerHeight(composerHeight + (event.key === 'ArrowUp' ? 10 : -10));
+            }
+          }}
+          onPointerDown={(event) => {
+            dragRef.current = { startY: event.clientY, startHeight: composerHeight };
+            event.currentTarget.setPointerCapture(event.pointerId);
+            document.body.style.userSelect = 'none';
+          }}
+          onPointerMove={(event) => {
+            if (dragRef.current) updateComposerHeight(dragRef.current.startHeight - (event.clientY - dragRef.current.startY));
+          }}
+          onPointerUp={(event) => endResize(event.nativeEvent)}
+          onPointerCancel={(event) => endResize(event.nativeEvent)}
+        ><span aria-hidden="true" /></button>
         <div className="agent-preview__composer-box">
           <textarea
             className="agent-preview__input"
@@ -147,16 +194,14 @@ export default function AgentPreviewPanel({
             onChange={(event) => onInputChange(event.target.value)}
             onKeyDown={(event) => {
               // Enter 发送、Shift+Enter 换行，与对话页一致
-              if (event.key === 'Enter' && !event.shiftKey) {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 if (canSend) onSend();
               }
             }}
           />
           <div className="agent-preview__composer-foot">
-            <span className="agent-preview__hint">
-              {running ? '生成中，请稍候' : 'Enter 发送 · Shift + Enter 换行'}
-            </span>
+            {composerHeight >= 100 && <span className="agent-preview__hint">{running ? '生成中，请稍候' : 'Enter 发送 · Shift + Enter 换行'}</span>}
             <button
               type="button"
               className="agent-preview__send"

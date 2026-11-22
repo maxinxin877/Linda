@@ -51,6 +51,7 @@ export interface AgentDraft {
   systemPrompt?: string;
   welcomeMessage?: string;
   modelConfigId?: string | null;
+  visionConfigId?: string | null;
   temperature?: number;
   topP?: number;
   maxTokens?: number;
