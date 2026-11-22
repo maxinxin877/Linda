@@ -79,12 +79,13 @@ class AgentInfoAdapterTest {
                 4096,
                 7,
                 // 必须传非 null 的真实值：这条用例号称「全字段逐个断言」，
-                // 之前用不带 toolCallLimit 的构造器把它静默填成 null，
+                // 之前用 14 参旧构造器把 toolCallLimit 静默填成 null，
                 // 于是「适配器忘了透传 toolCallLimit」这种缺陷测不出来。
                 5,
                 List.of(601L, 602L),
                 List.of(701L),
-                List.of(501L));
+                List.of(501L),
+                "2122324529656360962");    // visionConfigId：视觉模型配置
     }
 
     @Test
@@ -108,11 +109,14 @@ class AgentInfoAdapterTest {
         assertEquals(4096, info.maxTokens());
         // ---- 历史轮数：7 轮，不是 14、也不是 null ----
         assertEquals(7, info.historyTurns());
-        // ---- 工具轮数上限 ----
-        // 此前这个字段没有任何断言：适配器里写成 null 也全绿。
-        // 它直接决定 ReAct 会不会被提前掐断，不能靠「非空」草草了事。
+        // ---- 工具轮数上限与视觉配置 ----
+        // 这两个字段此前没有任何断言：AgentInfoAdapter 里写成 null 也全绿。
+        // 工具轮数直接决定 ReAct 会不会被提前掐断，视觉配置决定图片是否被理解，
+        // 两者都不能靠「非空」草草了事，必须断言具体值。
         assertEquals(5, info.toolCallLimit(),
                 "toolCallLimit 没透传：Agent 配的上限会静默退回默认 3 轮");
+        assertEquals("2122324529656360962", info.visionConfigId(),
+                "visionConfigId 没透传：图片永远不会走视觉模型");
         // ---- 三类绑定：顺序与内容都要一致 ----
         assertEquals(List.of(601L, 602L), info.workflows());
         assertEquals(List.of(701L), info.kbs());

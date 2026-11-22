@@ -104,7 +104,10 @@ class ChatControllerStreamTerminalTest {
                 new StubAgentConfigService(), pythonAgentClient,
                 ssePublisher,
                 // 本类测的是终态语义，不涉及压缩：直接传空桩
-                null, compression(), (Executor) Runnable::run);
+                null, compression(),
+                // 也不涉及图片理解：传空桩，describeImages 返回空串
+                (conversationId, visionConfigId, userId, traceId) -> "",
+                (Executor) Runnable::run);
     }
 
     @AfterEach
@@ -348,7 +351,9 @@ class ChatControllerStreamTerminalTest {
             RecordingPythonAgentClient client = new RecordingPythonAgentClient(new ArrayList<>());
             ChatController c = new ChatController(new RecordingChatService(new ArrayList<>()),
                     new StubMessageService(new ArrayList<>()), new StubAgentConfigService(), client,
-                    new RecordingSsePublisher(), null, compression(), (Executor) Runnable::run);
+                    new RecordingSsePublisher(), null, compression(),
+                    (conversationId, visionConfigId, userId, traceId) -> "",
+                    (Executor) Runnable::run);
 
             SseEmitter emitter = c.chat(req());
             switch (which) {
@@ -442,7 +447,9 @@ class ChatControllerStreamTerminalTest {
             events.add("prepare");
             AgentInfo info = toolCallLimit == null ? null : new AgentInfo(
                     1L, null, null, null, null, null, null, null, null,
-                    List.of(), List.of(), List.of(), toolCallLimit, userId);
+                    List.of(), List.of(), List.of(), toolCallLimit,
+                    // 本类不测视觉：visionConfigId 传 null
+                    null, userId);
             return new ChatPrepare(1L, 2L, userId, 11L, 12L, 2, traceId, false,
                     req.content(), "你好", info, 0);
         }

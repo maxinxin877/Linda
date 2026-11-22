@@ -21,6 +21,7 @@ import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.common.model.agent.AgentMetaBundle;
 import com.minicoze.server.conversation.service.AgentConfigService;
 import com.minicoze.server.conversation.service.AgentRunSummary;
+import com.minicoze.server.conversation.service.AttachmentVisionService;
 import com.minicoze.server.conversation.service.ChatPrepare;
 import com.minicoze.server.conversation.service.ChatService;
 import com.minicoze.server.conversation.service.MessageService;
@@ -95,6 +96,9 @@ public class ChatController {
     /** 上下文压缩。失败自动降级为原截断路径，不影响对话 */
     private final ContextCompressionService compressionService;
 
+    /** 图片转文字：主模型多数不吃图，Agent 可单独绑视觉模型 */
+    private final AttachmentVisionService attachmentVisionService;
+
     public ChatController(ChatService chatService,
                           MessageService messageService,
                           AgentConfigService agentConfigService,
@@ -102,6 +106,7 @@ public class ChatController {
                           SseEventPublisher ssePublisher,
                           ConversationMapper conversationMapper,
                           ContextCompressionService compressionService,
+                          AttachmentVisionService attachmentVisionService,
                           @Qualifier(TraceExecutorConfig.STREAM_EXECUTOR_NAME) Executor streamExecutor) {
         this.chatService = chatService;
         this.messageService = messageService;
@@ -109,6 +114,7 @@ public class ChatController {
         this.pythonAgentClient = pythonAgentClient;
         this.conversationMapper = conversationMapper;
         this.compressionService = compressionService;
+        this.attachmentVisionService = attachmentVisionService;
         this.runner = new ChatStreamRunner(pythonAgentClient, ssePublisher, streamExecutor);
     }
 
@@ -179,12 +185,28 @@ public class ChatController {
         // 不会影响本轮对话。
         history = compressIfNeeded(prep, history, port);
 
+        // 图片转文字：必须在**这里**做，而不是 prepare。
+        // 视觉是外部 HTTP（数百毫秒到数秒），prepare 全程持会话行锁，
+        // 放进去会让同一会话的并发请求排队等到超时。
+        // 本方法跑在流式线程里，等网络不占锁。
+        String userContent = prep.userContent();
+        String visionText = attachmentVisionService.describeImages(
+                prep.userMessageId(),
+                prep.agentInfo() == null ? null : prep.agentInfo().visionConfigIdAsLong(),
+                prep.userId(),
+                prep.traceId());
+        if (visionText != null && !visionText.isEmpty()) {
+            // 只拼给模型，不回写 message.content：
+            // 用户在历史里应该看到自己写的原文，而不是带上一大段图片转述。
+            userContent = userContent + visionText;
+        }
+
         return agentConfigService.buildContext(
                 prep.agentInfo(),
                 history,
                 // 用 userContent 不用 firstUserText：后者只有 30 字（标题素材），
                 // 当输入传给模型会静默截断超长提问
-                prep.userContent(),
+                userContent,
                 req.variables(),
                 // 透传给 Python 供知识库检索写 retrieve_trace.conversation_id
                 // （RAG §2.12 双通道：头走 trace_id，body 走 conversation_id）。
