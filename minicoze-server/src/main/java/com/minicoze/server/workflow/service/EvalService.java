@@ -1,0 +1,48 @@
+package com.minicoze.server.workflow.service;
+
+import com.minicoze.server.workflow.dto.CreateEvalCaseRequestDTO;
+import com.minicoze.server.workflow.dto.CreateEvalDatasetRequestDTO;
+import com.minicoze.server.workflow.dto.ImportEvalCasesRequestDTO;
+import com.minicoze.server.workflow.vo.EvalCaseResultVO;
+import com.minicoze.server.workflow.vo.EvalCaseVO;
+import com.minicoze.server.workflow.vo.EvalDatasetVO;
+import com.minicoze.server.workflow.vo.EvalRunVO;
+import java.util.List;
+
+/**
+ * 工作流评测：用例管理 + 批量执行 + 评分报告。
+ *
+ * 定位是「回归工具」而不是「模型评测平台」：它回答的是
+ * 「我改了画布/提示词之后，原来能过的用例还能过吗、多花了多少 token」，
+ * 不做打分模型、不做人工标注、不做 A/B 流量。
+ */
+public interface EvalService {
+
+    EvalDatasetVO createDataset(CreateEvalDatasetRequestDTO request);
+
+    List<EvalDatasetVO> listDatasets(String workflowId);
+
+    void deleteDataset(String datasetId);
+
+    EvalCaseVO createCase(String datasetId, CreateEvalCaseRequestDTO request);
+
+    List<EvalCaseVO> listCases(String datasetId);
+
+    /**
+     * 批量导入，返回成功导入的条数。整批校验失败时不会写入任何一条。
+     */
+    int importCases(String datasetId, ImportEvalCasesRequestDTO request);
+
+    void deleteCase(String datasetId, String caseId);
+
+    /**
+     * 启动批量执行。立即返回 running 状态的批次，前端轮询 {@link #getRun(String)}。
+     *
+     * @param maxFailures 连续失败多少条后中止，null 或 0 表示跑完全部
+     */
+    EvalRunVO startRun(String datasetId, Integer maxFailures);
+
+    EvalRunVO getRun(String evalRunId);
+
+    List<EvalCaseResultVO> listResults(String evalRunId);
+}
