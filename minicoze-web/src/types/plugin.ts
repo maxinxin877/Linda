@@ -11,8 +11,12 @@ export type JsonSchema = Record<string, unknown>;
 /** 工具入参的实际值，形状由该工具的 parameters Schema 决定 */
 export type ToolArgs = Record<string, unknown>;
 
-/** plugin.type 的 CHECK 约束只有这两个值；创建接口不接受该字段，恒为 'builtin' */
-export type PluginType = 'builtin' | 'http';
+/**
+ * plugin.type 的 CHECK 约束（V1.6.10 起三个值）。
+ * builtin 只由 V1.5.x 种子脚本写，用户在页面上新建的走 createPlugin 恒为 'custom'；
+ * 前端按这一列区分「内置 / 自定义」，并且只在 'custom' 上给删除入口。
+ */
+export type PluginType = 'builtin' | 'custom' | 'http';
 
 /** plugin.status 与 plugin_tool.status 的 CHECK 约束 */
 export type PluginStatus = 'active' | 'disabled';
@@ -67,8 +71,11 @@ export interface CreatePluginRequest {
   /** @Size(max = 500) */
   description?: string;
   /**
-   * DTO 上没有 @Size，但 DDL 是 VARCHAR(255)。
-   * 超过 255 不会得到干净的参数错误，会撞数据库列宽变成 500，所以前端必须自己限住。
+   * 前端压缩后的图片本体：256×256 JPEG 的 data URL，做法与个人中心头像一致，
+   * 不走上传接口、不依赖对象存储。
+   * 上限 200000 字符由前端拦（CreatePluginModal 的 ICON_MAX_LENGTH），
+   * 后端 CreatePluginRequestDTO 的 icon 上没有 @Size，拦不住超长串。
+   * 注意 GET /plugins 会把这一列整串带回来，所以图片不能放任变大。
    */
   icon?: string;
 }

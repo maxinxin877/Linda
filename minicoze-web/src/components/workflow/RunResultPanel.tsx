@@ -298,13 +298,13 @@ function statusText(status: string | undefined): string {
     case "pending":
       return "等待执行";
     case "running":
-      return "运行中";
+      return "工作流运行中";
     case "success":
     case "succeeded":
-      return "运行成功";
+      return "工作流运行成功";
     case "failed":
     case "error":
-      return "运行失败";
+      return "执行失败";
     case "skipped":
       return "未执行";
     default:

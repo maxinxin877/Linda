@@ -27,7 +27,7 @@ public class PluginEntity {
     /** 图标 URL */
     private String icon;
 
-    /** 类型：builtin / http */
+    /** 类型：builtin（种子脚本维护，不可删）/ custom（用户自建，可删）/ http */
     private String type;
 
     /** 状态：active / disabled */

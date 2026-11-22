@@ -161,7 +161,8 @@ public class ChatController {
                 new ChatStreamRunner.StartFrame(prep.conversationId(), prep.userMessageId(),
                         prep.assistantMessageId(), prep.assistantSeq()),
                 () -> buildRuntimeContext(prep, req, port),
-                port);
+                port,
+                prep.agentInfo() == null ? null : prep.agentInfo().toolCallLimit());
     }
 
     /** 组装 Python 侧上下文。在主循环线程执行（含查历史）。 */

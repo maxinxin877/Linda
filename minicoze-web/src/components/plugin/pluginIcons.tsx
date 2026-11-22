@@ -1,9 +1,10 @@
 // minicoze-web/src/components/plugin/pluginIcons.tsx
 //
 // 按插件的 code / 名称推一个语义图标。
-// 后端 plugin.icon 是「图标 URL」列，本机库里 11 条插件该列全是空串，
+// 后端 plugin.icon 存的是前端压缩后的 base64 图片（和个人中心头像同一套做法），
+// 有值时调用方直接喂给 Avatar 的 src 即可；内置那批插件这一列是空串，
 // 直接喂给 Avatar 会让每张卡片都退化成同一个方格子 —— 这里补的就是这一层。
-// 自建插件的 code 和名称由用户输入，规则不能只覆盖现有 11 条，所以除精确映射外还有关键词扫描。
+// 自建插件的 code 和名称由用户输入，规则不能只覆盖现有这几条，所以除精确映射外还有关键词扫描。
 import type { ReactNode } from 'react';
 import {
   ApiOutlined,

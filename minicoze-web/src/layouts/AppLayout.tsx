@@ -20,6 +20,7 @@ import {
   SettingOutlined,
   LogoutOutlined,
   KeyOutlined,
+  NodeIndexOutlined,
 } from '@ant-design/icons';
 import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { setModalApi } from '@/utils/confirm';
@@ -102,6 +103,11 @@ function AppLayout() {
         key: '/app/chat',
         icon: <MessageOutlined />,
         label: <Link to="/app/chat">对话</Link>,
+      },
+      {
+        key: '/app/traces',
+        icon: <NodeIndexOutlined />,
+        label: <Link to="/app/traces">链路追踪</Link>,
       },
       {
         key: '/app/agents',
@@ -492,7 +498,7 @@ function AppLayout() {
         {/* 页面内容 */}
         <Content
           // 对话页要让内容区铺满（它自己管滚动与背景），
-          // 其他页面保留 20px 卡片式留白
+          // 其他页面保留 20px 卡片式留白；Agent 编辑页需要整幅铺开
           className={
             location.pathname.startsWith('/app/agents/')
               ? 'app-content-agent-edit'

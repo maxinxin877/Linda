@@ -49,8 +49,13 @@ class WorkflowMetaProjectionTest {
     private static WorkflowServiceImpl serviceReturning(WorkflowEntity... entities) {
         WorkflowMapper mapper = mock(WorkflowMapper.class);
         when(mapper.selectList(any())).thenReturn(List.of(entities));
+        // 没有发布版本的场景：版本表查回空列表，元数据回落到 workflow.input_schema。
+        // 发布过版本时 schema 取版本快照，那条路径由 WorkflowPublishServiceTest 覆盖。
+        com.minicoze.server.workflow.mapper.WorkflowVersionMapper versionMapper =
+                mock(com.minicoze.server.workflow.mapper.WorkflowVersionMapper.class);
+        when(versionMapper.selectList(any())).thenReturn(List.of());
         // 只测元数据投影，运行链路（engine / runMapper）用不到，传 null
-        return new WorkflowServiceImpl(mapper, null, null, MAPPER, null, null);
+        return new WorkflowServiceImpl(mapper, null, null, versionMapper, MAPPER, null, null);
     }
 
     @Test

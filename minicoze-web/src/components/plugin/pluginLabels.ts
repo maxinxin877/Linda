@@ -4,6 +4,7 @@ import type { JsonSchema, PluginStatus, PluginType } from '../../types/plugin';
 /** 列表卡片、详情页、新建弹窗共用一份，避免同一枚举在不同页面显示成不同中文 */
 export const TYPE_LABEL: Record<PluginType, string> = {
   builtin: '内置',
+  custom: '自定义',
   http: 'HTTP'
 };
 

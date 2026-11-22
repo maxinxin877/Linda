@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.support.JsonTruncator;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
@@ -14,16 +15,20 @@ import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
 import com.minicoze.server.workflow.entity.WorkflowEntity;
 import com.minicoze.server.workflow.entity.WorkflowRunEntity;
 import com.minicoze.server.workflow.entity.WorkflowRunNodeEntity;
+import com.minicoze.server.workflow.entity.WorkflowVersionEntity;
 import com.minicoze.server.workflow.mapper.WorkflowMapper;
 import com.minicoze.server.workflow.mapper.WorkflowRunMapper;
 import com.minicoze.server.workflow.mapper.WorkflowRunNodeMapper;
+import com.minicoze.server.workflow.mapper.WorkflowVersionMapper;
 import com.minicoze.server.workflow.service.WorkflowService;
 import com.minicoze.server.workflow.service.engine.VariableResolver;
 import com.minicoze.server.workflow.service.engine.WorkflowEngine;
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
+import com.minicoze.server.workflow.vo.WorkflowVersionVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -40,16 +45,19 @@ public class WorkflowServiceImpl implements WorkflowService {
     private final WorkflowMapper workflowMapper;
     private final WorkflowRunMapper workflowRunMapper;
     private final WorkflowRunNodeMapper workflowRunNodeMapper;
+    private final WorkflowVersionMapper workflowVersionMapper;
     private final ObjectMapper objectMapper;
     private final WorkflowEngine workflowEngine;
     private final ThreadPoolTaskExecutor workflowExecutor;
 
     public WorkflowServiceImpl(WorkflowMapper workflowMapper, WorkflowRunMapper workflowRunMapper,
-            WorkflowRunNodeMapper workflowRunNodeMapper, ObjectMapper objectMapper, WorkflowEngine workflowEngine,
+            WorkflowRunNodeMapper workflowRunNodeMapper, WorkflowVersionMapper workflowVersionMapper,
+            ObjectMapper objectMapper, WorkflowEngine workflowEngine,
             @Qualifier(WorkflowExecutorConfig.WORKFLOW_EXECUTOR) ThreadPoolTaskExecutor workflowExecutor) {
         this.workflowMapper = workflowMapper;
         this.workflowRunMapper = workflowRunMapper;
         this.workflowRunNodeMapper = workflowRunNodeMapper;
+        this.workflowVersionMapper = workflowVersionMapper;
         this.objectMapper = objectMapper;
         this.workflowEngine = workflowEngine;
         this.workflowExecutor = workflowExecutor;
@@ -143,7 +151,8 @@ public class WorkflowServiceImpl implements WorkflowService {
     @Override
     public Map<String,Object> runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId) {
         WorkflowEntity workflow = getEntityOrThrow(workflowId);
-        CanvasGraphDTO graph = parseGraph(workflow);
+        ResolvedGraph resolved = resolveGraphForRun(workflow, agentId);
+        CanvasGraphDTO graph = resolved.graph();
         WorkflowRunEntity runEntity = createRun(workflow, inputParams, traceId, toolCallId);
 
         try {
@@ -151,6 +160,7 @@ public class WorkflowServiceImpl implements WorkflowService {
             finishRun(runEntity, "success", result, null);
             Map<String, Object> data = buildRunData(runEntity, result, graph);
             data.put("success", true);
+            putDefinitionVersion(data, resolved);
             return data;
         } catch (BusinessException e) {
             // 失败也要把统计带回去：前端要展示失败节点、耗时与已产生的 token，
@@ -160,6 +170,7 @@ public class WorkflowServiceImpl implements WorkflowService {
             data.put("success", false);
             data.put("errorCode", e.getCode());
             data.put("errorMessage", truncateMsg(e.getMessage()));
+            putDefinitionVersion(data, resolved);
             return data;
         } catch (Exception e) {
             finishRun(runEntity, "failed", null, e.getMessage());
@@ -167,6 +178,7 @@ public class WorkflowServiceImpl implements WorkflowService {
             data.put("success", false);
             data.put("errorCode", ErrorCode.INTERNAL_ERROR.getCode());
             data.put("errorMessage", "工作流执行失败: " + truncateMsg(e.getMessage()));
+            putDefinitionVersion(data, resolved);
             return data;
         }
     }
@@ -183,7 +195,8 @@ public class WorkflowServiceImpl implements WorkflowService {
     @Override
     public Map<String,Object> startWorkflowRunAsync(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId) {
         WorkflowEntity workflow = getEntityOrThrow(workflowId);
-        CanvasGraphDTO graph = parseGraph(workflow);
+        ResolvedGraph resolved = resolveGraphForRun(workflow, agentId);
+        CanvasGraphDTO graph = resolved.graph();
         WorkflowRunEntity runEntity = createRun(workflow, inputParams, traceId, toolCallId);
         final Long runId = runEntity.getId();
 
@@ -207,6 +220,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         data.put("runId", runId);
         data.put("status", "running");
         data.put("async", true);
+        putDefinitionVersion(data, resolved);
         return data;
     }
 
@@ -234,8 +248,22 @@ public class WorkflowServiceImpl implements WorkflowService {
     // ==================== 运行记录的公共组装 ====================
 
     private CanvasGraphDTO parseGraph(WorkflowEntity workflow) {
+        return parseGraph(workflow.getDefinition());
+    }
+
+    /**
+     * 解析任意一份画布 JSON。
+     *
+     * 单独抽出来的原因：跑草稿时走 workflow.definition，跑线上时走
+     * workflow_version.definition，两条来源必须是同一套解析逻辑，
+     * 否则「草稿能跑、发布版跑不了」这种问题会极难复现。
+     */
+    private CanvasGraphDTO parseGraph(JsonNode definition) {
+        if (definition == null || definition.isNull()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "画布为空");
+        }
         try {
-            return objectMapper.treeToValue(workflow.getDefinition(), CanvasGraphDTO.class);
+            return objectMapper.treeToValue(definition, CanvasGraphDTO.class);
         } catch (Exception e) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "画布 JSON 格式错误");
         }
@@ -256,7 +284,9 @@ public class WorkflowServiceImpl implements WorkflowService {
     private void finishRun(WorkflowRunEntity runEntity, String status, JsonNode result, String errorMessage) {
         runEntity.setStatus(status);
         if (result != null) {
-            runEntity.setOutput(result);
+            // 落库的最终输出同样压到 100KB：响应体用的是本方法入参 result（未截断），
+            // 只有库里的历史记录受限，演示时看到的仍是完整回答
+            runEntity.setOutput(JsonTruncator.truncate(result));
         }
         if (errorMessage != null) {
             runEntity.setErrorMessage(truncateMsg(errorMessage));
@@ -416,9 +446,90 @@ public class WorkflowServiceImpl implements WorkflowService {
                         .isNull(WorkflowEntity::getDeletedAt)
         );
 
+        Map<Long, JsonNode> publishedSchemas = latestPublishedSchemas(
+                workflows.stream().map(WorkflowEntity::getId).collect(Collectors.toList()));
+
         return workflows.stream()
-                .map(this::toAgentMetaMap)
+                .map(w -> toAgentMetaMap(w, publishedSchemas.get(w.getId())))
                 .collect(Collectors.toList());
+    }
+
+    // ==================== 发布与版本 ====================
+
+    @Override
+    public WorkflowVersionVO publishWorkflow(String workflowId, JsonNode definitionOverride, String note) {
+        WorkflowEntity workflow = getEntityOrThrow(workflowId);
+
+        JsonNode definition = definitionOverride != null && !definitionOverride.isNull()
+                ? definitionOverride
+                : workflow.getDefinition();
+        if (definition == null || definition.isNull()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "画布为空，无法发布");
+        }
+        // 发布是「对外承诺」的最后一道关：引用不存在的节点这种脏画布不能上线
+        validateDefinitionReferences(definition);
+        JsonNode inputSchema = resolveInputSchema(null, definition);
+
+        int nextVersionNo = latestVersionNo(workflow.getId()) + 1;
+        WorkflowVersionEntity version = new WorkflowVersionEntity();
+        version.setWorkflowId(workflow.getId());
+        version.setVersionNo(nextVersionNo);
+        version.setDefinition(definition);
+        version.setInputSchema(inputSchema);
+        version.setPublishNote(note);
+        version.setPublishedBy(CurrentUserHolder.requireUserId());
+        version.setPublishedAt(LocalDateTime.now());
+        try {
+            workflowVersionMapper.insert(version);
+        } catch (DuplicateKeyException e) {
+            // 两个人同时点发布：唯一索引挡住同号，第二个请求必须看到明确提示，
+            // 不能两个都返回成功（否则版本列表里会出现两条同号记录）
+            throw new BusinessException(ErrorCode.DUPLICATE_SUBMIT, "该工作流刚被发布过，请刷新后重试");
+        }
+
+        // 发布即上线：Agent 侧只认 status=active，不同步会出现「发布了但 Agent 看不到」
+        workflow.setStatus("active");
+        workflow.setUpdatedAt(LocalDateTime.now());
+        workflowMapper.updateById(workflow);
+
+        log.info("工作流发布成功 workflowId={} versionNo={} publishedBy={}",
+                workflow.getId(), nextVersionNo, version.getPublishedBy());
+        return toVersionVO(version, definition);
+    }
+
+    @Override
+    public List<WorkflowVersionVO> listWorkflowVersions(String workflowId) {
+        WorkflowEntity workflow = getEntityOrThrow(workflowId);
+        List<WorkflowVersionEntity> versions = workflowVersionMapper.selectList(
+                new LambdaQueryWrapper<WorkflowVersionEntity>()
+                        .eq(WorkflowVersionEntity::getWorkflowId, workflow.getId())
+                        .orderByDesc(WorkflowVersionEntity::getVersionNo));
+        return versions.stream()
+                .map(v -> toVersionVO(v, v.getDefinition()))
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public Map<String, Object> getWorkflowVersion(String workflowId, Integer versionNo) {
+        WorkflowEntity workflow = getEntityOrThrow(workflowId);
+        if (versionNo == null || versionNo < 1) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "版本号必须是正整数");
+        }
+        WorkflowVersionEntity version = workflowVersionMapper.selectOne(
+                new LambdaQueryWrapper<WorkflowVersionEntity>()
+                        .eq(WorkflowVersionEntity::getWorkflowId, workflow.getId())
+                        .eq(WorkflowVersionEntity::getVersionNo, versionNo));
+        if (version == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "该工作流没有第 " + versionNo + " 版");
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("versionNo", version.getVersionNo());
+        data.put("publishNote", version.getPublishNote());
+        data.put("publishedBy", version.getPublishedBy() == null ? null : String.valueOf(version.getPublishedBy()));
+        data.put("publishedAt", version.getPublishedAt());
+        data.put("inputSchema", version.getInputSchema());
+        data.put("definition", version.getDefinition());
+        return data;
     }
 
     // ==================== 私有工具方法 ====================
@@ -431,17 +542,101 @@ public class WorkflowServiceImpl implements WorkflowService {
         return msg.length() > 1000 ? msg.substring(0, 1000) : msg;
     }
 
+    /** 本次执行实际用的画布来源。versionNo 为 null 表示按草稿执行。 */
+    private record ResolvedGraph(CanvasGraphDTO graph, Integer versionNo) {}
+
+    /**
+     * 决定这次跑哪份画布。
+     *
+     * <p>规则：带 agentId 的调用来自 Agent，属于用户画布之外的线上链路，一律跑最后一次发布；
+     * 不带 agentId 的是编辑器里的「运行」按钮，must 跑草稿 —— 否则改一半的画布没法调试，
+     * 而且「运行」看到的结果会和画布上画的不是一回事，排查起来只会更乱。
+     *
+     * <p>没有发布过时降级为草稿并打 warn：宁可让演示/联调能跑，也不要 Agent 直接报错，
+     * 但日志必须留痕，因为这种执行的版本不可复现。
+     */
+    private ResolvedGraph resolveGraphForRun(WorkflowEntity workflow, String agentId) {
+        if (agentId == null || agentId.isBlank()) {
+            return new ResolvedGraph(parseGraph(workflow.getDefinition()), null);
+        }
+        WorkflowVersionEntity published = latestVersion(workflow.getId());
+        if (published == null) {
+            log.warn("工作流 {} 尚未发布，Agent 调用降级为草稿执行，版本不可复现", workflow.getId());
+            return new ResolvedGraph(parseGraph(workflow.getDefinition()), null);
+        }
+        return new ResolvedGraph(parseGraph(published.getDefinition()), published.getVersionNo());
+    }
+
+    private void putDefinitionVersion(Map<String, Object> data, ResolvedGraph resolved) {
+        data.put("definitionVersion", resolved.versionNo());
+    }
+
+    private WorkflowVersionEntity latestVersion(Long workflowId) {
+        return workflowVersionMapper.selectOne(new LambdaQueryWrapper<WorkflowVersionEntity>()
+                .eq(WorkflowVersionEntity::getWorkflowId, workflowId)
+                .orderByDesc(WorkflowVersionEntity::getVersionNo)
+                .last("LIMIT 1"));
+    }
+
+    private int latestVersionNo(Long workflowId) {
+        WorkflowVersionEntity latest = latestVersion(workflowId);
+        return latest == null || latest.getVersionNo() == null ? 0 : latest.getVersionNo();
+    }
+
+    private WorkflowVersionVO toVersionVO(WorkflowVersionEntity version, JsonNode definition) {
+        int nodeCount = 0;
+        if (definition != null) {
+            JsonNode nodes = definition.get("nodes");
+            if (nodes != null && nodes.isArray()) {
+                nodeCount = nodes.size();
+            }
+        }
+        return new WorkflowVersionVO(
+                version.getId(),
+                version.getVersionNo(),
+                version.getPublishNote(),
+                version.getPublishedBy(),
+                version.getPublishedAt(),
+                nodeCount);
+    }
+
     /**
      * 🔴 统一组装给核心 E 的 Map
+     *
+     * <p>入参说明优先取「已发布版本」的 schema：草稿里改了 start 的入参但还没发布，
+     * 提前透出会让模型按错的 schema 传参，等到运行时才报「缺少必填入参」，很难查。
      */
-    private Map<String, Object> toAgentMetaMap(WorkflowEntity w) {
+    private Map<String, Object> toAgentMetaMap(WorkflowEntity w, JsonNode publishedSchema) {
         Map<String, Object> map = new HashMap<>();
         map.put("id", String.valueOf(w.getId()));
         map.put("code", w.getCode());
         map.put("name", w.getName());
         map.put("description", w.getDescription() != null ? w.getDescription() : "");
-        map.put("inputSchema", w.getInputSchema());
+        map.put("inputSchema", publishedSchema != null ? publishedSchema : w.getInputSchema());
         return map;
+    }
+
+    /**
+     * 批量取各工作流最新发布版本的入参 schema。
+     *
+     * <p>一次查询按 workflow_id IN (...) 取回全部版本再在内存里取每个工作流的最大版本号，
+     * 而不是每个工作流单独查一次：Agent 工具列表动辄十几个工作流，
+     * 循环查库是典型的 N+1。
+     */
+    private Map<Long, JsonNode> latestPublishedSchemas(List<Long> workflowIds) {
+        if (workflowIds == null || workflowIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<WorkflowVersionEntity> versions = workflowVersionMapper.selectList(
+                new LambdaQueryWrapper<WorkflowVersionEntity>()
+                        .in(WorkflowVersionEntity::getWorkflowId, workflowIds)
+                        .orderByDesc(WorkflowVersionEntity::getVersionNo));
+        Map<Long, JsonNode> schemas = new HashMap<>();
+        for (WorkflowVersionEntity version : versions) {
+            // 结果已按 versionNo 倒序，首次出现的即最新版
+            schemas.putIfAbsent(version.getWorkflowId(), version.getInputSchema());
+        }
+        return schemas;
     }
 
     /**
