@@ -110,7 +110,11 @@ public class PluginServiceImpl implements PluginService {
         this.objectMapper = objectMapper;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(3000);
-        factory.setReadTimeout(10000);      // 工具调用不该等太久
+        // 读超时必须比 Python 侧最慢的工具更长，否则会「Java 先放弃、Python 还在跑」：
+        // 天气工具是 15s（plugin_tools.py），原来这里只有 10s，慢一点的天气请求
+        // 必然被本端掐断，流水落 failed 而工具其实成功了，事后对不上账。
+        // 取 20s = Python 侧最长 15s + 5s 网络/序列化余量。
+        factory.setReadTimeout(20000);
         this.restTemplate = new RestTemplate(factory);
     }
 
