@@ -117,6 +117,7 @@ interface DocItem {
   totalChars?: number | null;
   /** 切片配置快照：这份文档当时是按什么切的 */
   chunkConfig?: ChunkConfigValue | null;
+  parseConfig?: ParseConfigValue | null;
   createdAt: string;
   updatedAt?: string | null;
 }
@@ -189,13 +190,37 @@ function formatDate(iso?: string | null) {
   return iso.replace('T', ' ').slice(0, 16);
 }
 
-function failedDocumentHint(stage?: string | null): string {
+function failedDocumentHint(stage?: string | null, reason?: string | null): string {
+  const detail = reason?.toLowerCase() ?? '';
+  if (/无可提取|无可索引|解析结果为空|未提取|no text|empty text/.test(detail)) {
+    return '未提取到文本。扫描版 PDF 请先转为可选中文本的文件，再上传重试。';
+  }
+  if (/40401|模型.*(不存在|停用|不可用)|model.*(not found|disabled)|api.?key|unauthorized|401|quota|余额|额度/.test(detail)) {
+    return '模型配置或额度不可用，请到模型管理核查配置与额度，再手动重试。';
+  }
+  if (stage?.toUpperCase() === 'PARSING'
+    && /fileurl|oss|accessdenied|403|文件.*(读取|下载|访问)|fetch.*file/.test(detail)) {
+    return '原文件无法读取，请检查文件来源和访问权限；原文件失效时请重新上传。';
+  }
+  if (/timeout|timed out|超时|429|502|503|限流|temporar/.test(detail)) {
+    return '上游服务暂时未完成处理，请稍后手动重试；若持续失败，请检查服务状态。';
+  }
   switch (stage?.toUpperCase()) {
     case 'PARSING': return '读取或解析文件失败，请检查文件是否可访问、格式是否正确后重试。';
     case 'CHUNKING': return '切分文档失败，请检查切分参数和文档内容后重试。';
     case 'EMBEDDING': return '向量化失败，请检查模型配置和服务状态后重试。';
     default: return '处理失败，请检查文件与模型配置后重试。';
   }
+}
+
+function reindexIssueHint(issue: ReindexResult['issues'][number]): string {
+  // 业务码对应的是可执行动作，不能被通用的“处理失败”覆盖。
+  if (issue.code === 44002) return '需要确认覆盖已就绪文档的现有切片后重试。';
+  if (issue.code === 44003) {
+    return '向量维度与索引配置不匹配，请检查模型维度后再重建。';
+  }
+  if (issue.code === 44018) return failedDocumentHint('PARSING', '未提取到文本');
+  return issue.reason || '处理失败，请检查文档与模型配置后重试。';
 }
 
 function KnowledgeDetailPage() {
@@ -263,6 +288,8 @@ function KnowledgeDetailPage() {
   const [reindexError, setReindexError] = useState<string | null>(null);
   const reindexRequestRef = useRef(0);
   const [progressMap, setProgressMap] = useState<Record<string, IndexStatus>>({});
+  const [pollWarning, setPollWarning] = useState(false);
+  const [pollRefresh, setPollRefresh] = useState(0);
   const [expandedRowKeys, setExpandedRowKeys] = useState<React.Key[]>([]);
   const [selectedDocIds, setSelectedDocIds] = useState<React.Key[]>([]);
 
@@ -307,6 +334,7 @@ function KnowledgeDetailPage() {
       const error = infoResult.reason;
       if (error instanceof ApiError && error.code === 44001) {
         const kind = await classifyUnavailableKb(id);
+        if (requestId !== fetchRequestRef.current) return;
         console.warn(`知识库不可读（${kind}）`, error.message);
         setKbUnavailable(kind);
         setKbInfo(null);
@@ -391,7 +419,24 @@ function KnowledgeDetailPage() {
 
   useEffect(() => {
     void fetchData();
+    return () => { fetchRequestRef.current += 1; };
   }, [fetchData]);
+
+  useEffect(() => {
+    setProgressMap({});
+    setPreviewTarget(null);
+    setPreviewResult(null);
+    setPreviewLoading(false);
+    setReindexMode(null);
+    setReindexRunning(false);
+    setReindexResult(null);
+    setReindexError(null);
+    setSelectedDocIds([]);
+    return () => {
+      previewRequestRef.current += 1;
+      reindexRequestRef.current += 1;
+    };
+  }, [id]);
 
   // 搜索词防抖：停手 350ms 才发请求
   useEffect(() => {
@@ -405,54 +450,85 @@ function KnowledgeDetailPage() {
   }, [statusFilter, keywordQuery, docPageSize]);
 
   const processingIds = useMemo(
-    () => data.filter((d) => PROCESSING_STATES.includes(d.status)).map((d) => d.docId),
-    [data]
+    () => data.filter((d) => d.kbId === id && PROCESSING_STATES.includes(d.status)).map((d) => d.docId),
+    [data, id]
   );
   const processingKey = processingIds.join(',');
 
   useEffect(() => {
-    if (!processingKey) return;
-    const ids = processingKey.split(',');
+    if ((!processingKey && !reindexRunning) || !id || kbUnavailable) {
+      setPollWarning(false);
+      return;
+    }
+    const pending = new Set(processingKey ? processingKey.split(',') : []);
     let cancelled = false;
+    let inFlight = false;
+    let failures = 0;
+    let timer: number | undefined;
+    const controller = new AbortController();
 
     const tick = async () => {
-      const results = await Promise.all(
-        ids.map((docId) =>
-          http.get<IndexStatus>(`/documents/${docId}/index-status`).catch(() => null)
-        )
-      );
-      if (cancelled) return;
-
+      if (cancelled || inFlight || document.hidden) return;
+      window.clearTimeout(timer);
+      inFlight = true;
+      const ids = [...pending];
       const patch: Record<string, IndexStatus> = {};
-      results.forEach((r, i) => {
-        if (r) patch[ids[i]] = r;
-      });
+      let failed = false;
+      let nextIndex = 0;
+      // 每轮最多四路查询；大量文档也不向后端瞬时发出一整页请求。
+      const worker = async () => {
+        while (nextIndex < ids.length && !cancelled && !document.hidden) {
+          const docId = ids[nextIndex++];
+          try {
+            patch[docId] = await http.get<IndexStatus>(`/documents/${docId}/index-status`, {
+              silent: true, signal: controller.signal,
+            });
+          } catch {
+            failed = true;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(ids.length, 4) }, worker));
+      if (reindexRunning && !cancelled && !document.hidden) {
+        try {
+          const stats = await http.get<KbStats>(`/knowledge-bases/${id}/stats`, {
+            silent: true, signal: controller.signal,
+          });
+          if (!cancelled) setKbStats(stats);
+        } catch {
+          failed = true;
+        }
+      }
+      inFlight = false;
+      if (cancelled) return;
       setProgressMap((prev) => ({ ...prev, ...patch }));
-
-      const allDone = results.every(
-        (r) => r && (r.status === 'READY' || r.status === 'FAILED')
-      );
-      if (allDone) void fetchData();
+      const completed = Object.values(patch).filter((r) => r.status === 'READY' || r.status === 'FAILED');
+      completed.forEach((r) => pending.delete(r.docId));
+      setData((prev) => prev.map((doc) => patch[doc.docId]
+        ? { ...doc, status: patch[doc.docId].status as DocItem['status'],
+            failedReason: patch[doc.docId].failedReason, errorStage: patch[doc.docId].errorStage }
+        : doc));
+      setPollWarning(failed);
+      failures = failed ? failures + 1 : 0;
+      if (completed.length > 0) void fetchData();
+      if (!document.hidden && (pending.size > 0 || reindexRunning)) {
+        timer = window.setTimeout(() => void tick(), Math.min(3000 * 2 ** failures, 30000));
+      }
     };
 
+    const onVisibilityChange = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden) void tick();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     void tick();
-    const timer = window.setInterval(() => void tick(), 3000);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [processingKey, fetchData]);
-
-  useEffect(() => {
-    if (!reindexRunning || !id) return;
-    // 同步请求仍可能在执行；轮询只刷新库级计数，不反推“已经完成”。
-    const timer = window.setInterval(() => {
-      void http.get<KbStats>(`/knowledge-bases/${id}/stats`, { silent: true })
-        .then(setKbStats)
-        .catch(() => undefined);
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [reindexRunning, id]);
+  }, [processingKey, fetchData, reindexRunning, id, kbUnavailable, pollRefresh]);
 
   const readyCount = kbStats?.readyDocs ?? data.filter((d) => d.status === 'READY').length;
   const failedCount = kbStats?.failedDocs ?? data.filter((d) => d.status === 'FAILED').length;
@@ -823,7 +899,8 @@ function KnowledgeDetailPage() {
         ? '文件超过 20 MB，无法在线预览，请下载查看。'
         : code === 44001 || code === 40400
           ? '文档不可访问，可能已被删除或不属于当前知识库。'
-          : '预览失败，请检查文件或配置后重试。');
+          : code === 44018 ? failedDocumentHint('PARSING', '未提取到文本')
+            : failedDocumentHint('PARSING', error instanceof Error ? error.message : null));
     } finally {
       if (requestId === previewRequestRef.current) setPreviewLoading(false);
     }
@@ -882,7 +959,7 @@ function KnowledgeDetailPage() {
         ? '知识库不可访问，请刷新页面核查状态。'
         : code != null
           ? `重建请求被服务端拒绝（错误码 ${code}），请检查配置后重试。`
-          : '请求未返回结果，重建可能仍在执行。请核查文档和向量状态后再决定是否重试。');
+          : '未收到最终结果，重建可能仍在执行。请刷新核对文档与向量状态，避免立即重复提交；当前无法恢复准确的任务进度。');
       void fetchData();
     } finally {
       if (requestId === reindexRequestRef.current) setReindexRunning(false);
@@ -937,19 +1014,19 @@ function KnowledgeDetailPage() {
           if (record.status === 'EMBEDDING') {
             const done = prog?.embeddedChunks ?? 0;
             const all = prog?.totalChunks ?? 0;
-            const pct = all > 0 ? Math.round((done / all) * 100) : 0;
+            const pct = all > 0 ? Math.min(100, Math.max(0, Math.round((done / all) * 100))) : 0;
             return (
               <div style={{ minWidth: 100 }}>
                 <Tag color={st.color} bordered={false}>{st.label}</Tag>
-                <Progress
+                {all > 0 && <Progress
                   percent={pct}
                   size="small"
                   showInfo={false}
                   strokeColor={token.colorPrimary}
                   style={{ margin: '2px 0' }}
-                />
+                />}
                 <Text type="secondary" style={{ fontSize: 11 }}>
-                  {done}/{all || '?'} 切片
+                  {all > 0 ? `${done}/${all} 切片` : '正在向量化，等待进度更新'}
                 </Text>
               </div>
             );
@@ -978,7 +1055,7 @@ function KnowledgeDetailPage() {
         render: (_reason: string | null, record) =>
           record.status === 'FAILED' ? (
             <Tooltip title={record.failedReason || record.errorStage || '暂无详细原因'}>
-              <Text type="danger">{failedDocumentHint(record.errorStage)}</Text>
+              <Text type="danger">{failedDocumentHint(record.errorStage, record.failedReason)}</Text>
             </Tooltip>
           ) : '-',
       });
@@ -1398,14 +1475,14 @@ function KnowledgeDetailPage() {
                     <Tag
                       color={
                         kbInfo?.defaultTopK == null &&
-                        kbInfo?.defaultScoreThreshold == null
+                        kbInfo?.defaultScoreThreshold == null && kbInfo?.hybridAlpha == null
                           ? 'default'
                           : 'blue'
                       }
                       bordered={false}
                     >
                       {kbInfo?.defaultTopK == null &&
-                      kbInfo?.defaultScoreThreshold == null
+                      kbInfo?.defaultScoreThreshold == null && kbInfo?.hybridAlpha == null
                         ? '继承全局默认'
                         : '本库自定义'}
                     </Tag>
@@ -1708,10 +1785,18 @@ function KnowledgeDetailPage() {
             </div>
           </div>
 
+          {pollWarning && (
+            <div role="status" aria-live="polite" style={{ marginBottom: 16 }}>
+              <Text type="warning">状态暂时无法更新，已保留上次进度，正在降低查询频率。文档仍可能在处理中。</Text>
+              <Button size="small" onClick={() => setPollRefresh((n) => n + 1)}>立即刷新状态</Button>
+            </div>
+          )}
           {(reindexRunning || reindexError || reindexResult) && (
-            <div aria-live="polite" style={{ marginBottom: 16, padding: 12, background: token.colorFillQuaternary, borderRadius: 8 }}>
+            <div role="status" aria-live="polite" style={{ marginBottom: 16, padding: 12, background: token.colorFillQuaternary, borderRadius: 8 }}>
               {reindexRunning && <Text>知识库重建正在执行，请保持此页面打开。</Text>}
-              {reindexError && <div role="alert"><Text type="warning">{reindexError}</Text></div>}
+              {reindexError && <div role="alert"><Text type="warning">{reindexError}</Text>
+                <Button size="small" onClick={() => void fetchData()}>刷新核对状态</Button>
+              </div>}
               {reindexResult && (
                 <>
                   <Text>重建结果：成功 {reindexResult.processed} 篇、处理 {reindexResult.processedChunks} 个切片、跳过 {reindexResult.skipped} 篇、失败 {reindexResult.failed} 篇，耗时 {Math.round(reindexResult.costMs / 1000)} 秒。</Text>
@@ -1719,7 +1804,8 @@ function KnowledgeDetailPage() {
                     <ul style={{ margin: '8px 0 0', paddingLeft: 20 }}>
                       {reindexResult.issues.map((issue, index) => (
                         <li key={`${issue.documentId ?? 'kb'}-${index}`}>
-                          {issue.documentId ? `文档 ${issue.documentId}` : '知识库'}：{issue.reason}
+                          {issue.documentId ? `文档 ${issue.documentId}` : '知识库'}：
+                          {issue.stage === 'FAIL' ? reindexIssueHint(issue) : issue.reason}
                         </li>
                       ))}
                     </ul>
@@ -1848,7 +1934,7 @@ function KnowledgeDetailPage() {
                   {record.status === 'FAILED' && (
                     <>
                       <span><Text type="secondary">失败阶段：</Text>{record.errorStage || '-'}</span>
-                      <span><Text type="secondary">处理建议：</Text>{failedDocumentHint(record.errorStage)}</span>
+                      <span><Text type="secondary">处理建议：</Text>{failedDocumentHint(record.errorStage, record.failedReason)}</span>
                     </>
                   )}
                   <span><Text type="secondary">docId：</Text>{record.docId}</span>
@@ -1943,7 +2029,7 @@ function KnowledgeDetailPage() {
               <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
                 {reindexForce
                   ? '会先清空本库向量，再逐文档重建；失败的文档可能暂时无法被检索。切片正文不会改变。'
-                  : '只补缺失或维度不符的向量；已有健康向量与切片正文不会改变。'}
+                  : '增量补齐：只补缺失或维度不符的向量；已有健康向量与切片正文不会改变。'}
               </Text>
             </div>
           ) : (
@@ -1985,6 +2071,12 @@ function KnowledgeDetailPage() {
       >
         <div style={{ maxHeight: '70vh', overflowY: 'auto', paddingRight: 4 }}>
           <Text type="secondary">默认沿用文档的切分与解析配置；这里修改的配置仅用于本次预览。</Text>
+          <div role="status" style={{ marginTop: 8 }}>
+            <Text type="secondary">切分配置来源：{previewChunkConfig && previewChunkConfig.strategy !== 'inherit'
+              ? '本次显式指定' : previewTarget?.chunkConfig ? '文档快照' : kbInfo?.chunkConfig ? '库级默认' : '全局默认'}。
+              解析配置来源：{previewParseConfig ? '本次显式指定' : previewTarget?.parseConfig ? '文档快照' : kbInfo?.parseConfig ? '库级默认' : '全局默认（全关）'}。
+              优先级：本次显式配置 → 文档快照 → 库级默认 → 全局默认。</Text>
+          </div>
           <div style={{ marginTop: 16 }}>
             <ChunkConfigForm
               value={previewChunkDraft}
@@ -2053,11 +2145,13 @@ function KnowledgeDetailPage() {
         open={reparseTarget !== null}
         onCancel={() => {
           setReparseTarget(null);
+          setReparseChunkConfig(null);
           setReparseParseConfig(null);
         }}
         onOk={() => {
           const target = reparseTarget;
           setReparseTarget(null);
+          setReparseChunkConfig(null);
           setReparseParseConfig(null);
           if (target) void doReparse(target.docId, target.status === 'READY');
         }}
@@ -2084,6 +2178,7 @@ function KnowledgeDetailPage() {
           )}
           <Text type="secondary" style={{ fontSize: 12 }}>
             切分策略：不选则沿用该文档原来的切法（文档快照），再退到库级默认。
+            本次显式配置优先于文档快照；修改库级配置不会自动覆盖存量文档。
           </Text>
           <div style={{ marginTop: 12 }}>
             <ChunkConfigForm

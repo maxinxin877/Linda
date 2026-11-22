@@ -44,6 +44,16 @@ const PAGE_SIZE = 12;
 /** 搜索输入防抖：避免每次按键都打接口 */
 const SEARCH_DEBOUNCE_MS = 300;
 
+// 探活会真实调用模型；短期复用结果，避免反复选同一模型产生额外调用。
+const MODEL_PROBE_TTL_MS = 5 * 60 * 1000;
+
+interface ModelProbeState {
+  result?: ModelEmbeddingProbe;
+  checkedAt?: number;
+  pending?: boolean;
+  incomplete?: boolean;
+}
+
 /** 全局默认召回条数：与后端 RetrieveDefaults.TOP_K 对齐 */
 const GLOBAL_DEFAULT_TOP_K = 5;
 
@@ -92,6 +102,7 @@ function KnowledgePage() {
   const watchedIconType = Form.useWatch('iconType', form) as 'emoji' | 'image' | undefined;
   const watchedIconValue = Form.useWatch('iconValue', form) as string | undefined;
   const watchedModelId = Form.useWatch('embeddingModelId', form) as string | undefined;
+  const watchedDim = Form.useWatch('embeddingDim', form) as number | undefined;
 
   const [data, setData] = useState<KnowledgeBaseItem[]>([]);
   const [docStats, setDocStats] = useState<Record<string, KnowledgeBaseStats>>({});
@@ -176,7 +187,19 @@ function KnowledgePage() {
 
   // 每个向量模型的探活结果：建库页要能提前知道「这个模型本身通不通」，
   // 而不是只看「向量服务整体正常」—— 整体正常但某个模型的 Key 失效是很常见的
-  const [modelProbes, setModelProbes] = useState<Record<string, ModelEmbeddingProbe>>({});
+  const [modelProbes, setModelProbes] = useState<Record<string, ModelProbeState>>({});
+  const probeCacheRef = useRef<Record<string, ModelProbeState>>({});
+  const probeInFlightRef = useRef(new Map<string, Promise<void>>());
+  const modelsRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      modelsRequestRef.current += 1;
+    };
+  }, []);
 
   /**
    * 当前选中的向量模型。
@@ -187,6 +210,11 @@ function KnowledgePage() {
     () => embeddingModels.find((m) => m.id === watchedModelId),
     [embeddingModels, watchedModelId]
   );
+
+  // updatedAt 变化意味着配置可能换过 Key/地址，不能复用旧配置的探活结论。
+  const selectedProbeKey = selectedModel && watchedDim
+    ? `${selectedModel.id}:${watchedDim}:${selectedModel.updatedAt ?? ''}` : '';
+  const selectedProbe = modelProbes[selectedProbeKey];
 
   /**
    * 当前模型支持的向量维度档位。
@@ -306,6 +334,7 @@ function KnowledgePage() {
   // ---------- 向量模型 ----------
 
   const loadEmbeddingModels = useCallback(async () => {
+    const requestId = ++modelsRequestRef.current;
     try {
       setModelsLoading(true);
       const res = await modelApi.listModels({
@@ -314,34 +343,14 @@ function KnowledgePage() {
         page: 1,
         pageSize: 50,
       });
-      const models = res?.list || [];
-      setEmbeddingModels(models);
-      // 逐个探活：真调一次上游 embed，结果按模型 ID 存，供下拉展示。
-      // ⚠️ 不做并发风暴：模型数量一般很小，但上游有频率限制，串行更稳妥。
-      const probes: Record<string, ModelEmbeddingProbe> = {};
-      for (const m of models) {
-        try {
-          const p = await probeEmbeddingModel(m.id, m.embeddingDim ?? undefined);
-          probes[m.id] = p;
-        } catch (error) {
-          // 请求本身失败（超时/断网）：不是「模型不可达」的结论，但不能当作没发生。
-          // 记一条不可达，让下拉里能看到「探活未完成」，而不是一片空白（无 tag = 让人以为没问题）。
-          console.error('探活向量模型失败', m.id, error);
-          probes[m.id] = {
-            modelConfigId: m.id,
-            modelName: m.modelName,
-            dim: m.embeddingDim ?? undefined,
-            reachable: false,
-            reason: '探活请求未完成（超时或网络异常），可重试',
-          };
-        }
-      }
-      setModelProbes(probes);
+      if (requestId !== modelsRequestRef.current) return;
+      setEmbeddingModels(res?.list || []);
     } catch (error) {
+      if (requestId !== modelsRequestRef.current) return;
       console.error('加载向量模型失败', error);
       setEmbeddingModels([]);
     } finally {
-      setModelsLoading(false);
+      if (requestId === modelsRequestRef.current) setModelsLoading(false);
     }
   }, []);
 
@@ -356,9 +365,38 @@ function KnowledgePage() {
     }
   }, []);
 
+  const checkSelectedModel = useCallback((force = false) => {
+    if (!selectedModel || !watchedDim || !supportedDims.includes(watchedDim)) return;
+    const key = selectedProbeKey;
+    if (probeInFlightRef.current.has(key)) return;
+    const cached = probeCacheRef.current[key];
+    if (!force && cached?.checkedAt && Date.now() - cached.checkedAt < MODEL_PROBE_TTL_MS) {
+      setModelProbes((prev) => ({ ...prev, [key]: cached }));
+      return;
+    }
+    setModelProbes((prev) => ({ ...prev, [key]: { pending: true } }));
+    const task = (async () => {
+      try {
+        const result = await probeEmbeddingModel(selectedModel.id, watchedDim, { silent: true });
+        if (!mountedRef.current) return;
+        const entry = { result, checkedAt: Date.now() };
+        probeCacheRef.current[key] = entry;
+        setModelProbes((prev) => ({ ...prev, [key]: entry }));
+      } catch {
+        if (!mountedRef.current) return;
+        // 网络中断只代表没有检测结果，不能断言模型不可达，也不复用旧的成功结论。
+        delete probeCacheRef.current[key];
+        setModelProbes((prev) => ({ ...prev, [key]: { incomplete: true } }));
+      } finally {
+        probeInFlightRef.current.delete(key);
+      }
+    })();
+    probeInFlightRef.current.set(key, task);
+  }, [selectedModel, watchedDim, selectedProbeKey, supportedDims]);
+
   useEffect(() => {
-    void loadEmbeddingModels();
-  }, [loadEmbeddingModels]);
+    if (modalOpen && !editing) checkSelectedModel();
+  }, [modalOpen, editing, checkSelectedModel]);
 
   useEffect(() => {
     void loadProviders();
@@ -996,7 +1034,7 @@ function KnowledgePage() {
                   const m = embeddingModels.find((x) => x.id === option.value);
                   if (!m) return option.label;
                   const provider = providers.find((p) => p.code === m.providerCode);
-                  const probe = modelProbes[m.id];
+                  const probe = modelProbes[`${m.id}:${m.embeddingDim}:${m.updatedAt ?? ''}`]?.result;
                   return (
                     <div>
                       <div
@@ -1052,12 +1090,12 @@ function KnowledgePage() {
             >
               <Space size={8} wrap style={{ marginBottom: 8 }}>
                 <Text style={{ fontSize: 14 }}>{selectedModel.name}</Text>
-                {modelProbes[selectedModel.id] && (
+                {selectedProbe?.result && (
                   <Tag
-                    color={modelProbes[selectedModel.id].reachable ? 'success' : 'error'}
+                    color={selectedProbe.result.reachable ? 'success' : 'error'}
                     style={{ marginInlineEnd: 0 }}
                   >
-                    {modelProbes[selectedModel.id].reachable ? '可达' : '不可达'}
+                    {selectedProbe.result.reachable ? '可达' : '不可达'}
                   </Tag>
                 )}
                 {selectedProvider && (
@@ -1066,13 +1104,24 @@ function KnowledgePage() {
                   </Tag>
                 )}
               </Space>
-              {modelProbes[selectedModel.id] &&
-                !modelProbes[selectedModel.id].reachable &&
-                modelProbes[selectedModel.id].reason && (
-                  <div style={{ fontSize: 12, color: token.colorError, marginBottom: 6 }}>
-                    {modelProbes[selectedModel.id].reason}
-                  </div>
+              <div role="status" aria-live="polite" style={{ marginBottom: 8 }}>
+                <Space wrap>
+                  <Text type={selectedProbe?.incomplete ? 'warning' : 'secondary'} style={{ fontSize: 12 }}>
+                    {selectedProbe?.pending ? '正在检测所选模型与维度…'
+                      : selectedProbe?.incomplete ? '检测未完成，请检查网络后重新检测。'
+                        : selectedProbe?.checkedAt
+                          ? `${watchedDim} 维 · 检测于 ${new Date(selectedProbe.checkedAt).toLocaleTimeString()}（5 分钟内复用；不代表持续可用）`
+                          : '选择模型与维度后检测连通性。'}
+                  </Text>
+                  <Button size="small" loading={selectedProbe?.pending} onClick={() => checkSelectedModel(true)}>
+                    重新检测
+                  </Button>
+                </Space>
+                {selectedProbe?.result && !selectedProbe.result.reachable && (
+                  <div><Text type="warning" style={{ fontSize: 12 }}>模型当前不可达，请到模型管理检查配置、额度和服务状态后重新检测。</Text>
+                    <Link to="/app/models"> 去模型管理</Link></div>
                 )}
+              </div>
               <div style={{ fontSize: 12, color: token.colorTextTertiary, wordBreak: 'break-all' }}>
                 {selectedModel.modelName}
                 {selectedProvider ? ` · ${selectedProvider.baseUrl}` : ''}

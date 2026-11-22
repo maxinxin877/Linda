@@ -305,8 +305,13 @@ export interface ModelEmbeddingProbe {
  */
 export const PROBE_TIMEOUT_MS = 40000;
 
-export const probeEmbeddingModel = (modelConfigId: string, dim?: number) =>
+export const probeEmbeddingModel = (
+  modelConfigId: string,
+  dim?: number,
+  options?: { silent?: boolean },
+) =>
   http.get<ModelEmbeddingProbe>(`/embeddings/models/${modelConfigId}/probe`, {
+    silent: options?.silent,
     params: dim === undefined ? undefined : { dim },
     timeout: PROBE_TIMEOUT_MS,
   });
