@@ -18,6 +18,7 @@ import com.minicoze.server.plugin.mapper.PluginInvocationMapper;
 import com.minicoze.server.plugin.mapper.PluginMapper;
 import com.minicoze.server.plugin.mapper.PluginToolMapper;
 import com.minicoze.server.plugin.service.PluginService;
+import com.minicoze.server.plugin.support.PluginArgsValidator;
 import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
@@ -582,20 +583,15 @@ public class PluginServiceImpl implements PluginService {
         return tool;
     }
 
+    /**
+     * 入参校验统一交给 PluginArgsValidator。
+     *
+     * <p>原来的实现只检查 required，类型不看 —— 传 {"city": 123} 也会发到 Python，
+     * 最后由工具自己抛错，流水里记成一次「工具执行失败」。抽出去之后
+     * 必填 / 类型 / 枚举三件事一处维护，也能脱离 Spring 直接写单测。
+     */
     private void validateArgs(PluginToolEntity tool, JsonNode args) {
-        JsonNode parameters = tool.getParameters();
-        if (parameters == null || parameters.isNull()) return;
-
-        JsonNode required = parameters.get("required");
-        if (required == null || !required.isArray() || required.isEmpty()) return;
-
-        for (JsonNode field : required) {
-            String fieldName = field.asText();
-            JsonNode value = (args == null) ? null : args.get(fieldName);
-            if (value == null || value.isNull() || (value.isTextual() && value.asText().isBlank())) {
-                throw new BusinessException(ErrorCode.PARAM_INVALID, "缺少必填参数: " + fieldName);
-            }
-        }
+        PluginArgsValidator.validate(tool.getParameters(), args);
     }
 
     private PluginEntity getPluginOrThrow(String idStr) {
