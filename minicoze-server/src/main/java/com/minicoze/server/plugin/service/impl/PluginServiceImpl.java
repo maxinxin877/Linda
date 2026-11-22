@@ -20,6 +20,7 @@ import com.minicoze.server.plugin.mapper.PluginMapper;
 import com.minicoze.server.plugin.mapper.PluginToolMapper;
 import com.minicoze.server.plugin.service.PluginService;
 import com.minicoze.server.plugin.support.PluginArgsValidator;
+import com.minicoze.server.plugin.support.PluginInvokeRetrier;
 import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
@@ -78,6 +79,19 @@ public class PluginServiceImpl implements PluginService {
      */
     @Value("${minicoze.internal.token:}")
     private String internalToken;
+
+    /**
+     * 插件调用总尝试次数（含首次），默认 2 表示失败后重试一次。
+     *
+     * 为什么默认只重试一次：工具侧耗时以秒计（天气 ~15s），多试几次会把
+     * 一次对话的总时长拖到分钟级；一次重试已能覆盖绝大多数瞬时抖动。
+     */
+    @Value("${minicoze.plugin.max-attempts:2}")
+    private int pluginMaxAttempts;
+
+    /** 重试退避基数（毫秒），第 n 次重试等待 n 倍，避免立刻重试又撞上同一个故障 */
+    @Value("${minicoze.plugin.retry-backoff-ms:300}")
+    private long pluginRetryBackoffMs;
 
     /**
      * 内置工具白名单，比对的是 {@code plugin_tool.code}（裸 tool.code）。
@@ -297,8 +311,19 @@ public class PluginServiceImpl implements PluginService {
             headers.set("X-Service-Token", resolveInternalToken());
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
+            // 只有传输层失败才重试（连不上、读超时、连接重置）；工具返回
+            // success=false 属于业务失败，重试只会把错误放大，这里原样往外抛
+            // invokeUrl 是 final 中转：pythonUrl 在外层被赋过初始值 null，
+            // 不能直接在 lambda 里引用（非 effectively final）
+            final String invokeUrl = pythonUrl;
             @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.postForObject(pythonUrl, entity, Map.class);
+            Map<String, Object> response = PluginInvokeRetrier.execute(
+                    () -> restTemplate.postForObject(invokeUrl, entity, Map.class),
+                    pluginMaxAttempts,
+                    pluginRetryBackoffMs,
+                    (attempt, attempts, cause, sleepMs) -> log.warn(
+                            "插件调用将重试 toolCode={} attempt={}/{} backoffMs={} reason={}",
+                            toolCode, attempt, attempts, sleepMs, cause.toString()));
 
             long duration = System.currentTimeMillis() - startTime;
 
