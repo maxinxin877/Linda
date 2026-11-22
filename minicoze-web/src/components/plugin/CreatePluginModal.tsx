@@ -21,13 +21,19 @@ const ICON_MAX_LENGTH = 200000;
  */
 async function toIconDataUrl(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
-  const edge = Math.min(bitmap.width, bitmap.height, ICON_MAX_EDGE);
+  // 裁剪边长与画布边长必须分开算。合成一个 min(w, h, 256) 的话，2000×1500 的图
+  // 只会取正中 256×256 个像素再原样画出来 —— 用户看到的是放大十几倍的一小块，像传错了图。
+  const crop = Math.min(bitmap.width, bitmap.height);
+  const size = Math.min(crop, ICON_MAX_EDGE);
   const canvas = document.createElement('canvas');
-  canvas.width = edge;
-  canvas.height = edge;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('当前浏览器不支持 canvas');
-  ctx.drawImage(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge, 0, 0, edge, edge);
+  // JPEG 不带透明通道，不先铺白底的话透明 PNG 图标会整块变黑
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.drawImage(bitmap, (bitmap.width - crop) / 2, (bitmap.height - crop) / 2, crop, crop, 0, 0, size, size);
   bitmap.close();
   return canvas.toDataURL('image/jpeg', 0.82);
 }

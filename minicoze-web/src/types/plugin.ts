@@ -11,8 +11,12 @@ export type JsonSchema = Record<string, unknown>;
 /** 工具入参的实际值，形状由该工具的 parameters Schema 决定 */
 export type ToolArgs = Record<string, unknown>;
 
-/** plugin.type 的 CHECK 约束只有这两个值；创建接口不接受该字段，恒为 'builtin' */
-export type PluginType = 'builtin' | 'http';
+/**
+ * plugin.type 的 CHECK 约束（V1.6.10 起三个值）。
+ * builtin 只由 V1.5.x 种子脚本写，用户在页面上新建的走 createPlugin 恒为 'custom'；
+ * 前端按这一列区分「内置 / 自定义」，并且只在 'custom' 上给删除入口。
+ */
+export type PluginType = 'builtin' | 'custom' | 'http';
 
 /** plugin.status 与 plugin_tool.status 的 CHECK 约束 */
 export type PluginStatus = 'active' | 'disabled';
