@@ -2,6 +2,7 @@ package com.minicoze.server.workflow.service;
 
 import com.minicoze.server.workflow.dto.CreateEvalCaseRequestDTO;
 import com.minicoze.server.workflow.dto.CreateEvalDatasetRequestDTO;
+import com.minicoze.server.workflow.dto.CreatePluginEvalDatasetRequestDTO;
 import com.minicoze.server.workflow.dto.ImportEvalCasesRequestDTO;
 import com.minicoze.server.workflow.vo.EvalCaseResultVO;
 import com.minicoze.server.workflow.vo.EvalCaseVO;
@@ -45,4 +46,23 @@ public interface EvalService {
     EvalRunVO getRun(String evalRunId);
 
     List<EvalCaseResultVO> listResults(String evalRunId);
+
+    /**
+     * 创建插件评测数据集：目标是「某个插件的某个工具」。
+     *
+     * 与工作流数据集共用用例表与批次表，只在这里指定目标类型，
+     * 前端拿 datasetId 之后调用的用例接口完全一样。
+     */
+    EvalDatasetVO createPluginDataset(CreatePluginEvalDatasetRequestDTO request);
+
+    /**
+     * 插件评测数据集列表。pluginId 为空时返回当前用户的全部插件评测集。
+     */
+    List<EvalDatasetVO> listPluginDatasets(String pluginId);
+
+    /**
+     * 启动插件用例批次。执行的是真实工具调用（会写 plugin_invocation 流水），
+     * 因此这条路径既验证工具返回，也顺带积累调用统计。
+     */
+    EvalRunVO startPluginRun(String datasetId, Integer maxFailures);
 }

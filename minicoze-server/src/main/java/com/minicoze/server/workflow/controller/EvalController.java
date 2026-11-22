@@ -3,6 +3,7 @@ package com.minicoze.server.workflow.controller;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.workflow.dto.CreateEvalCaseRequestDTO;
 import com.minicoze.server.workflow.dto.CreateEvalDatasetRequestDTO;
+import com.minicoze.server.workflow.dto.CreatePluginEvalDatasetRequestDTO;
 import com.minicoze.server.workflow.dto.ImportEvalCasesRequestDTO;
 import com.minicoze.server.workflow.dto.StartEvalRunRequestDTO;
 import com.minicoze.server.workflow.service.EvalService;
@@ -111,6 +112,31 @@ public class EvalController {
     @GetMapping("/runs/{evalRunId}")
     public Result<EvalRunVO> getRun(@PathVariable String evalRunId) {
         return Result.success(evalService.getRun(evalRunId));
+    }
+
+    @Operation(summary = "新建插件评测数据集", description = "目标是某个插件的某个工具，用例入参即工具参数")
+    @PostMapping("/plugin/datasets")
+    public Result<EvalDatasetVO> createPluginDataset(@RequestBody CreatePluginEvalDatasetRequestDTO request) {
+        return Result.success(evalService.createPluginDataset(request));
+    }
+
+    @Operation(summary = "插件评测数据集列表", description = "可按 pluginId 过滤")
+    @GetMapping("/plugin/datasets")
+    public Result<Map<String, Object>> listPluginDatasets(@RequestParam(required = false) String pluginId) {
+        List<EvalDatasetVO> list = evalService.listPluginDatasets(pluginId);
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", list.size());
+        data.put("list", list);
+        return Result.success(data);
+    }
+
+    @Operation(summary = "启动插件评测批次",
+            description = "跑的是真实工具调用（会写 plugin_invocation 流水）；用例接口与工作流评测共用")
+    @PostMapping("/plugin/datasets/{datasetId}/runs")
+    public Result<EvalRunVO> startPluginRun(@PathVariable String datasetId,
+                                            @RequestBody(required = false) StartEvalRunRequestDTO request) {
+        Integer maxFailures = request == null ? null : request.maxFailures();
+        return Result.success(evalService.startPluginRun(datasetId, maxFailures));
     }
 
     @Operation(summary = "批次逐条结果", description = "含每条断言的通过情况与 workflowRunId，可点进运行详情")

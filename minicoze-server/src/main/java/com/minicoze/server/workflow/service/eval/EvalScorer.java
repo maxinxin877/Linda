@@ -35,6 +35,7 @@ public class EvalScorer {
     private static final String RULE_JSON_SCHEMA = "jsonSchema";
     private static final String RULE_MAX_DURATION = "maxDurationMs";
     private static final String RULE_MAX_TOKENS = "maxTokens";
+    private static final String RULE_ERROR_CONTAINS = "errorContains";
 
     private final ObjectMapper objectMapper;
 
@@ -59,8 +60,9 @@ public class EvalScorer {
      * @param output     工作流最终输出，可能是 null（运行失败时）
      * @param durationMs 端到端耗时
      * @param tokens     本轮消耗的总 token
+     * @param error      失败原因（插件调用被入参校验挡下时会带上来，工作流正常时为 null）
      */
-    public record Outcome(String status, JsonNode output, Integer durationMs, Long tokens) {
+    public record Outcome(String status, JsonNode output, Integer durationMs, Long tokens, String error) {
     }
 
     /**
@@ -95,8 +97,9 @@ public class EvalScorer {
                 case RULE_JSON_SCHEMA -> scores.add(scoreJsonSchema(outcome.output(), value));
                 case RULE_MAX_DURATION -> scores.add(scoreMaxDuration(outcome.durationMs(), value));
                 case RULE_MAX_TOKENS -> scores.add(scoreMaxTokens(outcome.tokens(), value));
+                case RULE_ERROR_CONTAINS -> scores.add(scoreErrorContains(outcome.error(), value));
                 default -> scores.add(new Score(rule,
-                        false, "未识别的断言 " + rule + "，可用的有：statusEquals/contains/notContains/regex/jsonSchema/maxDurationMs/maxTokens"));
+                        false, "未识别的断言 " + rule + "，可用的有：statusEquals/contains/notContains/regex/jsonSchema/maxDurationMs/maxTokens/errorContains"));
             }
         }
 
@@ -223,6 +226,22 @@ public class EvalScorer {
         return new Score(RULE_MAX_TOKENS, ok, ok
                 ? "消耗 " + actual + " token 未超上限 " + limit
                 : "消耗 " + actual + " token 超过上限 " + limit);
+    }
+
+    /**
+     * 断言「这次调用应该失败，且错误信息里带着某段话」。
+     *
+     * 插件评测里最值得测的恰恰是坏入参：工具不该 200 返回一段假的成功，
+     * 而应该被入参校验挡住。这条断言让「期望失败」也能算通过，否则
+     * 失败用例永远红着，等于没人会去配。
+     */
+    private Score scoreErrorContains(String error, JsonNode value) {
+        String keyword = value.asText("");
+        String actual = error == null ? "" : error;
+        boolean ok = !actual.isEmpty() && actual.contains(keyword);
+        return new Score(RULE_ERROR_CONTAINS, ok, ok
+                ? "错误信息包含「" + keyword + "」"
+                : "错误信息不含「" + keyword + "」，实际错误：" + preview(actual) + (actual.isEmpty() ? "（本次调用没有报错）" : ""));
     }
 
     private String textOf(JsonNode output) {

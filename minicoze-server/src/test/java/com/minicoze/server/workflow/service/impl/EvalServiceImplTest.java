@@ -3,8 +3,10 @@ package com.minicoze.server.workflow.service.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.plugin.service.PluginService;
 import com.minicoze.server.workflow.dto.CreateEvalCaseRequestDTO;
 import com.minicoze.server.workflow.dto.CreateEvalDatasetRequestDTO;
+import com.minicoze.server.workflow.dto.CreatePluginEvalDatasetRequestDTO;
 import com.minicoze.server.workflow.dto.ImportEvalCasesRequestDTO;
 import com.minicoze.server.workflow.entity.EvalCaseEntity;
 import com.minicoze.server.workflow.entity.EvalDatasetEntity;
@@ -47,6 +49,7 @@ class EvalServiceImplTest {
     private EvalRunMapper runMapper;
     private EvalCaseResultMapper resultMapper;
     private WorkflowService workflowService;
+    private PluginService pluginService;
     private ThreadPoolTaskExecutor executor;
     private EvalServiceImpl service;
 
@@ -59,9 +62,10 @@ class EvalServiceImplTest {
         runMapper = mock(EvalRunMapper.class);
         resultMapper = mock(EvalCaseResultMapper.class);
         workflowService = mock(WorkflowService.class);
+        pluginService = mock(PluginService.class);
         executor = mock(ThreadPoolTaskExecutor.class);
         service = new EvalServiceImpl(datasetMapper, caseMapper, runMapper, resultMapper,
-                workflowService, new EvalScorer(new ObjectMapper()), new ObjectMapper(), executor);
+                workflowService, pluginService, new EvalScorer(new ObjectMapper()), new ObjectMapper(), executor);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(String.valueOf(ME), null, List.of()));
     }
@@ -180,6 +184,67 @@ class EvalServiceImplTest {
         assertEquals("running", captor.getValue().getStatus());
         assertEquals(1, captor.getValue().getTotal());
         // 立即返回是契约的一部分：前端拿到 evalRunId 就开始轮询，不能等批次跑完
+        verify(executor).execute(any());
+    }
+
+    @Test
+    void 插件数据集要借插件的归属校验() {
+        when(pluginService.getPluginDetail("5001"))
+                .thenThrow(new BusinessException(ErrorCode.FORBIDDEN, "无权访问该插件"));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.createPluginDataset(
+                        new CreatePluginEvalDatasetRequestDTO("5001", "weather__get_weather", "天气工具集", null)));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+        // 校验没过就不能落库：否则等于允许给别人的插件建评测集并向其流水写记录
+        verify(datasetMapper, never()).insert(any(EvalDatasetEntity.class));
+    }
+
+    @Test
+    void 插件数据集缺工具编码时拒绝() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.createPluginDataset(
+                        new CreatePluginEvalDatasetRequestDTO("5001", "  ", "天气工具集", null)));
+        assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex.getCode());
+        verify(pluginService, never()).getPluginDetail(any());
+        verify(datasetMapper, never()).insert(any(EvalDatasetEntity.class));
+    }
+
+    @Test
+    void 工作流数据集不能跑插件批次() {
+        when(datasetMapper.selectById(9001L)).thenReturn(datasetOf(ME));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.startPluginRun("9001", null));
+        assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("/eval/datasets/{id}/runs"), ex.getMessage());
+        verify(runMapper, never()).insert(any(EvalRunEntity.class));
+    }
+
+    @Test
+    void 插件批次要记下目标工具并交给线程池() {
+        EvalDatasetEntity pluginDataset = datasetOf(ME);
+        pluginDataset.setWorkflowId(null);
+        pluginDataset.setTargetType("plugin");
+        pluginDataset.setTargetId(5001L);
+        pluginDataset.setToolCode("weather__get_weather");
+        when(datasetMapper.selectById(9001L)).thenReturn(pluginDataset);
+        EvalCaseEntity one = new EvalCaseEntity();
+        one.setId(8001L);
+        one.setDatasetId(9001L);
+        one.setName("杭州天气");
+        when(caseMapper.selectList(any())).thenReturn(List.of(one));
+        when(runMapper.insert(any(EvalRunEntity.class))).thenAnswer(invocation -> {
+            EvalRunEntity row = invocation.getArgument(0);
+            row.setId(6001L);
+            return 1;
+        });
+
+        service.startPluginRun("9001", null);
+
+        ArgumentCaptor<EvalRunEntity> captor = ArgumentCaptor.forClass(EvalRunEntity.class);
+        verify(runMapper).insert(captor.capture());
+        assertEquals("running", captor.getValue().getStatus());
+        assertEquals("plugin", captor.getValue().getTargetType());
+        assertEquals(5001L, captor.getValue().getPluginId());
+        assertEquals("weather__get_weather", captor.getValue().getToolCode());
         verify(executor).execute(any());
     }
 }

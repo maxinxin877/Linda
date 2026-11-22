@@ -20,6 +20,9 @@ public class EvalRunEntity {
     private Long datasetId;
     private Long workflowId;
     private Integer workflowVersion;
+    private String targetType;
+    private Long pluginId;
+    private String toolCode;
     private String status;
     private Integer total;
     private Integer passed;
@@ -39,6 +42,12 @@ public class EvalRunEntity {
     public void setWorkflowId(Long workflowId) { this.workflowId = workflowId; }
     public Integer getWorkflowVersion() { return workflowVersion; }
     public void setWorkflowVersion(Integer workflowVersion) { this.workflowVersion = workflowVersion; }
+    public String getTargetType() { return targetType; }
+    public void setTargetType(String targetType) { this.targetType = targetType; }
+    public Long getPluginId() { return pluginId; }
+    public void setPluginId(Long pluginId) { this.pluginId = pluginId; }
+    public String getToolCode() { return toolCode; }
+    public void setToolCode(String toolCode) { this.toolCode = toolCode; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public Integer getTotal() { return total; }

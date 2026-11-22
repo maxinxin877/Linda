@@ -6,10 +6,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.config.WorkflowExecutorConfig;
+import com.minicoze.server.plugin.service.PluginService;
+import com.minicoze.server.plugin.vo.ToolInvokeVO;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
 import com.minicoze.server.workflow.dto.CreateEvalCaseRequestDTO;
 import com.minicoze.server.workflow.dto.CreateEvalDatasetRequestDTO;
+import com.minicoze.server.workflow.dto.CreatePluginEvalDatasetRequestDTO;
 import com.minicoze.server.workflow.dto.ImportEvalCasesRequestDTO;
 import com.minicoze.server.workflow.entity.EvalCaseEntity;
 import com.minicoze.server.workflow.entity.EvalCaseResultEntity;
@@ -31,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -60,12 +64,15 @@ public class EvalServiceImpl implements EvalService {
     private static final String STATUS_FAILED = "failed";
     private static final String STATUS_SKIPPED = "skipped";
     private static final int MAX_CASES_PER_IMPORT = 200;
+    private static final String TARGET_WORKFLOW = "workflow";
+    private static final String TARGET_PLUGIN = "plugin";
 
     private final EvalDatasetMapper datasetMapper;
     private final EvalCaseMapper caseMapper;
     private final EvalRunMapper runMapper;
     private final EvalCaseResultMapper resultMapper;
     private final WorkflowService workflowService;
+    private final PluginService pluginService;
     private final EvalScorer scorer;
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor executor;
@@ -75,6 +82,7 @@ public class EvalServiceImpl implements EvalService {
                            EvalRunMapper runMapper,
                            EvalCaseResultMapper resultMapper,
                            WorkflowService workflowService,
+                           PluginService pluginService,
                            EvalScorer scorer,
                            ObjectMapper objectMapper,
                            @Qualifier(WorkflowExecutorConfig.WORKFLOW_EXECUTOR) ThreadPoolTaskExecutor executor) {
@@ -83,6 +91,7 @@ public class EvalServiceImpl implements EvalService {
         this.runMapper = runMapper;
         this.resultMapper = resultMapper;
         this.workflowService = workflowService;
+        this.pluginService = pluginService;
         this.scorer = scorer;
         this.objectMapper = objectMapper;
         this.executor = executor;
@@ -102,14 +111,44 @@ public class EvalServiceImpl implements EvalService {
 
         EvalDatasetEntity entity = new EvalDatasetEntity();
         entity.setWorkflowId(workflowId);
+        // target_id 是唯一的目标指针：V2.2.5 之后工作流评测也走它，
+        // workflow_id 只留给历史数据与「按工作流查」的老接口
+        entity.setTargetType(TARGET_WORKFLOW);
+        entity.setTargetId(workflowId);
         entity.setName(request.name().trim());
         entity.setDescription(request.description());
         entity.setCreatedBy(userId);
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(entity.getCreatedAt());
         datasetMapper.insert(entity);
-        return EvalDatasetVO.of(entity.getId(), entity.getWorkflowId(), entity.getName(),
-                entity.getDescription(), 0, entity.getCreatedAt());
+        return EvalDatasetVO.of(entity, 0);
+    }
+
+    @Override
+    public EvalDatasetVO createPluginDataset(CreatePluginEvalDatasetRequestDTO request) {
+        Long userId = CurrentUserHolder.requireUserId();
+        if (request == null || request.name() == null || request.name().isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "数据集名称不能为空");
+        }
+        if (request.toolCode() == null || request.toolCode().isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "toolCode 不能为空");
+        }
+        Long pluginId = parseId(request.pluginId(), "pluginId");
+        // 借插件详情的归属校验：不是自己的插件会在这里被挡掉，
+        // 否则等于给「给别人的插件跑一批用例」开了口子，还会往对方流水里写记录
+        pluginService.getPluginDetail(String.valueOf(pluginId));
+
+        EvalDatasetEntity entity = new EvalDatasetEntity();
+        entity.setTargetType(TARGET_PLUGIN);
+        entity.setTargetId(pluginId);
+        entity.setToolCode(request.toolCode().trim());
+        entity.setName(request.name().trim());
+        entity.setDescription(request.description());
+        entity.setCreatedBy(userId);
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(entity.getCreatedAt());
+        datasetMapper.insert(entity);
+        return EvalDatasetVO.of(entity, 0);
     }
 
     @Override
@@ -120,13 +159,33 @@ public class EvalServiceImpl implements EvalService {
                 .eq(EvalDatasetEntity::getCreatedBy, userId)
                 .orderByDesc(EvalDatasetEntity::getCreatedAt);
         if (workflowId != null && !workflowId.isBlank()) {
-            wrapper.eq(EvalDatasetEntity::getWorkflowId, parseId(workflowId, "workflowId"));
+            // 显式指定工作流时只看工作流评测，否则插件数据集会混进工作流的用例页
+            wrapper.eq(EvalDatasetEntity::getTargetType, TARGET_WORKFLOW)
+                    .eq(EvalDatasetEntity::getTargetId, parseId(workflowId, "workflowId"));
         }
         List<EvalDatasetEntity> datasets = datasetMapper.selectList(wrapper);
         List<EvalDatasetVO> result = new ArrayList<>(datasets.size());
         for (EvalDatasetEntity dataset : datasets) {
-            result.add(EvalDatasetVO.of(dataset.getId(), dataset.getWorkflowId(), dataset.getName(),
-                    dataset.getDescription(), countCases(dataset.getId()), dataset.getCreatedAt()));
+            result.add(EvalDatasetVO.of(dataset, countCases(dataset.getId())));
+        }
+        return result;
+    }
+
+    @Override
+    public List<EvalDatasetVO> listPluginDatasets(String pluginId) {
+        Long userId = CurrentUserHolder.requireUserId();
+        LambdaQueryWrapper<EvalDatasetEntity> wrapper = new LambdaQueryWrapper<EvalDatasetEntity>()
+                .isNull(EvalDatasetEntity::getDeletedAt)
+                .eq(EvalDatasetEntity::getCreatedBy, userId)
+                .eq(EvalDatasetEntity::getTargetType, TARGET_PLUGIN)
+                .orderByDesc(EvalDatasetEntity::getCreatedAt);
+        if (pluginId != null && !pluginId.isBlank()) {
+            wrapper.eq(EvalDatasetEntity::getTargetId, parseId(pluginId, "pluginId"));
+        }
+        List<EvalDatasetEntity> datasets = datasetMapper.selectList(wrapper);
+        List<EvalDatasetVO> result = new ArrayList<>(datasets.size());
+        for (EvalDatasetEntity dataset : datasets) {
+            result.add(EvalDatasetVO.of(dataset, countCases(dataset.getId())));
         }
         return result;
     }
@@ -219,6 +278,7 @@ public class EvalServiceImpl implements EvalService {
         EvalRunEntity run = new EvalRunEntity();
         run.setDatasetId(dataset.getId());
         run.setWorkflowId(dataset.getWorkflowId());
+        run.setTargetType(TARGET_WORKFLOW);
         run.setStatus(STATUS_RUNNING);
         run.setTotal(cases.size());
         run.setPassed(0);
@@ -234,7 +294,49 @@ public class EvalServiceImpl implements EvalService {
         Long runId = run.getId();
         Long workflowId = dataset.getWorkflowId();
         int limit = maxFailures == null ? 0 : maxFailures;
-        executor.execute(() -> runBatch(runId, workflowId, snapshot, limit, userId));
+        executor.execute(() -> executeBatch(runId, snapshot, limit, userId,
+                evalCase -> runOneCase(runId, workflowId, evalCase)));
+        return toRunVO(run);
+    }
+
+    @Override
+    public EvalRunVO startPluginRun(String datasetId, Integer maxFailures) {
+        Long userId = CurrentUserHolder.requireUserId();
+        EvalDatasetEntity dataset = requireDataset(datasetId);
+        if (!TARGET_PLUGIN.equals(dataset.getTargetType())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "该数据集不是插件评测，请用 /eval/datasets/{id}/runs 跑工作流评测");
+        }
+        List<EvalCaseEntity> cases = caseMapper.selectList(new LambdaQueryWrapper<EvalCaseEntity>()
+                .eq(EvalCaseEntity::getDatasetId, dataset.getId())
+                .eq(EvalCaseEntity::getEnabled, true)
+                .orderByAsc(EvalCaseEntity::getCreatedAt));
+        if (cases.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "该数据集没有启用的用例，先加用例再跑");
+        }
+
+        EvalRunEntity run = new EvalRunEntity();
+        run.setDatasetId(dataset.getId());
+        run.setTargetType(TARGET_PLUGIN);
+        run.setPluginId(dataset.getTargetId());
+        run.setToolCode(dataset.getToolCode());
+        run.setStatus(STATUS_RUNNING);
+        run.setTotal(cases.size());
+        run.setPassed(0);
+        run.setFailed(0);
+        run.setSkipped(0);
+        run.setTotalTokens(0L);
+        run.setStartedAt(LocalDateTime.now());
+        run.setCreatedBy(userId);
+        runMapper.insert(run);
+
+        List<EvalCaseEntity> snapshot = List.copyOf(cases);
+        Long runId = run.getId();
+        Long pluginId = dataset.getTargetId();
+        String toolCode = dataset.getToolCode();
+        int limit = maxFailures == null ? 0 : maxFailures;
+        executor.execute(() -> executeBatch(runId, snapshot, limit, userId,
+                evalCase -> runPluginCase(runId, pluginId, toolCode, evalCase)));
         return toRunVO(run);
     }
 
@@ -276,8 +378,9 @@ public class EvalServiceImpl implements EvalService {
 
     // ==================== 内部 ====================
 
-    private void runBatch(Long evalRunId, Long workflowId, List<EvalCaseEntity> cases,
-                          int maxFailures, Long userId) {
+    private void executeBatch(Long evalRunId, List<EvalCaseEntity> cases,
+                              int maxFailures, Long userId,
+                              Function<EvalCaseEntity, EvalCaseResultEntity> runner) {
         // 线程池线程没有请求上下文：既要补身份（工作流归属校验要用），也要补 traceId（日志要串起来）
         SecurityContext previous = SecurityContextHolder.getContext();
         String traceId = TraceIdContext.newTraceId();
@@ -300,7 +403,7 @@ public class EvalServiceImpl implements EvalService {
                     insertSkipped(evalRunId, evalCase, "已中止，未执行");
                     continue;
                 }
-                EvalCaseResultEntity row = runOneCase(evalRunId, workflowId, evalCase);
+                EvalCaseResultEntity row = runner.apply(evalCase);
                 try {
                     resultMapper.insert(row);
                 } catch (RuntimeException ex) {
@@ -362,6 +465,7 @@ public class EvalServiceImpl implements EvalService {
         row.setCreatedAt(LocalDateTime.now());
 
         String traceId = TraceIdContext.newTraceId();
+        row.setTraceId(traceId);
         Map<String, Object> runResult;
         try {
             runResult = workflowService.runWorkflow(String.valueOf(workflowId),
@@ -390,8 +494,63 @@ public class EvalServiceImpl implements EvalService {
         row.setOutput(output);
 
         EvalScorer.Verdict verdict = scorer.evaluate(evalCase.getExpect(),
-                new EvalScorer.Outcome(runStatus, output, durationMs, runTokens));
+                new EvalScorer.Outcome(runStatus, output, durationMs, runTokens, null));
         row.setStatus(runStatus);
+        row.setPassed(verdict.passed());
+        row.setScores(scorer.toJson(verdict.scores()));
+        if (!verdict.passed()) {
+            row.setErrorMessage(verdict.summary());
+        }
+        return row;
+    }
+
+    /**
+     * 跑一条插件用例：真实调用工具（写 plugin_invocation 流水）。
+     *
+     * 入参校验失败抛的是 BusinessException，这里刻意把它也折成
+     * status=failed + error 的 Outcome，而不是直接判红：插件评测里
+     * 「坏入参应该被挡住」本身就是一条要断言的预期，errorContains 靠它取错误文本。
+     */
+    private EvalCaseResultEntity runPluginCase(Long evalRunId, Long pluginId, String toolCode,
+                                              EvalCaseEntity evalCase) {
+        EvalCaseResultEntity row = new EvalCaseResultEntity();
+        row.setEvalRunId(evalRunId);
+        row.setCaseId(evalCase.getId());
+        row.setCaseName(evalCase.getName());
+        row.setCreatedAt(LocalDateTime.now());
+
+        String traceId = TraceIdContext.newTraceId();
+        row.setTraceId(traceId);
+        String toolCallId = "eval-" + evalCase.getId();
+
+        String status;
+        JsonNode output;
+        Integer durationMs;
+        String error;
+        try {
+            ToolInvokeVO vo = pluginService.invokeTool(String.valueOf(pluginId), toolCode,
+                    evalCase.getInput(), traceId, toolCallId, null);
+            status = Boolean.TRUE.equals(vo.success()) ? STATUS_SUCCESS : STATUS_FAILED;
+            output = objectMapper.valueToTree(vo.data());
+            durationMs = vo.durationMs();
+            error = vo.error();
+        } catch (BusinessException ex) {
+            status = STATUS_FAILED;
+            output = null;
+            durationMs = null;
+            error = ex.getMessage();
+        } catch (RuntimeException ex) {
+            status = STATUS_FAILED;
+            output = null;
+            durationMs = null;
+            error = "运行异常：" + ex.getMessage();
+        }
+
+        row.setStatus(status);
+        row.setOutput(output);
+        row.setDurationMs(durationMs);
+        EvalScorer.Verdict verdict = scorer.evaluate(evalCase.getExpect(),
+                new EvalScorer.Outcome(status, output, durationMs, null, error));
         row.setPassed(verdict.passed());
         row.setScores(scorer.toJson(verdict.scores()));
         if (!verdict.passed()) {
@@ -471,7 +630,10 @@ public class EvalServiceImpl implements EvalService {
         return new EvalRunVO(
                 String.valueOf(run.getId()),
                 String.valueOf(run.getDatasetId()),
-                String.valueOf(run.getWorkflowId()),
+                run.getTargetType(),
+                run.getWorkflowId() == null ? null : String.valueOf(run.getWorkflowId()),
+                run.getPluginId() == null ? null : String.valueOf(run.getPluginId()),
+                run.getToolCode(),
                 run.getWorkflowVersion(),
                 run.getStatus(),
                 run.getTotal(),

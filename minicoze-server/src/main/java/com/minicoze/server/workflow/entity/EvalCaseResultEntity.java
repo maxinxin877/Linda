@@ -28,6 +28,7 @@ public class EvalCaseResultEntity {
     private Long caseId;
     private String caseName;
     private Long workflowRunId;
+    private String traceId;
     private String status;
     private Boolean passed;
     private Integer durationMs;
@@ -50,6 +51,8 @@ public class EvalCaseResultEntity {
     public void setCaseName(String caseName) { this.caseName = caseName; }
     public Long getWorkflowRunId() { return workflowRunId; }
     public void setWorkflowRunId(Long workflowRunId) { this.workflowRunId = workflowRunId; }
+    public String getTraceId() { return traceId; }
+    public void setTraceId(String traceId) { this.traceId = traceId; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public Boolean getPassed() { return passed; }

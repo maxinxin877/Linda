@@ -18,6 +18,9 @@ public class EvalDatasetEntity {
     private Long id;
 
     private Long workflowId;
+    private String targetType;
+    private Long targetId;
+    private String toolCode;
     private String name;
     private String description;
     private Long createdBy;
@@ -29,6 +32,12 @@ public class EvalDatasetEntity {
     public void setId(Long id) { this.id = id; }
     public Long getWorkflowId() { return workflowId; }
     public void setWorkflowId(Long workflowId) { this.workflowId = workflowId; }
+    public String getTargetType() { return targetType; }
+    public void setTargetType(String targetType) { this.targetType = targetType; }
+    public Long getTargetId() { return targetId; }
+    public void setTargetId(Long targetId) { this.targetId = targetId; }
+    public String getToolCode() { return toolCode; }
+    public void setToolCode(String toolCode) { this.toolCode = toolCode; }
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
     public String getDescription() { return description; }

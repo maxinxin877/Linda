@@ -21,8 +21,13 @@ class EvalScorerTest {
     private final EvalScorer scorer = new EvalScorer(mapper);
 
     private EvalScorer.Outcome outcome(String status, String outputJson, Integer durationMs, Long tokens) throws Exception {
+        return outcome(status, outputJson, durationMs, tokens, null);
+    }
+
+    private EvalScorer.Outcome outcome(String status, String outputJson, Integer durationMs, Long tokens,
+                                       String error) throws Exception {
         JsonNode output = outputJson == null ? null : mapper.readTree(outputJson);
-        return new EvalScorer.Outcome(status, output, durationMs, tokens);
+        return new EvalScorer.Outcome(status, output, durationMs, tokens, error);
     }
 
     private JsonNode expect(String json) throws Exception {
@@ -128,5 +133,24 @@ class EvalScorerTest {
         assertTrue(verdict.passed());
         assertEquals(3, verdict.scores().size());
         assertEquals(3, scorer.toJson(verdict.scores()).size(), "断言明细要能原样序列化给前端");
+    }
+
+    @Test
+    void 期望报错的用例_错误信息包含关键词才算通过() throws Exception {
+        // 插件评测的主力场景：坏入参应被入参校验挡住，而不是 200 返回假成功
+        JsonNode exp = expect("{\"errorContains\":\"缺少必填参数\"}");
+        assertTrue(scorer.evaluate(exp, outcome("failed", null, 3, null, "缺少必填参数: city")).passed());
+        EvalScorer.Verdict other = scorer.evaluate(exp,
+                outcome("failed", null, 3, null, "连接超时"));
+        assertFalse(other.passed());
+        assertTrue(other.summary().contains("errorContains"));
+    }
+
+    @Test
+    void 期望报错但本次没报错_必须判失败() throws Exception {
+        JsonNode exp = expect("{\"errorContains\":\"缺少必填参数\"}");
+        EvalScorer.Verdict silent = scorer.evaluate(exp, outcome("success", "{\"city\":\"杭州\"}", 3, null));
+        assertFalse(silent.passed(), "工具本该报错却成功了，不能算通过");
+        assertTrue(silent.scores().get(0).detail().contains("没有报错"));
     }
 }
