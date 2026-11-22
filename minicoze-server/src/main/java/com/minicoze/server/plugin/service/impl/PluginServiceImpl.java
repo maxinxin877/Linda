@@ -1,6 +1,7 @@
 package com.minicoze.server.plugin.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -35,6 +36,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.client.RestTemplate;
 
@@ -163,7 +165,9 @@ public class PluginServiceImpl implements PluginService {
         entity.setCode(request.getCode());
         entity.setDescription(request.getDescription());
         entity.setIcon(request.getIcon());
-        entity.setType("builtin");
+        // 'builtin' 只归 V1.5.x 种子脚本写，用户走这里建的一律是 'custom'。
+        // 前端据此区分「内置插件 / 自定义插件」，并只在 custom 上给删除入口。
+        entity.setType("custom");
         entity.setStatus("active");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
@@ -221,6 +225,42 @@ public class PluginServiceImpl implements PluginService {
         tool.setUpdatedAt(LocalDateTime.now());
         toolMapper.insert(tool);
         return getPluginDetail(pluginId);
+    }
+
+    @Override
+    @Transactional
+    public void deletePlugin(String pluginId) {
+        PluginEntity plugin = requireNotDeleted(pluginId);
+
+        // 内置插件由 V1.5.x 种子脚本维护、Python 侧有对应实现，
+        // 放开删除等于任何一个登录账号都能砍掉一段平台功能
+        if ("builtin".equals(plugin.getType())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "内置插件由平台维护，不可删除");
+        }
+
+        long boundAgents = pluginMapper.countAliveAgentBindings(plugin.getId());
+        if (boundAgents > 0) {
+            throw new BusinessException(ErrorCode.RESOURCE_IN_USE,
+                    "该插件已被 " + boundAgents + " 个 Agent 使用，请先在 Agent 编辑页解绑");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        // 工具行必须跟着软删：invokeTool 与 getPluginIdByToolCode 是按全局 tool.code 反查的，
+        // 只标 plugin 那一行的话，这些工具照样能被解析到、照样写流水，等于删了个寂寞。
+        int deletedTools = toolMapper.update(null, new LambdaUpdateWrapper<PluginToolEntity>()
+                .eq(PluginToolEntity::getPluginId, plugin.getId())
+                .isNull(PluginToolEntity::getDeletedAt)
+                .set(PluginToolEntity::getDeletedAt, now)
+                .set(PluginToolEntity::getUpdatedAt, now));
+
+        pluginMapper.update(null, new LambdaUpdateWrapper<PluginEntity>()
+                .eq(PluginEntity::getId, plugin.getId())
+                .isNull(PluginEntity::getDeletedAt)
+                .set(PluginEntity::getDeletedAt, now)
+                .set(PluginEntity::getUpdatedAt, now));
+
+        log.info("插件已软删除: pluginId={}, code={}, type={}, 连带工具 {} 条",
+                plugin.getId(), plugin.getCode(), plugin.getType(), deletedTools);
     }
 
     @Override
@@ -638,20 +678,36 @@ public class PluginServiceImpl implements PluginService {
     }
 
     private PluginEntity getPluginOrThrow(String idStr) {
-        if (idStr == null || idStr.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 不能为空");
-        Long id;
-        try {
-            id = Long.valueOf(idStr);
-        } catch (NumberFormatException e) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 格式非法");
-        }
-        PluginEntity entity = pluginMapper.selectById(id);
+        PluginEntity entity = pluginMapper.selectById(parsePluginId(idStr));
         // 归属校验②：已删除/已禁用一律按「不存在」处理，不向调用方区分
         // 「没有这个插件」和「这个插件被平台下线了」，避免探测平台配置状态
         if (entity == null || entity.getDeletedAt() != null || !"active".equals(entity.getStatus())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "插件不存在");
         }
         return entity;
+    }
+
+    /**
+     * 删除专用的取回：只把「查不到」和「已经删过」算不存在。
+     *
+     * 不能复用 getPluginOrThrow：它把已停用也当成不存在，于是停用的自建插件删不掉，
+     * 「停用」就成了单向门，用户只能让自己建的东西一直留在库里。
+     */
+    private PluginEntity requireNotDeleted(String idStr) {
+        PluginEntity entity = pluginMapper.selectById(parsePluginId(idStr));
+        if (entity == null || entity.getDeletedAt() != null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "插件不存在或已删除");
+        }
+        return entity;
+    }
+
+    private Long parsePluginId(String idStr) {
+        if (idStr == null || idStr.isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 不能为空");
+        try {
+            return Long.valueOf(idStr);
+        } catch (NumberFormatException e) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "pluginId 格式非法");
+        }
     }
 
     /**
