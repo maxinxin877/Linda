@@ -123,10 +123,13 @@ const router = createBrowserRouter([
           { path: 'modal-config', element: withSuspense(<ModalConfigPage />) },
 
           { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
-          { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
+          { path: 'knowledge/files', element: <Navigate to="/app/flies" replace />  },
           { path: 'knowledge/test/:id', element: withSuspense(<KnowledgeTestPage />) },
           { path: 'knowledge/documents/:docId/chunks', element: withSuspense(<ChunkManagePage />) },
           { path: 'knowledge/:id', element: withSuspense(<KnowledgeDetailPage />) },
+
+          // 文件资源：独立一级模块
+          { path: 'files', element: withSuspense(<FileListPage />) },
 
           // Workflow
           { path: 'workflow', element: withSuspense(<WorkflowListPage />) },

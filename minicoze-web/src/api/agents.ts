@@ -51,10 +51,12 @@ export interface AgentDraft {
   systemPrompt?: string;
   welcomeMessage?: string;
   modelConfigId?: string | null;
+  visionConfigId?: string | null;
   temperature?: number;
   topP?: number;
   maxTokens?: number;
   historyTurns?: number;
+  toolCallLimit?: number;
 }
 export const getDraft = (id: string) => http.get<AgentDraft>(`/agents/${id}/draft`);
 export const saveDraft = (id: string, data: Omit<AgentDraft, 'agentId' | 'draftVersionId'>) =>

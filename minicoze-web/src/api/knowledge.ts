@@ -7,6 +7,47 @@ import type { ChunkConfigValue } from '@/components/knowledge/ChunkConfigForm';
 import type { ParseConfigValue } from '@/components/knowledge/ParseConfigForm';
 
 /** 与后端 KbVO 对齐 */
+export interface ReindexKbDTO {
+  /** 仅控制向量是否全量删除重建 */
+  force?: boolean;
+  /** 仅控制是否按新策略重切；null 表示沿用文档快照 */
+  chunkConfig?: import('@/components/knowledge/ChunkConfigForm').ChunkConfigPayload | null;
+  /** 重切路径下是否确认覆盖 READY 文档的手工切片 */
+  confirmOverwrite?: boolean;
+}
+
+export interface ReindexIssue {
+  documentId: string | null;
+  stage: 'SKIP' | 'FAIL' | 'KB' | string;
+  code: number | null;
+  reason: string;
+}
+
+export interface ReindexResultVO {
+  kbId: string;
+  processed: number;
+  processedChunks: number;
+  skipped: number;
+  failed: number;
+  failedDocIds: string[];
+  issues: ReindexIssue[];
+  costMs: number;
+}
+
+/** 与检索接口 HitVO 对齐 */
+export interface HitScoreFields {
+  score: number;
+  fusedScore?: number | null;
+  lexicalScore?: number | null;
+  rrfScore?: number | null;
+}
+
+/** 知识库级重建索引（后端同步处理，最长等待 5 分钟） */
+export const reindexKb = (kbId: string, body: ReindexKbDTO) =>
+  http.post<ReindexResultVO>(`/knowledge-bases/${kbId}/reindex`, body, {
+    timeout: 300000,
+  });
+
 export interface KnowledgeBaseItem {
   kbId: string;
   name: string;
@@ -222,3 +263,5 @@ export const probeEmbeddingModel = (modelConfigId: string, dim?: number) =>
     params: dim === undefined ? undefined : { dim },
     timeout: PROBE_TIMEOUT_MS,
   });
+
+
