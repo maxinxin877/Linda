@@ -38,6 +38,8 @@ interface HitItem {
   fusedScore?: number | null;
   /** 词法分；null = 未启用混合检索（α=0） */
   lexicalScore?: number | null;
+  /** 跨库检索的 RRF 融合排序分；单库场景为 null */
+  rrfScore?: number | null;
 }
 
 interface RetrieveResult {
@@ -437,7 +439,7 @@ function KnowledgeTestPage() {
                   </Space>
                   <div style={{ width: 180, textAlign: 'right', flexShrink: 0 }}>
                     <Text type="secondary" style={{ fontSize: 12, marginRight: 8 }}>
-                      相似度
+                      相似度（原始分）
                     </Text>
                     <Tooltip title={`原始分值 ${item.score}`}>
                       <Progress
@@ -447,19 +449,25 @@ function KnowledgeTestPage() {
                         format={(p) => (p ?? 0).toFixed(1)}
                       />
                     </Tooltip>
-                    {/* 混合检索开启时才有的两个分：没开启就不占地方 */}
-                    {item.fusedScore != null && (
+                    {/* 排序依据与原始相似度分开展示，避免混淆跨库/混合检索排序 */}
+                    {item.rrfScore != null ? (
+                      <Tooltip title="跨库检索使用 RRF 融合分作为排序依据">
+                        <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 2 }}>
+                          排序依据：RRF {item.rrfScore.toFixed(3)}
+                        </div>
+                      </Tooltip>
+                    ) : item.fusedScore != null ? (
                       <Tooltip
                         title={`融合分 = α·词法分 + (1-α)·相似度。向量分 ${item.score.toFixed(3)}，词法分 ${
                           item.lexicalScore != null ? item.lexicalScore.toFixed(3) : '0.000'
                         }`}
                       >
                         <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 2 }}>
-                          融合分 {item.fusedScore.toFixed(3)}
+                          排序依据：融合分 {item.fusedScore.toFixed(3)}
                           {item.lexicalScore != null && ` · 词法分 ${item.lexicalScore.toFixed(3)}`}
                         </div>
                       </Tooltip>
-                    )}
+                    ) : null}
                   </div>
                 </div>
 
