@@ -21,12 +21,14 @@ import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.common.model.agent.AgentMetaBundle;
 import com.minicoze.server.conversation.service.AgentConfigService;
 import com.minicoze.server.conversation.service.AgentRunSummary;
+import com.minicoze.server.conversation.service.AttachmentDocumentService;
 import com.minicoze.server.conversation.service.AttachmentVisionService;
 import com.minicoze.server.conversation.service.ChatPrepare;
 import com.minicoze.server.conversation.service.ChatService;
 import com.minicoze.server.conversation.service.MessageService;
 import com.minicoze.server.conversation.service.PythonAgentClientService;
 import com.minicoze.server.conversation.service.SseEventPublisher;
+import com.minicoze.server.conversation.service.TokenEstimator;
 import com.minicoze.server.conversation.mapper.ConversationMapper;
 import com.minicoze.server.conversation.stream.ChatStreamRunner;
 import com.minicoze.server.conversation.stream.ContextCompressionService;
@@ -99,6 +101,9 @@ public class ChatController {
     /** 图片转文字：主模型多数不吃图，Agent 可单独绑视觉模型 */
     private final AttachmentVisionService attachmentVisionService;
 
+    /** 文档解析：把上传的 pdf/docx/xlsx 等提取成文字进上下文 */
+    private final AttachmentDocumentService attachmentDocumentService;
+
     public ChatController(ChatService chatService,
                           MessageService messageService,
                           AgentConfigService agentConfigService,
@@ -107,6 +112,7 @@ public class ChatController {
                           ConversationMapper conversationMapper,
                           ContextCompressionService compressionService,
                           AttachmentVisionService attachmentVisionService,
+                          AttachmentDocumentService attachmentDocumentService,
                           @Qualifier(TraceExecutorConfig.STREAM_EXECUTOR_NAME) Executor streamExecutor) {
         this.chatService = chatService;
         this.messageService = messageService;
@@ -115,6 +121,7 @@ public class ChatController {
         this.conversationMapper = conversationMapper;
         this.compressionService = compressionService;
         this.attachmentVisionService = attachmentVisionService;
+        this.attachmentDocumentService = attachmentDocumentService;
         this.runner = new ChatStreamRunner(pythonAgentClient, ssePublisher, streamExecutor);
     }
 
@@ -171,6 +178,24 @@ public class ChatController {
                 prep.agentInfo() == null ? null : prep.agentInfo().toolCallLimit());
     }
 
+    /**
+     * 本轮文档注入预算。
+     *
+     * 历史已经很长时归零：文档正文不进 message.content，压缩服务看不见它，
+     * 所以它是纯「叠加」的。历史 6000 token 再叠 6000 文档会远超模型窗口。
+     */
+    private int documentBudget(List<AgentRuntimeContext.AgentMessage> history) {
+        if (history == null || history.isEmpty()) {
+            return AttachmentDocumentService.INJECT_TOKEN_BUDGET;
+        }
+        int historyTokens = TokenEstimator.estimateMessages(
+                history.stream().map(AgentRuntimeContext.AgentMessage::content).toList());
+        if (historyTokens > AttachmentDocumentService.HISTORY_GUARD_TOKENS) {
+            return 0;
+        }
+        return AttachmentDocumentService.INJECT_TOKEN_BUDGET;
+    }
+
     /** 组装 Python 侧上下文。在主循环线程执行（含查历史）。 */
     private AgentRuntimeContext buildRuntimeContext(ChatPrepare prep, ChatRequestDTO req,
                                                     ChatTerminalPort port) {
@@ -190,6 +215,17 @@ public class ChatController {
         // 放进去会让同一会话的并发请求排队等到超时。
         // 本方法跑在流式线程里，等网络不占锁。
         String userContent = prep.userContent();
+
+        // 文档解析：同样在这里做（解析 50 页 PDF 约 1~2 秒，不能占锁）。
+        // 顺序放在视觉之前：文档是文字主体，图片描述是补充，
+        // 模型先读到正文再读到转述，理解成本更低。
+        int docBudget = documentBudget(history);
+        String documentText = attachmentDocumentService.describeDocuments(
+                prep.userMessageId(), prep.userId(), prep.traceId(), docBudget);
+        if (documentText != null && !documentText.isEmpty()) {
+            userContent = userContent + documentText;
+        }
+
         String visionText = attachmentVisionService.describeImages(
                 prep.userMessageId(),
                 prep.agentInfo() == null ? null : prep.agentInfo().visionConfigIdAsLong(),

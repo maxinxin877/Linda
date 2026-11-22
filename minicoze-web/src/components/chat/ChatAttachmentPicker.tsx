@@ -11,14 +11,20 @@ export const MAX_CHAT_ATTACHMENTS = 3;
 const MAX_SIZE_MB = 10;
 
 /**
- * 对话输入框能传的扩展名，与后端 `FileServiceImpl.TYPE_FILE` 白名单对齐。
+ * 对话输入框能传的扩展名，必须与后端解析能力对齐。
  *
- * 刻意不收 `zip`：后端允许，但解压内容既不会被解析也不会进模型，
- * 传上来只会让用户以为「模型看过这个压缩包」。
+ * 刻意排除三类：
+ * - `zip`：后端允许上传，但解压内容既不会解析也不会进模型，
+ *   收上来只会让用户误以为「模型看过这个压缩包」
+ * - `xls` / `ppt`（旧 Office 格式）：`DocumentTextParser` 只解析
+ *   xlsx / pptx；旧格式需要额外的魔数校验分支，本期不支持。
+ *   传得上去却没人解析 = 静默失效，比直接拦住更糟
+ *
+ * `doc` 保留：`DocumentTextParser` 用 HWPF 支持它。
  */
 const ALLOWED_EXTENSIONS = [
   'pdf', 'doc', 'docx', 'md', 'txt', 'csv',
-  'xls', 'xlsx', 'ppt', 'pptx',
+  'xlsx', 'pptx',
   'png', 'jpg', 'jpeg', 'gif', 'webp'
 ];
 

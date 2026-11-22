@@ -107,6 +107,8 @@ class ChatControllerStreamTerminalTest {
                 null, compression(),
                 // 也不涉及图片理解：传空桩，describeImages 返回空串
                 (conversationId, visionConfigId, userId, traceId) -> "",
+                // 也不涉及文档解析
+                (messageId, userId, traceId, budget) -> "",
                 (Executor) Runnable::run);
     }
 
@@ -353,6 +355,7 @@ class ChatControllerStreamTerminalTest {
                     new StubMessageService(new ArrayList<>()), new StubAgentConfigService(), client,
                     new RecordingSsePublisher(), null, compression(),
                     (conversationId, visionConfigId, userId, traceId) -> "",
+                    (messageId, userId, traceId, budget) -> "",
                     (Executor) Runnable::run);
 
             SseEmitter emitter = c.chat(req());

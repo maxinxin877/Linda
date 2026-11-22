@@ -82,7 +82,10 @@ class ChatControllerVisionWiringTest {
                 .thenReturn(StreamCancelHandle.NONE);
 
         controller = new ChatController(chatService, messageService, config, python,
-                publisher, null, compression, vision, (Executor) Runnable::run);
+                publisher, null, compression, vision,
+                // 本类只验视觉接线，文档链路传空桩
+                (messageId, userId, traceId, budget) -> "",
+                (Executor) Runnable::run);
     }
 
     @AfterEach
