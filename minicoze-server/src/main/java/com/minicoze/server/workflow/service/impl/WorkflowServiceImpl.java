@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.support.JsonTruncator;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
@@ -256,7 +257,9 @@ public class WorkflowServiceImpl implements WorkflowService {
     private void finishRun(WorkflowRunEntity runEntity, String status, JsonNode result, String errorMessage) {
         runEntity.setStatus(status);
         if (result != null) {
-            runEntity.setOutput(result);
+            // 落库的最终输出同样压到 100KB：响应体用的是本方法入参 result（未截断），
+            // 只有库里的历史记录受限，演示时看到的仍是完整回答
+            runEntity.setOutput(JsonTruncator.truncate(result));
         }
         if (errorMessage != null) {
             runEntity.setErrorMessage(truncateMsg(errorMessage));

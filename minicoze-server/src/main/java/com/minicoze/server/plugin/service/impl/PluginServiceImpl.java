@@ -8,6 +8,7 @@ import com.minicoze.server.agent.entity.AgentEntity;
 import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.support.JsonTruncator;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
 import com.minicoze.server.plugin.dto.CreatePluginToolRequestDTO;
 import com.minicoze.server.plugin.dto.TestToolRequestDTO;
@@ -264,7 +265,9 @@ public class PluginServiceImpl implements PluginService {
         invocation.setToolCallId(toolCallId);
         invocation.setToolCode(toolCode);
         invocation.setStatus("running");
-        invocation.setArgsSummary(args);
+        // 入参可能是整段上游输出（HTTP 节点、大 JSON），落库前压到 100KB；
+        // 超限时换成截断标记对象，流水详情仍能判断「这份参数不全」
+        invocation.setArgsSummary(JsonTruncator.truncate(args));
         invocation.setStartedAt(LocalDateTime.now());
         invocationMapper.insert(invocation);
 
@@ -310,7 +313,9 @@ public class PluginServiceImpl implements PluginService {
 
             invocation.setStatus(succeeded ? "success" : "failed");
             invocation.setDurationMs((int) duration);
-            if (response != null) invocation.setOutputSummary(objectMapper.valueToTree(response));
+            // 流水里只存摘要：小工具返回整段没问题，但 HTTP 类工具能回几百 KB，
+            // 整段入库会让流水表迅速膨胀；返回值本身仍完整给调用方
+            if (response != null) invocation.setOutputSummary(JsonTruncator.truncate(objectMapper.valueToTree(response)));
             if (!succeeded) {
                 String error = (vo == null) ? "Python 返回为空" : String.valueOf(vo.error());
                 invocation.setErrorSummary(safeSubstring(error, 1000));
