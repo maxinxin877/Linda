@@ -45,13 +45,17 @@ public record CreateKbDTO(
         ParseConfigDTO parseConfig,
 
         @Schema(description = "混合检索权重（0~1）；不传 = 继承全局默认 0（纯向量）", example = "0.3")
-        Double hybridAlpha) {
+        Double hybridAlpha,
+
+        @Schema(description = "单文档命中上限（0~50）；不传 = 继承全局默认（per-doc-limit，默认 2）；"
+                + "0 = 该库显式关闭限额", example = "2")
+        Integer maxHitsPerDocument) {
 
     /** 不带切分/解析/混合配置的构造（兼容旧调用点） */
     public CreateKbDTO(String name, String description, String embeddingModelId, Integer embeddingDim,
                        Integer defaultTopK, Double defaultScoreThreshold,
                        String iconType, String iconValue) {
         this(name, description, embeddingModelId, embeddingDim, defaultTopK, defaultScoreThreshold,
-                iconType, iconValue, null, null, null);
+                iconType, iconValue, null, null, null, null);
     }
 }

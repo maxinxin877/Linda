@@ -73,6 +73,8 @@ interface KbInfo {
   hybridAlpha?: number | null;
   /** 当前生效的混合检索权重 */
   effectiveHybridAlpha?: number | null;
+  /** 库级单文档命中上限；null = 继承全局默认（默认 2）；0 = 该库显式关闭限额 */
+  maxHitsPerDocument?: number | null;
   iconType?: string | null;
   iconValue?: string | null;
   effectiveTopK?: number | null;
@@ -259,6 +261,7 @@ function KnowledgeDetailPage() {
     topK: null,
     scoreThreshold: null,
     hybridAlpha: null,
+    maxHitsPerDocument: null,
   });
   const [retrieveSaving, setRetrieveSaving] = useState(false);
 
@@ -664,6 +667,7 @@ function KnowledgeDetailPage() {
       topK: kbInfo.defaultTopK ?? null,
       scoreThreshold: kbInfo.defaultScoreThreshold ?? null,
       hybridAlpha: kbInfo.hybridAlpha ?? null,
+      maxHitsPerDocument: kbInfo.maxHitsPerDocument ?? null,
     });
     setRetrieveConfigOpen(true);
   }, [kbInfo]);
@@ -677,6 +681,7 @@ function KnowledgeDetailPage() {
         topK: retrieveDraft.topK,
         scoreThreshold: retrieveDraft.scoreThreshold,
         hybridAlpha: retrieveDraft.hybridAlpha,
+        maxHitsPerDocument: retrieveDraft.maxHitsPerDocument,
       });
       message.success('检索配置已保存');
       setRetrieveConfigOpen(false);
@@ -702,6 +707,7 @@ function KnowledgeDetailPage() {
         topK: null,
         scoreThreshold: null,
         hybridAlpha: null,
+        maxHitsPerDocument: null,
       });
       message.success('已恢复全局默认');
       setRetrieveConfigOpen(false);
@@ -1468,6 +1474,16 @@ function KnowledgeDetailPage() {
                   </div>
                 </div>
               </Col>
+              <Col xs={12} sm={8}>
+                <div style={{ background: token.colorFillQuaternary, borderRadius: 8, padding: '10px 12px' }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>单文档上限</Text>
+                  <div style={{ fontSize: 17, fontWeight: 600, marginTop: 3 }}>
+                    {kbInfo?.maxHitsPerDocument === 0
+                      ? '不限'
+                      : `${kbInfo?.maxHitsPerDocument ?? 2} 条`}
+                  </div>
+                </div>
+              </Col>
               <Col xs={24} sm={8}>
                 <div style={{ background: token.colorFillQuaternary, borderRadius: 8, padding: '10px 12px' }}>
                   <Text type="secondary" style={{ fontSize: 12 }}>配置来源</Text>
@@ -1475,14 +1491,18 @@ function KnowledgeDetailPage() {
                     <Tag
                       color={
                         kbInfo?.defaultTopK == null &&
-                        kbInfo?.defaultScoreThreshold == null && kbInfo?.hybridAlpha == null
+                        kbInfo?.defaultScoreThreshold == null &&
+                        kbInfo?.hybridAlpha == null &&
+                        kbInfo?.maxHitsPerDocument == null
                           ? 'default'
                           : 'blue'
                       }
                       bordered={false}
                     >
                       {kbInfo?.defaultTopK == null &&
-                      kbInfo?.defaultScoreThreshold == null && kbInfo?.hybridAlpha == null
+                      kbInfo?.defaultScoreThreshold == null &&
+                      kbInfo?.hybridAlpha == null &&
+                      kbInfo?.maxHitsPerDocument == null
                         ? '继承全局默认'
                         : '本库自定义'}
                     </Tag>
@@ -1989,7 +2009,8 @@ function KnowledgeDetailPage() {
             <RetrievalConfigPanel
               value={retrieveDraft}
               onChange={setRetrieveDraft}
-              globalDefaults={{ topK: 5, minScore: 0.35 }}
+              globalDefaults={{ topK: 5, minScore: 0.35, maxHitsPerDocument: 2 }}
+              showMaxHits
             />
           </div>
           <div

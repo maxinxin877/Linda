@@ -60,6 +60,9 @@ const GLOBAL_DEFAULT_TOP_K = 5;
 /** 全局默认最小相似度：与后端 minicoze.knowledge.retrieve.default-min-score 对齐 */
 const GLOBAL_DEFAULT_MIN_SCORE = 0.35;
 
+/** 全局默认单文档命中上限：与后端 minicoze.knowledge.retrieve.per-doc-limit 对齐 */
+const GLOBAL_DEFAULT_MAX_HITS_PER_DOCUMENT = 2;
+
 /** 与后端 PageVO 对齐 */
 interface PageResult<T> {
   total: number;
@@ -135,6 +138,7 @@ function KnowledgePage() {
     topK: null,
     scoreThreshold: null,
     hybridAlpha: null,
+    maxHitsPerDocument: null,
   });
   // ---------- 场景模板与高级配置（仅新建时） ----------
   /** 选中的模板 key；undefined = 未选模板 */
@@ -167,7 +171,8 @@ function KnowledgePage() {
       tpl.parseConfig.contextEnhancement !== parseConfigDraft.contextEnhancement ||
       tpl.topK !== retrievalDraft.topK ||
       tpl.scoreThreshold !== retrievalDraft.scoreThreshold ||
-      tpl.hybridAlpha !== retrievalDraft.hybridAlpha
+      tpl.hybridAlpha !== retrievalDraft.hybridAlpha ||
+      tpl.maxHitsPerDocument !== retrievalDraft.maxHitsPerDocument
     );
   }, [
     templateKey,
@@ -415,7 +420,7 @@ function KnowledgePage() {
       iconValue: '📘',
     });
     // 检索参数：null = 继承全局默认
-    setRetrievalDraft({ topK: null, scoreThreshold: null, hybridAlpha: null });
+    setRetrievalDraft({ topK: null, scoreThreshold: null, hybridAlpha: null, maxHitsPerDocument: null });
     // 模板与高级配置：每次开弹窗都回到「没选模板 + 默认档」
     setTemplateKey(undefined);
     setChunkConfigDraft(CHUNK_CONFIG_DEFAULTS);
@@ -440,6 +445,7 @@ function KnowledgePage() {
       topK: tpl.topK,
       scoreThreshold: tpl.scoreThreshold,
       hybridAlpha: tpl.hybridAlpha,
+      maxHitsPerDocument: tpl.maxHitsPerDocument,
     });
     setAdvancedOpen(true);
   };
@@ -454,6 +460,7 @@ function KnowledgePage() {
       topK: item.defaultTopK ?? null,
       scoreThreshold: item.defaultScoreThreshold ?? null,
       hybridAlpha: item.hybridAlpha ?? null,
+      maxHitsPerDocument: item.maxHitsPerDocument ?? null,
     });
     form.setFieldsValue({
       name: item.name,
@@ -494,6 +501,7 @@ function KnowledgePage() {
           topK: retrievalDraft.topK,
           scoreThreshold: retrievalDraft.scoreThreshold,
           hybridAlpha: retrievalDraft.hybridAlpha,
+          maxHitsPerDocument: retrievalDraft.maxHitsPerDocument,
         });
         message.success('保存成功');
         closeModal();
@@ -516,6 +524,9 @@ function KnowledgePage() {
           : {}),
         ...(retrievalDraft.hybridAlpha !== null
           ? { hybridAlpha: retrievalDraft.hybridAlpha }
+          : {}),
+        ...(retrievalDraft.maxHitsPerDocument !== null
+          ? { maxHitsPerDocument: retrievalDraft.maxHitsPerDocument }
           : {}),
         // 切分配置：'inherit' 是前端专属档位，不能发给后端；
         // default / markdown 档只发 strategy（多带参数后端直接 40000）
@@ -1174,8 +1185,10 @@ function KnowledgePage() {
             globalDefaults={{
               topK: GLOBAL_DEFAULT_TOP_K,
               minScore: GLOBAL_DEFAULT_MIN_SCORE,
+              maxHitsPerDocument: GLOBAL_DEFAULT_MAX_HITS_PER_DOCUMENT,
             }}
             inheritText={`继承全局默认（召回 ${GLOBAL_DEFAULT_TOP_K} 条 / 阈值 ${GLOBAL_DEFAULT_MIN_SCORE}）`}
+            showMaxHits
           />
           <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
             优先级：请求参数 &gt; Agent 绑定时的设置 &gt; 本库配置 &gt; 全局默认

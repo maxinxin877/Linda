@@ -143,6 +143,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         entity.setIconValue(icon.value());
         // 混合检索权重：null = 继承全局默认 0（纯向量），存量库行为不变
         entity.setHybridAlpha(checkHybridAlpha(dto.hybridAlpha()));
+        // 单文档命中上限：null = 继承全局默认（per-doc-limit，默认 2），存量库行为不变
+        entity.setMaxHitsPerDocument(KbConfigValidator.checkMaxHitsPerDocument(dto.maxHitsPerDocument()));
         // 库级切分配置：不传 = 用全局默认档；校验规则与独立端点一致
         if (dto.chunkConfig() != null) {
             entity.setChunkConfig(com.minicoze.server.knowledge.chunk.ChunkConfig.resolve(
