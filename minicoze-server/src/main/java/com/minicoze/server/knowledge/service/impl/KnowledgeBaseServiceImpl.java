@@ -104,7 +104,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             embeddingModel = envEmbedder.modelName();
             embeddingDim = envEmbedder.dimensions();
         } else {
-            ModelCatalogClient.EmbeddingModel model = modelCatalogClient.requireEmbeddingModel(modelConfigId);
+            // ⚠️ 必须带当前用户：平台视角（null）不过滤 created_by，
+            //    任何人都能引用别人的模型建库。
+            //    这里用 requireUserId() 而非 currentOwner()：建库本来就要写 created_by，
+            //    末尾那句 requireUserId() 已经保证内部通道进不来；提前取一次用户，
+            //    归属校验就不会因为「内部通道 → owner 为 null」而被跳过。
+            ModelCatalogClient.EmbeddingModel model =
+                    modelCatalogClient.requireEmbeddingModel(modelConfigId, CurrentUserHolder.requireUserId());
             embeddingModel = model.modelName();
             embeddingDim = model.embeddingDim() == null ? 0 : model.embeddingDim();
             // 用户可以选该模型支持的其它维度档位（上游支持可变 dimensions 时才放开）
