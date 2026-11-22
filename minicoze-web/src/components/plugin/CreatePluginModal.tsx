@@ -1,9 +1,36 @@
 // minicoze-web/src/components/plugin/CreatePluginModal.tsx
 import { useState } from 'react';
-import { Alert, Button, Form, Input, Modal, theme } from 'antd';
+import { Alert, Button, Form, Input, Modal, Space, Upload, theme } from 'antd';
 import { createPlugin } from '../../api/plugin';
 import type { CreatePluginRequest, PluginDetailVO } from '../../types/plugin';
 import { errorTextOf } from '../../utils/errorType';
+import { message } from '../../utils/message';
+
+/** 图标边长上限：卡片上只画 40px、详情页 56px，256 足够清晰又能把 base64 压在几万字符内 */
+const ICON_MAX_EDGE = 256;
+/**
+ * base64 长度上限，与个人中心头像的 avatar 字段同一档。
+ * 后端 CreatePluginRequestDTO 的 icon 上没有 @Size，拦不住超长串，只能前端自己限；
+ * 而且 GET /plugins 会把这一列整串带回来，不限长度就等于把插件列表的响应体按图片数量放大。
+ */
+const ICON_MAX_LENGTH = 200000;
+
+/**
+ * 本地图片 → 256×256 JPEG base64，做法与 ProfilePage 的 toAvatarDataUrl 一致。
+ * 从原图正中取一块正方形再缩放，避免拉伸变形；导出 JPEG 而不是 PNG，照片类体积小一个数量级。
+ */
+async function toIconDataUrl(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const edge = Math.min(bitmap.width, bitmap.height, ICON_MAX_EDGE);
+  const canvas = document.createElement('canvas');
+  canvas.width = edge;
+  canvas.height = edge;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('当前浏览器不支持 canvas');
+  ctx.drawImage(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge, 0, 0, edge, edge);
+  bitmap.close();
+  return canvas.toDataURL('image/jpeg', 0.82);
+}
 
 interface CreatePluginModalProps {
   open: boolean;
@@ -76,9 +103,12 @@ function CreatePluginModal({ open, onClose, onCreated }: CreatePluginModalProps)
         >
           <Input.TextArea rows={3} placeholder="这个插件能做什么" />
         </Form.Item>
-        {/* DTO 上没写 @Size，但 DDL 是 VARCHAR(255)：超了会撞列宽变成 500，所以前端先限住 */}
-        <Form.Item label="图标 URL" name="icon" rules={[{ max: 255, message: '图标 URL 不能超过 255 字符' }]}>
-          <Input placeholder="https://example.com/icon.png" />
+        <Form.Item
+          label="图标"
+          name="icon"
+          extra="选一张本地图片作为插件图标；不选则按插件编码自动配一个内置图标"
+        >
+          <PluginIconUploader />
         </Form.Item>
       </Form>
 
@@ -86,6 +116,102 @@ function CreatePluginModal({ open, onClose, onCreated }: CreatePluginModalProps)
         <Alert type="error" showIcon message="创建失败" description={failure} />
       )}
     </Modal>
+  );
+}
+
+/**
+ * 图标选择，受 antd Form 控制的受控组件：value / onChange 由 Form.Item 注入。
+ *
+ * 不发任何上传请求：beforeUpload 返回 false 拦掉 antd 自己的上传行为，
+ * 图片在浏览器里就地压成 base64 存进表单，与个人中心改头像那条路一致。
+ * 这样就不依赖对象存储的凭据，代价是这一列存的是图片本体，
+ * 所以边长和字符数都要压住，且建完之后列表接口的响应体会跟着变大。
+ */
+function PluginIconUploader({
+  value,
+  onChange
+}: {
+  value?: string;
+  onChange?: (value?: string) => void;
+}) {
+  const [picking, setPicking] = useState(false);
+
+  const pick = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      message.error('只能选择图片文件');
+      return;
+    }
+    setPicking(true);
+    try {
+      const dataUrl = await toIconDataUrl(file);
+      if (dataUrl.length > ICON_MAX_LENGTH) {
+        message.error('这张图压缩后仍超出上限，请换一张小一点的');
+        return;
+      }
+      onChange?.(dataUrl);
+    } catch {
+      message.error('读取图片失败，请换一张试试');
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  return (
+    <Space size={12} align="center" wrap>
+      {value ? (
+        <img
+          src={value}
+          alt="图标预览"
+          style={{
+            width: 40,
+            height: 40,
+            borderRadius: 8,
+            objectFit: 'cover',
+            border: '1px solid var(--line-default, #edeff3)'
+          }}
+        />
+      ) : (
+        <span
+          style={{
+            width: 40,
+            height: 40,
+            borderRadius: 8,
+            border: '1px dashed var(--line-default, #edeff3)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 12,
+            color: 'var(--text-secondary, #7c6f77)'
+          }}
+        >
+          无
+        </span>
+      )}
+
+      <Upload
+        accept="image/*"
+        maxCount={1}
+        showUploadList={false}
+        beforeUpload={(file) => {
+          void pick(file);
+          return false;
+        }}
+      >
+        <Button size="small" loading={picking}>
+          {value ? '重新选择' : '选择本地图片'}
+        </Button>
+      </Upload>
+
+      {value ? (
+        <Button type="link" size="small" onClick={() => onChange?.(undefined)}>
+          清除
+        </Button>
+      ) : (
+        <span style={{ fontSize: 12, color: 'var(--text-secondary, #7c6f77)' }}>
+          支持 JPG / PNG，自动裁成正方形
+        </span>
+      )}
+    </Space>
   );
 }
 
