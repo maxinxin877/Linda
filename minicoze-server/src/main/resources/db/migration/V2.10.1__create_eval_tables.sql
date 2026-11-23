@@ -15,7 +15,7 @@
 -- -----------------------------------------------------------------------------
 -- 1. 评测集
 -- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS eval_dataset (
+CREATE TABLE IF NOT EXISTS api_eval_dataset (
     id          BIGINT       CONSTRAINT pk_eval_dataset PRIMARY KEY,
     user_id     BIGINT       NOT NULL,
     name        VARCHAR(64)  NOT NULL,
@@ -27,17 +27,17 @@ CREATE TABLE IF NOT EXISTS eval_dataset (
 
 -- 列表按用户过滤 + 排除已删，走这条
 CREATE INDEX IF NOT EXISTS idx_eval_dataset_user
-    ON eval_dataset (user_id, deleted_at, created_at DESC);
+    ON api_eval_dataset (user_id, deleted_at, created_at DESC);
 
-COMMENT ON TABLE eval_dataset IS '评测集：一批测试数据，不绑定智能体（发起实验时才选）';
-COMMENT ON COLUMN eval_dataset.id IS '雪花 ID，应用层生成（非自增）';
-COMMENT ON COLUMN eval_dataset.user_id IS '归属用户；跨用户访问按不存在处理（返回 40400）';
-COMMENT ON COLUMN eval_dataset.deleted_at IS '软删时间。手写软删不用 @TableLogic：测评集删除要级联条目但保留实验快照';
+COMMENT ON TABLE api_eval_dataset IS '评测集：一批测试数据，不绑定智能体（发起实验时才选）';
+COMMENT ON COLUMN api_eval_dataset.id IS '雪花 ID，应用层生成（非自增）';
+COMMENT ON COLUMN api_eval_dataset.user_id IS '归属用户；跨用户访问按不存在处理（返回 40400）';
+COMMENT ON COLUMN api_eval_dataset.deleted_at IS '软删时间。手写软删不用 @TableLogic：测评集删除要级联条目但保留实验快照';
 
 -- -----------------------------------------------------------------------------
 -- 2. 评测集条目
 -- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS eval_dataset_item (
+CREATE TABLE IF NOT EXISTS api_eval_dataset_item (
     id              BIGINT  CONSTRAINT pk_eval_dataset_item PRIMARY KEY,
     dataset_id      BIGINT  NOT NULL,
     input           TEXT    NOT NULL,
@@ -50,16 +50,16 @@ CREATE TABLE IF NOT EXISTS eval_dataset_item (
 );
 
 CREATE INDEX IF NOT EXISTS idx_eval_item_dataset
-    ON eval_dataset_item (dataset_id, deleted_at, id);
+    ON api_eval_dataset_item (dataset_id, deleted_at, id);
 
-COMMENT ON TABLE eval_dataset_item IS '评测集条目：一条测试输入，可选预期输出';
-COMMENT ON COLUMN eval_dataset_item.input IS '测试输入，执行时固定映射为 messages[0].content（单条 user 消息）';
-COMMENT ON COLUMN eval_dataset_item.expected_output IS '预期输出，作评估器参考；为空时模型评估器替换为空串，代码评估器收到空串';
+COMMENT ON TABLE api_eval_dataset_item IS '评测集条目：一条测试输入，可选预期输出';
+COMMENT ON COLUMN api_eval_dataset_item.input IS '测试输入，执行时固定映射为 messages[0].content（单条 user 消息）';
+COMMENT ON COLUMN api_eval_dataset_item.expected_output IS '预期输出，作评估器参考；为空时模型评估器替换为空串，代码评估器收到空串';
 
 -- -----------------------------------------------------------------------------
 -- 3. 评估器
 -- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS eval_evaluator (
+CREATE TABLE IF NOT EXISTS api_eval_evaluator (
     id          BIGINT       CONSTRAINT pk_eval_evaluator PRIMARY KEY,
     user_id     BIGINT       NOT NULL,
     name        VARCHAR(64)  NOT NULL,
@@ -77,15 +77,15 @@ CREATE TABLE IF NOT EXISTS eval_evaluator (
 );
 
 CREATE INDEX IF NOT EXISTS idx_eval_evaluator_user
-    ON eval_evaluator (user_id, deleted_at, created_at DESC);
+    ON api_eval_evaluator (user_id, deleted_at, created_at DESC);
 
-COMMENT ON TABLE eval_evaluator IS '评估器：给智能体回答打分的方式，模型评估或代码评估';
-COMMENT ON COLUMN eval_evaluator.config IS 'JSONB，结构随 type 变化；含打分提示词或打分代码，列表接口不返回此列';
+COMMENT ON TABLE api_eval_evaluator IS '评估器：给智能体回答打分的方式，模型评估或代码评估';
+COMMENT ON COLUMN api_eval_evaluator.config IS 'JSONB，结构随 type 变化；含打分提示词或打分代码，列表接口不返回此列';
 
 -- -----------------------------------------------------------------------------
 -- 4. 实验
 -- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS eval_experiment (
+CREATE TABLE IF NOT EXISTS api_eval_experiment (
     id             BIGINT       CONSTRAINT pk_eval_experiment PRIMARY KEY,
     user_id        BIGINT       NOT NULL,
     dataset_id     BIGINT       NOT NULL,
@@ -116,24 +116,24 @@ CREATE TABLE IF NOT EXISTS eval_experiment (
 );
 
 CREATE INDEX IF NOT EXISTS idx_eval_experiment_user
-    ON eval_experiment (user_id, created_at DESC);
+    ON api_eval_experiment (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_eval_experiment_dataset
-    ON eval_experiment (dataset_id);
+    ON api_eval_experiment (dataset_id);
 CREATE INDEX IF NOT EXISTS idx_eval_experiment_agent
-    ON eval_experiment (agent_id);
+    ON api_eval_experiment (agent_id);
 -- 前端 2 秒轮询未完成实验，只索引未终态的行
 CREATE INDEX IF NOT EXISTS idx_eval_experiment_running
-    ON eval_experiment (status) WHERE status IN ('queued', 'running');
+    ON api_eval_experiment (status) WHERE status IN ('queued', 'running');
 
-COMMENT ON TABLE eval_experiment IS '实验：一个评测集 × 一个智能体 × 若干评估器，异步执行';
-COMMENT ON COLUMN eval_experiment.agent_id IS '评测对象；发起时校验必须属于当前用户且已发布';
-COMMENT ON COLUMN eval_experiment.average_score IS '所有评估器 × 所有条目的归一化平均分，0~1；四个计数口径见接口文档 5.14';
-COMMENT ON COLUMN eval_experiment.status IS 'queued → running → succeeded / failed / partial；partial 表示部分条目执行失败';
+COMMENT ON TABLE api_eval_experiment IS '实验：一个评测集 × 一个智能体 × 若干评估器，异步执行';
+COMMENT ON COLUMN api_eval_experiment.agent_id IS '评测对象；发起时校验必须属于当前用户且已发布';
+COMMENT ON COLUMN api_eval_experiment.average_score IS '所有评估器 × 所有条目的归一化平均分，0~1；四个计数口径见接口文档 5.14';
+COMMENT ON COLUMN api_eval_experiment.status IS 'queued → running → succeeded / failed / partial；partial 表示部分条目执行失败';
 
 -- -----------------------------------------------------------------------------
 -- 5. 实验逐条结果
 -- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS eval_experiment_item (
+CREATE TABLE IF NOT EXISTS api_eval_experiment_item (
     id              BIGINT      CONSTRAINT pk_eval_experiment_item PRIMARY KEY,
     experiment_id   BIGINT      NOT NULL,
     -- 原条目 ID 只作溯源，源条目删除后不影响这里
@@ -153,16 +153,16 @@ CREATE TABLE IF NOT EXISTS eval_experiment_item (
 );
 
 CREATE INDEX IF NOT EXISTS idx_eval_exp_item_exp
-    ON eval_experiment_item (experiment_id, id);
+    ON api_eval_experiment_item (experiment_id, id);
 
-COMMENT ON TABLE eval_experiment_item IS '实验逐条结果：每个条目一行，含智能体实际回答与执行状态';
-COMMENT ON COLUMN eval_experiment_item.item_id IS '来源条目 ID，仅用于追溯；条目被删后本行仍保留完整副本';
-COMMENT ON COLUMN eval_experiment_item.status IS 'scored = 智能体调用成功；failed = 超时/上游失败，此时 error_code 有值';
+COMMENT ON TABLE api_eval_experiment_item IS '实验逐条结果：每个条目一行，含智能体实际回答与执行状态';
+COMMENT ON COLUMN api_eval_experiment_item.item_id IS '来源条目 ID，仅用于追溯；条目被删后本行仍保留完整副本';
+COMMENT ON COLUMN api_eval_experiment_item.status IS 'scored = 智能体调用成功；failed = 超时/上游失败，此时 error_code 有值';
 
 -- -----------------------------------------------------------------------------
 -- 6. 实验得分（逐条 × 逐评估器）
 -- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS eval_experiment_score (
+CREATE TABLE IF NOT EXISTS api_eval_experiment_score (
     id                BIGINT      CONSTRAINT pk_eval_experiment_score PRIMARY KEY,
     experiment_id     BIGINT      NOT NULL,
     experiment_item_id BIGINT     NOT NULL,
@@ -183,11 +183,11 @@ CREATE TABLE IF NOT EXISTS eval_experiment_score (
 );
 
 CREATE INDEX IF NOT EXISTS idx_eval_score_exp
-    ON eval_experiment_score (experiment_id);
+    ON api_eval_experiment_score (experiment_id);
 CREATE INDEX IF NOT EXISTS idx_eval_score_item
-    ON eval_experiment_score (experiment_item_id);
+    ON api_eval_experiment_score (experiment_item_id);
 
-COMMENT ON TABLE eval_experiment_score IS '实验得分：条目 × 评估器 的笛卡尔积，一条一行';
-COMMENT ON COLUMN eval_experiment_score.status IS 'scored = 该评估器对该条正常出分；failed = 该评估器这条执行出错，不影响其他评估器';
-COMMENT ON COLUMN eval_experiment_score.evaluator_name IS '快照字段：评估器之后改名或删除，报告仍显示当时的名字';
-COMMENT ON COLUMN eval_experiment_score.score IS '原始分（未归一化）。归一化到 0~1 用于汇总平均分';
+COMMENT ON TABLE api_eval_experiment_score IS '实验得分：条目 × 评估器 的笛卡尔积，一条一行';
+COMMENT ON COLUMN api_eval_experiment_score.status IS 'scored = 该评估器对该条正常出分；failed = 该评估器这条执行出错，不影响其他评估器';
+COMMENT ON COLUMN api_eval_experiment_score.evaluator_name IS '快照字段：评估器之后改名或删除，报告仍显示当时的名字';
+COMMENT ON COLUMN api_eval_experiment_score.score IS '原始分（未归一化）。归一化到 0~1 用于汇总平均分';

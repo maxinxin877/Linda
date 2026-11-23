@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 import java.util.Map;
 
 /**
- * eval_evaluator 评估器：给智能体的回答打分。
+ * api_eval_evaluator 评估器：给智能体的回答打分。
  *
  * <p>{@code config} 是 JSONB，结构随 {@code type} 变化：
  * <ul>
@@ -19,7 +19,7 @@ import java.util.Map;
  * </ul>
  * 列表接口刻意不返回这一列（正文长，且代码/提示词只在编辑时要看）。
  */
-@TableName(value = "eval_evaluator", autoResultMap = true)
+@TableName(value = "api_eval_evaluator", autoResultMap = true)
 public class EvalEvaluator {
 
     @TableId(type = IdType.ASSIGN_ID)

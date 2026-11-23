@@ -8,7 +8,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * eval_experiment 实验：一个评测集 × 一个智能体 × 若干评估器，异步执行。
+ * api_eval_experiment 实验：一个评测集 × 一个智能体 × 若干评估器，异步执行。
  *
  * <p>状态机 {@code queued → running → succeeded / failed / partial}：
  * <ul>
@@ -20,7 +20,7 @@ import java.time.LocalDateTime;
  * <p>{@code datasetName / agentName} 是快照：源数据改名或删除后，
  * 历史实验仍能自解释，不必回表。
  */
-@TableName("eval_experiment")
+@TableName("api_eval_experiment")
 public class EvalExperiment {
 
     @TableId(type = IdType.ASSIGN_ID)

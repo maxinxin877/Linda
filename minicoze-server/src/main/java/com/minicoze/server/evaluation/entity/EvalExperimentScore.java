@@ -8,7 +8,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * eval_experiment_score 得分：条目 × 评估器 的笛卡尔积，一条一行。
+ * api_eval_experiment_score 得分：条目 × 评估器 的笛卡尔积，一条一行。
  *
  * <p>{@code evaluatorName / evaluatorType / scoreMin / scoreMax} 是评估器快照 ——
  * 评估器之后改名、改配置、被删除，历史报告仍能解释「这个分数是按什么标准打的」。
@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
  * <p>{@code status=failed} 表示该评估器对这一条执行出错（脚本异常、模型超时），
  * 不影响同一条目下的其他评估器。
  */
-@TableName("eval_experiment_score")
+@TableName("api_eval_experiment_score")
 public class EvalExperimentScore {
 
     @TableId(type = IdType.ASSIGN_ID)

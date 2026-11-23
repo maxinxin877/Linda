@@ -7,7 +7,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.LocalDateTime;
 
 /**
- * eval_dataset 评测集。
+ * api_eval_dataset 评测集。
  *
  * <p>评测集**不绑定智能体**：同一个集子可以拿去测不同智能体、不同提示词版本，
  * 智能体在发起实验时才选（与 Coze 老版一致）。
@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
  * <p>软删手写 {@code deleted_at}（不用 {@code @TableLogic}）：
  * 删集子要连带软删条目，但历史实验里的快照必须还能读出来。
  */
-@TableName("eval_dataset")
+@TableName("api_eval_dataset")
 public class EvalDataset {
 
     @TableId(type = IdType.ASSIGN_ID)

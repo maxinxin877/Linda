@@ -7,11 +7,11 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.LocalDateTime;
 
 /**
- * eval_dataset_item 评测集条目：一条测试输入 + 可选的预期输出。
+ * api_eval_dataset_item 评测集条目：一条测试输入 + 可选的预期输出。
  *
  * <p>执行时固定映射成单条 user 消息（接口文档 §3.4），不做字段映射 UI。
  */
-@TableName("eval_dataset_item")
+@TableName("api_eval_dataset_item")
 public class EvalDatasetItem {
 
     @TableId(type = IdType.ASSIGN_ID)

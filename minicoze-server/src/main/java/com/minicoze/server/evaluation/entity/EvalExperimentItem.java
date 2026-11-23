@@ -7,7 +7,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.LocalDateTime;
 
 /**
- * eval_experiment_item 实验逐条结果。
+ * api_eval_experiment_item 实验逐条结果。
  *
  * <p>{@code input / expectedOutput} 是条目快照：原条目被删后，
  * 历史实验仍能展示当时测的是什么。
@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
  * {@code scored} = 拿到回答；{@code failed} = 超时/上游失败，此时 {@code errorCode} 有值。
  * 评估器自己的报错记在 {@link EvalExperimentScore#getStatus()} 上，两层不要混。
  */
-@TableName("eval_experiment_item")
+@TableName("api_eval_experiment_item")
 public class EvalExperimentItem {
 
     @TableId(type = IdType.ASSIGN_ID)

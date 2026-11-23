@@ -8,7 +8,7 @@ import org.apache.ibatis.annotations.Param;
 import java.util.List;
 
 /**
- * eval_experiment_score 持久层（纯注解，无 XML）。
+ * api_eval_experiment_score 持久层（纯注解，无 XML）。
  */
 public interface EvalExperimentScoreMapper extends BaseMapper<EvalExperimentScore> {
 
@@ -19,7 +19,7 @@ public interface EvalExperimentScoreMapper extends BaseMapper<EvalExperimentScor
      * 逐条 insert 会让实验收尾阶段明显变慢。
      */
     @Insert({"<script>",
-            "INSERT INTO eval_experiment_score",
+            "INSERT INTO api_eval_experiment_score",
             "(id, experiment_id, experiment_item_id, evaluator_id, status,",
             " evaluator_name, evaluator_type, score, score_min, score_max,",
             " reason, error_message, created_at)",
