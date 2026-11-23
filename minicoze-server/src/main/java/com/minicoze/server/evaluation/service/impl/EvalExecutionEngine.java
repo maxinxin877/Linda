@@ -12,11 +12,11 @@ import com.minicoze.server.evaluation.entity.EvalExperimentScore;
 import com.minicoze.server.evaluation.evaluator.CodeEvaluatorRunner;
 import com.minicoze.server.evaluation.evaluator.ModelEvaluatorRunner;
 import com.minicoze.server.evaluation.evaluator.ScoreRanges;
-import com.minicoze.server.evaluation.mapper.EvalDatasetItemMapper;
-import com.minicoze.server.evaluation.mapper.EvalEvaluatorMapper;
-import com.minicoze.server.evaluation.mapper.EvalExperimentItemMapper;
-import com.minicoze.server.evaluation.mapper.EvalExperimentMapper;
-import com.minicoze.server.evaluation.mapper.EvalExperimentScoreMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalDatasetItemMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalEvaluatorMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalExperimentItemMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalExperimentMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalExperimentScoreMapper;
 import com.minicoze.server.evaluation.support.ParseSupport;
 import com.minicoze.server.openapi.AgentSseFrame;
 import com.minicoze.server.openapi.dto.RunRequestDTO;
@@ -76,11 +76,11 @@ public class EvalExecutionEngine {
     private static final String EXP_FAILED = "failed";
 
     private final ThreadPoolTaskExecutor workflowExecutor;
-    private final EvalExperimentMapper experimentMapper;
-    private final EvalExperimentItemMapper experimentItemMapper;
-    private final EvalExperimentScoreMapper scoreMapper;
-    private final EvalDatasetItemMapper datasetItemMapper;
-    private final EvalEvaluatorMapper evaluatorMapper;
+    private final ApiEvalExperimentMapper experimentMapper;
+    private final ApiEvalExperimentItemMapper experimentItemMapper;
+    private final ApiEvalExperimentScoreMapper scoreMapper;
+    private final ApiEvalDatasetItemMapper datasetItemMapper;
+    private final ApiEvalEvaluatorMapper evaluatorMapper;
     private final AgentRunService agentRunService;
     private final ModelEvaluatorRunner modelRunner;
     private final CodeEvaluatorRunner codeRunner;
@@ -90,11 +90,11 @@ public class EvalExecutionEngine {
 
     public EvalExecutionEngine(
             @Qualifier(WorkflowExecutorConfig.WORKFLOW_EXECUTOR) ThreadPoolTaskExecutor workflowExecutor,
-            EvalExperimentMapper experimentMapper,
-            EvalExperimentItemMapper experimentItemMapper,
-            EvalExperimentScoreMapper scoreMapper,
-            EvalDatasetItemMapper datasetItemMapper,
-            EvalEvaluatorMapper evaluatorMapper,
+            ApiEvalExperimentMapper experimentMapper,
+            ApiEvalExperimentItemMapper experimentItemMapper,
+            ApiEvalExperimentScoreMapper scoreMapper,
+            ApiEvalDatasetItemMapper datasetItemMapper,
+            ApiEvalEvaluatorMapper evaluatorMapper,
             AgentRunService agentRunService,
             ModelEvaluatorRunner modelRunner,
             CodeEvaluatorRunner codeRunner,

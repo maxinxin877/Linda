@@ -11,7 +11,7 @@ import org.apache.ibatis.annotations.Update;
  * <p>本期**不禁止**删除已被实验引用的评估器（接口文档 §八 ④）：
  * 历史报告靠 {@code api_eval_experiment_score} 里的名称与区间快照自解释，不依赖本表。
  */
-public interface EvalEvaluatorMapper extends BaseMapper<EvalEvaluator> {
+public interface ApiEvalEvaluatorMapper extends BaseMapper<EvalEvaluator> {
 
     @Update("UPDATE api_eval_evaluator SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
             + "WHERE id = #{id} AND deleted_at IS NULL")

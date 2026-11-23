@@ -12,7 +12,7 @@ import java.util.List;
 /**
  * api_eval_dataset_item 持久层（纯注解，无 XML）。
  */
-public interface EvalDatasetItemMapper extends BaseMapper<EvalDatasetItem> {
+public interface ApiEvalDatasetItemMapper extends BaseMapper<EvalDatasetItem> {
 
     /**
      * 批量统计多个评测集的条目数。

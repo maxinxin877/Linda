@@ -10,7 +10,7 @@ import java.util.List;
 /**
  * api_eval_experiment_score 持久层（纯注解，无 XML）。
  */
-public interface EvalExperimentScoreMapper extends BaseMapper<EvalExperimentScore> {
+public interface ApiEvalExperimentScoreMapper extends BaseMapper<EvalExperimentScore> {
 
     /**
      * 批量插入得分。

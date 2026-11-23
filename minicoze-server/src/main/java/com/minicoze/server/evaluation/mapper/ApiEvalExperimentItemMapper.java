@@ -10,7 +10,7 @@ import java.util.List;
 /**
  * api_eval_experiment_item 持久层（纯注解，无 XML）。
  */
-public interface EvalExperimentItemMapper extends BaseMapper<EvalExperimentItem> {
+public interface ApiEvalExperimentItemMapper extends BaseMapper<EvalExperimentItem> {
 
     /**
      * 批量插入逐条结果。

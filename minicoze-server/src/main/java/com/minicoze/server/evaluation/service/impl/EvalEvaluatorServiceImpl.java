@@ -8,7 +8,7 @@ import com.minicoze.server.evaluation.dto.CreateEvaluatorDTO;
 import com.minicoze.server.evaluation.dto.UpdateEvaluatorDTO;
 import com.minicoze.server.evaluation.entity.EvalEvaluator;
 import com.minicoze.server.evaluation.evaluator.ScoreRanges;
-import com.minicoze.server.evaluation.mapper.EvalEvaluatorMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalEvaluatorMapper;
 import com.minicoze.server.evaluation.service.EvalEvaluatorService;
 import com.minicoze.server.evaluation.support.EvaluatorConfigValidator;
 import com.minicoze.server.evaluation.vo.EvaluatorDetailVO;
@@ -31,9 +31,9 @@ public class EvalEvaluatorServiceImpl implements EvalEvaluatorService {
 
     private static final int MAX_PAGE_SIZE = 100;
 
-    private final EvalEvaluatorMapper evaluatorMapper;
+    private final ApiEvalEvaluatorMapper evaluatorMapper;
 
-    public EvalEvaluatorServiceImpl(EvalEvaluatorMapper evaluatorMapper) {
+    public EvalEvaluatorServiceImpl(ApiEvalEvaluatorMapper evaluatorMapper) {
         this.evaluatorMapper = evaluatorMapper;
     }
 

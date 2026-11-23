@@ -12,12 +12,12 @@ import com.minicoze.server.evaluation.entity.EvalEvaluator;
 import com.minicoze.server.evaluation.entity.EvalExperiment;
 import com.minicoze.server.evaluation.entity.EvalExperimentItem;
 import com.minicoze.server.evaluation.entity.EvalExperimentScore;
-import com.minicoze.server.evaluation.mapper.EvalDatasetItemMapper;
-import com.minicoze.server.evaluation.mapper.EvalDatasetMapper;
-import com.minicoze.server.evaluation.mapper.EvalEvaluatorMapper;
-import com.minicoze.server.evaluation.mapper.EvalExperimentItemMapper;
-import com.minicoze.server.evaluation.mapper.EvalExperimentMapper;
-import com.minicoze.server.evaluation.mapper.EvalExperimentScoreMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalDatasetItemMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalDatasetMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalEvaluatorMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalExperimentItemMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalExperimentMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalExperimentScoreMapper;
 import com.minicoze.server.evaluation.service.EvalExperimentService;
 import com.minicoze.server.evaluation.support.ParseSupport;
 import com.minicoze.server.evaluation.vo.EvalReportVO;
@@ -54,21 +54,21 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
     private static final String STATUS_QUEUED = "queued";
     private static final String STATUS_SCORED = "scored";
 
-    private final EvalExperimentMapper experimentMapper;
-    private final EvalExperimentItemMapper experimentItemMapper;
-    private final EvalExperimentScoreMapper scoreMapper;
-    private final EvalDatasetMapper datasetMapper;
-    private final EvalDatasetItemMapper datasetItemMapper;
-    private final EvalEvaluatorMapper evaluatorMapper;
+    private final ApiEvalExperimentMapper experimentMapper;
+    private final ApiEvalExperimentItemMapper experimentItemMapper;
+    private final ApiEvalExperimentScoreMapper scoreMapper;
+    private final ApiEvalDatasetMapper datasetMapper;
+    private final ApiEvalDatasetItemMapper datasetItemMapper;
+    private final ApiEvalEvaluatorMapper evaluatorMapper;
     private final AgentMapper agentMapper;
     private final EvalExecutionEngine executionEngine;
 
-    public EvalExperimentServiceImpl(EvalExperimentMapper experimentMapper,
-                                     EvalExperimentItemMapper experimentItemMapper,
-                                     EvalExperimentScoreMapper scoreMapper,
-                                     EvalDatasetMapper datasetMapper,
-                                     EvalDatasetItemMapper datasetItemMapper,
-                                     EvalEvaluatorMapper evaluatorMapper,
+    public EvalExperimentServiceImpl(ApiEvalExperimentMapper experimentMapper,
+                                     ApiEvalExperimentItemMapper experimentItemMapper,
+                                     ApiEvalExperimentScoreMapper scoreMapper,
+                                     ApiEvalDatasetMapper datasetMapper,
+                                     ApiEvalDatasetItemMapper datasetItemMapper,
+                                     ApiEvalEvaluatorMapper evaluatorMapper,
                                      AgentMapper agentMapper,
                                      EvalExecutionEngine executionEngine) {
         this.experimentMapper = experimentMapper;

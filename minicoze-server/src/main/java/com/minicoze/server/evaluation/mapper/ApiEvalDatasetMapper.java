@@ -8,7 +8,7 @@ import org.apache.ibatis.annotations.Update;
 /**
  * api_eval_dataset 持久层（纯注解，无 XML）。
  */
-public interface EvalDatasetMapper extends BaseMapper<EvalDataset> {
+public interface ApiEvalDatasetMapper extends BaseMapper<EvalDataset> {
 
     @Update("UPDATE api_eval_dataset SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
             + "WHERE id = #{id} AND deleted_at IS NULL")

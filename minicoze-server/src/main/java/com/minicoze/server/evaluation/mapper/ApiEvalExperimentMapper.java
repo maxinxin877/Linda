@@ -13,7 +13,7 @@ import java.math.BigDecimal;
  * <p>状态推进全走原子 UPDATE 而不是「查出来改再存」：
  * 执行引擎是异步线程，前端同时在轮询，读写之间会互相覆盖。
  */
-public interface EvalExperimentMapper extends BaseMapper<EvalExperiment> {
+public interface ApiEvalExperimentMapper extends BaseMapper<EvalExperiment> {
 
     /** queued → running；只允许从未开始态进入，避免重复执行把已完成的实验重跑 */
     @Update("UPDATE api_eval_experiment SET status = 'running', started_at = CURRENT_TIMESTAMP "

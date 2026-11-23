@@ -10,8 +10,8 @@ import com.minicoze.server.evaluation.dto.CreateItemsDTO;
 import com.minicoze.server.evaluation.dto.UpdateDatasetDTO;
 import com.minicoze.server.evaluation.entity.EvalDataset;
 import com.minicoze.server.evaluation.entity.EvalDatasetItem;
-import com.minicoze.server.evaluation.mapper.EvalDatasetItemMapper;
-import com.minicoze.server.evaluation.mapper.EvalDatasetMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalDatasetItemMapper;
+import com.minicoze.server.evaluation.mapper.ApiEvalDatasetMapper;
 import com.minicoze.server.evaluation.service.EvalDatasetService;
 import com.minicoze.server.evaluation.support.ParseSupport;
 import com.minicoze.server.evaluation.vo.DatasetDetailVO;
@@ -44,11 +44,11 @@ public class EvalDatasetServiceImpl implements EvalDatasetService {
     /** 列表每页上限，与 MyBatis-Plus 的 setMaxLimit(100) 对齐 */
     private static final int MAX_PAGE_SIZE = 100;
 
-    private final EvalDatasetMapper datasetMapper;
-    private final EvalDatasetItemMapper itemMapper;
+    private final ApiEvalDatasetMapper datasetMapper;
+    private final ApiEvalDatasetItemMapper itemMapper;
 
-    public EvalDatasetServiceImpl(EvalDatasetMapper datasetMapper,
-                                  EvalDatasetItemMapper itemMapper) {
+    public EvalDatasetServiceImpl(ApiEvalDatasetMapper datasetMapper,
+                                  ApiEvalDatasetItemMapper itemMapper) {
         this.datasetMapper = datasetMapper;
         this.itemMapper = itemMapper;
     }
@@ -193,7 +193,7 @@ public class EvalDatasetServiceImpl implements EvalDatasetService {
         }
         List<Long> ids = datasets.stream().map(EvalDataset::getId).collect(Collectors.toList());
         Map<Long, Long> map = new HashMap<>();
-        for (EvalDatasetItemMapper.DatasetItemCount row : itemMapper.countByDatasetIds(ids)) {
+        for (ApiEvalDatasetItemMapper.DatasetItemCount row : itemMapper.countByDatasetIds(ids)) {
             map.put(row.getDatasetId(), row.getItemCount());
         }
         return map;
