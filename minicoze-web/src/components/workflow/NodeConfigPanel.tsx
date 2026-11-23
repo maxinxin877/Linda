@@ -17,14 +17,15 @@ type NodeConfigPanelProps = {
   onClose: () => void;
 };
 
+const VARIABLE_REFERENCE_HINT =
+  "引用其他节点的数据时，请使用 {{节点ID.字段名}} 格式。节点 ID 可在画布对应节点标题下方查看并复制。";
+
 /**
  * 可用的对话模型列表。
  *
  * 只在面板第一次打开时拉一次，模块级缓存：节点配置面板会被反复挂载，
  * 每次都请求一遍纯属浪费，而模型配置在一次编辑过程中极少变化。
  */
-const VARIABLE_REFERENCE_HINT =
-  "引用其他节点的数据时，请使用 {{节点ID.字段名}} 格式。节点 ID 可在画布对应节点标题下方查看并复制。";
 let chatModelCache: ModelConfig[] | null = null;
 let pluginToolCache: PluginToolOption[] | null = null;
 
@@ -42,16 +43,13 @@ function useChatModels() {
     let cancelled = false;
     getModelConfigs()
       .then((page) => {
-        // LLM 节点只能选 chat 类模型；embedding 选进来后端也调不通
         const chatOnly = (page.items ?? page.list ?? []).filter(
-          (item) => item.modelType === "chat",
+          (item) => item.modelType === "chat"
         );
         chatModelCache = chatOnly;
         if (!cancelled) setModels(chatOnly);
       })
       .catch(() => {
-        // 拉不到就留空，下面会给出「去模型管理配置」的提示，
-        // 不要用假数据占位，否则用户以为选上了
         if (!cancelled) setModels([]);
       })
       .finally(() => {
@@ -338,8 +336,6 @@ export default function NodeConfigPanel({
   onClose,
 }: NodeConfigPanelProps) {
   const { models, loading } = useChatModels();
-  // node.data 是联合类型，只有 llm 分支有 modelConfigId；
-  // 这里在渲染前已经按 node.type 收窄过，取值时再兜一次
   const selectedModelId =
     "modelConfigId" in node.data &&
     typeof node.data.modelConfigId === "string"
@@ -368,27 +364,18 @@ export default function NodeConfigPanel({
       <div className="node-drawer__content">
         {node.type === "llm" && (
           <>
-            {/*
-              模型必须选「模型配置」而不是手填模型名。
-              后端 LlmNodeExecutor 用 modelConfigId 调 ModelGatewayService 取凭据，
-              它读的是配置里的 modelName，前端填的字符串它根本不看 ——
-              这就是之前不论填什么都报「未配置模型ID」的原因。
-            */}
             <label>模型配置</label>
             <select
               value={selectedModelId}
               disabled={loading}
               onChange={(event) => {
-                const value = event.target.value;
-                onUpdate(node.id, "modelConfigId", value || undefined);
-                // 顺带把模型名写进 data.model，仅用于节点上展示，后端不读它
-                const picked = models.find((item) => item.id === value);
-                onUpdate(node.id, "model", picked ? picked.modelName : "");
+                const modelConfigId = event.target.value || undefined;
+                const selectedModel = models.find((item) => item.id === modelConfigId);
+                onUpdate(node.id, "modelConfigId", modelConfigId);
+                onUpdate(node.id, "model", selectedModel?.modelName ?? "");
               }}
             >
-              <option value="">
-                {loading ? "正在加载模型…" : "请选择模型配置"}
-              </option>
+              <option value="">{loading ? "正在加载模型…" : "请选择模型配置"}</option>
               {models.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name} · {item.modelName}
@@ -397,12 +384,12 @@ export default function NodeConfigPanel({
             </select>
             {!loading && models.length === 0 && (
               <p className="node-drawer__hint">
-                还没有可用的对话模型。请先到「模型管理」添加一个 chat 类型的模型配置。
+                暂无可用对话模型，请先在「模型管理」中创建并启用模型配置。
               </p>
             )}
             {!loading && models.length > 0 && !selectedModelId && (
               <p className="node-drawer__hint node-drawer__hint--warn">
-                未选择模型时运行会直接失败。
+                当前节点未绑定模型配置，运行前请选择模型。
               </p>
             )}
 

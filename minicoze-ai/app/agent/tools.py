@@ -22,6 +22,9 @@ from app.agent.events import RuntimeEvent
 from app.agent.sandbox import SANDBOX_TOOL_NAME, SandboxRunner
 from app.agent.schema import AgentConfig, AgentRuntimeContext, AgentTool, SseEventType
 from app.client.llm import ToolCallDelta
+from app.client.vision import describe_image
+from app.core.trace import current_trace_id
+from app.core.turn import current_user_message_id
 from app.knowledge import service as knowledge_service
 
 logger = logging.getLogger("minicoze-ai.agent.tools")
@@ -29,6 +32,16 @@ logger = logging.getLogger("minicoze-ai.agent.tools")
 #: 知识库检索工具名。🔴 这是 Python 侧的**内置**工具（检索实现是回调核心 B），
 #: 不由 Java 传入 —— Java 传入的 tools 只有插件与工作流两类。
 KNOWLEDGE_TOOL_NAME = "knowledge_search"
+
+#: 视觉理解工具名。与知识库工具同类：Python 侧内置，实现是回调核心 E。
+#:
+#: 为什么不让它走核心 F 的 plugin_invoke 通道：那个通道的语义是「转发回 Python
+#: 执行」，而视觉的实际工作在 Java（图片在 OSS、凭据在 model_config）。
+#: 走那条路会变成 Java→Python→Java 的三角往返，白白多两次跨进程。
+#:
+#: 代价：这类调用不会进 plugin_invocation 表，只在 tool_call/tool_result
+#: 事件与两侧日志里可见。这是有意的取舍，已记在 docs/77。
+VISION_TOOL_NAME = "vision__describe_image"
 
 
 class ToolExecutor:
@@ -85,6 +98,9 @@ class ToolExecutor:
                 output, references = await self._run_knowledge_tool(arguments, call_id)
             elif tool_name == SANDBOX_TOOL_NAME:
                 output = await self._run_sandbox_tool(arguments)
+                references = []
+            elif tool_name == VISION_TOOL_NAME:
+                output = await self._run_vision_tool(arguments)
                 references = []
             else:
                 output = await self._run_external_tool(
@@ -203,6 +219,37 @@ class ToolExecutor:
             # 抛出去由 execute() 折成 FAILED 回灌，模型看到后能自己改参数
             raise ValueError("code 不能为空")
         return await SandboxRunner().run(code)
+
+    async def _run_vision_tool(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """带着问题看图（内置，回调核心 E 执行）。
+
+        messageId 从**服务端上下文**取，不从 args 取：args 是模型可控的内容，
+        一旦允许它指定 messageId，就等于允许它指向别人的消息去读图。
+        """
+        message_id = current_user_message_id()
+        if message_id is None:
+            raise RuntimeError("缺少本轮消息上下文，无法定位图片")
+
+        question = arguments.get("question")
+        if not isinstance(question, str) or not question.strip():
+            # 抛出去由 execute() 折成 FAILED 回灌，模型看到后能自己把问题写具体
+            raise ValueError("question 不能为空，请给出针对图片的具体问题")
+
+        image_index = arguments.get("image_index")
+        if image_index is not None and not isinstance(image_index, int):
+            image_index = None
+
+        result = await describe_image(
+            message_id=int(message_id),
+            question=question.strip(),
+            image_index=image_index,
+            trace_id=current_trace_id(),
+        )
+        if not result.get("available"):
+            # 「不可用」不是失败：Agent 没配视觉模型、或图里没内容，
+            # 都该如实告诉模型，让它自己决定怎么向用户解释，而不是重试到超时
+            return {"available": False, "reason": result.get("reason") or "视觉能力不可用"}
+        return {"available": True, "answer": result.get("text")}
 
     async def _run_external_tool(self, tool_name: str, arguments: Dict[str, Any],
                                  tool_specs: Dict[str, AgentTool],

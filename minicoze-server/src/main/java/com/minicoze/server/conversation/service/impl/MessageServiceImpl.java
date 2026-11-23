@@ -1,14 +1,19 @@
 package com.minicoze.server.conversation.service.impl;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 
 import com.minicoze.server.common.constant.MessageStatus;
 import com.minicoze.server.conversation.vo.MessagePageVO;
+import com.minicoze.server.conversation.entity.MessageAttachmentEntity;
 import com.minicoze.server.conversation.entity.MessageEntity;
+import com.minicoze.server.conversation.mapper.MessageAttachmentMapper;
 import com.minicoze.server.conversation.mapper.MessageMapper;
 import com.minicoze.server.conversation.service.MessageService;
+import com.minicoze.server.conversation.vo.MessageAttachmentVO;
 import com.minicoze.server.conversation.vo.MessageVO;
 
 /** {@link MessageService} 实现。 */
@@ -16,9 +21,12 @@ import com.minicoze.server.conversation.vo.MessageVO;
 public class MessageServiceImpl implements MessageService {
 
     private final MessageMapper messageMapper;
+    private final MessageAttachmentMapper attachmentMapper;
 
-    public MessageServiceImpl(MessageMapper messageMapper) {
+    public MessageServiceImpl(MessageMapper messageMapper,
+                              MessageAttachmentMapper attachmentMapper) {
         this.messageMapper = messageMapper;
+        this.attachmentMapper = attachmentMapper;
     }
 
     @Override
@@ -70,10 +78,32 @@ public class MessageServiceImpl implements MessageService {
         }
 
         Integer nextCursor = hasMore && !rows.isEmpty() ? rows.get(rows.size() - 1).getSeq() : null;
+
+        // 附件一次批量取回再按 messageId 分组。
+        // 逐条查会产生 N+1（一页 50 条就是 50 次往返），
+        // MessageAttachmentMapper.selectByMessageIds 本来就是为这里准备的。
+        Map<Long, List<MessageAttachmentVO>> attachmentsByMessage = attachmentsOf(rows);
+
         // summaryUntilSeq / summaryContent 传 null：本 Service 只管消息，
         // 摘要边界与正文由 Controller 补（那里已做过会话归属校验，
         // 再查一次会话表既不安全也不必要）
-        return new MessagePageVO(rows.stream().map(MessageVO::from).toList(), total, nextCursor, null, null);
+        return new MessagePageVO(
+                rows.stream()
+                        .map(row -> MessageVO.from(row,
+                                attachmentsByMessage.getOrDefault(row.getId(), List.of())))
+                        .toList(),
+                total, nextCursor, null, null);
+    }
+
+    /** 批量取这一页消息的附件并按 messageId 分组；无消息时直接返回空，不打 DB。 */
+    private Map<Long, List<MessageAttachmentVO>> attachmentsOf(List<MessageEntity> rows) {
+        if (rows.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> ids = rows.stream().map(MessageEntity::getId).toList();
+        return attachmentMapper.selectByMessageIds(ids).stream()
+                .collect(Collectors.groupingBy(MessageAttachmentEntity::getMessageId,
+                        Collectors.mapping(MessageAttachmentVO::from, Collectors.toList())));
     }
 
     @Override

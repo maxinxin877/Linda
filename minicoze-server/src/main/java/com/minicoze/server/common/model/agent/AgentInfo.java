@@ -40,6 +40,11 @@ import java.util.List;
  *                      刻意放末尾：record 按位置传参，本期插中间会因类型不兼容
  *                      编译失败（能拦住）；但将来若有同类型字段就能静默串位，
  *                      放末尾是没有歧义的约定。
+ * @param toolCallLimit Agent 级工具调用轮数上限；null 表示由对话链路使用默认值 3。
+ * @param visionConfigId Agent 绑定的视觉模型配置 id（model_config.id）；null 表示未配置，
+ *                       此时图片只落附件表、不做视觉理解。
+ *                       刻意排在 createdBy 之前而不是之后：createdBy 必须留在末位
+ *                       （见 AgentInfoContractTest），否则将来加同类型字段会静默串位。
  */
 public record AgentInfo(
         Long versionId,
@@ -54,5 +59,31 @@ public record AgentInfo(
         List<Long> workflows,
         List<Long> kbs,
         List<Long> plugins,
+        Integer toolCallLimit,
+        String visionConfigId,
         Long createdBy) {
+    /** 兼容未配置工具轮数的旧构造点；NULL 由下游统一回退到默认值。 */
+    public AgentInfo(Long versionId, String systemPrompt, Long modelConfigId, String modelProvider,
+                     String modelName, Double temperature, Double topP, Integer maxTokens,
+                     Integer historyTurns, List<Long> workflows, List<Long> kbs,
+                     List<Long> plugins, Long createdBy) {
+        this(versionId, systemPrompt, modelConfigId, modelProvider, modelName, temperature, topP,
+                maxTokens, historyTurns, workflows, kbs, plugins, null, null, createdBy);
+    }
+
+    /**
+     * 解析视觉模型配置 id（VO 里是 String，内部统一 Long）。
+     *
+     * 非法值一律当「未配置」：视觉是增强能力，配置脏了不该让整轮对话起不来。
+     */
+    public Long visionConfigIdAsLong() {
+        if (visionConfigId == null || visionConfigId.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(visionConfigId.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
 }

@@ -106,6 +106,12 @@ public class VisionServiceImpl implements VisionService {
 
     @Override
     public String describe(VisionContext ctx, byte[] imageBytes, String mimeType, String traceId) {
+        return describe(ctx, imageBytes, mimeType, traceId, null);
+    }
+
+    @Override
+    public String describe(VisionContext ctx, byte[] imageBytes, String mimeType,
+                           String traceId, String question) {
         if (!available(ctx)) {
             // 没绑视觉模型 / 模型被停用：不是错误，是该 Agent 不支持读图
             return null;
@@ -141,7 +147,7 @@ public class VisionServiceImpl implements VisionService {
                 spec = spec.header("anthropic-version", ChatEndpoints.ANTHROPIC_VERSION);
             }
             JsonNode root = spec
-                    .body(buildBody(ctx.model(), protocol, dataUrl, encoded, mimeType))
+                    .body(buildBody(ctx.model(), protocol, dataUrl, encoded, mimeType, question))
                     .retrieve()
                     .body(JsonNode.class);
 
@@ -173,8 +179,26 @@ public class VisionServiceImpl implements VisionService {
      * - Anthropic：{type:image, source:{type:base64, media_type, data}}
      *   Anthropic 的 media_type 与 data 是分开的两个字段，不能塞成一个 data URI。
      */
+    /**
+     * 按有没有具体问题选择提示词。
+     *
+     * 有问题时必须**收紧**描述范围并允许只回答一部分 —— 否则视觉模型会
+     * 把整张图连同无关内容全转述一遍，用户问的那一点反而被淹没。
+     * 同时要求它明确说「图里没有」，避免为了完成任务而编造。
+     */
+    private String promptFor(String question) {
+        if (question == null || question.isBlank()) {
+            return DESCRIBE_PROMPT;
+        }
+        return "用户针对这张图片提问：" + question.trim() + "\n"
+                + "请只依据图片中可见的内容回答。若图片里没有相关信息，"
+                + "直接回答「图片中没有找到相关信息」，不要猜测或编造。"
+                + "涉及文字、数字、表格时请原样引用。只输出答案本身，不要前缀说明。";
+    }
+
     private Map<String, Object> buildBody(String model, String protocol,
-                                          String dataUrl, String base64Data, String mimeType) {
+                                          String dataUrl, String base64Data, String mimeType,
+                                          String question) {
         Map<String, Object> imagePart;
         if (ChatEndpoints.isAnthropic(protocol)) {
             Map<String, Object> source = new LinkedHashMap<>();
@@ -197,7 +221,7 @@ public class VisionServiceImpl implements VisionService {
 
         Map<String, Object> textPart = new LinkedHashMap<>();
         textPart.put("type", "text");
-        textPart.put("text", DESCRIBE_PROMPT);
+        textPart.put("text", promptFor(question));
 
         // 图片在前、提示在后：与智谱文档示例一致，实测识别正常；
         // Anthropic 也接受这个顺序

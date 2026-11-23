@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Card, Input, Popconfirm, Tag, Tooltip, Typography, message } from 'antd';
-import { AppstoreOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, ArrowRightOutlined, DeleteOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { createAgent, deleteAgent, getAgents, type AgentItem } from '../api/agents';
 
 export default function AgentsPage() {
@@ -11,6 +11,10 @@ export default function AgentsPage() {
   const [namePlaceholder, setNamePlaceholder] = useState('公司制度问答助手');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [searchInput, setSearchInput] = useState('');
+  const [searchKeyword, setSearchKeyword] = useState('');
+  const searchTimerRef = useRef<number>();
+  const isComposingRef = useRef(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'DRAFT'>('ALL');
   const filterRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -30,6 +34,26 @@ export default function AgentsPage() {
   useEffect(() => {
     void load();
   }, []);
+  useEffect(() => () => {
+    if (searchTimerRef.current !== undefined) window.clearTimeout(searchTimerRef.current);
+  }, []);
+  const applySearch = (value: string) => {
+    const keyword = value.trim();
+    if (searchTimerRef.current !== undefined) window.clearTimeout(searchTimerRef.current);
+    setSearchKeyword(keyword);
+  };
+  const scheduleSearch = (value: string) => {
+    if (searchTimerRef.current !== undefined) window.clearTimeout(searchTimerRef.current);
+    const keyword = value.trim();
+    if (!keyword) {
+      setSearchKeyword('');
+      return;
+    }
+    searchTimerRef.current = window.setTimeout(() => {
+      setSearchKeyword(keyword);
+      searchTimerRef.current = undefined;
+    }, 300);
+  };
   useLayoutEffect(() => {
     const updateIndicator = () => {
       const container = filterRef.current;
@@ -77,9 +101,14 @@ export default function AgentsPage() {
     message.success('Agent 已删除');
     await load();
   };
-  const filteredAgents = statusFilter === 'ALL'
-    ? agents
-    : agents.filter((item) => item.status === statusFilter);
+  const filteredAgents = useMemo(() => {
+    const keyword = searchKeyword.toLocaleLowerCase();
+    return agents.filter((item) => {
+      const matchesStatus = statusFilter === 'ALL' || item.status === statusFilter;
+      const matchesName = !keyword || (item.name ?? '').toLocaleLowerCase().includes(keyword);
+      return matchesStatus && matchesName;
+    });
+  }, [agents, searchKeyword, statusFilter]);
   return (
     <div className="agent-studio">
       <div className="agent-hero agent-hero-animated">
@@ -112,7 +141,7 @@ export default function AgentsPage() {
               loading={loading}
               onClick={() => void createFromPrompt()}
             >
-              创建 Agent →
+              创建 Agent <span className="agent-create-arrow" aria-hidden="true">→</span>
             </Button>
           </div>
         </div>
@@ -121,6 +150,38 @@ export default function AgentsPage() {
         <div className="section-title">
           <Typography.Title level={4}>最近创建的 Agent</Typography.Title>
           <div className="agent-recent-tools">
+            <Input
+              className="agent-search-field"
+              allowClear
+              prefix={<SearchOutlined />}
+              value={searchInput}
+              onChange={(event) => {
+                const value = event.target.value;
+                setSearchInput(value);
+                if (!isComposingRef.current) scheduleSearch(value);
+              }}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+                if (searchTimerRef.current !== undefined) window.clearTimeout(searchTimerRef.current);
+              }}
+              onCompositionEnd={(event) => {
+                isComposingRef.current = false;
+                const value = event.currentTarget.value;
+                setSearchInput(value);
+                scheduleSearch(value);
+              }}
+              onPressEnter={(event) => {
+                const nativeEvent = event.nativeEvent as KeyboardEvent;
+                if (isComposingRef.current || nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+                applySearch(searchInput);
+              }}
+              onClear={() => {
+                setSearchInput('');
+                applySearch('');
+              }}
+              placeholder="搜索 Agent 名称"
+              aria-label="按 Agent 名称搜索"
+            />
             <div className="agent-status-tabs" ref={filterRef} role="tablist" aria-label="Agent 状态筛选">
               {[
                 { label: '全部', value: 'ALL' as const },
@@ -156,8 +217,9 @@ export default function AgentsPage() {
                     <Tooltip title={item.name}>
                       <Typography.Text className="agent-card-name" ellipsis>{item.name}</Typography.Text>
                     </Tooltip>
+                    <ArrowRightOutlined className="agent-card-open-icon" aria-hidden="true" />
                   </div>
-                  <Typography.Paragraph className="agent-card-description" ellipsis={{ rows: 2 }}>
+                  <Typography.Paragraph className="agent-card-description">
                     {item.description || '暂无描述'}
                   </Typography.Paragraph>
                   <div className="agent-card-footer">
@@ -176,8 +238,16 @@ export default function AgentsPage() {
               </Card>
             ))}
           </div>
+        ) : agents.length === 0 ? (
+            <div className="agent-list-empty">
+              {statusFilter === 'ALL' ? '还没有 Agent，先从上面的创建区域开始' : '没有符合条件的 Agent'}
+            </div>
         ) : (
-          <div className="agent-list-empty">{statusFilter === 'ALL' ? '还没有 Agent，先从上面的创建区域开始' : '没有符合条件的 Agent'}</div>
+          <div className="agent-list-empty agent-search-empty">
+            <SearchOutlined />
+            <strong>没有找到符合条件的 Agent</strong>
+            <span>请尝试修改名称关键词或切换状态筛选。</span>
+          </div>
         )}
       </div>
     </div>

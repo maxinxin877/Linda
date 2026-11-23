@@ -71,6 +71,20 @@ public class StubModelCatalogConfig {
     static {
         PROVIDER.failMarker(TRIGGER_EMBED_FAIL);
         PROVIDER.wrongDimMarker(TRIGGER_DIM_MISMATCH);
+        // 替身必须复刻真实服务商的「单批最多 10 条」约束（DashScope 百炼）。
+        // 不设这条闸门，「整篇文档超过 10 个切片就向量化失败」这类缺陷在测试里根本不会发生 ——
+        // 替身照单全收，缺陷被藏起来，用例永远绿。
+        PROVIDER.maxInputCount(10);
+    }
+
+    /** 历次请求的 input 条数：断言客户端确实按服务商上限拆了批 */
+    public static List<Integer> observedBatchSizes() {
+        return PROVIDER.observedBatchSizes();
+    }
+
+    /** 清掉批次记录（用例之间隔离） */
+    public static void clearObservedBatchSizes() {
+        PROVIDER.clearObservedBatchSizes();
     }
 
     @Bean
@@ -90,7 +104,7 @@ public class StubModelCatalogConfig {
             String modelName = MODEL_NAMES.get(String.valueOf(modelConfigId));
             if (modelName == null) {
                 // 与 requireEmbeddingModel 保持同一套归类
-                new StubCatalogClient().requireEmbeddingModel(modelConfigId);
+                new StubCatalogClient().requireEmbeddingModel(modelConfigId, null);
                 throw new BusinessException(ErrorCode.MODEL_CONFIG_NOT_FOUND, "embedding model not found");
             }
             return new EmbeddingCredentialProvider.EmbeddingCredential(
@@ -147,7 +161,7 @@ public class StubModelCatalogConfig {
         }
 
         @Override
-        public EmbeddingModel requireEmbeddingModel(Long modelConfigId) {
+        public EmbeddingModel requireEmbeddingModel(Long modelConfigId, Long viewerId) {
             if (modelConfigId == null) {
                 throw new BusinessException(ErrorCode.PARAM_INVALID, "embeddingModelId is required");
             }

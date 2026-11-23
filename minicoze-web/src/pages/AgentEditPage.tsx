@@ -132,7 +132,14 @@ export default function AgentEditPage() {
           temperature: d.temperature ?? 0.7,
           topP: d.topP ?? 1,
           maxTokens: d.maxTokens ?? 1024,
-          historyTurns: d.historyTurns ?? 10
+          historyTurns: d.historyTurns ?? 10,
+          // 未单独配置时展示运行时默认值，避免刷新后输入框看起来像丢失配置。
+          toolCallLimit: d.toolCallLimit ?? 3,
+          // 停用或不可见的视觉模型不会出现在 options 里，不能让 Select 把旧 id 当标签显示
+          visionConfigId: (d.visionConfigId ?? null) && (modelPage.items ?? modelPage.list ?? [])
+            .some((model) => model.modelType === 'vision' && model.id === d.visionConfigId)
+            ? d.visionConfigId
+            : null
         });
         void loadResourceNames()
           .catch(() => message.error('资源名称加载失败，请刷新后重试'));
@@ -193,10 +200,14 @@ export default function AgentEditPage() {
         systemPrompt: values.systemPrompt,
         welcomeMessage: values.welcomeMessage,
         modelConfigId: values.modelConfigId || null,
+        // 视觉模型：不选就不支持读图（对话侧据此决定注入视觉工具）
+        visionConfigId: values.visionConfigId || null,
         temperature: values.temperature,
         topP: values.topP,
         maxTokens: values.maxTokens,
-        historyTurns: values.historyTurns
+        historyTurns: values.historyTurns,
+        // 轮数上限：留空走后端默认 3
+        toolCallLimit: values.toolCallLimit
       });
       setAgent(result.agent);
       setPreviewReady(true);
@@ -522,6 +533,35 @@ export default function AgentEditPage() {
                     <Col span={12}><Form.Item name="maxTokens" label={<span>最大 Token <Tooltip title="输出长度上限"><QuestionCircleOutlined /></Tooltip></span>} extra="输出长度上限"><InputNumber min={1} style={{ width: '100%' }} /></Form.Item></Col>
                     <Col span={12}><Form.Item name="historyTurns" label={<span>历史轮数 <Tooltip title="多轮对话上下文"><QuestionCircleOutlined /></Tooltip></span>} extra="多轮对话上下文"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item></Col>
                   </Row>
+                  <Row gutter={12} className="model-output-grid">
+                    <Col span={12}>
+                      <Form.Item
+                        name="toolCallLimit"
+                        label={<span>工具调用轮数上限 <Tooltip title="每多一轮工具调用约增加 2~4 秒耗时与 3000 输入 Token；轮数越多回答可能更完整，但耗时与费用也越高"><QuestionCircleOutlined /></Tooltip></span>}
+                        extra="留空使用默认值 3；范围 1~10"
+                      >
+                        <InputNumber min={1} max={10} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                </section>
+                <div className="model-config-divider" />
+                <section className="model-config-section">
+                  <h3><span className="model-config-bar" />视觉理解</h3>
+                  <Form.Item label="视觉模型" extra="Agent 读图时使用；不选择则不支持图片理解">
+                    <Form.Item name="visionConfigId" noStyle>
+                      <Select
+                        allowClear={{ clearIcon: <CloseOutlined /> }}
+                        placeholder="不选则不支持读图"
+                        optionLabelProp="title"
+                        options={models.filter((model) => model.modelType === 'vision').map((model) => ({
+                          value: model.id,
+                          title: `${model.name} · ${model.modelName}`,
+                          label: <span className="model-option"><strong>{model.name}</strong><small>{model.modelName}</small></span>
+                        }))}
+                      />
+                    </Form.Item>
+                  </Form.Item>
                 </section>
               </Card>
               <section className="resource-panel">

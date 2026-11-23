@@ -67,7 +67,9 @@ public class EnvEmbedder implements Embedder {
                 .build();
         this.model = model;
         this.apiKey = apiKey;
-        this.batchSize = batchSize <= 0 ? 32 : batchSize;
+        // 与直连通道同一道闸门：ENV 兜底指向的也是 OpenAI 兼容服务商，
+        // 单批条数超上限同样是 400 且不可重试，整篇文档会直接判失败。
+        this.batchSize = EmbeddingBatchLimit.effectiveBatchSize(batchSize);
         this.dim = dim;
     }
 

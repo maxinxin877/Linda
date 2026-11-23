@@ -37,6 +37,15 @@ export interface ConversationTokenUsage {
   totalTokens: number | null;
 }
 
+export interface ConversationAttachment {
+  id: string;
+  /** 文件 id，前端用它拼 `/upload/files/{fileId}/raw` 取图 */
+  fileId: string;
+  fileName: string;
+  /** IMAGE 走图片渲染；DOCUMENT 走文件卡片 */
+  kind: 'IMAGE' | 'DOCUMENT';
+}
+
 export interface ConversationMessage {
   id: string;
   seq: number;
@@ -58,6 +67,13 @@ export interface ConversationMessage {
    * 不能因此报错或显示成 0。
    */
   tokenUsage?: ConversationTokenUsage | null;
+  /**
+   * 本轮附件。
+   *
+   * 可空是刻意的：后端历史版本不下发这个字段，老数据拿不到时
+   * 整块附件区不渲染，不能因此报错。
+   */
+  attachments?: ConversationAttachment[] | null;
 }
 
 export interface ConversationMessagesPage {

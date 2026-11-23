@@ -1,4 +1,4 @@
-.workflow-list-page {
+﻿.workflow-list-page {
   min-height: 100%;
   color: #1f1f1f;
 }
@@ -25,7 +25,7 @@
   width: 26px;
   height: 26px;
   border-radius: 8px;
-  background: #1e88e5;
+background: #1e88e5;
   color: #ffffff;
   font-size: 13px;
   font-weight: 700;
@@ -62,15 +62,15 @@
 
 .workflow-list-heading {
   display: flex;
-  align-items: center; /* 标题和按钮垂直居中对齐 */
+  align-items: center; /* 鏍囬鍜屾寜閽瀭鐩村眳涓榻?*/
   justify-content: space-between;
   gap: 24px;
   margin-bottom: 18px;
 }
 
 .workflow-list-heading .ant-typography {
-  margin-bottom: 0; /* 去掉标题默认的底部间距 */
-  font-size: 24px;  /* 标题调小 */
+  margin-bottom: 0; /* 鍘绘帀鏍囬榛樿鐨勫簳閮ㄩ棿璺?*/
+  font-size: 24px;  /* 鏍囬璋冨皬 */
 }
 
 .workflow-list-heading .ant-typography + .ant-typography {
@@ -103,7 +103,7 @@
 }
 
 .workflow-card.ant-card:hover {
-  border-color: #1e88e5;
+border-color: #1e88e5;
   box-shadow: 0 8px 24px rgba(237, 154, 198, 0.16);
   transform: translateY(-1px);
 }
@@ -131,7 +131,7 @@
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: #e3f2fd;
+background: #e3f2fd;
   color: #c35c8a;
   font-size: 20px;
 }

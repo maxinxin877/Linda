@@ -13,26 +13,29 @@ import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 模型<b>服务商</b>的替身：OpenAI 兼容的 {@code POST /embeddings}。
+ * 模型服务商的替身：OpenAI 兼容的 {@code POST /embeddings}。
  *
- * <p>RAG 改成直连服务商后，测试里需要两个不同的上游替身：
- * <ul>
- *   <li>{@link FakeModelServer} —— 模型管理：只出模型元数据（列表）</li>
- *   <li>本类 —— 服务商：出向量，报文是 OpenAI 兼容格式（{@code data[].embedding}，
- *       <b>不套</b> {@code Result{code,message,data}} 外壳）</li>
- * </ul>
+ * RAG 改成直连服务商后，测试里需要两个不同的上游替身：
+ * - {@link FakeModelServer} —— 模型管理：只出模型元数据（列表）
+ * - 本类 —— 服务商：出向量，报文是 OpenAI 兼容格式（{@code data[].embedding}，
+ *   不套 {@code Result{code,message,data}} 外壳）
  *
- * <p>可触发的失败：
- * <ul>
- *   <li>{@link Mode#HTTP_500} —— 上游临时故障（可重试，RAG 会退避重试 3 次）</li>
- *   <li>{@link Mode#HTTP_401} —— Key 无效（不可重试）</li>
- *   <li>{@link Mode#WRONG_DIM_1536} —— 返回维度与知识库冻结维度不符（→ 44003）</li>
- * </ul>
- * 另外支持按<b>文本标记</b>触发（{@link #failMarker} / {@link #wrongDimMarker}），
+ * 可触发的失败：
+ * - {@link Mode#HTTP_500} —— 上游临时故障（可重试，RAG 会退避重试 3 次）
+ * - {@link Mode#HTTP_401} —— Key 无效（不可重试）
+ * - {@link Mode#WRONG_DIM_1536} —— 返回维度与知识库冻结维度不符（→ 44003）
+ * - {@link #maxInputCount(int)} —— 单批条数超限（400，不可重试），复刻真实服务商口径
+ *
+ * 为什么替身必须自带「单批条数上限」：真实服务商（DashScope 百炼）单次最多 10 条，
+ * 多一条就 400 且不可重试。替身若照单全收，「整篇文档超过 10 个切片就向量化失败」
+ * 这类缺陷在测试里根本不会发生 —— 用例永远绿，缺陷被藏起来。
+ *
+ * 另外支持按文本标记触发（{@link #failMarker} / {@link #wrongDimMarker}），
  * 供「只有含标记的那条文本才失败」的场景使用。
  */
 public final class FakeEmbeddingProviderServer {
@@ -69,6 +72,15 @@ public final class FakeEmbeddingProviderServer {
     private final AtomicInteger calls = new AtomicInteger();
     /** 最近一次请求体（用来断言客户端确实显式传了 dimensions） */
     private final AtomicReference<JsonNode> lastBody = new AtomicReference<>(null);
+    /**
+     * 单批 input 条数上限；0 = 不限制。
+     *
+     * 真实服务商（DashScope 百炼）单次最多 10 条，多一条就 400。
+     * 替身必须也能这样拒，否则「批太大 → 整篇文档判失败」这类缺陷在测试里根本不会发生。
+     */
+    private final AtomicInteger maxInputCount = new AtomicInteger(0);
+    /** 历次请求的 input 条数（用来断言客户端确实拆成了 ≤ 上限的批） */
+    private final List<Integer> observedBatchSizes = new CopyOnWriteArrayList<>();
 
     public FakeEmbeddingProviderServer(VectorFn vectorFn, DimFn dimFn) {
         this.vectorFn = vectorFn;
@@ -103,6 +115,25 @@ public final class FakeEmbeddingProviderServer {
 
     public int calls() {
         return calls.get();
+    }
+
+    /**
+     * 设置单批 input 条数上限（0 = 不限制）。
+     *
+     * 超限时返回 HTTP 400，与真实服务商口径一致（不可重试）。
+     */
+    public void maxInputCount(int max) {
+        maxInputCount.set(max);
+    }
+
+    /** 历次请求的 input 条数，按请求先后顺序 */
+    public List<Integer> observedBatchSizes() {
+        return List.copyOf(observedBatchSizes);
+    }
+
+    /** 清掉已记录的批次条数（用例之间复用同一个替身时用） */
+    public void clearObservedBatchSizes() {
+        observedBatchSizes.clear();
     }
 
     /**
@@ -156,6 +187,12 @@ public final class FakeEmbeddingProviderServer {
         String modelName = root.path("model").asText("");
 
         lastBody.set(root);
+        observedBatchSizes.add(texts.size());
+        int max = maxInputCount.get();
+        if (max > 0 && texts.size() > max) {
+            write(exchange, 400, errorBody("batch size is invalid, it should not be larger than " + max));
+            return;
+        }
 
         Mode current = mode.get();
         if (current == Mode.HTTP_500) {

@@ -19,7 +19,7 @@ import com.minicoze.server.common.model.agent.AgentInfo;
  * 实测结论（2026-10-27）：把 createdBy 插到 plugins 之前会因类型不兼容
  * 直接编译失败，所以「错位」这一层编译器已经拦住了。但编译器拦不住
  * ① 字段放在末尾却改错语义（位置对、含义串）；② 将来加同类型字段后互换。
- * 所以这里锁两件事：createdBy 必须在末位且为 Long；字段总数是 13
+ * 所以这里锁两件事：createdBy 必须在末位且为 Long；字段总数是 14
  * （加字段必须同步改本测试，逼迫改的人想清楚位置）。
  */
 class AgentInfoContractTest {
@@ -29,7 +29,7 @@ class AgentInfoContractTest {
     void createdByIsLastComponent() {
         RecordComponent[] components = AgentInfo.class.getRecordComponents();
 
-        assertEquals(13, components.length,
+        assertEquals(15, components.length,
                 "字段数变了：加字段请确认是否该放末尾，并同步更新本测试");
         assertEquals("createdBy", components[components.length - 1].getName(),
                 "createdBy 必须在末尾，实际末位是 " + components[components.length - 1].getName());
@@ -59,5 +59,38 @@ class AgentInfoContractTest {
                 List.of(), List.of(), List.of(), null);
 
         assertNull(info.createdBy(), "无归属时 createdBy 应为 null，而不是 0 或 -1");
+    }
+
+    @Test
+    @DisplayName("visionConfigId 在 createdBy 之前：加字段不许把 createdBy 挤出末位")
+    void visionConfigIdSitsBeforeCreatedBy() {
+        RecordComponent[] components = AgentInfo.class.getRecordComponents();
+
+        int visionIdx = -1;
+        for (int i = 0; i < components.length; i++) {
+            if ("visionConfigId".equals(components[i].getName())) {
+                visionIdx = i;
+            }
+        }
+        assertEquals(components.length - 2, visionIdx,
+                "visionConfigId 必须紧跟 createdBy 之前（倒数第二）；"
+                        + "放到 createdBy 之后会破坏末位约定");
+    }
+
+    @Test
+    @DisplayName("visionConfigId：字符串 id 能解析成 Long，脏值与空值一律降级为 null")
+    void visionConfigIdParsesLeniently() {
+        AgentInfo withId = new AgentInfo(
+                1L, "", 2L, null, null, null, null, null, null,
+                List.of(), List.of(), List.of(), 3, "2122324529656360962", 9L);
+        assertEquals(2122324529656360962L, withId.visionConfigIdAsLong());
+
+        // 视觉是增强能力：配置脏了只该让视觉失效，不该让整轮对话起不来
+        assertEquals(null, new AgentInfo(1L, "", 2L, null, null, null, null, null, null,
+                List.of(), List.of(), List.of(), 3, "not-a-number", 9L).visionConfigIdAsLong());
+        assertEquals(null, new AgentInfo(1L, "", 2L, null, null, null, null, null, null,
+                List.of(), List.of(), List.of(), 3, "  ", 9L).visionConfigIdAsLong());
+        assertEquals(null, new AgentInfo(1L, "", 2L, null, null, null, null, null, null,
+                List.of(), List.of(), List.of(), 3, (String) null, 9L).visionConfigIdAsLong());
     }
 }
