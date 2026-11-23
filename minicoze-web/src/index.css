@@ -1219,6 +1219,16 @@ body {
 .knowledge-binding-add-row { display: flex; width: 100%; margin-top: 10px; }
 .knowledge-binding-add-row .ant-select { min-width: 0; flex: 1; }
 .knowledge-binding-add-row .ant-btn { flex: 0 0 72px; }
+.knowledge-binding-add-actions { margin-top: 10px; }
+.knowledge-binding-add-actions .ant-empty { margin: 0; padding: 16px 0 8px; }
+.knowledge-binding-add-actions .ant-empty-description { margin-bottom: 12px; }
+.knowledge-binding-all-bound {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0 4px;
+}
 .knowledge-binding-collapse { border: 0; background: transparent; }
 .knowledge-binding-collapse .ant-collapse-item {
   margin-bottom: 10px;
@@ -1491,6 +1501,19 @@ html[data-theme='dark'] .auth-shell {
 .agent-edit .basic-settings-group-heading .model-config-bar,
 .agent-edit .resource-section-heading .model-config-bar {
   background: linear-gradient(180deg, var(--lingda-blue) 0%, var(--lingda-blue-light) 100%);
+}
+.agent-edit .vision-section-title { gap: 10px; }
+.agent-edit .vision-section-title .vision-section-icon {
+  display: inline-flex;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  color: var(--lingda-blue);
+  background: var(--lingda-blue-pale);
+  font-size: 18px;
 }
 .agent-edit .model-select-shell { border-color: var(--lingda-border); }
 .agent-edit .model-select-shell:focus-within {
@@ -2637,6 +2660,76 @@ html[data-theme='dark'] .auth-shell {
 .agent-edit .agent-preview__input { border-color: #dcebfc; }
 .agent-edit .agent-preview__input:focus-within { border-color: #2389f5; box-shadow: 0 0 0 3px rgb(35 137 245 / 12%); }
 
+/* 预览中的助手回复是文档流，只有用户消息保留气泡容器。 */
+.agent-edit .agent-preview__msg--assistant .agent-preview__bubble {
+  width: min(100%, 108ch);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  line-height: 1.72;
+}
+.agent-edit .agent-preview__msg--assistant .agent-preview__role {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #1768d1;
+}
+.agent-edit .agent-preview__msg--assistant .chat-markdown { min-width: 0; overflow-wrap: anywhere; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown > :first-child { margin-top: 0; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown > :last-child { margin-bottom: 0; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown p { margin: 0 0 12px; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown h1,
+.agent-edit .agent-preview__msg--assistant .chat-markdown h2,
+.agent-edit .agent-preview__msg--assistant .chat-markdown h3,
+.agent-edit .agent-preview__msg--assistant .chat-markdown h4,
+.agent-edit .agent-preview__msg--assistant .chat-markdown h5,
+.agent-edit .agent-preview__msg--assistant .chat-markdown h6 {
+  margin: 20px 0 8px;
+  color: #243247;
+  line-height: 1.4;
+}
+.agent-edit .agent-preview__msg--assistant .chat-markdown h1 { font-size: 1.35em; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown h2 { font-size: 1.2em; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown h3,
+.agent-edit .agent-preview__msg--assistant .chat-markdown h4,
+.agent-edit .agent-preview__msg--assistant .chat-markdown h5,
+.agent-edit .agent-preview__msg--assistant .chat-markdown h6 { font-size: 1.05em; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown ul,
+.agent-edit .agent-preview__msg--assistant .chat-markdown ol { margin: 0 0 12px; padding-left: 1.6em; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown li + li { margin-top: 5px; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown li > p { margin: 0; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown blockquote {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid #2389f5;
+  background: #f4f8ff;
+  color: #52657c;
+}
+.agent-edit .agent-preview__msg--assistant .chat-markdown__inline-code {
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+  background: #eef4fb;
+  color: #315b86;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  font-size: 0.9em;
+}
+.agent-edit .agent-preview__msg--assistant .chat-markdown__table-wrap { max-width: 100%; overflow-x: auto; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown table { width: max-content; max-width: 100%; border-collapse: collapse; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown th,
+.agent-edit .agent-preview__msg--assistant .chat-markdown td { max-width: 36ch; padding: 8px 10px; border: 1px solid #dce6f2; overflow-wrap: anywhere; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown th { background: #eff6ff; color: #243247; font-weight: 600; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown tr:hover td { background: #f8fbff; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown a { color: #2389f5; }
+.agent-edit .agent-preview__msg--assistant .chat-markdown img { max-width: 100%; height: auto; border-radius: 6px; }
+.agent-edit .agent-preview__msg--assistant .chat-code { max-width: 100%; margin: 12px 0; overflow: hidden; border: 1px solid #dce6f2; border-radius: 8px; background: #f5f8fc; }
+.agent-edit .agent-preview__msg--assistant .chat-code__bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 4px 12px; border-bottom: 1px solid #dce6f2; }
+.agent-edit .agent-preview__msg--assistant .chat-code__lang { color: #5f7894; font-size: 11px; }
+.agent-edit .agent-preview__msg--assistant .chat-code__copy { color: #5f7894; }
+.agent-edit .agent-preview__msg--assistant .chat-code__pre { max-width: 100%; margin: 0; padding: 10px 12px; overflow-x: auto; background: transparent; color: #243247; white-space: pre; }
+.agent-edit .agent-preview__msg--assistant .chat-code__pre code { background: transparent; color: inherit; }
+
 /* 资源绑定 Modal 统一使用 LingDa 蓝色工作台视觉，业务结构和状态逻辑保持不变。 */
 .knowledge-binding-modal .ant-modal-content,
 .plugin-binding-modal .ant-modal-content {
@@ -2765,3 +2858,62 @@ html[data-theme='dark'] .auth-shell {
 .plugin-binding-modal-footer .ant-btn:not(.ant-btn-primary) { color: #40536a; border-color: #dce6f2; border-radius: 10px; }
 .knowledge-binding-modal-footer .ant-btn:not(.ant-btn-primary):hover,
 .plugin-binding-modal-footer .ant-btn:not(.ant-btn-primary):hover { color: #1768d1; border-color: #b7d9ff; background: #eff6ff; }
+
+html[data-theme='dark'] .knowledge-binding-modal .ant-modal-content {
+  border-color: var(--line-default);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-float);
+}
+html[data-theme='dark'] .knowledge-binding-modal .ant-modal-header,
+html[data-theme='dark'] .knowledge-binding-modal-content {
+  border-color: var(--line-default);
+  background: var(--surface-card);
+}
+html[data-theme='dark'] .knowledge-binding-modal-title strong,
+html[data-theme='dark'] .knowledge-binding-add > strong,
+html[data-theme='dark'] .knowledge-binding-collapse-label {
+  color: var(--text-primary);
+}
+html[data-theme='dark'] .knowledge-binding-modal-title small,
+html[data-theme='dark'] .knowledge-binding-add > small,
+html[data-theme='dark'] .knowledge-binding-modal-footer .ant-typography,
+html[data-theme='dark'] .knowledge-binding-all-bound,
+html[data-theme='dark'] .knowledge-binding-modal .ant-empty-description {
+  color: var(--text-secondary);
+}
+html[data-theme='dark'] .knowledge-binding-add {
+  border-color: var(--line-default);
+  background: var(--surface-subtle);
+}
+html[data-theme='dark'] .knowledge-binding-add-row .ant-select-selector,
+html[data-theme='dark'] .knowledge-binding-panel-body .ant-input-number {
+  border-color: var(--line-default) !important;
+  background: var(--surface-raised) !important;
+  color: var(--text-primary);
+}
+html[data-theme='dark'] .knowledge-binding-add-row .ant-select-selection-placeholder,
+html[data-theme='dark'] .knowledge-binding-panel-body .ant-input-number-input {
+  color: var(--text-secondary);
+}
+html[data-theme='dark'] .knowledge-binding-collapse .ant-collapse-item {
+  border-color: var(--line-default);
+  background: var(--surface-raised);
+}
+html[data-theme='dark'] .knowledge-binding-collapse .ant-collapse-content,
+html[data-theme='dark'] .knowledge-binding-modal-footer {
+  border-color: var(--line-default);
+  background: var(--surface-raised);
+}
+html[data-theme='dark'] .knowledge-binding-collapse-label .ant-tag {
+  color: #9cc7f5;
+  background: #1a2a3d;
+}
+html[data-theme='dark'] .knowledge-binding-modal .ant-modal-close {
+  color: var(--text-secondary);
+}
+html[data-theme='dark'] .knowledge-binding-modal .ant-modal-close:hover,
+html[data-theme='dark'] .knowledge-binding-modal-footer .ant-btn:not(.ant-btn-primary):hover {
+  color: var(--accent-hover);
+  border-color: var(--line-strong);
+  background: var(--accent-pale);
+}

@@ -577,7 +577,7 @@ export default function AgentEditPage() {
                 </section>
                 <div className="model-config-divider" />
                 <section className="model-config-section">
-                  <h3><span className="model-config-bar" />视觉理解</h3>
+                  <h3 className="vision-section-title"><span className="vision-section-icon" aria-hidden="true"><EyeOutlined /></span><span>视觉理解</span></h3>
                   <Form.Item label="视觉模型" className="vision-model-field">
                     <Form.Item name="visionConfigId" noStyle>
                       <Select
