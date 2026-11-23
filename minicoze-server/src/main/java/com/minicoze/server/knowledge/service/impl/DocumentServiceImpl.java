@@ -232,6 +232,27 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     public IndexStatusVO reparse(Long docId, boolean confirmOverwrite, ChunkConfigDTO chunkConfigDto,
                                   ParseConfigDTO parseConfigDto) {
+        prepareReparse(docId, confirmOverwrite, chunkConfigDto, parseConfigDto);
+        documentIndexJob.runAsync(docId);
+        return indexStatus(docId);
+    }
+
+    @Override
+    public IndexStatusVO reparseSync(Long docId, boolean confirmOverwrite, ChunkConfigDTO chunkConfigDto) {
+        prepareReparse(docId, confirmOverwrite, chunkConfigDto, null);
+        // 同步跑完再返回：库级重建要在一次调用里拿到每个文档的成败
+        documentIndexJob.run(docId);
+        return indexStatus(docId);
+    }
+
+    /**
+     * 重解析的前置处理：校验 + 删向量/切片 + 写配置快照 + 状态回 UPLOADED。
+     *
+     * 异步与同步两条路共用这一段：前置处理只写状态不跑 Job，两者行为必须完全一致，
+     * 否则「单条重解析」与「库级重建」会走出两套不同的切法。
+     */
+    private void prepareReparse(Long docId, boolean confirmOverwrite, ChunkConfigDTO chunkConfigDto,
+                                 ParseConfigDTO parseConfigDto) {
         KnowledgeDocumentEntity doc = requireVisibleDocument(docId);
         String status = doc.getStatus();
         if (!"FAILED".equals(status) && !"READY".equals(status)) {
@@ -279,8 +300,6 @@ public class DocumentServiceImpl implements DocumentService {
                 .set("page_count", 0)
                 .set("parsed_chars", 0L)
                 .set("updated_at", LocalDateTime.now()));
-        documentIndexJob.runAsync(docId);
-        return indexStatus(docId);
     }
 
     /**

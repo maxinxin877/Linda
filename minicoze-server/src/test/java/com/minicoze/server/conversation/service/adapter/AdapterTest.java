@@ -58,6 +58,11 @@ class AdapterTest {
             }
 
             @Override
+            public void deletePlugin(String pluginId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public List<com.minicoze.server.plugin.vo.PluginVO> listPlugins(String keyword) {
                 throw new UnsupportedOperationException();
             }
@@ -71,11 +76,6 @@ class AdapterTest {
             public com.minicoze.server.plugin.vo.PluginDetailVO addTool(
                     String pluginId,
                     com.minicoze.server.plugin.dto.CreatePluginToolRequestDTO request) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public void deletePlugin(String pluginId) {
                 throw new UnsupportedOperationException();
             }
 

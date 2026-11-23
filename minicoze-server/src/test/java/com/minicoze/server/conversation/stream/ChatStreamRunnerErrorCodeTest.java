@@ -105,4 +105,73 @@ class ChatStreamRunnerErrorCodeTest {
         Map<String, Object> data = payloadWithCode(50401);
         assertEquals(50401, intCode(data, 50201));
     }
+
+    // ===== 2026-11-22：上游诊断详情的提取与落库 =====
+
+    private String upstreamDetail(Map<String, Object> data) throws Exception {
+        Method m = ChatStreamRunner.class.getDeclaredMethod("upstreamDetail", Map.class);
+        m.setAccessible(true);
+        ChatStreamRunner runner = new ChatStreamRunner(null, null, null);
+        return (String) m.invoke(runner, data);
+    }
+
+    private String persistMessage(String message, String upstream) throws Exception {
+        Method m = ChatStreamRunner.class.getDeclaredMethod(
+                "persistMessage", String.class, String.class);
+        m.setAccessible(true);
+        ChatStreamRunner runner = new ChatStreamRunner(null, null, null);
+        return (String) m.invoke(runner, message, upstream);
+    }
+
+    private static Map<String, Object> payloadWithDetail(Object detail) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("code", 50202);
+        data.put("message", "模型账户额度不足，请充值或更换 API Key");
+        if (detail != null) {
+            data.put("detail", detail);
+        }
+        return data;
+    }
+
+    @Test
+    @DisplayName("上游原文要能提取出来：状态码 + 响应体，含厂商 request_id")
+    void upstreamDetailIsExtracted() throws Exception {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("httpStatus", 402);
+        detail.put("upstreamBody", "{\"error\":{\"request_id\":\"ec2a2e03-366b\"}}");
+
+        String extracted = upstreamDetail(payloadWithDetail(detail));
+
+        assertEquals(true, extracted != null && extracted.contains("httpStatus=402"),
+                "没提取出上游状态码：" + extracted);
+        assertEquals(true, extracted != null && extracted.contains("ec2a2e03-366b"),
+                "没提取出厂商 request_id，找厂商对账的唯一凭据丢了：" + extracted);
+    }
+
+    @Test
+    @DisplayName("没有 detail 时返回 null，不能拼出 'null' 这种脏值")
+    void missingDetailYieldsNull() throws Exception {
+        assertEquals(null, upstreamDetail(payloadWithDetail(null)));
+        assertEquals(null, upstreamDetail(null));
+        // detail 是字符串而非对象时也不能炸（上游格式变化）
+        assertEquals(null, upstreamDetail(payloadWithDetail("not-a-map")));
+        // 空 Map 也没内容可提
+        assertEquals(null, upstreamDetail(payloadWithDetail(new LinkedHashMap<>())));
+    }
+
+    @Test
+    @DisplayName("落库文案必须同时含用户话术与上游原文；无详情时保持原样")
+    void persistedMessageKeepsBothAudiences() throws Exception {
+        String userText = "模型账户额度不足，请充值或更换 API Key";
+        String withDetail = persistMessage(userText, "httpStatus=402 upstreamBody={}");
+
+        assertEquals(true, withDetail.startsWith(userText),
+                "落库文案丢了面向用户的那句：" + withDetail);
+        assertEquals(true, withDetail.contains("httpStatus=402"),
+                "落库文案丢了上游诊断详情，排障时看不到厂商回了什么：" + withDetail);
+
+        // 无详情时不能被改写成「xxx | null」
+        assertEquals(userText, persistMessage(userText, null));
+        assertEquals(userText, persistMessage(userText, ""));
+    }
 }

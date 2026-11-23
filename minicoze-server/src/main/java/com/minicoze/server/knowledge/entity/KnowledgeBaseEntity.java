@@ -49,6 +49,8 @@ public class KnowledgeBaseEntity {
     private Map<String, Object> parseConfig;
     /** 混合检索权重：0 = 纯向量；NULL = 继承全局默认 0 */
     private BigDecimal hybridAlpha;
+    /** 库级单文档命中上限：0 = 不限额；NULL = 继承全局默认（2） */
+    private Integer maxHitsPerDocument;
     /** emoji / image */
     private String iconType;
     /** emoji 字符或图片 URL */
@@ -85,6 +87,8 @@ public class KnowledgeBaseEntity {
     public void setParseConfig(Map<String, Object> parseConfig) { this.parseConfig = parseConfig; }
     public BigDecimal getHybridAlpha() { return hybridAlpha; }
     public void setHybridAlpha(BigDecimal hybridAlpha) { this.hybridAlpha = hybridAlpha; }
+    public Integer getMaxHitsPerDocument() { return maxHitsPerDocument; }
+    public void setMaxHitsPerDocument(Integer maxHitsPerDocument) { this.maxHitsPerDocument = maxHitsPerDocument; }
     public String getIconType() { return iconType; }
     public void setIconType(String iconType) { this.iconType = iconType; }
     public String getIconValue() { return iconValue; }

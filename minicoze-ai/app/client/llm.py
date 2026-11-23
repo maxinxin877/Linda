@@ -44,7 +44,13 @@ import httpx
 from app.client import protocols
 from app.core.config import settings
 from app.core.http_pool import shared_client
-from app.errors import LLMError, LLMNotConfiguredError, LLMTimeoutError
+from app.errors import (
+    LLMError,
+    LLMNotConfiguredError,
+    LLMTimeoutError,
+    upstream_error_code,
+    upstream_error_message,
+)
 
 logger = logging.getLogger("minicoze-ai.client.llm")
 
@@ -213,8 +219,19 @@ class LlmClient:
             ) as response:
                 if response.status_code >= 400:
                     body = await response.aread()
+                    text = body[:300].decode("utf-8", "replace")
+                    # 状态码决定业务码与文案：401/403/429/402 都是**用户自己
+                    # 能解决**的问题（Key 配错、欠费、被限流），全塞进 50000
+                    # 「服务内部错误」会把人引向错误方向。
+                    # 上游原文放 detail —— 那一坨含厂商 request_id，
+                    # 排障和找厂商对账都要靠它，但不能直接打进聊天气泡。
                     raise LLMError(
-                        f"大模型返回 HTTP {response.status_code}: {body[:300].decode('utf-8', 'replace')}"
+                        upstream_error_message(response.status_code),
+                        code=upstream_error_code(response.status_code),
+                        detail={
+                            "httpStatus": response.status_code,
+                            "upstreamBody": text,
+                        },
                     )
                 async for delta in self._parse_sse(response):
                     yield delta

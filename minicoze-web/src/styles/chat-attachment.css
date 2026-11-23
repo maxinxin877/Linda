@@ -1,0 +1,147 @@
+/* ===== 对话附件 =====
+   两处用到：输入框上方的待发送 chip、用户气泡里的已发送结果。
+   尺寸都按「不挤占正文阅读」来定：缩略图 40px，文件名超长省略。 */
+
+.chat-attach-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-right: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--chat-text-secondary);
+  font-size: 16px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.chat-attach-button:hover:not(:disabled) {
+  background: var(--chat-primary-pale);
+  color: var(--chat-primary);
+}
+
+.chat-attach-button:disabled {
+  color: var(--chat-text-tertiary);
+  cursor: not-allowed;
+}
+
+.chat-attach-button:focus-visible {
+  outline: 2px solid var(--chat-primary);
+  outline-offset: 2px;
+}
+
+.chat-attach-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 4px 6px 4px 4px;
+  border: 1px solid var(--chat-border);
+  border-radius: 8px;
+  background: var(--chat-surface-subtle, var(--surface-card));
+  font-size: 12px;
+}
+
+.chat-attach-chip__thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex: 0 0 auto;
+}
+
+.chat-attach-chip__icon {
+  width: 24px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--chat-primary);
+  flex: 0 0 auto;
+}
+
+.chat-attach-chip__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--chat-text-primary);
+}
+
+.chat-attach-chip__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--chat-text-tertiary);
+  font-size: 10px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.chat-attach-chip__remove:hover {
+  background: var(--chat-primary-pale);
+  color: var(--chat-primary);
+}
+
+.chat-attach-result {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.chat-attach-result__image {
+  display: block;
+  line-height: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--chat-border);
+}
+
+.chat-attach-result__image img {
+  display: block;
+  max-width: 220px;
+  max-height: 220px;
+  object-fit: cover;
+}
+
+.chat-attach-result__doc {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 6px 10px;
+  border: 1px solid var(--chat-border);
+  border-radius: 8px;
+  background: var(--chat-surface-subtle, var(--surface-card));
+  color: var(--chat-text-primary);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.chat-attach-result__doc:hover {
+  border-color: var(--chat-primary);
+  color: var(--chat-primary);
+}
+
+.chat-attach-result__doc span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

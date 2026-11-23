@@ -12,6 +12,7 @@ import com.minicoze.server.knowledge.mapper.KnowledgeChunkMapper;
 import com.minicoze.server.knowledge.mapper.KnowledgeDocumentMapper;
 import com.minicoze.server.knowledge.service.ChunkService;
 import com.minicoze.server.knowledge.vo.ChunkVO;
+import com.minicoze.server.knowledge.vo.ChunkPositionVO;
 import com.minicoze.server.knowledge.vo.PageVO;
 import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.security.CurrentUserHolder;
@@ -76,6 +77,25 @@ public class ChunkServiceImpl implements ChunkService {
                         row.getEnabled()))
                 .toList();
         return new PageVO<>(result.getTotal(), result.getCurrent(), result.getSize(), list);
+    }
+
+    @Override
+    public ChunkPositionVO position(Long docId, Long chunkId, int pageSize) {
+        boolean internal = InternalCaller.isInternalService();
+        Long userId = internal ? null : CurrentUserHolder.requireUserId();
+        KnowledgeDocumentEntity doc = documentMapper.selectById(docId);
+        if (doc == null || doc.getDeletedAt() != null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "文档不存在");
+        }
+        requireVisibleKb(doc.getKbId(), userId);
+        int safePageSize = Pages.checkPageSize(pageSize);
+        KnowledgeChunkEntity target = chunkMapper.selectById(chunkId);
+        if (target == null || target.getDeletedAt() != null
+                || !docId.equals(target.getDocumentId()) || target.getChunkOrd() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "文档不存在");
+        }
+        long before = chunkMapper.countActiveBeforeOrd(docId, target.getChunkOrd());
+        return new ChunkPositionVO(before / safePageSize + 1, target.getChunkOrd());
     }
 
     /**

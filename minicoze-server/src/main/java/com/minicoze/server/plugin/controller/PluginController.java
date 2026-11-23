@@ -65,14 +65,6 @@ public class PluginController {
         return Result.success(pluginService.addTool(id, request));
     }
 
-    @Operation(summary = "删除插件（软删除）",
-            description = "内置插件 40300；仍被 Agent 绑定 44009；不存在或已删除 40400。连带软删该插件下的工具")
-    @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable String id) {
-        pluginService.deletePlugin(id);
-        return Result.success(null);
-    }
-
     @Operation(summary = "测试工具执行")
     @PostMapping("/{id}/tools/{toolId}/test")
     public Result<Map<String, Object>> testTool(

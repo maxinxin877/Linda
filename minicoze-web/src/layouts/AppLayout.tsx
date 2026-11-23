@@ -361,7 +361,6 @@ import {
   SettingOutlined,
   LogoutOutlined,
   KeyOutlined,
-  NodeIndexOutlined,
 } from '@ant-design/icons';
 import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { setModalApi } from '@/utils/confirm';
@@ -462,11 +461,6 @@ function AppLayout() {
         label: <Link to="/app/chat">对话</Link>,
       },
       {
-        key: '/app/traces',
-        icon: <NodeIndexOutlined />,
-        label: <Link to="/app/traces">链路追踪</Link>,
-      },
-      {
         key: '/app/agents',
         icon: <RobotOutlined />,
         label: <Link to="/app/agents">Agent 搭建</Link>,
@@ -562,6 +556,25 @@ function AppLayout() {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: '插件市场' },
+      ];
+    }
+
+    if (pathname === '/app/plugin/eval') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/plugin">插件市场</Link> },
+        { title: '插件评测' },
+      ];
+    }
+
+    // 必须排在下面那条 /app/plugin/ 兜底之前：评测页也在 /app/plugin/ 下面，
+    // 走到那条兜底就会被显示成「插件详情」
+    if (pathname.startsWith('/app/plugin/eval')) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/plugin">插件市场</Link> },
+        { title: <Link to="/app/plugin/eval">插件评测</Link> },
+        { title: '评测集' },
       ];
     }
 

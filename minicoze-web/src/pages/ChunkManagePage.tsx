@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Typography,
   Button,
@@ -17,6 +17,7 @@ import {
 import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { http } from '@/utils/request';
+import { businessCode } from '@/api/knowledge';
 import { message } from '@/utils/message';
 import { ConfirmDelete } from '@/utils/confirm';
 import EmptyState from '@/components/status/EmptyState';
@@ -60,8 +61,18 @@ function ChunkManagePage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  /** 业务错误（44001）：文档/库读不到，不是网络问题 */
+  const [loadNotFound, setLoadNotFound] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
+  const [positionPage, setPositionPage] = useState<number | null>(null);
+  const [loadedPage, setLoadedPage] = useState<string | null>(null);
+  const [loadedFilter, setLoadedFilter] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
+  const enabledTotalRequestRef = useRef(0);
+  const [positionError, setPositionError] = useState<'missing' | 'network' | null>(null);
+  const [positionRetry, setPositionRetry] = useState(0);
+  const [positionReadyKey, setPositionReadyKey] = useState<string | null>(null);
 
   /** 已展开全文的切片 ID，互不影响 */
   const [expandedChunkIds, setExpandedChunkIds] = useState<Set<string>>(
@@ -77,6 +88,12 @@ function ChunkManagePage() {
   const [enabledFilter, setEnabledFilter] = useState<EnabledFilter>('all');
   /** 文档内「已启用切片」的总数：列表接口的 total 是筛选后的数，要单独拿一次 */
   const [enabledTotal, setEnabledTotal] = useState<number | null>(null);
+  const [documentTotal, setDocumentTotal] = useState<number | null>(null);
+  const [pendingChunks, setPendingChunks] = useState<Set<string>>(() => new Set());
+  const pendingChunksRef = useRef(new Set<string>());
+  const submitRef = useRef(false);
+  const documentGenerationRef = useRef(0);
+  const [mutationVersion, setMutationVersion] = useState(0);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -84,18 +101,51 @@ function ChunkManagePage() {
   const [originalContent, setOriginalContent] = useState<string>('');
   const [form] = Form.useForm();
 
+  useEffect(() => {
+    setEnabledTotal(null);
+    setDocumentTotal(null);
+    setPendingChunks(new Set());
+    pendingChunksRef.current = new Set();
+    submitRef.current = false;
+    setSubmitting(false);
+    setIsModalOpen(false);
+    setEditingChunk(null);
+    return () => { documentGenerationRef.current += 1; };
+  }, [docId]);
+
+  const beginChunkWrite = (chunkId: string) => {
+    if (pendingChunksRef.current.has(chunkId)) return false;
+    pendingChunksRef.current.add(chunkId);
+    setPendingChunks(new Set(pendingChunksRef.current));
+    return true;
+  };
+  const finishChunkWrite = (chunkId: string) => {
+    pendingChunksRef.current.delete(chunkId);
+    setPendingChunks(new Set(pendingChunksRef.current));
+  };
+
   // ---------- 获取切片 ----------
 
   const fetchChunks = useCallback(async () => {
     if (!docId) return;
+    // 命中跳转先拿目标页，避免默认第 1 页的响应抢在定位结果前渲染。
+    if (highlightChunkId && !positionError
+        && positionReadyKey !== `${docId}:${highlightChunkId}:${pageSize}`) return;
+    const requestId = ++requestIdRef.current;
 
     try {
       setLoading(true);
       setLoadFailed(false);
+      setLoadNotFound(false);
+      setLoadedPage(null);
+      setLoadedFilter(null);
 
       const res = await http.get<{ list: ChunkItem[]; total: number }>(
         `/documents/${docId}/chunks`,
         {
+          // 静默：业务错误由本页渲染准确的空态，而不是弹一个红 toast
+          // 再叠一个「网络异常」——44001 不是网络问题。
+          silent: true,
           // 真分页 + 服务端筛选：原来「拉 100 条再本地过滤」在切片超 100 条时会漏结果，
           // 而且过滤与分页无法共存（过滤后的条数与页数都是假的）
           params: {
@@ -107,19 +157,35 @@ function ChunkManagePage() {
         }
       );
 
+      if (requestId !== requestIdRef.current) return;
       setData(res?.list || []);
       setTotal(res?.total || 0);
+      setLoadedPage(`${docId}:${page}:${pageSize}`);
+      setLoadedFilter(`${keyword}:${enabledFilter}`);
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
       console.error('获取切片列表失败', error);
-      setLoadFailed(true);
+      // 40400 = 文档不存在（文档被删 / 库已停用，文档查不到）；
+      // 44001 = 知识库不存在 / 不属于当前用户。两者都不是网络问题。
+      const code = businessCode(error);
+      if (code === 44001 || code === 40400) {
+        setLoadNotFound(true);
+      } else {
+        setLoadFailed(true);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
-  }, [docId, page, pageSize, keyword, enabledFilter]);
+  }, [docId, page, pageSize, keyword, enabledFilter,
+    highlightChunkId, positionError, positionReadyKey]);
 
   useEffect(() => {
     void fetchChunks();
-  }, [fetchChunks]);
+    return () => {
+      // 文档、分页或筛选变化后，旧请求即使先返回也不能改写当前列表。
+      requestIdRef.current += 1;
+    };
+  }, [fetchChunks, mutationVersion]);
 
   // ---------- 分页与筛选 ----------
 
@@ -131,91 +197,122 @@ function ChunkManagePage() {
     const timer = window.setTimeout(() => {
       const trimmed = keywordInput.trim();
       setKeyword((prev) => (prev === trimmed ? prev : trimmed));
-      setPage(1);
     }, 300);
     return () => window.clearTimeout(timer);
   }, [keywordInput]);
 
-  /** 已启用切片的总数：只在切换文档时拉一次（pageSize=1 只取 total） */
-  useEffect(() => {
+  /**
+   * 已启用切片的总数：pageSize=1 只取 total。
+   * 切文档时拉一次，启停/删除后再拉一次 —— 否则「已启用 X / 共 Y」会与列表对不上。
+   */
+  const refreshEnabledTotal = useCallback(async () => {
     if (!docId) return;
-    let cancelled = false;
-    http
-      .get<{ total: number }>(`/documents/${docId}/chunks`, {
+    const requestId = ++enabledTotalRequestRef.current;
+    try {
+      const [enabled, all] = await Promise.allSettled([
+        http.get<{ total: number }>(`/documents/${docId}/chunks`, {
+        // 静默：这是个计数探针，拉不到就把计数置空，不值得为它弹一个红框
+        silent: true,
         params: { page: 1, pageSize: 1, enabled: true },
-      })
-      .then((res) => {
-        if (!cancelled) setEnabledTotal(res?.total ?? null);
-      })
-      .catch(() => {
-        if (!cancelled) setEnabledTotal(null);
-      });
-    return () => {
-      cancelled = true;
-    };
+        }),
+        http.get<{ total: number }>(`/documents/${docId}/chunks`, {
+          silent: true, params: { page: 1, pageSize: 1 },
+        }),
+      ]);
+      if (requestId !== enabledTotalRequestRef.current) return;
+      setEnabledTotal(enabled.status === 'fulfilled' ? enabled.value?.total ?? null : null);
+      setDocumentTotal(all.status === 'fulfilled' ? all.value?.total ?? null : null);
+    } catch {
+      if (requestId === enabledTotalRequestRef.current) {
+        setEnabledTotal(null);
+        setDocumentTotal(null);
+      }
+    }
   }, [docId]);
+
+  useEffect(() => {
+    void refreshEnabledTotal();
+    return () => {
+      enabledTotalRequestRef.current += 1;
+    };
+  }, [refreshEnabledTotal, mutationVersion]);
 
   /**
    * 筛选与分页全部在服务端（后端 keyword / enabled / page / pageSize）。
    * 本地不再过滤、也不再切片 —— 真分页下本地切片会把数据切错。
    */
   const hasFilter = keyword.trim() !== '' || enabledFilter !== 'all';
+  const locating = Boolean(highlightChunkId && !positionError
+    && positionReadyKey !== `${docId}:${highlightChunkId}:${pageSize}`);
 
   // 当前页可能被删空（删到最后一页只剩 0 条）→ 回退一页，避免停在空白页
   useEffect(() => {
     if (loading) return;
+    // 命中定位刚切页时，total 仍属于旧页；等目标页响应后再判断是否越界。
+    if (highlightChunkId && positionError === null && (
+        positionReadyKey !== `${docId}:${highlightChunkId}:${pageSize}`
+        || positionPage === null
+        || loadedPage !== `${docId}:${page}:${pageSize}`)) return;
     const maxPage = Math.max(1, Math.ceil(total / pageSize));
     if (page > maxPage) setPage(maxPage);
-  }, [total, pageSize, page, loading]);
+  }, [total, pageSize, page, loading, highlightChunkId, positionPage,
+    positionReadyKey, positionError, loadedPage, docId]);
 
   // ---------- 检索命中定位 ----------
 
-  /**
-   * 定位到检索命中的那一片。
-   *
-   * 真分页后拿不到全局下标，不能再靠 `data.findIndex` 算页码
-   *    （那只能算出「当前页内的下标」）。
-   *    现在的做法：先看当前页有没有；没有就拉前 100 条（后端单页上限）定位序号
-   *    → 折算页码 → 翻过去；找不到就如实提示，不再默默什么都不做。
-   */
+  /** 位置查询按活跃切片排序计数，软删留下的 chunkOrd 空洞不会让页码算错。 */
   useEffect(() => {
     if (!highlightChunkId || !docId) return;
-
-    const inCurrentPage = data.some((c) => c.chunkId === highlightChunkId);
-    if (inCurrentPage) {
-      const timer = window.setTimeout(() => {
-        const el = document.getElementById(`chunk-${highlightChunkId}`);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 120);
-      return () => window.clearTimeout(timer);
-    }
-
-    if (hasFilter) {
-      // 筛选后序号会变，按序号折算的页码不可靠 —— 直接告知用户
-      message.info('当前有筛选条件，命中切片可能不在筛选结果内，请清除筛选后再定位');
-      return;
-    }
-
     let cancelled = false;
+    setPositionReadyKey(null);
+    setPositionPage(null);
+    setPositionError(null);
+    setLoadedPage(null);
+    setLoadedFilter(null);
+    setKeywordInput('');
+    setKeyword('');
+    setEnabledFilter('all');
     http
-      .get<{ list: ChunkItem[] }>(`/documents/${docId}/chunks`, {
-        params: { page: 1, pageSize: 100 },
+      .get<{ page: number; chunkOrd: number }>(`/documents/${docId}/chunks/${highlightChunkId}/position`, {
+        silent: true,
+        params: { pageSize },
       })
       .then((res) => {
         if (cancelled) return;
-        const idx = (res?.list || []).findIndex((c) => c.chunkId === highlightChunkId);
-        if (idx < 0) {
-          message.info('未找到该切片：可能已被删除，或超出前 100 条范围');
-          return;
-        }
-        const targetPage = Math.floor(idx / pageSize) + 1;
-        if (targetPage !== page) setPage(targetPage);
+        setPositionPage(res.page);
+        setPage(res.page);
+        setPositionReadyKey(`${docId}:${highlightChunkId}:${pageSize}`);
       })
-      .catch((error) => console.error('定位命中切片失败', error));
+      .catch((error) => {
+        if (cancelled) return;
+        console.error('定位命中切片失败', error);
+        const code = businessCode(error);
+        setPositionError(code === 40400 || code === 44001 ? 'missing' : 'network');
+      });
     return () => {
       cancelled = true;
     };
-  }, [highlightChunkId, docId, data, page, pageSize, hasFilter]);
+  }, [highlightChunkId, docId, pageSize, positionRetry]);
+
+  useEffect(() => {
+    if (!highlightChunkId || positionError || loadFailed || loadNotFound
+        || positionReadyKey !== `${docId}:${highlightChunkId}:${pageSize}`
+        || positionPage !== page
+        || loading || hasFilter
+        || loadedPage !== `${docId}:${page}:${pageSize}`
+        || loadedFilter !== ':all') return;
+    if (!data.some((chunk) => chunk.chunkId === highlightChunkId)) {
+      setPositionError('missing');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      document.getElementById(`chunk-${highlightChunkId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [highlightChunkId, positionError, loadFailed, loadNotFound, positionReadyKey,
+    positionPage, page, pageSize,
+    docId, loading, loadedPage, loadedFilter, hasFilter, data]);
 
   const resetFilters = () => {
     setKeywordInput('');
@@ -253,6 +350,7 @@ function ChunkManagePage() {
   // ---------- 编辑 ----------
 
   const handleEdit = (item: ChunkItem) => {
+    if (pendingChunksRef.current.has(item.chunkId)) return;
     setEditingChunk(item);
     setOriginalContent(item.content);
     form.setFieldsValue({
@@ -265,8 +363,18 @@ function ChunkManagePage() {
   // ---------- 提交（新增 / 编辑共用）----------
 
   const handleOk = async () => {
+    if (submitRef.current) return;
+    submitRef.current = true;
+    const generation = documentGenerationRef.current;
+    const chunkId = editingChunk?.chunkId;
+    let acquired = false;
     try {
       const values = await form.validateFields();
+      if (generation !== documentGenerationRef.current) return;
+      if (chunkId) {
+        acquired = beginChunkWrite(chunkId);
+        if (!acquired) return;
+      }
       setSubmitting(true);
 
       if (editingChunk) {
@@ -274,23 +382,27 @@ function ChunkManagePage() {
           content: values.content,
         });
 
-        message.success('保存成功');
       } else {
         await http.post(`/documents/${docId}/chunks`, {
           content: values.content,
           enabled: values.enabled !== false,
         });
 
-        message.success('新增成功');
       }
 
+      if (generation !== documentGenerationRef.current) return;
+      message.success(editingChunk ? '保存成功' : '新增成功');
       setIsModalOpen(false);
       form.resetFields();
-      void fetchChunks();
+      setMutationVersion((n) => n + 1);
     } catch (error) {
       console.error('切片操作失败', error);
     } finally {
-      setSubmitting(false);
+      if (generation === documentGenerationRef.current) {
+        submitRef.current = false;
+        setSubmitting(false);
+        if (acquired && chunkId) finishChunkWrite(chunkId);
+      }
     }
   };
 
@@ -300,34 +412,45 @@ function ChunkManagePage() {
     item: ChunkItem,
     enabled: boolean
   ) => {
+    if (!beginChunkWrite(item.chunkId)) return;
+    const generation = documentGenerationRef.current;
     try {
       await http.patch(`/documents/chunks/${item.chunkId}/enabled`, {
         enabled,
       });
 
+      if (generation !== documentGenerationRef.current) return;
       message.success(
         enabled
           ? '切片已启用'
           : '切片已禁用（不再参与检索召回）'
       );
 
-      void fetchChunks();
+      setMutationVersion((n) => n + 1);
     } catch (error) {
       console.error('切换切片启用状态失败', error);
+    } finally {
+      if (generation === documentGenerationRef.current) finishChunkWrite(item.chunkId);
     }
   };
 
   // ---------- 删除 ----------
 
   const handleDelete = (chunkId: string) => {
+    if (pendingChunksRef.current.has(chunkId)) return;
+    const generation = documentGenerationRef.current;
     ConfirmDelete(
       async () => {
+        if (generation !== documentGenerationRef.current || !beginChunkWrite(chunkId)) return;
         try {
           await http.delete(`/documents/chunks/${chunkId}`);
+          if (generation !== documentGenerationRef.current) return;
           message.success('删除成功');
-          void fetchChunks();
+          setMutationVersion((n) => n + 1);
         } catch (error) {
           console.error('删除切片失败', error);
+        } finally {
+          if (generation === documentGenerationRef.current) finishChunkWrite(chunkId);
         }
       },
       '确认删除该切片？',
@@ -366,15 +489,29 @@ function ChunkManagePage() {
         type="secondary"
         style={{ display: 'block', marginBottom: 24 }}
       >
-        {hasFilter ? (
-          <>匹配 {total} 个切片</>
-        ) : (
-          <>
-            共 {total} 个切片
-            {enabledTotal !== null ? `，其中 ${enabledTotal} 个参与检索召回` : ''}
-          </>
-        )}
+          {hasFilter ? (
+            <>匹配 {total} 个切片（共 {documentTotal ?? '—'} 个）</>
+          ) : (
+            <>共 {documentTotal ?? total} 个切片
+              {enabledTotal !== null ? `，其中 ${enabledTotal} 个参与检索召回` : ''}
+            </>
+          )}
       </Text>
+
+      {highlightChunkId && positionError && (
+        <div role="status" style={{ marginBottom: 16 }}>
+          <Text type="secondary">
+            {positionError === 'missing'
+              ? '目标切片不可访问或已更新，请从检索结果重新打开。'
+              : '定位切片失败，请重试。'}
+          </Text>
+          {positionError === 'network' && (
+            <Button type="link" onClick={() => setPositionRetry((count) => count + 1)}>
+              重试定位
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* 筛选工具栏 */}
       <div
@@ -440,8 +577,17 @@ function ChunkManagePage() {
       </div>
 
       {/* 切片列表 */}
-      {loading && data.length === 0 ? (
+      {locating || (!loadFailed && !loadNotFound && highlightChunkId
+        && !positionError && loadedPage !== `${docId}:${page}:${pageSize}`)
+        || (loading && data.length === 0) ? (
         <LoadingState mode="card" />
+      ) : loadNotFound ? (
+        <ErrorState
+          type="notfound"
+          title="切片不可访问"
+          description="文档可能已被删除，或所属知识库已停用 / 你没有访问权限。"
+          onRetry={() => void fetchChunks()}
+        />
       ) : loadFailed ? (
         <ErrorState
           type="network"
@@ -542,6 +688,9 @@ function ChunkManagePage() {
                         }
                       >
                         <Switch
+                          aria-label={`切片 #${item.chunkOrd + 1} 参与检索`}
+                          loading={pendingChunks.has(item.chunkId)}
+                          disabled={pendingChunks.has(item.chunkId)}
                           size="small"
                           checked={item.enabled}
                           onChange={(checked) =>
@@ -553,6 +702,7 @@ function ChunkManagePage() {
                       <Button
                         type="link"
                         size="small"
+                        disabled={pendingChunks.has(item.chunkId)}
                         onClick={() => handleEdit(item)}
                       >
                         编辑
@@ -562,6 +712,7 @@ function ChunkManagePage() {
                         type="link"
                         size="small"
                         danger
+                        disabled={pendingChunks.has(item.chunkId)}
                         onClick={() => handleDelete(item.chunkId)}
                       >
                         删除
@@ -647,6 +798,10 @@ function ChunkManagePage() {
             : '新增切片'
         }
         open={isModalOpen}
+        closable={!submitting}
+        maskClosable={!submitting}
+        keyboard={!submitting}
+        cancelButtonProps={{ disabled: submitting }}
         onOk={handleOk}
         confirmLoading={submitting}
         onCancel={() => {
@@ -660,6 +815,7 @@ function ChunkManagePage() {
         <Form
           layout="vertical"
           form={form}
+          disabled={submitting}
           style={{ marginTop: 24 }}
         >
           <Form.Item
@@ -667,6 +823,7 @@ function ChunkManagePage() {
             name="content"
             rules={[
               { required: true, message: '切片内容不能为空' },
+              { whitespace: true, message: '切片内容不能只有空白字符' },
               { max: 20000, message: '切片内容不能超过 20000 字符' },
             ]}
           >

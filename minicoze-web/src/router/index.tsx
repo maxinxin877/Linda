@@ -40,6 +40,8 @@ const TraceDetailPage = lazy(() => import('../pages/TraceDetailPage'));
 
 const PluginPage = lazy(() => import('../pages/Plugin'));
 const PluginDetailPage = lazy(() => import('../pages/PluginDetailPage'));
+const PluginEvalPage = lazy(() => import('../pages/PluginEvalPage'));
+const PluginEvalDetailPage = lazy(() => import('../pages/PluginEvalDetailPage'));
 const SdkPage = lazy(() => import('../pages/SdkPage'));
 const SettingPage = lazy(() => import('../pages/SettingPage'));
 const ProfilePage = lazy(() => import('../pages/ProfilePage'));
@@ -137,6 +139,10 @@ const router = createBrowserRouter([
 
           { path: 'plugin', element: withSuspense(<PluginPage />) },
           { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },
+          // 评测集 id 走 query 而不是 :id：与上面 plugin/detail?id= 同一套写法，
+          // 也不会插到 knowledge/:id 这类动态段前面去抢匹配
+          { path: 'plugin/eval', element: withSuspense(<PluginEvalPage />) },
+          { path: 'plugin/eval/detail', element: withSuspense(<PluginEvalDetailPage />) },
           { path: 'sdk', element: withSuspense(<SdkPage />) },
           { path: 'traces', element: withSuspense(<TraceListPage />) },
           { path: 'traces/:traceId', element: withSuspense(<TraceDetailPage />) },

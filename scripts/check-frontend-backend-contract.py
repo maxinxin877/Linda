@@ -311,7 +311,24 @@ CODE_ASSERTIONS = [
      lambda: web_code_contains("components/knowledge/ChunkConfigForm.tsx",
                               "export function chunkConfigForRequest")
      and web_code_contains("pages/KnowledgePage.tsx", "chunkConfigForRequest(")
-     and web_code_contains("pages/KnowledgeDetailPage.tsx", "chunkConfigForRequest("))
+     and web_code_contains("pages/KnowledgeDetailPage.tsx", "chunkConfigForRequest(")),
+    # 单文档命中上限（2026-11-22 补前端入口）：
+    # 后端 V2.1.3 起就支持，但前端一直没暴露 —— 用户看得见「命中文档数」却改不了。
+    # 这四条锁住「后端能存 + 前端能读 + 前端能写 + 写的是同一个字段名」，
+    # 少一条就会出现「界面能改但存不进去」这类半截实现。
+    ("KB-CONTENT-24", "库级检索配置入参含 maxHitsPerDocument（后端可存）",
+     lambda: code_contains("knowledge/dto/UpdateKbRetrieveConfigDTO.java", "maxHitsPerDocument")
+     and code_contains("knowledge/dto/CreateKbDTO.java", "maxHitsPerDocument")
+     and code_contains("knowledge/vo/KbVO.java", "maxHitsPerDocument")),
+    ("KB-CONTENT-25", "前端 api/knowledge.ts 暴露 maxHitsPerDocument（前后端同名字段）",
+     lambda: web_code_contains("api/knowledge.ts", "maxHitsPerDocument")),
+    ("KB-CONTENT-26", "前端检索配置面板渲染单文档命中上限",
+     lambda: web_code_contains("components/knowledge/RetrievalConfigPanel.tsx",
+                              "单文档命中上限")
+     and web_code_contains("components/knowledge/RetrievalConfigPanel.tsx", "showMaxHits")),
+    ("KB-CONTENT-27", "建库页与详情页都把 maxHitsPerDocument 提交到后端",
+     lambda: web_code_contains("pages/KnowledgePage.tsx", "maxHitsPerDocument")
+     and web_code_contains("pages/KnowledgeDetailPage.tsx", "maxHitsPerDocument")),
 ]
 
 # 错误码登记断言：只查「码位已登记」，不查「有抛出点」——

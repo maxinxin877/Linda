@@ -1,5 +1,6 @@
 package com.minicoze.server.knowledge.chunk;
 
+import com.minicoze.server.knowledge.parser.BlockType;
 import com.minicoze.server.knowledge.parser.DocBlock;
 import com.minicoze.server.knowledge.parser.ParsedDocument;
 import java.util.ArrayList;
@@ -41,23 +42,41 @@ public class DocumentChunker {
      * @param config   切片配置；null 按默认档（字符窗 500/50）
      */
     public List<ChunkResult> chunk(ParsedDocument document, ChunkConfig config) {
+        return chunk(document, config, null);
+    }
+
+    /**
+     * 切片（带块类型收集）。
+     *
+     * <p>{@code blockTypesSink} 非 null 时，每产出一个 chunk 就往里追加该 chunk
+     * 正文里出现过的块类型名（与 chunk 一一对应，同序；default 档恒为空列表）。
+     * 只读侧（切分预览）用它标注「这块里有哪些内容」，索引链路传 null 不产生额外开销。
+     *
+     * @param document     解析结果
+     * @param config       切片配置；null 按默认档（字符窗 500/50）
+     * @param blockTypesSink 块类型收集器；null 表示不收集
+     */
+    public List<ChunkResult> chunk(ParsedDocument document, ChunkConfig config,
+                                   List<List<String>> blockTypesSink) {
         if (document == null) {
-            return List.of();
+            return blockTypesSink == null ? List.of() : new ArrayList<>();
         }
         ChunkConfig effective = config == null ? ChunkConfig.defaults() : config;
         if (ChunkConfig.STRATEGY_DEFAULT.equals(effective.strategy())) {
-            return chunkByCharacterWindow(document.toPlainText(), effective);
+            return chunkByCharacterWindow(document.toPlainText(), effective, blockTypesSink);
         }
-        return chunkByStructure(document, effective);
+        return chunkByStructure(document, effective, blockTypesSink);
     }
 
     /**
      * 字符窗切片：历史 default 档的行为。
      *
      * 纯文本投影上开窗：空白片丢弃，重叠按字符回退。
-     * 走这一档时页码无从归属（窗口可能横跨两页），page 恒为 null。
+     * 走这一档时页码无从归属（窗口可能横跨两页），page 恒为 null；
+     * 块类型同样无从归属（正文是投影），sink 恒收空列表。
      */
-    private List<ChunkResult> chunkByCharacterWindow(String text, ChunkConfig config) {
+    private List<ChunkResult> chunkByCharacterWindow(String text, ChunkConfig config,
+                                                      List<List<String>> blockTypesSink) {
         List<ChunkResult> chunks = new ArrayList<>();
         if (text == null) {
             return chunks;
@@ -69,6 +88,9 @@ public class DocumentChunker {
             String piece = text.substring(start, end);
             if (!piece.isBlank()) {
                 chunks.add(new ChunkResult(piece, null, null));
+                if (blockTypesSink != null) {
+                    blockTypesSink.add(List.of());
+                }
             }
             if (end >= length) {
                 break;
@@ -79,7 +101,8 @@ public class DocumentChunker {
     }
 
     /** 结构感知切片：markdown / custom 档 */
-    private List<ChunkResult> chunkByStructure(ParsedDocument document, ChunkConfig config) {
+    private List<ChunkResult> chunkByStructure(ParsedDocument document, ChunkConfig config,
+                                               List<List<String>> blockTypesSink) {
         List<ChunkResult> chunks = new ArrayList<>();
         Map<Integer, String> titles = new TreeMap<>();
         String chain = "";
@@ -87,7 +110,7 @@ public class DocumentChunker {
 
         for (DocBlock block : document.blocks()) {
             if (block.isHeading()) {
-                flush(chunks, group, chain);
+                flush(chunks, group, chain, blockTypesSink);
                 int level = Math.min(Math.max(block.level(), 1), 6);
                 // 新的同级/更高级标题出现时清掉更深层级的旧标题，否则会串到下一节
                 titles.keySet().removeIf(key -> key > level);
@@ -96,19 +119,19 @@ public class DocumentChunker {
                 continue;
             }
             if (block.isAtomic()) {
-                flush(chunks, group, chain);
-                emitAtomic(chunks, block, chain, config);
+                flush(chunks, group, chain, blockTypesSink);
+                emitAtomic(chunks, block, chain, config, blockTypesSink);
                 continue;
             }
-            appendParagraph(chunks, group, chain, block, config);
+            appendParagraph(chunks, group, chain, block, config, blockTypesSink);
         }
-        flush(chunks, group, chain);
+        flush(chunks, group, chain, blockTypesSink);
         return chunks;
     }
 
     /** 把段落填进当前组；填不下时在边界处下刀，组满则先刷出去 */
     private void appendParagraph(List<ChunkResult> chunks, Group group, String chain,
-                                 DocBlock block, ChunkConfig config) {
+                                 DocBlock block, ChunkConfig config, List<List<String>> blockTypesSink) {
         String text = block.text();
         if (text == null || text.isEmpty()) {
             return;
@@ -123,23 +146,23 @@ public class DocumentChunker {
             int separator = group.isEmpty() ? 0 : SEPARATOR.length();
             int room = budget - group.length() - separator;
             if (room <= 0) {
-                flush(chunks, group, chain);
+                flush(chunks, group, chain, blockTypesSink);
                 continue;
             }
             if (text.length() - pos <= room) {
-                group.append(text.substring(pos), block.page());
+                group.append(text.substring(pos), block.page(), block.type());
                 return;
             }
             int cut = findCut(text, pos, room, config.boundary(), budget);
             if (cut < 0) {
                 // 当前组的剩余空间放不下一个完整句子/词：整段另起一个 chunk。
                 // 宁可这个 chunk 短一点也不切碎句子（切碎的句子 embedding 出来是噪声）
-                flush(chunks, group, chain);
+                flush(chunks, group, chain, blockTypesSink);
                 continue;
             }
-            group.append(text.substring(pos, cut), block.page());
+            group.append(text.substring(pos, cut), block.page(), block.type());
             pos = skipWhitespace(text, cut);
-            flush(chunks, group, chain);
+            flush(chunks, group, chain, blockTypesSink);
         }
     }
 
@@ -224,13 +247,17 @@ public class DocumentChunker {
     }
 
     /** 原子块独立成片；超长时按行切开，续片带「（续）」标记 */
-    private void emitAtomic(List<ChunkResult> chunks, DocBlock block, String chain, ChunkConfig config) {
+    private void emitAtomic(List<ChunkResult> chunks, DocBlock block, String chain, ChunkConfig config,
+                            List<List<String>> blockTypesSink) {
         int budget = config.chunkSize() - chain.length() - CONTINUATION.length() - 1;
         List<String> pieces = splitByLines(block.text(), budget);
         for (int i = 0; i < pieces.size(); i++) {
             String prefix = i == 0 ? chain : chain + CONTINUATION + "\n";
             chunks.add(new ChunkResult(prefix + stripTrailingNewlines(pieces.get(i)),
                     block.page(), block.page()));
+            if (blockTypesSink != null) {
+                blockTypesSink.add(List.of(block.type().name()));
+            }
         }
     }
 
@@ -271,7 +298,8 @@ public class DocumentChunker {
     }
 
     /** 把累积的正文刷成一个 chunk；标题链为空时不加前缀 */
-    private void flush(List<ChunkResult> chunks, Group group, String chain) {
+    private void flush(List<ChunkResult> chunks, Group group, String chain,
+                       List<List<String>> blockTypesSink) {
         if (group.isEmpty()) {
             group.reset();
             return;
@@ -279,6 +307,9 @@ public class DocumentChunker {
         String body = stripTrailingWhitespace(group.body());
         if (!body.isBlank()) {
             chunks.add(new ChunkResult(chain + body, group.pageStart(), group.pageEnd()));
+            if (blockTypesSink != null) {
+                blockTypesSink.add(group.takeBlockTypes());
+            }
         }
         group.reset();
     }
@@ -339,6 +370,7 @@ public class DocumentChunker {
     private static final class Group {
 
         private final StringBuilder text = new StringBuilder();
+        private final List<BlockType> blockTypes = new ArrayList<>();
         private Integer pageStart;
         private Integer pageEnd;
 
@@ -363,7 +395,7 @@ public class DocumentChunker {
         }
 
         /** 追加一段正文；段落之间保留空行（Markdown 源里的结构，去掉会把两段粘成一句） */
-        void append(String piece, Integer page) {
+        void append(String piece, Integer page, BlockType blockType) {
             if (piece == null || piece.isEmpty()) {
                 return;
             }
@@ -371,16 +403,27 @@ public class DocumentChunker {
                 text.append(SEPARATOR);
             }
             text.append(piece);
+            if (blockType != null) {
+                blockTypes.add(blockType);
+            }
             if (page != null) {
                 pageStart = (pageStart == null) ? page : Math.min(pageStart, page);
                 pageEnd = (pageEnd == null) ? page : Math.max(pageEnd, page);
             }
         }
 
+        /** 组内出现过的块类型（去重、保序）；取走并清空，供 flush 记入 sink */
+        List<String> takeBlockTypes() {
+            List<String> names = blockTypes.stream().map(Enum::name).distinct().toList();
+            blockTypes.clear();
+            return names;
+        }
+
         void reset() {
             text.setLength(0);
             pageStart = null;
             pageEnd = null;
+            blockTypes.clear();
         }
     }
 }

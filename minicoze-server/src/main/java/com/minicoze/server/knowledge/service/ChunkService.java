@@ -1,6 +1,7 @@
 package com.minicoze.server.knowledge.service;
 
 import com.minicoze.server.knowledge.vo.ChunkVO;
+import com.minicoze.server.knowledge.vo.ChunkPositionVO;
 import com.minicoze.server.knowledge.vo.PageVO;
 
 /** 切片只读（2.10）。 */
@@ -13,4 +14,7 @@ public interface ChunkService {
      * @param enabled 启用状态过滤；null 表示不限
      */
     PageVO<ChunkVO> listByDocument(Long docId, int page, int pageSize, String keyword, Boolean enabled);
+
+    /** 按未软删切片的实际排序定位目标页，不受序号空洞影响。 */
+    ChunkPositionVO position(Long docId, Long chunkId, int pageSize);
 }

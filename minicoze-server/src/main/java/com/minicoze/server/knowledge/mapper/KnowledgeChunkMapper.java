@@ -62,6 +62,11 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
     @Select("SELECT COUNT(*) FROM knowledge_chunk WHERE document_id = #{docId} AND deleted_at IS NULL")
     long countActiveByDocument(@Param("docId") Long docId);
 
+    /** 与切片列表的 document_id + 未软删 + chunk_ord 升序口径一致。 */
+    @Select("SELECT COUNT(*) FROM knowledge_chunk "
+            + "WHERE document_id = #{docId} AND deleted_at IS NULL AND chunk_ord < #{chunkOrd}")
+    long countActiveBeforeOrd(@Param("docId") Long docId, @Param("chunkOrd") int chunkOrd);
+
     /** 活跃切片字符数之和（文档 total_chars 重算用） */
     @Select("SELECT COALESCE(SUM(char_count), 0) FROM knowledge_chunk "
             + "WHERE document_id = #{docId} AND deleted_at IS NULL")

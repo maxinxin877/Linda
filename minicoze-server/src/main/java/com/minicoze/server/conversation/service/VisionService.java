@@ -28,6 +28,19 @@ public interface VisionService {
     String describe(VisionContext ctx, byte[] imageBytes, String mimeType, String traceId);
 
     /**
+     * 带着具体问题看图。
+     *
+     * 与四参数版本的区别：通用描述是「这张图里有什么」，按提问看图是
+     * 「从这张图里找 X」。后者对视觉模型的引导强得多 —— 实测同一张报表，
+     * 通用描述会略过小号数字，直接问「第一行第三列是多少」能准确读出来。
+     *
+     * @param question 用户的具体问题；null 或空白时回落到通用描述口径
+     * @return 针对问题的答案；失败一律 null（与四参数版同口径）
+     */
+    String describe(VisionContext ctx, byte[] imageBytes, String mimeType,
+                    String traceId, String question);
+
+    /**
      * 该凭据是否可用于调用。
      *
      * 调用方据此跳过图片处理而不用真的去调一次 —— 例如 Agent 没绑视觉模型时，
