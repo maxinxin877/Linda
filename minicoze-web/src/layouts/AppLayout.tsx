@@ -434,17 +434,13 @@ function AppLayout() {
   const menuItems = (() => {
     const path = location.pathname;
 
+    // 文件资源已提到全局菜单（与知识库平级），这里不再重复放二级项。
     if (path.startsWith('/app/knowledge')) {
       return [
         {
           key: '/app/knowledge',
           icon: <DatabaseOutlined />,
           label: <Link to="/app/knowledge">知识库</Link>,
-        },
-        {
-          key: '/app/knowledge/files',
-          icon: <FileOutlined />,
-          label: <Link to="/app/knowledge/files">文件资源</Link>,
         },
       ];
     }
@@ -474,6 +470,13 @@ function AppLayout() {
         key: '/app/knowledge',
         icon: <DatabaseOutlined />,
         label: <Link to="/app/knowledge">知识库</Link>,
+      },
+      // 文件资源与知识库平级：它是独立的一级页面，不是知识库的子页。
+      // 早先藏在知识库区（仅 /app/knowledge* 才出现在侧边栏），等于其它页面找不到入口。
+      {
+        key: '/app/files',
+        icon: <FileOutlined />,
+        label: <Link to="/app/files">文件资源</Link>,
       },
       {
         key: '/app/workflow',
@@ -537,11 +540,18 @@ function AppLayout() {
       ];
     }
 
+    // 文件资源是独立一级页：面包屑不能挂在「知识库」下面，那会让人以为它在库里
+    if (pathname === '/app/files') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: '文件资源' },
+      ];
+    }
+
     if (pathname.startsWith('/app/knowledge/')) {
       return [
         { title: <Link to="/app">首页</Link> },
         { title: <Link to="/app/knowledge">知识库</Link> },
-        { title: '文件资源' },
       ];
     }
 
