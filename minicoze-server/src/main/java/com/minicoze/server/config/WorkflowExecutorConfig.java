@@ -14,7 +14,9 @@ import com.minicoze.server.security.TraceMdcTaskDecorator;
  * <p>刻意独立于 {@link TraceExecutorConfig} 的两个池：工作流单次执行是「长任务」
  * （LLM 节点动辄几秒），混进 traceExecutor 会和 Agent 元数据查询抢线程。
  *
- * <p>本 Bean 目前只做「注册」：没有任何调用方，因此对现有行为零影响。
+ * <p>调用方：工作流节点执行、测评管理（{@code evaluation} 模块的实验执行引擎）。
+ * 测评单条就是一次 LLM 调用，性质与工作流节点一致，因此复用同一个池，
+ * 不为它单独再开一个 —— 线程池多了反而更难看清「到底是谁把线程占满了」。
  *
  */
 @Configuration
