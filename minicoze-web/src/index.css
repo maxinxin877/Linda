@@ -2648,3 +2648,107 @@ html[data-theme='dark'] .knowledge-binding-modal-footer .ant-btn:not(.ant-btn-pr
   border-color: var(--line-strong);
   background: var(--accent-pale);
 }
+
+/* Agent pages follow the shared dark theme without changing global tokens. */
+html[data-theme='dark'] .agent-studio,
+html[data-theme='dark'] .agent-edit {
+  color: var(--text-primary);
+}
+html[data-theme='dark'] .agent-hero,
+html[data-theme='dark'] .agent-recent,
+html[data-theme='dark'] .agent-composer,
+html[data-theme='dark'] .agent-edit-workspace,
+html[data-theme='dark'] .agent-edit-actions {
+  background: var(--surface-page);
+}
+html[data-theme='dark'] .agent-hero h1,
+html[data-theme='dark'] .agent-recent .ant-typography,
+html[data-theme='dark'] .agent-create-label,
+html[data-theme='dark'] .agent-edit .ant-form-item-label > label,
+html[data-theme='dark'] .agent-edit .model-config-heading strong,
+html[data-theme='dark'] .agent-edit .resource-panel-heading strong,
+html[data-theme='dark'] .agent-edit .model-config-section h3,
+html[data-theme='dark'] .agent-edit .basic-settings-group-heading strong,
+html[data-theme='dark'] .agent-card-name {
+  color: var(--text-primary);
+}
+html[data-theme='dark'] .agent-hero .ant-typography-secondary,
+html[data-theme='dark'] .agent-card-description,
+html[data-theme='dark'] .agent-edit .model-config-heading small,
+html[data-theme='dark'] .agent-edit .resource-panel-heading small,
+html[data-theme='dark'] .agent-edit .basic-settings-group-heading small,
+html[data-theme='dark'] .agent-edit .model-slider-hints,
+html[data-theme='dark'] .agent-edit .resource-total,
+html[data-theme='dark'] .agent-draft-hint {
+  color: var(--text-secondary) !important;
+}
+html[data-theme='dark'] .agent-composer,
+html[data-theme='dark'] .agent-recent .ant-card,
+html[data-theme='dark'] .agent-card,
+html[data-theme='dark'] .agent-edit .ant-card,
+html[data-theme='dark'] .agent-edit .agent-preview,
+html[data-theme='dark'] .resource-panel {
+  border-color: var(--line-default);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
+}
+html[data-theme='dark'] .agent-composer .ant-input,
+html[data-theme='dark'] .agent-search-field,
+html[data-theme='dark'] .agent-edit .ant-input,
+html[data-theme='dark'] .agent-edit .ant-input-number,
+html[data-theme='dark'] .agent-edit .ant-select-selector,
+html[data-theme='dark'] .agent-edit .model-select-shell {
+  border-color: var(--line-default) !important;
+  background: var(--surface-raised) !important;
+  color: var(--text-primary);
+}
+html[data-theme='dark'] .agent-composer .ant-input::placeholder,
+html[data-theme='dark'] .agent-search-field input::placeholder,
+html[data-theme='dark'] .agent-edit input::placeholder,
+html[data-theme='dark'] .agent-edit textarea::placeholder {
+  color: var(--text-tertiary);
+}
+html[data-theme='dark'] .agent-edit .ant-input:hover,
+html[data-theme='dark'] .agent-edit .ant-input-number:hover,
+html[data-theme='dark'] .agent-edit .ant-select-selector:hover,
+html[data-theme='dark'] .agent-search-field:hover {
+  border-color: var(--line-strong) !important;
+}
+html[data-theme='dark'] .agent-edit .ant-input:focus,
+html[data-theme='dark'] .agent-edit .ant-input-focused,
+html[data-theme='dark'] .agent-edit .ant-input-number-focused,
+html[data-theme='dark'] .agent-edit .ant-select-focused .ant-select-selector,
+html[data-theme='dark'] .agent-search-field:focus-within {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgb(66 165 245 / 18%) !important;
+}
+html[data-theme='dark'] .agent-card:hover,
+html[data-theme='dark'] .agent-recent .ant-card:hover,
+html[data-theme='dark'] .agent-edit .ant-card:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+html[data-theme='dark'] .agent-card-icon,
+html[data-theme='dark'] .agent-edit .model-select-icon,
+html[data-theme='dark'] .agent-edit .agent-resource-icon,
+html[data-theme='dark'] .agent-edit .agent-resource-item-icon {
+  color: var(--accent-strong);
+  background: var(--accent-pale);
+}
+html[data-theme='dark'] .agent-card-status-draft { color: #a9c9f4; background: #1a2a3d; }
+html[data-theme='dark'] .agent-card-status-published { color: #8ed3a7; background: #1e3325; }
+html[data-theme='dark'] .agent-card-delete { color: var(--text-tertiary); }
+html[data-theme='dark'] .agent-card-delete:hover { color: #f0a0a0 !important; background: var(--danger-surface); }
+html[data-theme='dark'] .agent-edit .agent-preview__prompt,
+html[data-theme='dark'] .agent-edit .agent-preview__message--user .agent-preview__bubble,
+html[data-theme='dark'] .agent-edit .agent-preview__msg--user .agent-preview__bubble {
+  border-color: var(--line-default);
+  background: var(--surface-subtle);
+}
+html[data-theme='dark'] .agent-edit .agent-preview__scroll,
+html[data-theme='dark'] .agent-edit .agent-preview__composer {
+  background: var(--surface-card);
+}
+html[data-theme='dark'] .agent-status-tab { color: var(--text-secondary); }
+html[data-theme='dark'] .agent-status-tab:hover,
+html[data-theme='dark'] .agent-status-tab.is-active { color: var(--accent-strong); }
