@@ -140,8 +140,7 @@ public class InternalApiChatController {
                 // messageId，发一个「临时雪花」会让 SDK 使用者以为能回查，比 null 更糟
                 new ChatStreamRunner.StartFrame(null, null, null, 0),
                 () -> buildRuntimeContext(prep),
-                new ApiTerminalPort(prep),
-                prep.agentInfo() == null ? null : prep.agentInfo().toolCallLimit());
+                new ApiTerminalPort(prep));
     }
 
     /** 组装 Python 侧上下文。历史由调用方自带，不查库。 */

@@ -17,5 +17,9 @@ public record UpdateKbRetrieveConfigDTO(
         Double scoreThreshold,
 
         @Schema(description = "混合检索权重（0~1）；null = 继承全局默认 0（纯向量）", example = "0.3")
-        Double hybridAlpha) {
+        Double hybridAlpha,
+
+        @Schema(description = "单文档命中上限（0~50）：0 = 该库不限额；"
+                + "null = 清空库级值，继承全局默认（per-doc-limit，默认 2）", example = "2")
+        Integer maxHitsPerDocument) {
 }

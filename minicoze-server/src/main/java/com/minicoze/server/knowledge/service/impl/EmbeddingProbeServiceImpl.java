@@ -5,6 +5,7 @@ import com.minicoze.server.knowledge.service.ModelCatalogClient;
 import com.minicoze.server.knowledge.vo.EmbeddingProbeVO;
 import com.minicoze.server.knowledge.vo.ModelEmbeddingProbeVO;
 import com.minicoze.server.knowledge.support.KbConfigValidator;
+import com.minicoze.server.security.CurrentUserHolder;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +27,16 @@ public class EmbeddingProbeServiceImpl implements EmbeddingProbeService {
     public EmbeddingProbeServiceImpl(ModelCatalogClient modelCatalogClient, DirectEmbedder directEmbedder) {
         this.modelCatalogClient = modelCatalogClient;
         this.directEmbedder = directEmbedder;
+    }
+
+    /**
+     * 取当前用户 id；内部通道返回 null（不校验归属）。
+     *
+     * 探活接口是用户路由（走 JWT），正常请求一定有用户身份；
+     * 内部通道保留 null 是为了不阻断服务间调用。
+     */
+    private Long currentOwner() {
+        return InternalCaller.isInternalService() ? null : CurrentUserHolder.requireUserId();
     }
 
     @Override
@@ -60,9 +71,10 @@ public class EmbeddingProbeServiceImpl implements EmbeddingProbeService {
     public ModelEmbeddingProbeVO probeModel(Long modelConfigId, Integer dim) {
         ModelCatalogClient.EmbeddingModel model;
         try {
-            model = modelCatalogClient.requireEmbeddingModel(modelConfigId);
+            // ⚠️ 同样要带当前用户：不带就是平台视角，等于允许探活（并消耗）别人的模型额度。
+            model = modelCatalogClient.requireEmbeddingModel(modelConfigId, currentOwner());
         } catch (Exception e) {
-            // 模型不存在/已停用/非 embedding 类型：都是「这个模型不能用」
+            // 模型不存在/已停用/非 embedding 类型/不属于当前用户：都是「这个模型不能用」
             return new ModelEmbeddingProbeVO(
                     String.valueOf(modelConfigId), null, dim, false, e.getMessage());
         }

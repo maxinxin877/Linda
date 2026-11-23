@@ -80,7 +80,7 @@ export type EndNodeData = PinnableNodeData & {
 
 export type KnowledgeNodeData = {
   label?: string;
-  kbId?: string;
+  kbId?: number;
   query: string;
   topK?: number;
   minScore?: number;

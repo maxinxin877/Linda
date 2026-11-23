@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  App,
   Button,
   Card,
   Col,
@@ -9,6 +8,7 @@ import {
   InputNumber,
   Layout,
   Modal,
+  Radio,
   Tooltip,
   Row,
   Select,
@@ -17,7 +17,7 @@ import {
   Tag,
   Typography
 } from 'antd';
-import { ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, DownOutlined, EditOutlined, ExpandOutlined, EyeInvisibleOutlined, EyeOutlined, HddOutlined, PartitionOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
+import { ApiOutlined, AppstoreOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, HddOutlined, PartitionOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { streamChat } from '../api/chat';
 import { message } from '@/utils/message';
@@ -64,11 +64,6 @@ export default function AgentEditPage() {
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(true);
-  const [modeSelectOpen, setModeSelectOpen] = useState(false);
-  const [visionSelectOpen, setVisionSelectOpen] = useState(false);
-  const [expandedTextField, setExpandedTextField] = useState<'systemPrompt' | 'welcomeMessage' | null>(null);
-  const [expandedTextDrafts, setExpandedTextDrafts] = useState({ systemPrompt: '', welcomeMessage: '' });
-  const { modal } = App.useApp();
   const [previewText, setPreviewText] = useState('');
   const [previewMessages, setPreviewMessages] = useState<PreviewMessage[]>([]);
   const [previewConversationId, setPreviewConversationId] = useState<string>();
@@ -84,36 +79,8 @@ export default function AgentEditPage() {
   /** 正在按本地记录的 conversationId 拉历史；期间面板显示加载态而不是空状态 */
   const [previewRestoring, setPreviewRestoring] = useState(false);
   const [form] = Form.useForm();
-  const formAgentName = Form.useWatch('name', form);
   const systemPrompt = Form.useWatch('systemPrompt', form);
   const welcomeMessage = Form.useWatch('welcomeMessage', form);
-  const expandedTextLabel = expandedTextField === 'systemPrompt' ? 'System Prompt' : '欢迎语';
-  const expandedTextValue = expandedTextField ? expandedTextDrafts[expandedTextField] : '';
-  const openExpandedText = (field: 'systemPrompt' | 'welcomeMessage') => {
-    setExpandedTextDrafts((current) => ({ ...current, [field]: form.getFieldValue(field) ?? '' }));
-    setExpandedTextField(field);
-  };
-  const closeExpandedText = (discard = false) => {
-    if (!expandedTextField) return;
-    const original = form.getFieldValue(expandedTextField) ?? '';
-    if (!discard && expandedTextDrafts[expandedTextField] !== original) {
-      modal.confirm({
-        title: '放弃本次修改？',
-        content: '当前编辑内容尚未应用到配置，关闭后将丢失本次修改。',
-        okText: '放弃修改',
-        cancelText: '继续编辑',
-        centered: true,
-        onOk: () => setExpandedTextField(null)
-      });
-      return;
-    }
-    setExpandedTextField(null);
-  };
-  const applyExpandedText = () => {
-    if (!expandedTextField) return;
-    form.setFieldsValue({ [expandedTextField]: expandedTextDrafts[expandedTextField] });
-    setExpandedTextField(null);
-  };
   /** 拉取各类资源绑定的展示名称（知识库/插件/工作流） */
   const loadResourceNames = useCallback(async () => {
     const [p, k, w] = await Promise.all([
@@ -159,9 +126,6 @@ export default function AgentEditPage() {
         // 已有草稿（含模型与提示词）才允许直接预览
         setPreviewReady(Boolean(d && (d.modelConfigId !== undefined || d.systemPrompt !== undefined)));
         setModels(modelPage.items ?? modelPage.list ?? []);
-        const availableVisionModels = (modelPage.items ?? modelPage.list ?? [])
-          .filter((model) => model.modelType === 'vision');
-        const savedVisionConfigId = d.visionConfigId ?? null;
         form.setFieldsValue({
           ...a,
           ...d,
@@ -171,9 +135,10 @@ export default function AgentEditPage() {
           historyTurns: d.historyTurns ?? 10,
           // 未单独配置时展示运行时默认值，避免刷新后输入框看起来像丢失配置。
           toolCallLimit: d.toolCallLimit ?? 3,
-          // 停用或不可见的模型不会出现在 options 中，不能让 Select 把旧 ID 当作标签显示。
-          visionConfigId: savedVisionConfigId && availableVisionModels.some((model) => model.id === savedVisionConfigId)
-            ? savedVisionConfigId
+          // 停用或不可见的视觉模型不会出现在 options 里，不能让 Select 把旧 id 当标签显示
+          visionConfigId: (d.visionConfigId ?? null) && (modelPage.items ?? modelPage.list ?? [])
+            .some((model) => model.modelType === 'vision' && model.id === d.visionConfigId)
+            ? d.visionConfigId
             : null
         });
         void loadResourceNames()
@@ -235,18 +200,18 @@ export default function AgentEditPage() {
         systemPrompt: values.systemPrompt,
         welcomeMessage: values.welcomeMessage,
         modelConfigId: values.modelConfigId || null,
+        // 视觉模型：不选就不支持读图（对话侧据此决定注入视觉工具）
         visionConfigId: values.visionConfigId || null,
         temperature: values.temperature,
         topP: values.topP,
         maxTokens: values.maxTokens,
         historyTurns: values.historyTurns,
+        // 轮数上限：留空走后端默认 3
         toolCallLimit: values.toolCallLimit
       });
       setAgent(result.agent);
-      form.setFieldValue('visionConfigId', result.draft.visionConfigId ?? null);
       setPreviewReady(true);
-      message.success(result.agent.revision === agent.revision ? '配置未发生变化' : '配置已保存');
-      return result;
+      message.success('配置已保存');
     } finally {
       setSaving(false);
     }
@@ -285,11 +250,7 @@ export default function AgentEditPage() {
   const publish = async () => {
     setPublishing(true);
     try {
-      if (!agent) return;
-      const values = await form.validateFields();
-      const saved = await save(values as AgentInput & AgentDraft);
-      const revision = saved?.agent.revision ?? agent.revision;
-      const result = await publishAgent(agentId, revision);
+      const result = await publishAgent(agentId, agent?.revision ?? '0');
       setAgent((current) =>
         current
           ? { ...current, status: 'PUBLISHED', publishedVersionId: result.versionId }
@@ -487,44 +448,28 @@ export default function AgentEditPage() {
   return (
     <Layout.Content className={`agent-edit${previewOpen ? ' agent-edit-preview-open' : ''}`}>
       <Space className="agent-edit-shell" direction="vertical" size={22} style={{ width: '100%' }}>
-        <div className="agent-edit-toolbar">
-          <div className="agent-edit-toolbar-main">
-            <Button className="agent-edit-back" icon={<ArrowLeftOutlined className="agent-back-icon" />} onClick={() => navigate('/app/agents')} aria-label="返回 Agent 列表" />
-            <span className="agent-edit-toolbar-divider" aria-hidden="true" />
-            <span className="agent-edit-identity-icon agent-bot-container" aria-hidden="true">
-              <RobotOutlined className="agent-bot-icon" />
-            </span>
-            <div className="agent-edit-heading">
-              <div className="agent-edit-heading-primary">
-                <Tooltip title={formAgentName ?? agent?.name ?? '配置 Agent'}>
-                  <Typography.Text className="agent-edit-agent-name" ellipsis>
-                    {formAgentName ?? agent?.name ?? '配置 Agent'}
-                  </Typography.Text>
-                </Tooltip>
-                {agent?.status === 'PUBLISHED' ? <Tag color="green">已发布</Tag> : <Tag className="agent-edit-draft-tag">草稿</Tag>}
-              </div>
-              <span className="agent-edit-heading-subtitle">Agent 配置工作台</span>
-            </div>
-          </div>
-          <div className="agent-edit-toolbar-actions">
-            <Select
-              className="agent-build-mode-select"
-              value="single"
-              open={modeSelectOpen}
-              onDropdownVisibleChange={setModeSelectOpen}
-              suffixIcon={<DownOutlined className={`agent-mode-arrow${modeSelectOpen ? ' is-open' : ''}`} />}
-              aria-label="构建模式"
-              options={[
-                { value: 'single', label: <span className="agent-build-mode-option"><span className="agent-bot-container"><RobotOutlined className="agent-bot-icon" /></span>单 Agent</span> },
-                { value: 'multi', label: '多 Agent · 即将推出', disabled: true }
-              ]}
-            />
-            <Button className="agent-preview-toggle" onClick={() => setPreviewOpen((current) => !current)}>
-              {previewOpen ? <EyeInvisibleOutlined /> : <EyeOutlined />}
-              {previewOpen ? '隐藏预览' : '显示预览'}
-            </Button>
-          </div>
-        </div>
+        <Space>
+          <Button onClick={() => navigate('/app/agents')}>返回</Button>
+          <Typography.Title level={2} style={{ margin: 0 }}>
+            配置 Agent
+          </Typography.Title>
+          <Radio.Group value="single" optionType="button" buttonStyle="solid" size="small">
+            <Radio.Button value="single">单 Agent</Radio.Button>
+            <Tooltip title="多 Agent 功能暂未实现">
+              <Radio.Button value="multi" disabled>多 Agent</Radio.Button>
+            </Tooltip>
+          </Radio.Group>
+          {agent?.status === 'PUBLISHED' && <Tag color="green">已发布</Tag>}
+          {agent?.status !== 'PUBLISHED' && <Tag>草稿</Tag>}
+          {agent?.status === 'PUBLISHED' && (
+            <Typography.Text type="secondary" className="agent-draft-hint">
+              修改会先保存为草稿，发布后才会更新正式版本
+            </Typography.Text>
+          )}
+          <Button onClick={() => setPreviewOpen((current) => !current)}>
+            预览调试
+          </Button>
+        </Space>
         <Form className="agent-edit-form" form={form} layout="vertical" onFinish={save}>
           <Row className={`agent-edit-workspace${previewOpen ? '' : ' agent-edit-workspace-full'}`} gutter={0}>
             <Col className="agent-config-column" xs={24} lg={15}>
@@ -540,19 +485,11 @@ export default function AgentEditPage() {
                 </section>
                 <section className="basic-settings-group basic-settings-dialogue">
                   <div className="basic-settings-group-heading"><span className="model-config-bar" /><span><strong>对话设定</strong><small>定义 Agent 的行为和交互方式</small></span></div>
-                  <Form.Item name="systemPrompt" label={<div className="agent-long-text-label"><span>System Prompt</span>
-                      <Tooltip title="展开编辑">
-                        <Button type="text" className="agent-long-text-expand" icon={<ExpandOutlined />} aria-label="展开编辑 System Prompt" onClick={() => openExpandedText('systemPrompt')}>展开编辑</Button>
-                      </Tooltip>
-                    </div>}>
-                    <Input.TextArea className="agent-long-text-field agent-long-text-field--prompt" rows={7} placeholder="定义 Agent 的角色、语气和行为边界" />
+                  <Form.Item name="systemPrompt" label="System Prompt">
+                    <Input.TextArea rows={8} placeholder="定义 Agent 的角色、语气和行为边界" />
                   </Form.Item>
-                  <Form.Item name="welcomeMessage" label={<div className="agent-long-text-label"><span>欢迎语</span>
-                      <Tooltip title="展开编辑">
-                        <Button type="text" className="agent-long-text-expand" icon={<ExpandOutlined />} aria-label="展开编辑欢迎语" onClick={() => openExpandedText('welcomeMessage')}>展开编辑</Button>
-                      </Tooltip>
-                    </div>}>
-                    <Input.TextArea className="agent-long-text-field agent-long-text-field--welcome" rows={6} />
+                  <Form.Item name="welcomeMessage" label="欢迎语">
+                    <Input.TextArea autoSize={{ minRows: 3, maxRows: 7 }} />
                   </Form.Item>
                 </section>
               </Card>
@@ -576,30 +513,6 @@ export default function AgentEditPage() {
                   </div>
                 </section>
                 <div className="model-config-divider" />
-                <section className="model-config-section">
-                  <h3><span className="model-config-bar" />视觉理解</h3>
-                  <Form.Item label="视觉模型" className="vision-model-field">
-                    <Form.Item name="visionConfigId" noStyle>
-                      <Select
-                        className="vision-model-select"
-                        allowClear={{ clearIcon: <CloseOutlined /> }}
-                        suffixIcon={<DownOutlined className={visionSelectOpen ? 'vision-select-arrow is-open' : 'vision-select-arrow'} />}
-                        onDropdownVisibleChange={setVisionSelectOpen}
-                        onChange={(value) => form.setFieldValue('visionConfigId', value ?? null)}
-                        onClear={() => form.setFieldsValue({ visionConfigId: null })}
-                        optionLabelProp="title"
-                        placeholder="不选则不支持读图"
-                        options={models.filter((model) => model.modelType === 'vision').map((model) => ({
-                          value: model.id,
-                          title: `${model.name} · ${model.modelName}`,
-                          label: <span className="model-option"><strong>{model.name}</strong><small>{model.modelName}</small></span>
-                        }))}
-                      />
-                    </Form.Item>
-                    <div className="vision-model-help">Agent 读图时使用；不选择则不支持图片理解</div>
-                  </Form.Item>
-                </section>
-                <div className="model-config-divider" />
                 <section className="model-config-section model-sampling-section">
                   <h3><span className="model-config-bar" />采样参数</h3>
                   <div className="model-slider-field">
@@ -619,8 +532,36 @@ export default function AgentEditPage() {
                   <Row gutter={12} className="model-output-grid">
                     <Col span={12}><Form.Item name="maxTokens" label={<span>最大 Token <Tooltip title="输出长度上限"><QuestionCircleOutlined /></Tooltip></span>} extra="输出长度上限"><InputNumber min={1} style={{ width: '100%' }} /></Form.Item></Col>
                     <Col span={12}><Form.Item name="historyTurns" label={<span>历史轮数 <Tooltip title="多轮对话上下文"><QuestionCircleOutlined /></Tooltip></span>} extra="多轮对话上下文"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item></Col>
-                    <Col span={12}><Form.Item name="toolCallLimit" label={<span>工具调用轮数上限 <Tooltip title="实测每轮工具调用约增加 2～4 秒耗时和约 3000 个输入 Token；实际开销会随模型和工具变化。轮数越多，回答可能更完整，但耗时与费用也越高。"><QuestionCircleOutlined /></Tooltip></span>} extra="留空使用默认值 3；范围 1～10"><InputNumber min={1} max={10} style={{ width: '100%' }} /></Form.Item></Col>
                   </Row>
+                  <Row gutter={12} className="model-output-grid">
+                    <Col span={12}>
+                      <Form.Item
+                        name="toolCallLimit"
+                        label={<span>工具调用轮数上限 <Tooltip title="每多一轮工具调用约增加 2~4 秒耗时与 3000 输入 Token；轮数越多回答可能更完整，但耗时与费用也越高"><QuestionCircleOutlined /></Tooltip></span>}
+                        extra="留空使用默认值 3；范围 1~10"
+                      >
+                        <InputNumber min={1} max={10} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                </section>
+                <div className="model-config-divider" />
+                <section className="model-config-section">
+                  <h3><span className="model-config-bar" />视觉理解</h3>
+                  <Form.Item label="视觉模型" extra="Agent 读图时使用；不选择则不支持图片理解">
+                    <Form.Item name="visionConfigId" noStyle>
+                      <Select
+                        allowClear={{ clearIcon: <CloseOutlined /> }}
+                        placeholder="不选则不支持读图"
+                        optionLabelProp="title"
+                        options={models.filter((model) => model.modelType === 'vision').map((model) => ({
+                          value: model.id,
+                          title: `${model.name} · ${model.modelName}`,
+                          label: <span className="model-option"><strong>{model.name}</strong><small>{model.modelName}</small></span>
+                        }))}
+                      />
+                    </Form.Item>
+                  </Form.Item>
                 </section>
               </Card>
               <section className="resource-panel">
@@ -675,10 +616,7 @@ export default function AgentEditPage() {
             )}
           </Row>
           <div className="agent-edit-actions">
-            <div className="agent-edit-actions-secondary">
-              <Button onClick={() => navigate('/app/agents')}>取消</Button>
-              {agent?.status === 'PUBLISHED' && <Typography.Text type="secondary" className="agent-draft-hint">修改先保存为草稿，发布后生效</Typography.Text>}
-            </div>
+            <Button onClick={() => navigate('/app/agents')}>取消</Button>
             <Space>
               <Button type="primary" htmlType="submit" loading={saving}>
                 保存配置
@@ -704,40 +642,6 @@ export default function AgentEditPage() {
           }}
         />
       </Space>
-      <Modal
-        className="agent-long-text-modal"
-        title={<div className="agent-long-text-editor__header"><span className="agent-long-text-editor__icon"><EditOutlined /></span><div><strong>编辑 {expandedTextLabel}</strong><span>{expandedTextField === 'systemPrompt' ? '定义 Agent 的身份、行为和规则' : '设置 Agent 首次对话时的欢迎内容'}</span></div></div>}
-        open={expandedTextField !== null}
-        onCancel={() => closeExpandedText()}
-        maskClosable
-        closable
-        footer={(
-          <div className="agent-long-text-editor__footer">
-            <span>应用后，修改将同步至配置表单。最终请点击页面底部的保存配置。</span>
-            <Space>
-              <Button onClick={() => closeExpandedText(true)}>取消</Button>
-              <Button type="primary" onClick={applyExpandedText}>应用到配置</Button>
-            </Space>
-          </div>
-        )}
-        centered
-        width={1000}
-        destroyOnClose={false}
-        styles={{ body: { padding: 0 }, header: { margin: 0, padding: 0, borderBottom: 0 }, footer: { margin: 0, padding: '16px 24px 20px', borderTop: 0 } }}
-      >
-        {expandedTextField && (
-          <div className="agent-long-text-editor">
-            <Input.TextArea
-              className="agent-long-text-editor__input"
-              autoFocus
-              autoSize={{ minRows: 8, maxRows: 18 }}
-              value={expandedTextValue}
-              onChange={(event) => setExpandedTextDrafts((current) => ({ ...current, [expandedTextField]: event.target.value }))}
-              aria-label={`编辑${expandedTextLabel}`}
-            />
-          </div>
-        )}
-      </Modal>
       <Modal
         className={resourceType ? 'plugin-binding-modal' : undefined}
         title={resourceType ? (

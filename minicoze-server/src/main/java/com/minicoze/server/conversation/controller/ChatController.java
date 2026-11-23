@@ -176,6 +176,8 @@ public class ChatController {
                         prep.assistantMessageId(), prep.assistantSeq()),
                 () -> buildRuntimeContext(prep, req, port),
                 port,
+                // Agent 级轮数上限：缺了这行，配置页设的值永远送不到 Python，
+                // 表现为「设了 10 轮实际还是 3 轮」。曾被合并冲突误删过。
                 prep.agentInfo() == null ? null : prep.agentInfo().toolCallLimit());
     }
 

@@ -35,39 +35,6 @@ export interface BatchResult {
   }>;
 }
 
-export interface ChunkPreviewDTO {
-  chunkConfig?: ChunkConfigPayload | null;
-  parseConfig?: ParseConfigValue | null;
-  limit?: number;
-}
-
-export interface ChunkPreviewItem {
-  chunkOrd: number;
-  content: string;
-  charCount: number;
-  pageStart: number | null;
-  pageEnd: number | null;
-  blockTypes: string[];
-}
-
-export interface ChunkPreviewVO {
-  totalChunks: number;
-  totalChars: number;
-  truncated: boolean;
-  chunks: ChunkPreviewItem[];
-}
-
-/**
- * 只读切分预览，不落库。
- * chunkConfig / parseConfig 为 null 或缺省时由后端按配置快照优先级链解析。
- */
-export const chunkPreview = (kbId: string, docId: string, body: ChunkPreviewDTO) =>
-  http.post<ChunkPreviewVO>(
-    `/knowledge-bases/${kbId}/documents/${docId}/chunk-preview`,
-    body,
-    { timeout: 60000 }
-  );
-
 /**
  * 删除影响预览（只读）。
  *
@@ -107,3 +74,32 @@ export const batchReparseDocuments = (
     ...(chunkConfig ? { chunkConfig } : {}),
     ...(parseConfig ? { parseConfig } : {}),
   });
+
+/** 只读切分预览；不传配置时沿用文档快照。 */
+export interface ChunkPreviewResult {
+  totalChunks: number;
+  totalChars: number;
+  truncated: boolean;
+  chunks: Array<{
+    chunkOrd: number;
+    content: string;
+    charCount: number;
+    pageStart: number | null;
+    pageEnd: number | null;
+    blockTypes: string[];
+  }>;
+}
+
+export const chunkPreview = (
+  kbId: string,
+  docId: string,
+  body: {
+    chunkConfig?: ChunkConfigPayload;
+    parseConfig?: ParseConfigValue;
+    limit?: number;
+  }
+) => http.post<ChunkPreviewResult>(
+  `/knowledge-bases/${kbId}/documents/${docId}/chunk-preview`,
+  body,
+  { silent: true, timeout: 60000 }
+);

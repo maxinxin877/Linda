@@ -198,6 +198,54 @@ class RetrieverHybridTest {
     }
 
     @Test
+    @DisplayName("α>0 → 词法独占候选扩召回（向量没命中的 chunk 也进输出，向量分按 0 计）")
+    void lexicalOnlyCandidatesAreRecalled() {
+        loginUser(OWNER_ID);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb(new BigDecimal("0.50")));
+        stubVectorHits();
+        ChunkLexicalMapper.LexicalRow only = lexicalRow(9L, 2);
+        only.setContent("只出现在词法路的正文");
+        only.setDocumentId(500L);
+        only.setDocumentName("doc.pdf");
+        only.setKbId(KB_ID);
+        only.setKbName("测试库");
+        only.setPageStart(3);
+        only.setPageEnd(3);
+        when(chunkLexicalMapper.search(eq(KB_ID), anyList(), anyInt()))
+                .thenReturn(List.of(lexicalRow(2L, 2), only));
+
+        RetrieveResultVO result = service().retrieveTest(KB_ID, new RetrieveTestDTO("退货政策", null, null));
+
+        // 词 = 退货/货政/政策 三个 bigram：词法分 = 命中词数 / 3
+        // chunk 2 双路 0.5*0.667+0.5*0.8=0.833 排第一；
+        // chunk 1 只向量 0.5*0+0.5*0.85=0.425 第二；chunk 9 词法独占 0.5*0.667≈0.333 第三
+        assertThat(result.hits()).extracting(HitVO::chunkId)
+                .containsExactly("2", "1", "9");
+        HitVO hit9 = result.hits().get(2);
+        assertThat(hit9.content()).isEqualTo("只出现在词法路的正文");
+        assertThat(hit9.documentName()).isEqualTo("doc.pdf");
+        assertThat(hit9.pageStart()).isEqualTo(3);
+        // 词法独占：向量分按 0 计
+        assertThat(hit9.score()).isZero();
+        assertThat(hit9.lexicalScore()).isEqualTo(2.0D / 3.0D);
+        assertThat(hit9.fusedScore()).isCloseTo(0.5D * 2.0D / 3.0D,
+                org.assertj.core.data.Offset.offset(1e-9));
+    }
+
+    @Test
+    @DisplayName("α=0 → 词法独占候选不进输出（扩召回只在混合检索时生效）")
+    void alphaZeroExcludesLexicalOnlyCandidates() {
+        loginUser(OWNER_ID);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb(null));
+        stubVectorHits();
+
+        RetrieveResultVO result = service().retrieveTest(KB_ID, new RetrieveTestDTO("退货政策", null, null));
+
+        verify(chunkLexicalMapper, never()).search(any(), anyList(), anyInt());
+        assertThat(result.hits()).extracting(HitVO::chunkId).containsExactly("1", "2");
+    }
+
+    @Test
     @DisplayName("检索测试页的请求级 α 覆盖生效（库级 α=0 也会走词法路）")
     void requestLevelAlphaOverrideWorks() {
         loginUser(OWNER_ID);

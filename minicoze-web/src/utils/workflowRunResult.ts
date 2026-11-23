@@ -49,34 +49,6 @@ export type WorkflowRunResultView = {
   report: WorkflowRunReport;
 };
 
-export function getRunOutcome(
-  summary: WorkflowRunResultView,
-): "running" | "success" | "failed" {
-  const status = summary.report.status?.toLowerCase();
-  /*
-   * 先看 status：运行中快照也带 success=false（后端只有 success 状态才置 true），
-   * 按 success 优先判断会把运行中的工作流误标成失败。
-   */
-  if (status === "failed" || status === "error") return "failed";
-  if (
-    status === "pending" ||
-    status === "queued" ||
-    status === "running" ||
-    status === "processing"
-  ) {
-    return "running";
-  }
-  if (status === "success" || status === "succeeded" || status === "completed") {
-    return "success";
-  }
-  if (summary.success === false) return "failed";
-  if (summary.success === true) return "success";
-  if (summary.primaryOutput !== undefined && summary.primaryOutput !== null) {
-    return "success";
-  }
-  return "running";
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

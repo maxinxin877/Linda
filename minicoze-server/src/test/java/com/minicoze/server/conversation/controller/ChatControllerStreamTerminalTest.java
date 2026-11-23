@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +21,6 @@ import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.constant.SseEventType;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.model.AgentRuntimeContext;
@@ -275,19 +276,6 @@ class ChatControllerStreamTerminalTest {
                 "正常结束写了失败终态：会把 SUCCEEDED 覆盖成 FAILED");
     }
 
-    @Test
-    @DisplayName("Agent 工具轮数上限会以 toolCallLimit 字段转发给 Python")
-    void configuredToolCallLimitIsForwardedToPython() throws Exception {
-        chatService.toolCallLimit = 6;
-        pythonAgentClient.emitDone = true;
-
-        controller.chat(req());
-
-        assertNotNull(pythonAgentClient.lastRequest);
-        String requestJson = new ObjectMapper().writeValueAsString(pythonAgentClient.lastRequest);
-        assertEquals(6, new ObjectMapper().readTree(requestJson).path("toolCallLimit").asInt());
-    }
-
     // ---- N2：终态写失败降级时，绝不能把 done 发给客户端 ----
 
     @Test
@@ -373,6 +361,22 @@ class ChatControllerStreamTerminalTest {
                 "SSE 超时后没有断流：模型侧还会继续跑到自己的 305s 上限");
         assertTrue(events.contains("timeout"),
                 "超时回调没有写 TIMEOUT 终态：" + events);
+    }
+
+    @Test
+    @DisplayName("Agent 工具轮数上限会以 toolCallLimit 字段转发给 Python")
+    void configuredToolCallLimitIsForwardedToPython() throws Exception {
+        // 这条用例曾被一次合并冲突解决误删，于是「配置页设了轮数、实际仍走默认 3 轮」
+        // 这种静默失效没有任何守卫。恢复它，并断言具体数值而不是「非空」。
+        chatService.toolCallLimit = 6;
+        pythonAgentClient.emitDone = true;
+
+        controller.chat(req());
+
+        assertNotNull(pythonAgentClient.lastRequest);
+        String requestJson = new ObjectMapper().writeValueAsString(pythonAgentClient.lastRequest);
+        assertEquals(6, new ObjectMapper().readTree(requestJson).path("toolCallLimit").asInt(),
+                "轮数上限没送到 Python：模型会一直在默认 3 轮收尾");
     }
 
     @Test
@@ -464,12 +468,13 @@ class ChatControllerStreamTerminalTest {
     private static final class RecordingChatService implements ChatService {
 
         final List<String> events;
-        Integer toolCallLimit;
         int finishCalls;
         int failCalls;
         String lastFailMessage;
         RuntimeException finishThrows;
         RuntimeException failThrows;
+        /** 非 null 时 prepare 会把 AgentInfo 带上这个轮数上限（用于验证透传） */
+        Integer toolCallLimit;
 
         RecordingChatService(List<String> events) {
             this.events = events;
@@ -478,6 +483,7 @@ class ChatControllerStreamTerminalTest {
         @Override
         public ChatPrepare prepare(ChatRequestDTO req, String traceId, Long userId) {
             events.add("prepare");
+            // agentInfo 只有配了轮数上限时才构造（本类不需要其它字段）
             AgentInfo info = toolCallLimit == null ? null : new AgentInfo(
                     1L, null, null, null, null, null, null, null, null,
                     List.of(), List.of(), List.of(), toolCallLimit,
@@ -534,10 +540,11 @@ class ChatControllerStreamTerminalTest {
         final List<String> events;
         int cancelCalls;
         String lastCancelTraceId;
-        AgentRunRequestDTO lastRequest;
         RuntimeException cancelThrows;
         boolean emitDone;
         boolean returnCancelledHandle;
+        /** 最近一次发给 Python 的请求体，用于断言字段透传 */
+        AgentRunRequestDTO lastRequest;
 
         RecordingPythonAgentClient(List<String> events) {
             this.events = events;

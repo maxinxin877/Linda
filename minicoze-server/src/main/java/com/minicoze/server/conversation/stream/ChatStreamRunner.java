@@ -89,7 +89,13 @@ public final class ChatStreamRunner {
     }
 
     /**
-     * 启动流并携带 Agent 级工具轮数；旧四参数入口保留给无 Agent 配置的测试/调用方。
+     * 启动流并携带 Agent 级工具调用轮数。
+     *
+     * 这个重载曾被一次合并冲突解决误删，导致「配置页能设轮数、实际永远 3 轮」。
+     * 删的时候其余链条（AgentRuntimeConfigVO / AgentRunRequestDTO / Python schema）
+     * 都还在，半删状态就是它不该被删的证据。
+     *
+     * @param toolCallLimit Agent 级轮数上限；null 表示用链路默认值 3
      */
     public SseEmitter start(String tag, StartFrame startFrame, ContextBuilder context,
                             StreamTerminalPort port, Integer toolCallLimit) {
@@ -255,7 +261,7 @@ public final class ChatStreamRunner {
                 String msg = str(data, "message");
                 // 上游原文与浏览器看到的文案必须分开走：
                 // 浏览器要人话（「余额不足，请充值」），库里要凭据（厂商 request_id）。
-                // 早先两者合一，结果气泡里直接显示厂商 JSON，而落库也只剩那句 JSON，
+                // 早先两者合一，结果气泡里直接显示厂商 JSON，落库也只剩那句 JSON，
                 // 拿不到 request_id 就没法找厂商对账。
                 String upstream = upstreamDetail(data);
                 if (upstream != null) {
@@ -450,7 +456,6 @@ public final class ChatStreamRunner {
      * 为什么落库要带详情而 SSE 不带：同一个错误有两个读者。
      * 用户只需要知道「该去充值/换 Key」；而三个月后有人查
      * 「这家厂商到底报了什么」时，需要原文里的 request_id。
-     * 早先两者共用一句，结果气泡里显示厂商 JSON，落库也只剩那句 JSON。
      */
     private String persistMessage(String message, String upstream) {
         if (upstream == null || upstream.isEmpty()) {

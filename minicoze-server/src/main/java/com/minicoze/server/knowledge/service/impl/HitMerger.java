@@ -39,13 +39,39 @@ final class HitMerger {
      * @param topK 最终返回条数
      */
     static List<ScoredHit> merge(List<List<ScoredHit>> spaceLists, int topK) {
+        return merge(spaceLists, topK, Map.of());
+    }
+
+    /**
+     * 按文档限额合并（E2）。
+     *
+     * <p>限额在截断 topK 之前施加：降序列表天然保留最高分，单文档顶多占 N 条。
+     *
+     * @param perDocLimits kbId → 单文档上限；0 或缺失 = 该库不限额。
+     *        全 0 / 空 Map = 行为与旧版逐条一致（回滚口径）。
+     */
+    static List<ScoredHit> merge(List<List<ScoredHit>> spaceLists, int topK,
+                                 Map<String, Integer> perDocLimits) {
         List<ScoredHit> merged = spaceLists.size() == 1
                 ? spaceLists.get(0)
                 : fuseByRank(spaceLists);
+        boolean limitOn = perDocLimits != null && !perDocLimits.isEmpty();
         List<ScoredHit> hits = new ArrayList<>(Math.min(merged.size(), topK));
+        Map<String, Integer> kept = new HashMap<>();
         for (ScoredHit item : merged) {
             if (hits.size() >= topK) {
                 break;
+            }
+            if (limitOn) {
+                int limit = perDocLimits.getOrDefault(item.hit().kbId(), 0);
+                if (limit > 0) {
+                    String key = item.hit().kbId() + "/" + item.hit().documentId();
+                    int count = kept.getOrDefault(key, 0);
+                    if (count >= limit) {
+                        continue;
+                    }
+                    kept.put(key, count + 1);
+                }
             }
             hits.add(item);
         }
@@ -66,7 +92,11 @@ final class HitMerger {
                 items.putIfAbsent(item.chunkId(), item);
             }
         }
-        List<ScoredHit> fused = new ArrayList<>(items.values());
+        List<ScoredHit> fused = new ArrayList<>(items.size());
+        for (ScoredHit item : items.values()) {
+            // 跨空间时把 RRF 分回填给命中项（单空间走不到这里，rrfScore 恒 null）
+            fused.add(new ScoredHit(item.hit().withRrfScore(rrf.get(item.chunkId())), item.chunkId()));
+        }
         fused.sort(Comparator
                 .comparingDouble((ScoredHit item) -> rrf.getOrDefault(item.chunkId(), 0.0D)).reversed()
                 .thenComparing(item -> item.hit().score(), Comparator.reverseOrder()));

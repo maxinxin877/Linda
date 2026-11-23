@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Typography,
   Input,
@@ -14,7 +14,12 @@ import {
 import { SearchOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { http } from '@/utils/request';
-import { getKnowledgeBase } from '@/api/knowledge';
+import {
+  getKnowledgeBase,
+  classifyUnavailableKb,
+  businessCode,
+  type UnavailableKind,
+} from '@/api/knowledge';
 import { message } from '@/utils/message';
 import EmptyState from '@/components/status/EmptyState';
 import LoadingState from '@/components/status/LoadingState';
@@ -38,7 +43,7 @@ interface HitItem {
   fusedScore?: number | null;
   /** 词法分；null = 未启用混合检索（α=0） */
   lexicalScore?: number | null;
-  /** 跨库检索的 RRF 融合排序分；单库场景为 null */
+  /** 跨向量空间检索时的名次融合分；单库通常为空 */
   rrfScore?: number | null;
 }
 
@@ -61,6 +66,25 @@ interface EmbeddingModelInfo {
 
 /** 检索示例：让用户一眼知道该问什么，也省得每次手打 */
 const SAMPLE_QUERIES = ['我要退钱', '快递什么时候到', '怎么开发票'];
+
+interface SearchSnapshot {
+  query: string;
+  topK: number;
+  minScore: number | null;
+  hybridAlpha: number | null;
+  effectiveMinScore: number;
+  effectiveAlpha: number;
+}
+
+function retrievalErrorHint(error: unknown): string {
+  switch (businessCode(error)) {
+    case 40401: return '向量模型不可用，请检查模型配置、启用状态与额度后重新检索。';
+    case 44003: return '向量维度不一致，请检查知识库模型与索引配置。';
+    case 40000: return '检索参数无效，请检查召回条数、阈值与混合权重。';
+    case 42900: return '请求过于频繁，请稍后手动重新检索。';
+    default: return '检索未完成，请检查网络与模型服务后重新检索。';
+  }
+}
 
 function KnowledgeTestPage() {
   const { id } = useParams();
@@ -92,12 +116,22 @@ function KnowledgeTestPage() {
     topK: number;
     minScore: number;
     hybridAlpha: number;
-    fromLibrary: boolean;
+    sources: { topK: boolean; minScore: boolean; hybridAlpha: boolean };
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<RetrieveResult | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [errorHint, setErrorHint] = useState('');
+  const [kbLoading, setKbLoading] = useState(true);
+  const [kbLoadFailed, setKbLoadFailed] = useState(false);
+  const [kbRetry, setKbRetry] = useState(0);
+  const [snapshot, setSnapshot] = useState<SearchSnapshot | null>(null);
+  const searchRequestRef = useRef(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const pendingSearchRef = useRef<string | null>(null);
+  /** 库读不到时的成因；null = 可读。停用的库检索本来就不该跑。 */
+  const [kbUnavailable, setKbUnavailable] = useState<UnavailableKind | null>(null);
 
   /**
    * 本库真实生效的向量模型。
@@ -108,6 +142,7 @@ function KnowledgeTestPage() {
    *    不同模型的分数分布差异很大，调阈值时必须知道用的是哪个。
    */
   const [modelInfo, setModelInfo] = useState<EmbeddingModelInfo | null>(null);
+  const [modelReadFailed, setModelReadFailed] = useState(false);
   /**
    * 本库实际使用的向量维度。
    *
@@ -119,83 +154,171 @@ function KnowledgeTestPage() {
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
+    setKbLoading(true);
+    setKbLoadFailed(false);
+    setKbUnavailable(null);
+    setKbDefaults(null);
+    setModelInfo(null);
+    setModelReadFailed(false);
+    setKbDim(null);
+    setResult(null);
+    setSnapshot(null);
+    setHasSearched(false);
+    setFailed(false);
+    setLoading(false);
     (async () => {
       try {
-        const kb = await getKnowledgeBase(id);
+        // 静默：库读不到时由本页渲染准确的空态，而不是弹一个「知识库不存在」
+        const kb = await getKnowledgeBase(id, { silent: true });
         if (cancelled) return;
         // 库级生效值：库级配置优先，没配则继承全局默认（后端已算好）
         const effTopK = kb?.effectiveTopK ?? 5;
         const effMinScore = kb?.effectiveMinScore ?? 0.35;
         const effAlpha = kb?.effectiveHybridAlpha ?? 0;
-        const fromLibrary =
-          kb?.defaultTopK !== null &&
-          kb?.defaultTopK !== undefined &&
-          kb?.defaultScoreThreshold !== null &&
-          kb?.defaultScoreThreshold !== undefined;
         setKbDefaults({
           topK: effTopK,
           minScore: effMinScore,
           hybridAlpha: effAlpha,
-          fromLibrary,
+          sources: { topK: kb.defaultTopK != null, minScore: kb.defaultScoreThreshold != null,
+            hybridAlpha: kb.hybridAlpha != null },
         });
         // 初始化输入框：直接用生效值，避免用户「看着 5 其实是 8」的错觉
         setTopK(effTopK);
-        setMinScore(effMinScore);
+        setMinScore(null);
         setHybridAlpha(null);
+        setKbLoading(false);
 
         if (!cancelled) setKbDim(kb?.embeddingDim ?? null);
 
         if (!kb?.embeddingModelId) return;
-        const m = await http.get<EmbeddingModelInfo>(`/models/${kb.embeddingModelId}`);
-        if (!cancelled) setModelInfo(m);
+        try {
+          const m = await http.get<EmbeddingModelInfo>(
+            `/models/${kb.embeddingModelId}`, { silent: true }
+          );
+          if (!cancelled) {
+            setModelInfo(m);
+            setModelReadFailed(false);
+          }
+        } catch (error) {
+          if (!cancelled) {
+            setModelInfo(null);
+            setModelReadFailed(true);
+          }
+          console.error('读取知识库关联模型失败', businessCode(error), error);
+        }
       } catch (error) {
-        // 模型信息拿不到不影响检索本身，只是不展示
+        if (cancelled) return;
+        if (businessCode(error) === 44001) {
+          // 44001 有四种成因（不存在 / 已软删 / 已停用 / 不属于你），
+          // 后端刻意不区分，所以这里也不猜：查自己的停用库列表来判别。
+          const kind = await classifyUnavailableKb(id);
+          if (!cancelled) setKbUnavailable(kind);
+          return;
+        }
+        // 库加载失败与模型不可读分开处理。
         console.error('获取向量模型信息失败', error);
+        setKbLoadFailed(true);
+      } finally {
+        if (!cancelled) setKbLoading(false);
       }
     })();
     return () => {
       cancelled = true;
+      searchRequestRef.current += 1;
+      searchAbortRef.current?.abort();
+      pendingSearchRef.current = null;
     };
-  }, [id]);
+  }, [id, kbRetry]);
 
   const handleSearch = useCallback(
-    async (keyword?: string) => {
-      const q = (keyword ?? query).trim();
+    async (keyword?: string, retrySnapshot?: SearchSnapshot) => {
+      if (!id || kbLoading || kbLoadFailed || !kbDefaults) return;
+      const q = (retrySnapshot?.query ?? keyword ?? query).trim();
       if (!q) {
         message.warning('请输入检索内容');
         return;
       }
+      if (kbUnavailable) {
+        // 库都读不到，检索必然也是 44001：不发这个请求，
+        // 直接告诉用户原因（省一次往返，也避免弹一个红 toast）。
+        message.warning(
+          kbUnavailable === 'DISABLED'
+            ? '该知识库已停用，检索不参与召回'
+            : '知识库不可用，无法检索'
+        );
+        return;
+      }
+
+      const submitted: SearchSnapshot = retrySnapshot ?? {
+        query: q, topK, minScore, hybridAlpha,
+        effectiveMinScore: minScore ?? kbDefaults.minScore,
+        effectiveAlpha: hybridAlpha ?? kbDefaults.hybridAlpha,
+      };
+      if (!Number.isInteger(submitted.topK) || submitted.topK < 1 || submitted.topK > 20
+        || (submitted.minScore != null && (!Number.isFinite(submitted.minScore) || submitted.minScore < 0 || submitted.minScore > 1))
+        || (submitted.hybridAlpha != null && (!Number.isFinite(submitted.hybridAlpha) || submitted.hybridAlpha < 0 || submitted.hybridAlpha > 1))) {
+        message.warning('请检查参数：TopK 为 1–20 的整数，阈值与混合权重为 0–1。');
+        return;
+      }
+      const fingerprint = JSON.stringify([id, submitted]);
+      if (pendingSearchRef.current === fingerprint) return;
+      const requestId = ++searchRequestRef.current;
+      searchAbortRef.current?.abort();
+      pendingSearchRef.current = fingerprint;
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
 
       try {
         setLoading(true);
         setHasSearched(true);
         setFailed(false);
+        setResult(null);
+        setSnapshot(submitted);
         if (keyword) setQuery(keyword);
 
         const res = await http.post<RetrieveResult>(`/knowledge-bases/${id}/retrieve-test`, {
           query: q,
-          topK,
+          topK: submitted.topK,
           // minScore 为空就不传这个字段，走后端默认阈值
-          ...(minScore !== null ? { minScore } : {}),
+          ...(submitted.minScore !== null ? { minScore: submitted.minScore } : {}),
           // hybridAlpha 为空就不传：走库级配置（库级也没配就是纯向量）
-          ...(hybridAlpha !== null ? { hybridAlpha } : {}),
-        });
+          ...(submitted.hybridAlpha !== null ? { hybridAlpha: submitted.hybridAlpha } : {}),
+        }, { silent: true, signal: controller.signal });
 
+        if (requestId !== searchRequestRef.current) return;
         setResult(res);
       } catch (error) {
+        if (requestId !== searchRequestRef.current) return;
+        if (businessCode(error) === 44001) {
+          const kind = await classifyUnavailableKb(id);
+          if (requestId === searchRequestRef.current) setKbUnavailable(kind);
+          return;
+        }
         console.error('检索失败', error);
+        setErrorHint(retrievalErrorHint(error));
         setFailed(true);
         setResult(null);
       } finally {
-        setLoading(false);
+        if (requestId === searchRequestRef.current) {
+          pendingSearchRef.current = null;
+          setLoading(false);
+        }
       }
     },
-    [query, topK, minScore, hybridAlpha, id]
+    [query, topK, minScore, hybridAlpha, id, kbUnavailable, kbDefaults, kbLoading, kbLoadFailed]
   );
 
   const hits = result?.hits || [];
   // 有结果且非 0 命中时，top1 就是第一条的分数
   const top1 = result?.top1Score ?? null;
+  const draftChanged = snapshot && (query.trim() !== snapshot.query || topK !== snapshot.topK
+    || minScore !== snapshot.minScore || hybridAlpha !== snapshot.hybridAlpha);
+  const resetDefaults = () => {
+    if (!kbDefaults) return;
+    setTopK(kbDefaults.topK);
+    setMinScore(null);
+    setHybridAlpha(null);
+  };
 
   return (
     <div style={{ maxWidth: 1000, margin: '0 auto' }}>
@@ -214,31 +337,41 @@ function KnowledgeTestPage() {
 
       {/* 检索输入区 */}
       <Card styles={{ body: { padding: 16 } }} style={{ borderRadius: 12, marginBottom: 24 }}>
+        <form onSubmit={(event) => { event.preventDefault(); void handleSearch(); }} aria-label="知识库检索测试">
+        <label htmlFor="kb-test-query" style={{ display: 'block', marginBottom: 8 }}>测试问题</label>
         <Space.Compact style={{ width: '100%', marginBottom: 12 }}>
           <Input
+            id="kb-test-query"
+            name="query"
             size="large"
             placeholder="请输入你想测试的问题，例如：退货政策是什么？"
             prefix={<SearchOutlined />}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onPressEnter={() => void handleSearch()}
+            onPressEnter={(event) => {
+              event.preventDefault();
+              if (!event.nativeEvent.isComposing) void handleSearch();
+            }}
           />
-          <Button size="large" type="primary" loading={loading} onClick={() => void handleSearch()}>
+          <Button size="large" type="primary" htmlType="submit" aria-busy={loading}
+            disabled={kbLoading || kbLoadFailed || !!kbUnavailable}>
             立即检索
           </Button>
         </Space.Compact>
+        </form>
 
         <Space wrap size={12}>
           <Tooltip
             title={
               kbDefaults
                 ? `本次最多返回的命中条数（1~20）。当前生效 ${kbDefaults.topK}，${
-                    kbDefaults.fromLibrary ? '来自本库配置' : '继承全局默认'
+                    kbDefaults.sources.topK ? '来自本库配置' : '继承全局默认'
                   }`
                 : '本次最多返回的命中条数（1~20）'
             }
           >
             <InputNumber
+              aria-label="召回条数 TopK"
               size="small"
               min={1}
               max={20}
@@ -253,17 +386,18 @@ function KnowledgeTestPage() {
             title={
               kbDefaults
                 ? `相似度阈值。不同向量模型的分数分布差异很大，换模型后需重新标定。当前生效 ${kbDefaults.minScore}，${
-                    kbDefaults.fromLibrary ? '来自本库配置' : '继承全局默认'
+                    kbDefaults.sources.minScore ? '来自本库配置' : '继承全局默认'
                   }`
                 : '相似度阈值：留空则用后端标定值（0.35，按当前向量模型实测标定）'
             }
           >
             <InputNumber
+              aria-label="相似度阈值"
               size="small"
               min={0}
               max={1}
               step={0.05}
-              placeholder="默认"
+              placeholder={kbDefaults ? String(kbDefaults.minScore) : '默认'}
               value={minScore}
               onChange={(v) => setMinScore(typeof v === 'number' ? v : null)}
               addonBefore="阈值"
@@ -274,12 +408,13 @@ function KnowledgeTestPage() {
             title={
               kbDefaults
                 ? `混合检索权重。0 = 纯向量；越大越看重关键词精确命中。当前生效 ${kbDefaults.hybridAlpha}，${
-                    kbDefaults.fromLibrary ? '来自本库配置' : '继承全局默认'
+                    kbDefaults.sources.hybridAlpha ? '来自本库配置' : '继承全局默认'
                   }。只在本页可临时覆盖。`
                 : '混合检索权重：0 = 纯向量。留空则用库级配置'
             }
           >
             <InputNumber
+              aria-label="混合检索权重"
               size="small"
               min={0}
               max={1}
@@ -291,13 +426,15 @@ function KnowledgeTestPage() {
               style={{ width: 160 }}
             />
           </Tooltip>
+          <Button onClick={resetDefaults} disabled={!kbDefaults}>恢复本库默认</Button>
         </Space>
 
         {kbDefaults && (
-          <div style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
-            当前生效：召回 {kbDefaults.topK} 条 / 阈值 {kbDefaults.minScore} / 混合 α{' '}
-            {kbDefaults.hybridAlpha}
-            （{kbDefaults.fromLibrary ? '本库配置' : '继承全局默认'}）
+          <div data-testid="retrieve-defaults" style={{ marginTop: 8, fontSize: 12, color: token.colorTextTertiary }}>
+            库默认：TopK：{kbDefaults.topK}（{kbDefaults.sources.topK ? '本库配置' : '全局默认'}） /{' '}
+            阈值：{kbDefaults.minScore}（{kbDefaults.sources.minScore ? '本库配置' : '全局默认'}） /{' '}
+            混合 α：{kbDefaults.hybridAlpha}（{kbDefaults.sources.hybridAlpha ? '本库配置' : '全局默认'}）。
+            本页修改仅用于测试，不保存到知识库。
           </div>
         )}
 
@@ -310,6 +447,7 @@ function KnowledgeTestPage() {
               size="small"
               style={{ padding: '0 8px', fontSize: 13 }}
               onClick={() => void handleSearch(s)}
+              disabled={kbLoading || kbLoadFailed || !!kbUnavailable}
             >
               {s}
             </Button>
@@ -317,6 +455,11 @@ function KnowledgeTestPage() {
         </div>
 
         {/* 本库使用的向量模型：分数分布随模型而异，调阈值前得先知道用的是哪个 */}
+        {modelReadFailed && (
+          <div role="status" style={{ marginBottom: 16 }}>
+            <Text type="warning">当前账号无法读取知识库关联的向量模型。请联系管理员核查模型归属，或用自己的模型新建知识库。</Text>
+          </div>
+        )}
         {modelInfo && (
           <div
             style={{
@@ -348,11 +491,51 @@ function KnowledgeTestPage() {
         )}
       </Card>
 
+      {snapshot && !kbUnavailable && (
+        <div data-testid="retrieve-snapshot" style={{ marginBottom: 16 }}>
+          <Text type="secondary">{loading ? '正在检索' : '上次提交'}：{snapshot.query} · TopK {snapshot.topK} · 阈值 {snapshot.effectiveMinScore} · 混合 α {snapshot.effectiveAlpha}</Text>
+          {draftChanged && <div><Text type="warning">参数或问题已修改，以下结果仍对应上次提交。</Text></div>}
+        </div>
+      )}
+
       {/* 结果区 */}
-      {loading && !result ? (
+      {kbLoading ? (
         <LoadingState mode="card" />
+      ) : kbLoadFailed ? (
+        <ErrorState title="知识库信息加载失败" description="请重试加载后再检索，避免使用错误的默认参数。"
+          onRetry={() => setKbRetry((n) => n + 1)} />
+      ) : loading ? (
+        <LoadingState mode="card" />
+      ) : kbUnavailable === 'DISABLED' ? (
+        <EmptyState
+          type="custom"
+          title="该知识库已停用"
+          description="停用后该库不再参与检索召回，检索测试不会有结果。可到详情页重新启用。"
+          action={
+            <Button type="primary" onClick={() => navigate(`/app/knowledge/${id}`)}>
+              去详情页重新启用
+            </Button>
+          }
+        />
+      ) : kbUnavailable === 'MISSING' ? (
+        <EmptyState
+          type="custom"
+          title="知识库不可用"
+          description="它可能已被删除，或你没有访问权限。"
+          action={
+            <Button type="primary" onClick={() => navigate('/app/knowledge')}>
+              返回知识库列表
+            </Button>
+          }
+        />
       ) : failed ? (
-        <ErrorState type="network" onRetry={() => void handleSearch()} />
+        <div role="alert">
+          <Text type="danger">{errorHint}</Text>
+          <Space style={{ marginTop: 12 }}>
+            <Button onClick={() => void handleSearch(undefined, snapshot ?? undefined)}>重新检索</Button>
+            <Link to={`/app/knowledge/${id}`}>检查文档与切片</Link>
+          </Space>
+        </div>
       ) : !hasSearched ? (
         <EmptyState
           type="search"
@@ -360,9 +543,15 @@ function KnowledgeTestPage() {
           description="输入问题，测试你的知识库检索能力"
         />
       ) : hits.length === 0 ? (
-        <EmptyState type="search" />
+        <EmptyState type="search" title="本次没有命中切片"
+          description="请确认文档已就绪、切片已启用；也可调整问题表述或阈值，再手动检索。"
+          action={<Space><Button onClick={resetDefaults}>恢复本库默认</Button>
+            <Link to={`/app/knowledge/${id}`}>检查文档与切片</Link></Space>} />
       ) : (
         <>
+          <div role="status" aria-live="polite" style={{ marginBottom: 12 }}>
+            本次命中 {hits.length} 个切片，来自 {new Set(hits.map((hit) => hit.documentId)).size} 篇文档。
+          </div>
           {/* 命中概览：把后端给的 returnedCount / top1Score 摆出来 */}
           <div
             style={{
@@ -384,6 +573,16 @@ function KnowledgeTestPage() {
             </Card>
             <Card
               size="small"
+              style={{ borderRadius: 12, flex: '0 0 140px' }}
+              styles={{ body: { padding: '12px 16px' } }}
+            >
+              <div style={{ fontSize: 12, color: token.colorTextTertiary }}>命中文档数</div>
+              <div style={{ fontSize: 24, fontWeight: 500, color: token.colorText }}>
+                {new Set(hits.map((hit) => hit.documentId)).size}
+              </div>
+            </Card>
+            <Card
+              size="small"
               style={{ borderRadius: 12, flex: '0 0 160px' }}
               styles={{ body: { padding: '12px 16px' } }}
             >
@@ -393,6 +592,10 @@ function KnowledgeTestPage() {
               </div>
             </Card>
           </div>
+
+          <Text type="secondary" style={{ display: 'block', marginBottom: 12, fontSize: 12 }}>
+            每条结果对应一个切片；同一文档可能贡献多条。相似度是原始向量分，开启混合检索后按融合分排序。
+          </Text>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {hits.map((item, index) => (
@@ -439,35 +642,34 @@ function KnowledgeTestPage() {
                   </Space>
                   <div style={{ width: 180, textAlign: 'right', flexShrink: 0 }}>
                     <Text type="secondary" style={{ fontSize: 12, marginRight: 8 }}>
-                      相似度（原始分）
+                      相似度
                     </Text>
                     <Tooltip title={`原始分值 ${item.score}`}>
                       <Progress
-                        percent={Number((item.score * 100).toFixed(2))}
+                        percent={Math.min(100, Math.max(0, Number((item.score * 100).toFixed(2))))}
                         size="small"
                         strokeColor={token.colorPrimary}
-                        format={(p) => (p ?? 0).toFixed(1)}
+                        format={() => item.score.toFixed(3)}
                       />
                     </Tooltip>
-                    {/* 排序依据与原始相似度分开展示，避免混淆跨库/混合检索排序 */}
-                    {item.rrfScore != null ? (
-                      <Tooltip title="跨库检索使用 RRF 融合分作为排序依据">
-                        <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 2 }}>
-                          排序依据：RRF {item.rrfScore.toFixed(3)}
-                        </div>
-                      </Tooltip>
-                    ) : item.fusedScore != null ? (
+                    {/* 混合检索开启时才有的两个分：没开启就不占地方 */}
+                    {item.fusedScore != null && (
                       <Tooltip
                         title={`融合分 = α·词法分 + (1-α)·相似度。向量分 ${item.score.toFixed(3)}，词法分 ${
                           item.lexicalScore != null ? item.lexicalScore.toFixed(3) : '0.000'
                         }`}
                       >
                         <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 2 }}>
-                          排序依据：融合分 {item.fusedScore.toFixed(3)}
+                          融合分 {item.fusedScore.toFixed(3)}
                           {item.lexicalScore != null && ` · 词法分 ${item.lexicalScore.toFixed(3)}`}
                         </div>
                       </Tooltip>
-                    ) : null}
+                    )}
+                    {item.rrfScore != null && (
+                      <Text type="secondary" style={{ display: 'block', fontSize: 12 }}>
+                        排序依据：RRF {item.rrfScore.toFixed(3)}
+                      </Text>
+                    )}
                   </div>
                 </div>
 

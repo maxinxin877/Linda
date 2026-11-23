@@ -65,7 +65,8 @@ class KnowledgeBaseCreateDimTest {
     }
 
     private void stubModel(String dimsCsv) {
-        when(modelCatalogClient.requireEmbeddingModel(MODEL_ID)).thenReturn(
+        // 归属参数传当前用户（登录态 principal = 9001）
+        when(modelCatalogClient.requireEmbeddingModel(MODEL_ID, 9001L)).thenReturn(
                 new ModelCatalogClient.EmbeddingModel(MODEL_ID, "百炼", "text-embedding-v4",
                         "qwen", 1024, "active", "embedding", dimsCsv));
     }

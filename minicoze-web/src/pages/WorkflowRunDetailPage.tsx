@@ -5,7 +5,7 @@ import { ArrowLeftOutlined } from '@ant-design/icons';
 import { getWorkflowRunDetail, WorkflowApiError } from '../api/workflow';
 import RunResultPanel from '../components/workflow/RunResultPanel';
 import type { WorkflowRunResultState } from '../types/workflow';
-import { getRunOutcome, summarizeWorkflowRunResult } from '../utils/workflowRunResult';
+import { summarizeWorkflowRunResult } from '../utils/workflowRunResult';
 import '../styles/workflow/editor.css';
 
 export default function WorkflowRunDetailPage() {
@@ -40,27 +40,20 @@ export default function WorkflowRunDetailPage() {
       .then((response) => {
         if (!active) return;
         const summary = summarizeWorkflowRunResult(response.data);
-        const outcome = getRunOutcome(summary);
-        if (outcome === 'failed') {
-          setResult({
-            status: 'error',
-            error: summary.errorMessage || '工作流执行失败',
-            data: response.data,
-            traceId: response.traceId
-          });
-        } else if (outcome === 'success') {
-          setResult({
-            status: 'success',
-            data: response.data,
-            traceId: response.traceId
-          });
-        } else {
-          setResult({
-            status: 'running',
-            data: response.data,
-            traceId: response.traceId
-          });
-        }
+        setResult(
+          summary.success === false
+            ? {
+                status: 'error',
+                error: summary.errorMessage || '工作流执行失败',
+                data: response.data,
+                traceId: response.traceId
+              }
+            : {
+                status: 'success',
+                data: response.data,
+                traceId: response.traceId
+              }
+        );
       })
       .catch((error: unknown) => {
         if (!active) return;

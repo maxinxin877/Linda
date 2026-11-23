@@ -28,10 +28,13 @@ public interface ChunkLexicalMapper {
     /**
      * 词法候选。
      *
+     * <p>扩召回后词法独占候选要能直接构命中项（文档名/页码/正文），JOIN 文档与库表回带字段；
+     * 候选 ≤200 行，JOIN 成本可接受。口径与向量路一致：只召回 READY 文档、ACTIVE 库。
+     *
      * @param kbId  知识库 ID
      * @param terms 已转义的检索词
      * @param limit 候选上限
-     * @return 候选行（chunkId / content / hitCount）
+     * @return 候选行（chunkId / 命中词数 / 正文 / 文档与库字段 / 页码）
      */
     @Select({"<script>",
             "WITH terms(term) AS (VALUES",
@@ -40,11 +43,18 @@ public interface ChunkLexicalMapper {
             "  </foreach>",
             ")",
             "SELECT c.id AS chunkId,",
-            "  (SELECT count(*) FROM terms WHERE c.content ILIKE '%' || term || '%') AS hitCount",
+            "  (SELECT count(*) FROM terms WHERE c.content ILIKE '%' || term || '%') AS hitCount,",
+            "  c.content AS content,",
+            "  c.page_start AS pageStart, c.page_end AS pageEnd,",
+            "  d.id AS documentId, d.original_name AS documentName,",
+            "  kb.id AS kbId, kb.name AS kbName",
             "FROM knowledge_chunk c",
+            "JOIN knowledge_document d ON d.id = c.document_id",
+            "JOIN knowledge_base kb ON kb.id = c.kb_id",
             "WHERE c.kb_id = #{kbId} AND c.deleted_at IS NULL AND c.enabled = TRUE",
+            "  AND d.status = 'READY' AND d.deleted_at IS NULL",
+            "  AND kb.status = 'ACTIVE' AND kb.deleted_at IS NULL",
             "  AND EXISTS (SELECT 1 FROM terms WHERE c.content ILIKE '%' || term || '%')",
-            "GROUP BY c.id, c.content",
             "ORDER BY hitCount DESC, c.chunk_ord ASC",
             "LIMIT #{limit}",
             "</script>"})
@@ -55,16 +65,37 @@ public interface ChunkLexicalMapper {
     /**
      * 词法候选行。
      *
-     * 只回 chunkId 与命中词数：词法分 = 命中词数 / 检索词总数，
-     * 不需要把候选正文拉回内存（200 条 × 千字 = 200 KB/库/查询）。
+     * 词法分 = 命中词数 / 检索词总数。扩召回后词法独占候选直接构命中项，
+     * 正文与文档/库字段一并带回。
      */
     class LexicalRow {
         private Long chunkId;
         private Integer hitCount;
+        private String content;
+        private Integer pageStart;
+        private Integer pageEnd;
+        private Long documentId;
+        private String documentName;
+        private Long kbId;
+        private String kbName;
 
         public Long getChunkId() { return chunkId; }
         public void setChunkId(Long chunkId) { this.chunkId = chunkId; }
         public Integer getHitCount() { return hitCount; }
         public void setHitCount(Integer hitCount) { this.hitCount = hitCount; }
+        public String getContent() { return content; }
+        public void setContent(String content) { this.content = content; }
+        public Integer getPageStart() { return pageStart; }
+        public void setPageStart(Integer pageStart) { this.pageStart = pageStart; }
+        public Integer getPageEnd() { return pageEnd; }
+        public void setPageEnd(Integer pageEnd) { this.pageEnd = pageEnd; }
+        public Long getDocumentId() { return documentId; }
+        public void setDocumentId(Long documentId) { this.documentId = documentId; }
+        public String getDocumentName() { return documentName; }
+        public void setDocumentName(String documentName) { this.documentName = documentName; }
+        public Long getKbId() { return kbId; }
+        public void setKbId(Long kbId) { this.kbId = kbId; }
+        public String getKbName() { return kbName; }
+        public void setKbName(String kbName) { this.kbName = kbName; }
     }
 }
