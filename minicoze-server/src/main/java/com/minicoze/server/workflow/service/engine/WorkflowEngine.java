@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.common.support.JsonTruncator;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.entity.WorkflowRunNodeEntity;
 import com.minicoze.server.workflow.mapper.WorkflowRunNodeMapper;
@@ -158,7 +159,9 @@ public class WorkflowEngine {
             nodeEntity.setRunId(runId);
             nodeEntity.setNodeId(nextNodeId);
             nodeEntity.setNodeType(currentNode.getType());
-            nodeEntity.setInput(objectMapper.valueToTree(currentInput));
+            // 节点入参常是上游整段输出（长文档、大 JSON），落库前压到 100KB：
+            // 超限换成截断标记对象，查询侧能看出「这里不全」，不会误当真实输入
+            nodeEntity.setInput(JsonTruncator.truncate(objectMapper.valueToTree(currentInput)));
             nodeEntity.setStatus("running");
             nodeEntity.setStartedAt(LocalDateTime.now());
             nodeMapper.insert(nodeEntity);
@@ -174,7 +177,9 @@ public class WorkflowEngine {
 
                 String output = executor.execute(currentNode, currentInput, traceId, agentId);
 
-                nodeEntity.setOutput(objectMapper.valueToTree(output));
+                // 只截落库的那份；下游 currentInput 与 context 用的仍是完整 output，
+                // 截断不能影响执行语义
+                nodeEntity.setOutput(JsonTruncator.truncate(objectMapper.valueToTree(output)));
                 nodeEntity.setStatus("success");
                 nodeEntity.setDurationMs((int) (System.currentTimeMillis() - startTime));
                 nodeEntity.setEndedAt(LocalDateTime.now());
