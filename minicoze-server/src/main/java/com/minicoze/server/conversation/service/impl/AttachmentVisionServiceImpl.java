@@ -60,12 +60,33 @@ public class AttachmentVisionServiceImpl implements AttachmentVisionService {
 
     @Override
     public String describeImages(Long userMessageId, Long visionConfigId, Long userId, String traceId) {
+        return describeImages(userMessageId, visionConfigId, userId, traceId, null, null);
+    }
+
+    @Override
+    public int countImages(Long userMessageId) {
+        if (userMessageId == null) {
+            return 0;
+        }
+        return imageAttachments(userMessageId).size();
+    }
+
+    @Override
+    public String describeImages(Long userMessageId, Long visionConfigId, Long userId, String traceId,
+                                 String question, Integer imageIndex) {
         if (userMessageId == null || visionConfigId == null) {
             // 未绑定视觉模型是正常配置，不值得告警
             return "";
         }
 
         List<MessageAttachmentEntity> images = imageAttachments(userMessageId);
+        if (imageIndex != null) {
+            // 模型可能给出越界索引：静默回落到「全部」比报错更好，
+            // 它只是想要一张图，不该因此整轮失败
+            if (imageIndex >= 1 && imageIndex <= images.size()) {
+                images = List.of(images.get(imageIndex - 1));
+            }
+        }
         if (images.isEmpty()) {
             return "";
         }
@@ -79,7 +100,7 @@ public class AttachmentVisionServiceImpl implements AttachmentVisionService {
         int succeeded = 0;
         for (int i = 0; i < images.size(); i++) {
             MessageAttachmentEntity attachment = images.get(i);
-            String text = describeOne(context, attachment, userId, traceId);
+            String text = describeOne(context, attachment, userId, traceId, question);
             if (text == null || text.isBlank()) {
                 markFailed(attachment, traceId);
                 continue;
@@ -93,6 +114,14 @@ public class AttachmentVisionServiceImpl implements AttachmentVisionService {
             return "";
         }
         log.info("[vision] 图片理解完成 张数={} traceId={}", succeeded, traceId);
+
+        // 两条调用路径的返回形状不同：
+        // - 带问题（工具调用）：模型要的是答案，直接给正文，不要再包一层
+        //   「以下是图片转述」，否则它会把导语当成结果的一部分复述出来
+        // - 不带问题（预注入）：需要上下文说明这段文字从哪来
+        if (question != null && !question.isBlank()) {
+            return described.toString().trim();
+        }
         return "\n\n以下是用户本轮上传图片的内容转述（共 " + succeeded + " 张），"
                 + "请结合图片内容理解用户意图：" + described;
     }
@@ -147,7 +176,7 @@ public class AttachmentVisionServiceImpl implements AttachmentVisionService {
 
     /** 读一张图并交给视觉模型；任何异常都返回 null 由调用方标记失败。 */
     private String describeOne(VisionContext context, MessageAttachmentEntity attachment,
-                               Long userId, String traceId) {
+                               Long userId, String traceId, String question) {
         try {
             // 复用基础 B 的可见性校验：并发下用户可能刚把文件删了，
             // 这里再挡一次，避免拿着旧 id 去 OSS 取到别人的对象。
@@ -163,7 +192,7 @@ public class AttachmentVisionServiceImpl implements AttachmentVisionService {
                         attachment.getFileId(), traceId);
                 return null;
             }
-            return visionService.describe(context, bytes, file.getMimeType(), traceId);
+            return visionService.describe(context, bytes, file.getMimeType(), traceId, question);
         } catch (RuntimeException ex) {
             log.warn("[vision] 单张图片理解失败 fileId={} traceId={}",
                     attachment.getFileId(), traceId, ex);

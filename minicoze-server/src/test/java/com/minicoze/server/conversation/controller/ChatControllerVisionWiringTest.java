@@ -1,11 +1,13 @@
 package com.minicoze.server.conversation.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,12 +40,14 @@ import com.minicoze.server.conversation.stream.ContextCompressionService;
 import com.minicoze.server.security.TraceIdContext;
 
 /**
- * 视觉描述接入上下文组装的接线验证。
+ * 视觉工具注入的接线验证。
  *
- * 为什么单开一个类：{@code AttachmentVisionServiceImplTest} 只证明「服务本身
- * 能给对文本」，证明不了「ChatController 真的把它拼进了发给模型的 content」。
- * 中间断掉的话，前面所有单测照样全绿，而用户上传的图片依旧不会被理解 ——
- * 这正是本项目反复踩过的「测了 A 没测 B」。
+ * 2026-11-22 起视觉从「无条件预转述」改成「按需工具」：
+ * 主链路不再调用视觉模型，而是把 vision__describe_image 注入给模型，
+ * 由模型自己决定要不要看图、问什么。
+ *
+ * 所以这里钉的是注入的三个条件缺一不可 —— 尤其「本轮没有图片时不注入」，
+ * 否则每个纯文字对话都会多一个用不上的工具，污染提示词还白算 token。
  */
 class ChatControllerVisionWiringTest {
 
@@ -52,11 +56,12 @@ class ChatControllerVisionWiringTest {
     private static final Long MESSAGE_ID = 11L;
     private static final long VISION_CONFIG_ID = 2122324529656360962L;
     private static final String ORIGINAL = "看看这张图";
-    private static final String VISION_TEXT = "\n\n以下是图片内容转述：一张柱状图";
+    private static final String VISION_TOOL = "vision__describe_image";
 
     private ChatService chatService;
     private AgentConfigService config;
     private AttachmentVisionService vision;
+    private PythonAgentClientService python;
     private ChatController controller;
 
     @BeforeEach
@@ -70,11 +75,10 @@ class ChatControllerVisionWiringTest {
         config = mock(AgentConfigService.class);
         vision = mock(AttachmentVisionService.class);
         MessageService messageService = mock(MessageService.class);
-        PythonAgentClientService python = mock(PythonAgentClientService.class);
+        python = mock(PythonAgentClientService.class);
         SseEventPublisher publisher = mock(SseEventPublisher.class);
         ContextCompressionService compression = mock(ContextCompressionService.class);
 
-        // 0 轮历史：让 compressIfNeeded 早退，本用例只关心拼接
         when(config.historyTurns(any())).thenReturn(0);
         when(config.buildContext(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(runtimeContext());
@@ -100,8 +104,7 @@ class ChatControllerVisionWiringTest {
                 9L, null, MESSAGE_ID);
     }
 
-    /** 构造一轮 prepare；visionConfigId 为 null 表示 Agent 没绑视觉模型 */
-    private void givenPrepareWithVisionConfig(String visionConfigId) {
+    private void givenPrepare(String visionConfigId) {
         AgentInfo agentInfo = new AgentInfo(
                 1L, "sys", 2L, "deepseek", "deepseek-flash", 0.7, null, 4096, 10,
                 List.of(), List.of(), List.of(), 3, visionConfigId, USER_ID);
@@ -114,65 +117,84 @@ class ChatControllerVisionWiringTest {
         return new ChatRequestDTO(9L, 2L, ORIGINAL, Map.of(), false, List.of());
     }
 
-    private String capturedContextContent() {
+    /** 捕获实际发给 Python 的上下文，断言工具列表里有没有视觉工具 */
+    private AgentRuntimeContext runAndCapture() {
+        controller.chat(request());
+        ArgumentCaptor<AgentRunRequestDTO> captor =
+                ArgumentCaptor.forClass(AgentRunRequestDTO.class);
+        verify(python, org.mockito.Mockito.atLeastOnce()).run(captor.capture(), any());
+        return captor.getValue().context();
+    }
+
+    @Test
+    @DisplayName("有图 + 配了视觉模型：注入视觉工具，且不再预转述图片")
+    void visionToolIsInjected() {
+        givenPrepare(String.valueOf(VISION_CONFIG_ID));
+        when(vision.countImages(MESSAGE_ID)).thenReturn(1);
+
+        AgentRuntimeContext ctx = runAndCapture();
+
+        assertTrue(ctx.tools().stream().anyMatch(t -> VISION_TOOL.equals(t.name())),
+                "视觉工具没注入，模型无法看图：" + ctx.tools());
+        // 预转述必须彻底移除：留着就是双重成本，两段描述还可能互相矛盾
+        verify(vision, never()).describeImages(anyLong(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("没配视觉模型：不注入工具（但附件照常落库）")
+    void noVisionConfigDoesNotInject() {
+        givenPrepare(null);
+
+        AgentRuntimeContext ctx = runAndCapture();
+
+        assertTrue(ctx.tools().stream().noneMatch(t -> VISION_TOOL.equals(t.name())),
+                "未配置视觉模型却注入了工具，模型会调一个必然失败的工具");
+    }
+
+    @Test
+    @DisplayName("本轮没有图片：不注入工具，纯文字对话不受影响")
+    void noImagesDoesNotInject() {
+        givenPrepare(String.valueOf(VISION_CONFIG_ID));
+        when(vision.countImages(MESSAGE_ID)).thenReturn(0);
+
+        AgentRuntimeContext ctx = runAndCapture();
+
+        assertTrue(ctx.tools().stream().noneMatch(t -> VISION_TOOL.equals(t.name())),
+                "没有图片却注入工具，污染提示词且增加误调概率");
+    }
+
+    @Test
+    @DisplayName("原文后追加工具提醒，但不拼入任何图片描述")
+    void userContentGetsReminderInsteadOfDescription() {
+        givenPrepare(String.valueOf(VISION_CONFIG_ID));
+        when(vision.countImages(MESSAGE_ID)).thenReturn(1);
+
+        controller.chat(request());
+
         ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
         verify(config).buildContext(any(), any(), content.capture(), any(), any(), any(), any());
-        return content.getValue();
+        String sent = content.getValue();
+
+        assertTrue(sent.startsWith(ORIGINAL), "用户原文被改动或丢失：" + sent);
+        // 提醒必须贴近本轮问题：实测只放 system prompt 时，模型有时会
+        // 直接答「你没传图」，完全不调工具
+        assertTrue(sent.contains(VISION_TOOL) || sent.contains("vision__describe_image"),
+                "本轮没有生成工具提醒，模型可能忽略图片：" + sent);
+        // 但绝不能把图片内容预转述进来 —— 那就退回了改造前的行为
+        verify(vision, never()).describeImages(anyLong(), any(), any(), any());
     }
 
     @Test
-    @DisplayName("配了视觉模型：描述必须拼在本轮用户文本之后，visionConfigId 要解析成 Long 传下去")
-    void visionTextIsAppendedToContent() {
-        givenPrepareWithVisionConfig(String.valueOf(VISION_CONFIG_ID));
-        when(vision.describeImages(any(), any(), any(), any())).thenReturn(VISION_TEXT);
+    @DisplayName("没有图片时不加提醒，纯文字对话的 content 保持原文")
+    void noImagesKeepsContentUntouched() {
+        givenPrepare(String.valueOf(VISION_CONFIG_ID));
+        when(vision.countImages(MESSAGE_ID)).thenReturn(0);
 
         controller.chat(request());
 
-        String content = capturedContextContent();
-        assertTrue(content.startsWith(ORIGINAL), "用户原文被覆盖了：" + content);
-        assertTrue(content.contains("一张柱状图"),
-                "图片描述没进发给模型的 content，模型等于没看图：" + content);
-
-        // 参数也要对：传错 id 会选到别的视觉模型，或让服务永远早退
-        verify(vision).describeImages(eq(MESSAGE_ID), eq(VISION_CONFIG_ID),
-                eq(USER_ID), eq(TRACE_ID));
-    }
-
-    @Test
-    @DisplayName("没配视觉模型：visionConfigId 以 null 传下去，content 保持用户原文")
-    void noVisionConfigKeepsOriginalContent() {
-        givenPrepareWithVisionConfig(null);
-        when(vision.describeImages(any(), isNull(), any(), any())).thenReturn("");
-
-        controller.chat(request());
-
-        assertEquals(ORIGINAL, capturedContextContent(),
-                "未配置视觉时 content 不该被改动");
-        verify(vision).describeImages(eq(MESSAGE_ID), isNull(), eq(USER_ID), eq(TRACE_ID));
-    }
-
-    @Test
-    @DisplayName("视觉降级返回空串：不能把空段落拼进 content")
-    void emptyVisionTextDoesNotPolluteContent() {
-        givenPrepareWithVisionConfig(String.valueOf(VISION_CONFIG_ID));
-        when(vision.describeImages(any(), any(), any(), any())).thenReturn("");
-
-        controller.chat(request());
-
-        assertEquals(ORIGINAL, capturedContextContent(),
-                "降级后 content 应保持原文，实际被改成了别的");
-    }
-
-    @Test
-    @DisplayName("纯文字对话也必须调用视觉服务（由它内部早退）：靠它判断有没有图片")
-    void visionServiceIsAlwaysConsulted() {
-        givenPrepareWithVisionConfig(String.valueOf(VISION_CONFIG_ID));
-        when(vision.describeImages(any(), any(), any(), any())).thenReturn("");
-
-        controller.chat(request());
-
-        // 这里断言「调用了」而不是「没调用」：附件是否存在由服务内部查库决定，
-        // 控制器不该自己判断，否则「有没有图」这条规则会散落两处。
-        verify(vision).describeImages(any(), any(), any(), any());
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        verify(config).buildContext(any(), any(), content.capture(), any(), any(), any(), any());
+        assertEquals(ORIGINAL, content.getValue(),
+                "没有图片却往用户文本里加了提醒，会污染每一轮纯文字对话");
     }
 }

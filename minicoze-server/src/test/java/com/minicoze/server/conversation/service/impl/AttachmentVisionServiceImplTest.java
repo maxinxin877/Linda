@@ -114,7 +114,7 @@ class AttachmentVisionServiceImplTest {
                 .thenReturn(List.of(attachment(1L, "IMAGE", 100L)));
         when(fileService.findVisible(100L, USER_ID)).thenReturn(file(100L));
         when(ossObjectReader.read(FILE_URL)).thenReturn(new byte[] {1, 2, 3});
-        when(visionService.describe(any(VisionContext.class), any(), eq("image/png"), eq(TRACE)))
+        when(visionService.describe(any(VisionContext.class), any(), eq("image/png"), eq(TRACE), any()))
                 .thenReturn("一张柱状图，横轴是月份");
 
         String text = service.describeImages(MSG_ID, VISION_ID, USER_ID, TRACE);
@@ -163,7 +163,7 @@ class AttachmentVisionServiceImplTest {
         when(ossObjectReader.read(FILE_URL))
                 .thenReturn(new byte[] {1})
                 .thenThrow(new IllegalStateException("OSS 404"));
-        when(visionService.describe(any(VisionContext.class), any(), eq("image/png"), eq(TRACE)))
+        when(visionService.describe(any(VisionContext.class), any(), eq("image/png"), eq(TRACE), any()))
                 .thenReturn("第一张的描述");
 
         String text = service.describeImages(MSG_ID, VISION_ID, USER_ID, TRACE);
@@ -202,7 +202,7 @@ class AttachmentVisionServiceImplTest {
                 .thenReturn(List.of(attachment(1L, "IMAGE", 100L)));
         when(fileService.findVisible(100L, USER_ID)).thenReturn(file(100L));
         when(ossObjectReader.read(FILE_URL)).thenReturn(new byte[] {1});
-        when(visionService.describe(any(VisionContext.class), any(), any(), any()))
+        when(visionService.describe(any(VisionContext.class), any(), any(), any(), any()))
                 .thenReturn("   ");
 
         assertEquals("", service.describeImages(MSG_ID, VISION_ID, USER_ID, TRACE));
@@ -216,7 +216,7 @@ class AttachmentVisionServiceImplTest {
                 .thenReturn(List.of(attachment(1L, "IMAGE", 100L)));
         when(fileService.findVisible(100L, USER_ID)).thenReturn(file(100L));
         when(ossObjectReader.read(FILE_URL)).thenReturn(new byte[] {1});
-        when(visionService.describe(any(VisionContext.class), any(), any(), any()))
+        when(visionService.describe(any(VisionContext.class), any(), any(), any(), any()))
                 .thenReturn("描述内容");
         when(attachmentMapper.updateById(any(MessageAttachmentEntity.class)))
                 .thenThrow(new IllegalStateException("DB 挂了"));
@@ -240,7 +240,7 @@ class AttachmentVisionServiceImplTest {
             when(fileService.findVisible(id, USER_ID)).thenReturn(file(id));
         }
         when(ossObjectReader.read(FILE_URL)).thenReturn(new byte[] {1});
-        when(visionService.describe(any(VisionContext.class), any(), any(), any()))
+        when(visionService.describe(any(VisionContext.class), any(), any(), any(), any()))
                 .thenReturn("d");
 
         String text = service.describeImages(MSG_ID, VISION_ID, USER_ID, TRACE);

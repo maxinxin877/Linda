@@ -31,6 +31,7 @@ import com.minicoze.server.conversation.dto.ChatRequestDTO;
 import com.minicoze.server.conversation.entity.MessageEntity;
 import com.minicoze.server.conversation.service.AgentConfigService;
 import com.minicoze.server.conversation.service.AgentRunSummary;
+import com.minicoze.server.conversation.service.AttachmentVisionService;
 import com.minicoze.server.conversation.service.ChatPrepare;
 import com.minicoze.server.conversation.service.ChatService;
 import com.minicoze.server.conversation.service.MessageService;
@@ -80,6 +81,35 @@ class ChatControllerStreamTerminalTest {
     private static final Long USER_ID = 9L;
     private static final String TRACE_ID = "b".repeat(32);
 
+    /**
+     * 视觉能力的空桩。
+     *
+     * 本类只测终态语义，不涉及图片理解，所以两个 describeImages 都返回空串、
+     * countImages 返回 0（= 本轮没有图片，控制器不会注入视觉工具）。
+     * 用匿名实现而不是 lambda：该接口有三个方法，已不是函数接口。
+     */
+    private static AttachmentVisionService noopVision() {
+        return new AttachmentVisionService() {
+            @Override
+            public String describeImages(Long userMessageId, Long visionConfigId,
+                                         Long userId, String traceId) {
+                return "";
+            }
+
+            @Override
+            public String describeImages(Long userMessageId, Long visionConfigId,
+                                         Long userId, String traceId,
+                                         String question, Integer imageIndex) {
+                return "";
+            }
+
+            @Override
+            public int countImages(Long userMessageId) {
+                return 0;
+            }
+        };
+    }
+
     /** 两个桩共享同一份调用序列，才能断言「先终态、后断流」 */
     private final List<String> events = new ArrayList<>();
 
@@ -106,7 +136,7 @@ class ChatControllerStreamTerminalTest {
                 // 本类测的是终态语义，不涉及压缩：直接传空桩
                 null, compression(),
                 // 也不涉及图片理解：传空桩，describeImages 返回空串
-                (conversationId, visionConfigId, userId, traceId) -> "",
+                noopVision(),
                 // 也不涉及文档解析
                 (messageId, userId, traceId, budget) -> "",
                 (Executor) Runnable::run);
@@ -354,7 +384,7 @@ class ChatControllerStreamTerminalTest {
             ChatController c = new ChatController(new RecordingChatService(new ArrayList<>()),
                     new StubMessageService(new ArrayList<>()), new StubAgentConfigService(), client,
                     new RecordingSsePublisher(), null, compression(),
-                    (conversationId, visionConfigId, userId, traceId) -> "",
+                    noopVision(),
                     (messageId, userId, traceId, budget) -> "",
                     (Executor) Runnable::run);
 

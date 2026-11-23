@@ -17,7 +17,7 @@ package com.minicoze.server.conversation.service;
 public interface AttachmentVisionService {
 
     /**
-     * 描述本轮附件中的图片。
+     * 描述本轮附件中的图片（通用描述口径）。
      *
      * @param userMessageId  本轮用户消息 id（附件按 message_id 反查）
      * @param visionConfigId Agent 绑定的视觉模型配置 id；null 表示未配置，直接跳过
@@ -26,4 +26,25 @@ public interface AttachmentVisionService {
      * @return 可直接追加到用户文本后的描述块；无图片/未配置/全部失败时返回空串
      */
     String describeImages(Long userMessageId, Long visionConfigId, Long userId, String traceId);
+
+    /**
+     * 带着具体问题看图（工具化入口）。
+     *
+     * 与四参数版并存而不是替换：通用描述用于「直接把图片结论塞进上下文」，
+     * 带问题的版本用于模型按需调用 —— 两者对提示词的要求不同。
+     *
+     * @param question   用户/模型给出的具体问题；null 时回落到通用描述
+     * @param imageIndex 第几张图，从 1 开始；null 表示全部
+     * @return 针对问题的答案；无图片/未配置/失败返回空串
+     */
+    String describeImages(Long userMessageId, Long visionConfigId, Long userId, String traceId,
+                          String question, Integer imageIndex);
+
+    /**
+     * 本消息里的图片数量。
+     *
+     * 调用方据此决定要不要给模型暴露视觉工具：没有图片时暴露只会
+     * 污染提示词、增加误调概率。
+     */
+    int countImages(Long userMessageId);
 }
