@@ -42,6 +42,20 @@ public class MessageAttachmentEntity {
     /** 视觉调用是否失败，用于区分「调用挂了」与「描述未被采纳」 */
     private Boolean visionFailed;
 
+    /**
+     * 文档提取正文（已按 token 预算截断）；IMAGE 为 null。
+     *
+     * 缓存而非每轮重解析：50 页 PDF 解析约 1~2 秒，对话每轮都要组装上下文，
+     * 不缓存会把首字延迟翻倍。
+     */
+    private String docText;
+
+    /** 截断前的原始字符数；未解析为 null */
+    private Integer docChars;
+
+    /** 正文是否因超预算被截断 —— 用户据此知道需要追问具体位置 */
+    private Boolean docTruncated;
+
     private LocalDateTime createdAt;
 
     public Long getId() {
@@ -106,6 +120,30 @@ public class MessageAttachmentEntity {
 
     public void setVisionFailed(Boolean visionFailed) {
         this.visionFailed = visionFailed;
+    }
+
+    public String getDocText() {
+        return docText;
+    }
+
+    public void setDocText(String docText) {
+        this.docText = docText;
+    }
+
+    public Integer getDocChars() {
+        return docChars;
+    }
+
+    public void setDocChars(Integer docChars) {
+        this.docChars = docChars;
+    }
+
+    public Boolean getDocTruncated() {
+        return docTruncated;
+    }
+
+    public void setDocTruncated(Boolean docTruncated) {
+        this.docTruncated = docTruncated;
     }
 
     public LocalDateTime getCreatedAt() {

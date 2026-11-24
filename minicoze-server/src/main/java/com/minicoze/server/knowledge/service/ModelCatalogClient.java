@@ -32,6 +32,17 @@ public interface ModelCatalogClient {
     /** 探活专用：跳过缓存，反映模型目录的真实可达性 */
     List<EmbeddingModel> listEmbeddingModelsFresh();
 
-    /** 建库校验：不存在/已删 → 40401；停用 → 44007；非 embedding/维度非法 → 40000 */
-    EmbeddingModel requireEmbeddingModel(Long modelConfigId);
+    /**
+     * 建库校验：不存在/已删 → 40401；停用 → 44007；非 embedding/维度非法 → 40000
+     *
+     * 🔴 viewerId 必须传当前用户：传 null（平台视角）时目录不过滤
+     * {@code created_by}，任何登录用户都能引用别人的模型建库 ——
+     * 等于用自己的库花别人的模型额度，且库主人之外的人打开该库会读不到模型（40401）。
+     *
+     * 系统内置模型（{@code created_by = 0 / NULL}）仍然放行 —— 目录的 SQL 过滤
+     * 与基础 D 的 {@code detail} 口径一致：「本人 + 系统内置」。
+     *
+     * @param viewerId 当前用户；{@code null} 表示内部通道（平台视角，不校验归属）
+     */
+    EmbeddingModel requireEmbeddingModel(Long modelConfigId, Long viewerId);
 }

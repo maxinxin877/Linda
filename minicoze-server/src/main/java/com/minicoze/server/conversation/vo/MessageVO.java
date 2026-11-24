@@ -3,6 +3,8 @@ package com.minicoze.server.conversation.vo;
 import com.minicoze.server.common.constant.LocalTimeUtils;
 import com.minicoze.server.conversation.entity.MessageEntity;
 
+import java.util.List;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
@@ -63,9 +65,18 @@ public record MessageVO(
         @Schema(description = "本轮 token 明细。user 消息或历史数据缺失时为 null。"
                 + "全是**多轮累计值**（llm_call_count 次模型调用之和），不是单次调用的用量，"
                 + "所以 totalTokens 超过 max_tokens 属正常，别拿它判断截断")
-        TokenUsageVO tokenUsage) {
+        TokenUsageVO tokenUsage,
 
+        @Schema(description = "本轮附件。无附件时是空数组（不是 null），"
+                + "前端可无条件遍历。历史版本没这个字段时同样会得到 null，两侧都要容忍")
+        List<MessageAttachmentVO> attachments) {
+
+    /** 无附件场景的便捷构造（保持既有调用点不变）。 */
     public static MessageVO from(MessageEntity e) {
+        return from(e, List.of());
+    }
+
+    public static MessageVO from(MessageEntity e, List<MessageAttachmentVO> attachments) {
         return new MessageVO(
                 e.getId(),
                 e.getConversationId(),
@@ -79,6 +90,7 @@ public record MessageVO(
                 e.getLatencyMs(),
                 e.getTtftMs(),
                 e.getErrorMessage(),
-                TokenUsageVO.parse(e.getTokenUsage()));
+                TokenUsageVO.parse(e.getTokenUsage()),
+                attachments == null ? List.of() : attachments);
     }
 }

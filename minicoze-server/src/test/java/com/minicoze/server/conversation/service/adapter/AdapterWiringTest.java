@@ -110,6 +110,11 @@ class AdapterWiringTest {
             }
 
             @Override
+            public void deletePlugin(String pluginId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public List<PluginVO> listPlugins(String keyword) {
                 throw new UnsupportedOperationException();
             }
@@ -121,11 +126,6 @@ class AdapterWiringTest {
 
             @Override
             public PluginDetailVO addTool(String pluginId, CreatePluginToolRequestDTO request) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public void deletePlugin(String pluginId) {
                 throw new UnsupportedOperationException();
             }
 

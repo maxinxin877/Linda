@@ -56,10 +56,11 @@ from app.agent.schema import (
     SseEventType,
 )
 from app.agent.text_guard import ToolCallMarkupFilter
-from app.agent.tools import KNOWLEDGE_TOOL_NAME, ToolExecutor
+from app.agent.tools import KNOWLEDGE_TOOL_NAME, VISION_TOOL_NAME, ToolExecutor
 from app.client.llm import LlmClient, ToolCallDelta
 from app.core.config import settings
 from app.core.trace import current_trace_id
+from app.core.turn import reset_user_message_id, set_user_message_id
 from app.errors import AgentError, ErrorCode
 from app.knowledge import service as knowledge_service
 
@@ -184,8 +185,15 @@ class AgentRuntime:
         拿不到错误码与错误信息。
         """
         try:
-            async for event in self._run():
-                yield event
+            # 绑本轮 user 消息 id：视觉工具要按它反查图片，而 args 是模型可控的，
+            # 不能让模型自己指定 messageId。必须包住整个生成器 ——
+            # 工具执行发生在 yield 之后的下一轮模型调用之前，那时仍在同一上下文里。
+            message_token = set_user_message_id(self.context.user_message_id)
+            try:
+                async for event in self._run():
+                    yield event
+            finally:
+                reset_user_message_id(message_token)
         except Exception as exc:  # noqa: BLE001 —— 统一翻译成 error 事件
             logger.exception("[runtime] 执行异常 traceId=%s", current_trace_id() or "-")
             if isinstance(exc, AgentError):
@@ -483,6 +491,15 @@ class AgentRuntime:
         messages: List[Dict[str, Any]] = []
 
         system_prompt = self._render_variables(self.config.system_prompt or "")
+        # 视觉工具在工具列表里 = 本轮确实带了图片。补一句提示，否则模型
+        # 很可能完全忽略图片直接作答 —— 这是「工具化」相比「预转述」唯一的
+        # 体验风险：预转述时描述已经在正文里，模型不可能没看见。
+        if self._has_vision_tool():
+            system_prompt = (system_prompt + "\n\n"
+                             "本轮用户上传了图片。若回答需要依据图片内容"
+                             "（图中文字、数字、表格、界面细节等），"
+                             "必须先调用 vision__describe_image 并给出具体问题，"
+                             "不要凭猜测回答图片里的内容。").strip()
         if system_prompt.strip():
             messages.append({"role": "system", "content": system_prompt})
 
@@ -539,6 +556,13 @@ class AgentRuntime:
     def _tool_specs(self) -> Dict[str, AgentTool]:
         """Java 传入的工具，按名索引。"""
         return {tool.name: tool for tool in (self.context.tools or [])}
+
+    def _has_vision_tool(self) -> bool:
+        """本轮是否带了视觉工具（= Java 判定本轮有图片且 Agent 配了视觉模型）。"""
+        for tool in (self.context.tools or []):
+            if tool.name == VISION_TOOL_NAME:
+                return True
+        return False
 
     def _build_tool_definitions(self) -> List[Dict[str, Any]]:
         """组装 OpenAI 格式的 tools 定义。

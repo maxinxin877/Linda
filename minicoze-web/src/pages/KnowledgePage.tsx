@@ -10,7 +10,6 @@ import HoverCard from '@/components/cssComponents/HoverCard';
 import LoadingState from '@/components/status/LoadingState';
 import EmptyState from '@/components/status/EmptyState';
 import ErrorState from '@/components/status/ErrorState';
-import EmbeddingProbeHint from '@/components/EmbeddingProbeHint';
 import KbIconPicker from '@/components/KbIconPicker';
 import KbIconView from '@/components/KbIconView';
 import CreatedKbModal from '@/components/CreatedKbModal';
@@ -19,8 +18,8 @@ import { message } from '@/utils/message';
 import { http, ApiError } from '@/utils/request';
 import { modelApi } from '@/api/model';
 import type { ModelConfig, ModelProvider } from '@/types/model';
-import type { KnowledgeBaseItem, ModelEmbeddingProbe } from '@/api/knowledge';
-import { probeEmbeddingModel } from '@/api/knowledge';
+import type { KnowledgeBaseItem, KnowledgeBaseStats, ModelEmbeddingProbe } from '@/api/knowledge';
+import { getKnowledgeBaseStats, probeEmbeddingModel } from '@/api/knowledge';
 import ChunkConfigForm, {
   CHUNK_CONFIG_DEFAULTS,
   chunkConfigForRequest,
@@ -35,7 +34,7 @@ import RetrievalConfigPanel, {
 } from '@/components/knowledge/RetrievalConfigPanel';
 import { KB_TEMPLATES } from '@/components/knowledge/KbTemplates';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
 const { Title, Text } = Typography;
 
@@ -45,11 +44,24 @@ const PAGE_SIZE = 12;
 /** 搜索输入防抖：避免每次按键都打接口 */
 const SEARCH_DEBOUNCE_MS = 300;
 
+// 探活会真实调用模型；短期复用结果，避免反复选同一模型产生额外调用。
+const MODEL_PROBE_TTL_MS = 5 * 60 * 1000;
+
+interface ModelProbeState {
+  result?: ModelEmbeddingProbe;
+  checkedAt?: number;
+  pending?: boolean;
+  incomplete?: boolean;
+}
+
 /** 全局默认召回条数：与后端 RetrieveDefaults.TOP_K 对齐 */
 const GLOBAL_DEFAULT_TOP_K = 5;
 
 /** 全局默认最小相似度：与后端 minicoze.knowledge.retrieve.default-min-score 对齐 */
 const GLOBAL_DEFAULT_MIN_SCORE = 0.35;
+
+/** 全局默认单文档命中上限：与后端 minicoze.knowledge.retrieve.per-doc-limit 对齐 */
+const GLOBAL_DEFAULT_MAX_HITS_PER_DOCUMENT = 2;
 
 /** 与后端 PageVO 对齐 */
 interface PageResult<T> {
@@ -84,7 +96,6 @@ function formatDateTime(iso?: string | null): string {
 }
 
 function KnowledgePage() {
-  const navigate = useNavigate();
   // 主题令牌：规范 7.3「颜色通过 ConfigProvider 主题配置控制，业务代码不写死颜色值」
   const { token } = theme.useToken();
 
@@ -94,8 +105,10 @@ function KnowledgePage() {
   const watchedIconType = Form.useWatch('iconType', form) as 'emoji' | 'image' | undefined;
   const watchedIconValue = Form.useWatch('iconValue', form) as string | undefined;
   const watchedModelId = Form.useWatch('embeddingModelId', form) as string | undefined;
+  const watchedDim = Form.useWatch('embeddingDim', form) as number | undefined;
 
   const [data, setData] = useState<KnowledgeBaseItem[]>([]);
+  const [docStats, setDocStats] = useState<Record<string, KnowledgeBaseStats>>({});
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -105,6 +118,7 @@ function KnowledgePage() {
   const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
   const searchTimer = useRef<number | undefined>(undefined);
+  const listRequestRef = useRef(0);
 
   // 筛选与排序（服务端过滤/排序，见 spec §2）
   // ⚠️ 不能在前端过滤 status：后端先分页，前端筛的只是页内结果，跨页匹配项会丢。
@@ -124,6 +138,7 @@ function KnowledgePage() {
     topK: null,
     scoreThreshold: null,
     hybridAlpha: null,
+    maxHitsPerDocument: null,
   });
   // ---------- 场景模板与高级配置（仅新建时） ----------
   /** 选中的模板 key；undefined = 未选模板 */
@@ -156,7 +171,8 @@ function KnowledgePage() {
       tpl.parseConfig.contextEnhancement !== parseConfigDraft.contextEnhancement ||
       tpl.topK !== retrievalDraft.topK ||
       tpl.scoreThreshold !== retrievalDraft.scoreThreshold ||
-      tpl.hybridAlpha !== retrievalDraft.hybridAlpha
+      tpl.hybridAlpha !== retrievalDraft.hybridAlpha ||
+      tpl.maxHitsPerDocument !== retrievalDraft.maxHitsPerDocument
     );
   }, [
     templateKey,
@@ -176,7 +192,19 @@ function KnowledgePage() {
 
   // 每个向量模型的探活结果：建库页要能提前知道「这个模型本身通不通」，
   // 而不是只看「向量服务整体正常」—— 整体正常但某个模型的 Key 失效是很常见的
-  const [modelProbes, setModelProbes] = useState<Record<string, ModelEmbeddingProbe>>({});
+  const [modelProbes, setModelProbes] = useState<Record<string, ModelProbeState>>({});
+  const probeCacheRef = useRef<Record<string, ModelProbeState>>({});
+  const probeInFlightRef = useRef(new Map<string, Promise<void>>());
+  const modelsRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      modelsRequestRef.current += 1;
+    };
+  }, []);
 
   /**
    * 当前选中的向量模型。
@@ -187,6 +215,11 @@ function KnowledgePage() {
     () => embeddingModels.find((m) => m.id === watchedModelId),
     [embeddingModels, watchedModelId]
   );
+
+  // updatedAt 变化意味着配置可能换过 Key/地址，不能复用旧配置的探活结论。
+  const selectedProbeKey = selectedModel && watchedDim
+    ? `${selectedModel.id}:${watchedDim}:${selectedModel.updatedAt ?? ''}` : '';
+  const selectedProbe = modelProbes[selectedProbeKey];
 
   /**
    * 当前模型支持的向量维度档位。
@@ -242,9 +275,11 @@ function KnowledgePage() {
   // ---------- 列表 ----------
 
   const fetchList = useCallback(async () => {
+    const requestId = ++listRequestRef.current;
     try {
       setLoading(true);
       setLoadFailed(false);
+      setDocStats({});
       const res = await http.get<PageResult<KnowledgeBaseItem>>('/knowledge-bases', {
         params: {
           page,
@@ -254,21 +289,40 @@ function KnowledgePage() {
           sort: sortKey,
         },
       });
+      if (requestId !== listRequestRef.current) return;
       setData(res?.list || []);
       setTotal(res?.total || 0);
     } catch (error) {
+      if (requestId !== listRequestRef.current) return;
       console.error('获取知识库列表失败', error);
       setLoadFailed(true);
       setData([]);
       setTotal(0);
     } finally {
-      setLoading(false);
+      if (requestId === listRequestRef.current) setLoading(false);
     }
   }, [page, keyword, statusFilter, sortKey]);
 
   useEffect(() => {
     void fetchList();
   }, [fetchList]);
+
+  useEffect(() => {
+    if (data.length === 0) return;
+    let cancelled = false;
+    const docs = data;
+    const listRequestId = listRequestRef.current;
+    void Promise.allSettled(docs.map((kb) => getKnowledgeBaseStats(kb.kbId, { silent: true })))
+      .then((results) => {
+        if (cancelled || listRequestId !== listRequestRef.current) return;
+        const next: Record<string, KnowledgeBaseStats> = {};
+        results.forEach((entry, index) => {
+          if (entry.status === 'fulfilled') next[docs[index].kbId] = entry.value;
+        });
+        setDocStats(next);
+      });
+    return () => { cancelled = true; };
+  }, [data]);
 
   // 卸载时清掉未触发的防抖计时器，避免在已卸载组件上 setState
   useEffect(() => () => window.clearTimeout(searchTimer.current), []);
@@ -285,6 +339,7 @@ function KnowledgePage() {
   // ---------- 向量模型 ----------
 
   const loadEmbeddingModels = useCallback(async () => {
+    const requestId = ++modelsRequestRef.current;
     try {
       setModelsLoading(true);
       const res = await modelApi.listModels({
@@ -293,34 +348,14 @@ function KnowledgePage() {
         page: 1,
         pageSize: 50,
       });
-      const models = res?.list || [];
-      setEmbeddingModels(models);
-      // 逐个探活：真调一次上游 embed，结果按模型 ID 存，供下拉展示。
-      // ⚠️ 不做并发风暴：模型数量一般很小，但上游有频率限制，串行更稳妥。
-      const probes: Record<string, ModelEmbeddingProbe> = {};
-      for (const m of models) {
-        try {
-          const p = await probeEmbeddingModel(m.id, m.embeddingDim ?? undefined);
-          probes[m.id] = p;
-        } catch (error) {
-          // 请求本身失败（超时/断网）：不是「模型不可达」的结论，但不能当作没发生。
-          // 记一条不可达，让下拉里能看到「探活未完成」，而不是一片空白（无 tag = 让人以为没问题）。
-          console.error('探活向量模型失败', m.id, error);
-          probes[m.id] = {
-            modelConfigId: m.id,
-            modelName: m.modelName,
-            dim: m.embeddingDim ?? undefined,
-            reachable: false,
-            reason: '探活请求未完成（超时或网络异常），可重试',
-          };
-        }
-      }
-      setModelProbes(probes);
+      if (requestId !== modelsRequestRef.current) return;
+      setEmbeddingModels(res?.list || []);
     } catch (error) {
+      if (requestId !== modelsRequestRef.current) return;
       console.error('加载向量模型失败', error);
       setEmbeddingModels([]);
     } finally {
-      setModelsLoading(false);
+      if (requestId === modelsRequestRef.current) setModelsLoading(false);
     }
   }, []);
 
@@ -335,9 +370,38 @@ function KnowledgePage() {
     }
   }, []);
 
+  const checkSelectedModel = useCallback((force = false) => {
+    if (!selectedModel || !watchedDim || !supportedDims.includes(watchedDim)) return;
+    const key = selectedProbeKey;
+    if (probeInFlightRef.current.has(key)) return;
+    const cached = probeCacheRef.current[key];
+    if (!force && cached?.checkedAt && Date.now() - cached.checkedAt < MODEL_PROBE_TTL_MS) {
+      setModelProbes((prev) => ({ ...prev, [key]: cached }));
+      return;
+    }
+    setModelProbes((prev) => ({ ...prev, [key]: { pending: true } }));
+    const task = (async () => {
+      try {
+        const result = await probeEmbeddingModel(selectedModel.id, watchedDim, { silent: true });
+        if (!mountedRef.current) return;
+        const entry = { result, checkedAt: Date.now() };
+        probeCacheRef.current[key] = entry;
+        setModelProbes((prev) => ({ ...prev, [key]: entry }));
+      } catch {
+        if (!mountedRef.current) return;
+        // 网络中断只代表没有检测结果，不能断言模型不可达，也不复用旧的成功结论。
+        delete probeCacheRef.current[key];
+        setModelProbes((prev) => ({ ...prev, [key]: { incomplete: true } }));
+      } finally {
+        probeInFlightRef.current.delete(key);
+      }
+    })();
+    probeInFlightRef.current.set(key, task);
+  }, [selectedModel, watchedDim, selectedProbeKey, supportedDims]);
+
   useEffect(() => {
-    void loadEmbeddingModels();
-  }, [loadEmbeddingModels]);
+    if (modalOpen && !editing) checkSelectedModel();
+  }, [modalOpen, editing, checkSelectedModel]);
 
   useEffect(() => {
     void loadProviders();
@@ -356,7 +420,7 @@ function KnowledgePage() {
       iconValue: '📘',
     });
     // 检索参数：null = 继承全局默认
-    setRetrievalDraft({ topK: null, scoreThreshold: null, hybridAlpha: null });
+    setRetrievalDraft({ topK: null, scoreThreshold: null, hybridAlpha: null, maxHitsPerDocument: null });
     // 模板与高级配置：每次开弹窗都回到「没选模板 + 默认档」
     setTemplateKey(undefined);
     setChunkConfigDraft(CHUNK_CONFIG_DEFAULTS);
@@ -381,6 +445,7 @@ function KnowledgePage() {
       topK: tpl.topK,
       scoreThreshold: tpl.scoreThreshold,
       hybridAlpha: tpl.hybridAlpha,
+      maxHitsPerDocument: tpl.maxHitsPerDocument,
     });
     setAdvancedOpen(true);
   };
@@ -395,6 +460,7 @@ function KnowledgePage() {
       topK: item.defaultTopK ?? null,
       scoreThreshold: item.defaultScoreThreshold ?? null,
       hybridAlpha: item.hybridAlpha ?? null,
+      maxHitsPerDocument: item.maxHitsPerDocument ?? null,
     });
     form.setFieldsValue({
       name: item.name,
@@ -435,6 +501,7 @@ function KnowledgePage() {
           topK: retrievalDraft.topK,
           scoreThreshold: retrievalDraft.scoreThreshold,
           hybridAlpha: retrievalDraft.hybridAlpha,
+          maxHitsPerDocument: retrievalDraft.maxHitsPerDocument,
         });
         message.success('保存成功');
         closeModal();
@@ -457,6 +524,9 @@ function KnowledgePage() {
           : {}),
         ...(retrievalDraft.hybridAlpha !== null
           ? { hybridAlpha: retrievalDraft.hybridAlpha }
+          : {}),
+        ...(retrievalDraft.maxHitsPerDocument !== null
+          ? { maxHitsPerDocument: retrievalDraft.maxHitsPerDocument }
           : {}),
         // 切分配置：'inherit' 是前端专属档位，不能发给后端；
         // default / markdown 档只发 strategy（多带参数后端直接 40000）
@@ -599,7 +669,7 @@ function KnowledgePage() {
             style={{height:'32px'}}
             type="primary"
             icon={<PlusOutlined />}
-            aria-label="open-create-kb"
+            aria-label="新建知识库"
             onClick={openCreateModal}
           >
             新建知识库
@@ -635,8 +705,7 @@ function KnowledgePage() {
                 <Col xs={24} sm={12} lg={8} xl={6} key={item.kbId}>
                   <div
                     data-kb-id={item.kbId}
-                    style={{ height: '100%', cursor: 'pointer' }}
-                    onClick={() => navigate(`/app/knowledge/${item.kbId}`)}
+                    style={{ height: '100%' }}
                   >
                     <HoverCard bodyStyle={{ padding: 0, justifyContent: 'flex-start' }}>
                       <div
@@ -658,10 +727,9 @@ function KnowledgePage() {
                             muted={item.status !== 'ACTIVE'}
                           />
                           <div style={{ flex: 1, minWidth: 0 }}>
-                            {/* 名称用真实 <Link>：键盘可达、可右键新标签打开 */}
+                            {/* 名称用真实 <Link>：它与操作菜单是两个独立的交互入口。 */}
                             <Link
                               to={`/app/knowledge/${item.kbId}`}
-                              onClick={(e) => e.stopPropagation()}
                               style={{ fontSize: 16, fontWeight: 500, color: token.colorText }}
                               title={item.name}
                             >
@@ -677,9 +745,7 @@ function KnowledgePage() {
                               </span>
                             </Link>
                           </div>
-                          {/* 包一层 span 拦掉冒泡，避免点菜单把整卡的路由跳转也触发掉。
-                              菜单放在 HoverCard 内部而非 <a> 内部，是合法 HTML 且键盘可达 */}
-                          <span onClick={(e) => e.stopPropagation()}>
+                          <span>
                             <Dropdown
                               trigger={['click']}
                               menu={{
@@ -755,6 +821,11 @@ function KnowledgePage() {
                               {item.documentCount || 0} 个就绪文档
                             </Text>
                           </Tooltip>
+                          {(docStats[item.kbId]?.failedDocs ?? 0) > 0 && (
+                            <Tag color="error" style={{ marginInlineEnd: 0 }}>
+                              {docStats[item.kbId].failedDocs} 个失败
+                            </Tag>
+                          )}
                         </div>
 
                         {/* 行 4：时间。更新过就显示最后更新时间，否则只显示创建时间 */}
@@ -800,7 +871,7 @@ function KnowledgePage() {
         onCancel={closeModal}
         okText={editing ? '保存修改' : '确认创建'}
         cancelText="取消"
-        okButtonProps={{ 'aria-label': 'submit-kb-form' }}
+        okButtonProps={{ 'aria-label': editing ? '保存修改' : '确认创建' }}
         width={720}
       >
         <Form layout="vertical" form={form} style={{ marginTop: 24 }}>
@@ -901,9 +972,14 @@ function KnowledgePage() {
             </Form.Item>
           )}
 
-          {/* 向量服务探活：只在新建时提示（编辑时模型已冻结，不需要重探）。
-              局部提示用 Alert —— 规范 4.4：局部错误用 <Alert type="error">，不用 ErrorState。 */}
-          {!editing && <EmbeddingProbeHint active={modalOpen} />}
+          {/* 下拉与探活都只基于当前用户可选的模型，避免平台全局计数造成口径冲突。 */}
+          {!editing && !modelsLoading && (
+            <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
+              {embeddingModels.length > 0
+                ? `你有 ${embeddingModels.length} 个可选向量模型。请选择模型查看其探活结果。`
+                : '你还没有可选向量模型，请先到模型管理添加。'}
+            </Text>
+          )}
           {editing ? (
             // 2.4 明确拒绝修改向量模型：改动会导致整库向量维度不一致（44003），
             // 后端要求「换模只能整库重建」，所以这里只读展示，不给交互。
@@ -969,7 +1045,7 @@ function KnowledgePage() {
                   const m = embeddingModels.find((x) => x.id === option.value);
                   if (!m) return option.label;
                   const provider = providers.find((p) => p.code === m.providerCode);
-                  const probe = modelProbes[m.id];
+                  const probe = modelProbes[`${m.id}:${m.embeddingDim}:${m.updatedAt ?? ''}`]?.result;
                   return (
                     <div>
                       <div
@@ -1025,12 +1101,12 @@ function KnowledgePage() {
             >
               <Space size={8} wrap style={{ marginBottom: 8 }}>
                 <Text style={{ fontSize: 14 }}>{selectedModel.name}</Text>
-                {modelProbes[selectedModel.id] && (
+                {selectedProbe?.result && (
                   <Tag
-                    color={modelProbes[selectedModel.id].reachable ? 'success' : 'error'}
+                    color={selectedProbe.result.reachable ? 'success' : 'error'}
                     style={{ marginInlineEnd: 0 }}
                   >
-                    {modelProbes[selectedModel.id].reachable ? '可达' : '不可达'}
+                    {selectedProbe.result.reachable ? '可达' : '不可达'}
                   </Tag>
                 )}
                 {selectedProvider && (
@@ -1039,13 +1115,24 @@ function KnowledgePage() {
                   </Tag>
                 )}
               </Space>
-              {modelProbes[selectedModel.id] &&
-                !modelProbes[selectedModel.id].reachable &&
-                modelProbes[selectedModel.id].reason && (
-                  <div style={{ fontSize: 12, color: token.colorError, marginBottom: 6 }}>
-                    {modelProbes[selectedModel.id].reason}
-                  </div>
+              <div role="status" aria-live="polite" style={{ marginBottom: 8 }}>
+                <Space wrap>
+                  <Text type={selectedProbe?.incomplete ? 'warning' : 'secondary'} style={{ fontSize: 12 }}>
+                    {selectedProbe?.pending ? '正在检测所选模型与维度…'
+                      : selectedProbe?.incomplete ? '检测未完成，请检查网络后重新检测。'
+                        : selectedProbe?.checkedAt
+                          ? `${watchedDim} 维 · 检测于 ${new Date(selectedProbe.checkedAt).toLocaleTimeString()}（5 分钟内复用；不代表持续可用）`
+                          : '选择模型与维度后检测连通性。'}
+                  </Text>
+                  <Button size="small" loading={selectedProbe?.pending} onClick={() => checkSelectedModel(true)}>
+                    重新检测
+                  </Button>
+                </Space>
+                {selectedProbe?.result && !selectedProbe.result.reachable && (
+                  <div><Text type="warning" style={{ fontSize: 12 }}>模型当前不可达，请到模型管理检查配置、额度和服务状态后重新检测。</Text>
+                    <Link to="/app/models"> 去模型管理</Link></div>
                 )}
+              </div>
               <div style={{ fontSize: 12, color: token.colorTextTertiary, wordBreak: 'break-all' }}>
                 {selectedModel.modelName}
                 {selectedProvider ? ` · ${selectedProvider.baseUrl}` : ''}
@@ -1098,8 +1185,10 @@ function KnowledgePage() {
             globalDefaults={{
               topK: GLOBAL_DEFAULT_TOP_K,
               minScore: GLOBAL_DEFAULT_MIN_SCORE,
+              maxHitsPerDocument: GLOBAL_DEFAULT_MAX_HITS_PER_DOCUMENT,
             }}
             inheritText={`继承全局默认（召回 ${GLOBAL_DEFAULT_TOP_K} 条 / 阈值 ${GLOBAL_DEFAULT_MIN_SCORE}）`}
+            showMaxHits
           />
           <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
             优先级：请求参数 &gt; Agent 绑定时的设置 &gt; 本库配置 &gt; 全局默认

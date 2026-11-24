@@ -22,6 +22,10 @@ public record KbVO(
         ParseConfigVO parseConfig,
         @Schema(description = "混合检索权重 0~1；null = 继承全局默认 0（纯向量）")
         Double hybridAlpha,
+
+        @Schema(description = "单文档命中上限（0~50）；null = 继承全局默认（per-doc-limit，默认 2）；"
+                + "0 = 该库显式关闭限额")
+        Integer maxHitsPerDocument,
         @Schema(description = "图标类型：emoji / image") String iconType,
         @Schema(description = "图标值：emoji 字符或图片 URL") String iconValue,
         @Schema(description = "当前生效的召回条数（库级优先，否则全局默认）") Integer effectiveTopK,

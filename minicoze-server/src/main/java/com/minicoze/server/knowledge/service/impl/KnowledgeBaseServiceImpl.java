@@ -65,6 +65,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             "${minicoze.knowledge.retrieve.default-min-score:0.35}")
     private double defaultMinScore;
 
+    /** 全局默认单文档命中上限：与检索侧同一份配置（E2 回滚开关：0 = 关限额） */
+    @org.springframework.beans.factory.annotation.Value(
+            "${minicoze.knowledge.retrieve.per-doc-limit:2}")
+    private int perDocLimitDefault;
+
     public KnowledgeBaseServiceImpl(KnowledgeBaseMapper knowledgeBaseMapper,
                                     KbStatsMapper kbStatsMapper,
                                     ModelCatalogClient modelCatalogClient,
@@ -99,7 +104,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             embeddingModel = envEmbedder.modelName();
             embeddingDim = envEmbedder.dimensions();
         } else {
-            ModelCatalogClient.EmbeddingModel model = modelCatalogClient.requireEmbeddingModel(modelConfigId);
+            // ⚠️ 必须带当前用户：平台视角（null）不过滤 created_by，
+            //    任何人都能引用别人的模型建库。
+            //    这里用 requireUserId() 而非 currentOwner()：建库本来就要写 created_by，
+            //    末尾那句 requireUserId() 已经保证内部通道进不来；提前取一次用户，
+            //    归属校验就不会因为「内部通道 → owner 为 null」而被跳过。
+            ModelCatalogClient.EmbeddingModel model =
+                    modelCatalogClient.requireEmbeddingModel(modelConfigId, CurrentUserHolder.requireUserId());
             embeddingModel = model.modelName();
             embeddingDim = model.embeddingDim() == null ? 0 : model.embeddingDim();
             // 用户可以选该模型支持的其它维度档位（上游支持可变 dimensions 时才放开）
@@ -132,6 +143,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         entity.setIconValue(icon.value());
         // 混合检索权重：null = 继承全局默认 0（纯向量），存量库行为不变
         entity.setHybridAlpha(checkHybridAlpha(dto.hybridAlpha()));
+        // 单文档命中上限：null = 继承全局默认（per-doc-limit，默认 2），存量库行为不变
+        entity.setMaxHitsPerDocument(KbConfigValidator.checkMaxHitsPerDocument(dto.maxHitsPerDocument()));
         // 库级切分配置：不传 = 用全局默认档；校验规则与独立端点一致
         if (dto.chunkConfig() != null) {
             entity.setChunkConfig(com.minicoze.server.knowledge.chunk.ChunkConfig.resolve(
@@ -238,7 +251,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     /**
      * 2.7 知识库统计。
      *
-     * <p>归属校验用 {@link #requireOwnedExisting}（不要求 ACTIVE）：
+     * <p>归属校验用 {@link #requireOwnedByCurrentUser}（不要求 ACTIVE）：
      * 停用不等于删除，用户仍应能看到自己库里的数据体量。
      *
      * <p>口径说明：{@code totalDocs} 是全部未软删文档数，
@@ -246,7 +259,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
      */
     @Override
     public KbStatsVO stats(Long kbId) {
-        requireOwnedExisting(kbId);
+        requireOwnedByCurrentUser(kbId);
         KbStatsMapper.DocCountRow doc = kbStatsMapper.countDocs(kbId);
         KbStatsMapper.ChunkCountRow chunk = kbStatsMapper.countChunks(kbId);
         return new KbStatsVO(
@@ -318,17 +331,20 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         Integer topK = KbConfigValidator.checkDefaultTopK(dto.topK());
         Double threshold = KbConfigValidator.checkDefaultScoreThreshold(dto.scoreThreshold());
         BigDecimal alpha = checkHybridAlpha(dto.hybridAlpha());
+        Integer maxHits = KbConfigValidator.checkMaxHitsPerDocument(dto.maxHitsPerDocument());
         LambdaUpdateWrapper<KnowledgeBaseEntity> update = new LambdaUpdateWrapper<KnowledgeBaseEntity>()
                 .eq(KnowledgeBaseEntity::getId, kbId)
                 .set(KnowledgeBaseEntity::getDefaultTopK, topK)
                 .set(KnowledgeBaseEntity::getDefaultScoreThreshold,
                         threshold == null ? null : BigDecimal.valueOf(threshold))
                 .set(KnowledgeBaseEntity::getHybridAlpha, alpha)
+                .set(KnowledgeBaseEntity::getMaxHitsPerDocument, maxHits)
                 .set(KnowledgeBaseEntity::getUpdatedAt, LocalDateTime.now());
         knowledgeBaseMapper.update(null, update);
         entity.setDefaultTopK(topK);
         entity.setDefaultScoreThreshold(threshold == null ? null : BigDecimal.valueOf(threshold));
         entity.setHybridAlpha(alpha);
+        entity.setMaxHitsPerDocument(maxHits);
         return toVO(entity);
     }
 
@@ -428,7 +444,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
      * 运行时检索要求 {@code kb.status = 'ACTIVE'}，停用后该库自然不再被召回，
      * 重新启用即可恢复，无需重建。
      *
-     * <p>归属校验用 {@link #requireOwnedExisting}（不要求 ACTIVE）：
+     * <p>归属校验用 {@link #requireOwnedByCurrentUser}（不要求 ACTIVE）：
      * 若用 {@link #requireOwned}，停用后就没法再启用、也没法删除自己的库了。
      *
      * <p>幂等：已是目标状态则直接返回当前视图，不报错。
@@ -436,7 +452,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Override
     @Transactional
     public KbVO updateStatus(Long kbId, com.minicoze.server.knowledge.dto.UpdateKbStatusDTO dto) {
-        KnowledgeBaseEntity entity = requireOwnedExisting(kbId);
+        KnowledgeBaseEntity entity = requireOwnedByCurrentUser(kbId);
         String target = dto.status() == null ? null : dto.status().trim().toUpperCase();
         if (!STATUS_ACTIVE.equals(target) && !STATUS_DISABLED.equals(target)) {
             throw new BusinessException(ErrorCode.PARAM_INVALID,
@@ -455,7 +471,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Transactional
     public void delete(Long kbId) {
         // 删除不要求 ACTIVE：否则用户停用自己的库之后就再也删不掉了
-        requireOwnedExisting(kbId);
+        requireOwnedByCurrentUser(kbId);
         Long userId = CurrentUserHolder.requireUserId();
         knowledgeBaseMapper.softDelete(kbId, userId);
         documentService.softDeleteByKb(kbId);
@@ -479,7 +495,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
      * <p>不区分「不存在」与「别人的」：区分开等于对外暴露库的存在性。
      */
     private KnowledgeBaseEntity requireOwned(Long kbId) {
-        KnowledgeBaseEntity entity = requireOwnedExisting(kbId);
+        KnowledgeBaseEntity entity = requireOwnedByCurrentUser(kbId);
         if (!STATUS_ACTIVE.equals(entity.getStatus())) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_NOT_FOUND, "知识库不存在");
         }
@@ -495,7 +511,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
      * <p>取当前用户提到查库之前：未登录请求先拿到 401，再谈库是否存在；
      * 否则「存在/不存在」会通过 401 与 44001 的差别反泄露库的存在性。
      */
-    private KnowledgeBaseEntity requireOwnedExisting(Long kbId) {
+    @Override
+    public KnowledgeBaseEntity requireOwnedByCurrentUser(Long kbId) {
         Long owner = currentOwner();
         KnowledgeBaseEntity entity = kbId == null ? null : knowledgeBaseMapper.selectById(kbId);
         if (entity == null || entity.getDeletedAt() != null) {
@@ -554,6 +571,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 toChunkConfigVO(entity.getChunkConfig()),
                 toParseConfigVO(entity.getParseConfig()),
                 entity.getHybridAlpha() == null ? null : entity.getHybridAlpha().doubleValue(),
+                entity.getMaxHitsPerDocument(),
                 entity.getIconType(),
                 entity.getIconValue(),
                 // 生效值：库级优先，库级为 null 时继承全局默认。

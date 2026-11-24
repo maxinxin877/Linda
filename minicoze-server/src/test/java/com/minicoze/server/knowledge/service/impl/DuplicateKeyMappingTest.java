@@ -102,7 +102,7 @@ class DuplicateKeyMappingTest {
     void createKbDuplicateKeyMapsTo44004() {
         login(9001L);
         when(knowledgeBaseMapper.countActiveByName("kb", null)).thenReturn(0L);
-        when(modelCatalogClient.requireEmbeddingModel(9L))
+        when(modelCatalogClient.requireEmbeddingModel(9L, 9001L))
                 .thenReturn(new ModelCatalogClient.EmbeddingModel(9L, "m", "text-embedding-v3",
                         "dashscope", 1024, "active", "embedding", null));
         doThrow(new DuplicateKeyException("uq_kb_name_active"))
@@ -121,7 +121,7 @@ class DuplicateKeyMappingTest {
     void createKbOtherUniqueViolationIsRethrown() {
         login(9001L);
         when(knowledgeBaseMapper.countActiveByName("kb", null)).thenReturn(0L);
-        when(modelCatalogClient.requireEmbeddingModel(9L))
+        when(modelCatalogClient.requireEmbeddingModel(9L, 9001L))
                 .thenReturn(new ModelCatalogClient.EmbeddingModel(9L, "m", "text-embedding-v3",
                         "dashscope", 1024, "active", "embedding", null));
         doThrow(new DuplicateKeyException("uq_something_else"))

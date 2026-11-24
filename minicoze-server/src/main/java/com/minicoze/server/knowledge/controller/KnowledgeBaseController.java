@@ -2,14 +2,17 @@ package com.minicoze.server.knowledge.controller;
 
 import com.minicoze.server.common.Result;
 import com.minicoze.server.knowledge.dto.CreateKbDTO;
+import com.minicoze.server.knowledge.dto.ReindexKbDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbRetrieveConfigDTO;
 import com.minicoze.server.knowledge.dto.UpdateKbStatusDTO;
 import com.minicoze.server.knowledge.service.KnowledgeBaseService;
+import com.minicoze.server.knowledge.service.ReindexService;
 import com.minicoze.server.knowledge.support.Ids;
 import com.minicoze.server.knowledge.vo.KbStatsVO;
 import com.minicoze.server.knowledge.vo.KbVO;
 import com.minicoze.server.knowledge.vo.PageVO;
+import com.minicoze.server.knowledge.vo.ReindexResultVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -30,9 +33,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class KnowledgeBaseController {
 
     private final KnowledgeBaseService knowledgeBaseService;
+    private final ReindexService reindexService;
 
-    public KnowledgeBaseController(KnowledgeBaseService knowledgeBaseService) {
+    public KnowledgeBaseController(KnowledgeBaseService knowledgeBaseService,
+                                   ReindexService reindexService) {
         this.knowledgeBaseService = knowledgeBaseService;
+        this.reindexService = reindexService;
     }
 
     @Operation(summary = "2.1 创建知识库（embeddingModelId 必填，向量维度 1..2000）")
@@ -129,5 +135,23 @@ public class KnowledgeBaseController {
     public Result<KbVO> updateStatus(@PathVariable String kbId,
                                       @Valid @RequestBody UpdateKbStatusDTO dto) {
         return Result.success(knowledgeBaseService.updateStatus(Ids.parse(kbId, "kbId"), dto));
+    }
+
+    @Operation(summary = "库级重建索引",
+            description = "三个参数是三个互不干涉的维度："
+                    + "force 只管向量（false = 只补缺向量/维度不符的切片，true = 先删该库全部向量再重建）；"
+                    + "chunkConfig 只管切分（传了 = 按新策略重切，不传 = 不重切，沿用各文档自己的配置快照）；"
+                    + "confirmOverwrite 只管手工切片（重切路径下 READY 文档必须显式传 true，"
+                    + "否则逐条失败 44002）。逐文档独立处理，单个文档失败不影响其它文档。"
+                    + "他人库 → 44001。")
+    @PostMapping("/{kbId}/reindex")
+    public Result<ReindexResultVO> reindex(@PathVariable String kbId,
+                                            @RequestBody(required = false) ReindexKbDTO dto) {
+        ReindexKbDTO request = dto == null ? new ReindexKbDTO(null, null, null) : dto;
+        return Result.success(reindexService.reindex(
+                Ids.parse(kbId, "kbId"),
+                Boolean.TRUE.equals(request.force()),
+                request.chunkConfig(),
+                Boolean.TRUE.equals(request.confirmOverwrite())));
     }
 }

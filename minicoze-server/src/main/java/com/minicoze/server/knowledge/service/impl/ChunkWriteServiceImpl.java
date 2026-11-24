@@ -18,6 +18,7 @@ import com.minicoze.server.knowledge.parser.ParseConfig;
 import com.minicoze.server.knowledge.service.ChunkWriteService;
 import com.minicoze.server.knowledge.service.Embedder;
 import com.minicoze.server.knowledge.support.Ids;
+import com.minicoze.server.knowledge.support.VectorLiteral;
 import com.minicoze.server.knowledge.vo.ChunkVO;
 import com.minicoze.server.security.CurrentUserHolder;
 import java.time.LocalDateTime;
@@ -114,7 +115,7 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
                 chunkId = writeTransaction.execute(status -> {
                     chunkMapper.insert(row);
                     // 🔴 同事务：切片行 + 向量行
-                    chunkVectorMapper.insertIgnore(row.getId(), kb.getEmbeddingDim(), toVectorLiteral(vector));
+                    chunkVectorMapper.insertIgnore(row.getId(), kb.getEmbeddingDim(), VectorLiteral.of(vector));
                     refreshDocumentStats(docId);
                     return row.getId();
                 });
@@ -160,7 +161,7 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
                     .set("char_count", content.length())
                     .set("updated_at", LocalDateTime.now()));
             // upsert 覆盖旧向量：insertIgnore 的 ON CONFLICT DO NOTHING 会留下旧向量
-            chunkVectorMapper.upsert(chunkId, kb.getEmbeddingDim(), toVectorLiteral(vector));
+            chunkVectorMapper.upsert(chunkId, kb.getEmbeddingDim(), VectorLiteral.of(vector));
             refreshDocumentStats(chunk.getDocumentId());
         });
         return new ChunkVO(Ids.str(chunkId), chunk.getChunkOrd(), content, embedContent,
@@ -170,7 +171,10 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
     @Override
     public void delete(Long chunkId) {
         KnowledgeChunkEntity chunk = requireWritableChunk(chunkId);
-        Long docId = chunk.getDocumentId();
+        // 🔴 归属校验不能只落到切片本身：切片没有 created_by，归属挂在文档 → 知识库上。
+        //    漏掉这一步，任意登录用户凭 chunkId 就能删他人切片（IDOR）。
+        KnowledgeDocumentEntity doc = requireWritableDocument(chunk.getDocumentId());
+        Long docId = doc.getId();
         writeTransaction.executeWithoutResult(status -> {
             // 软删切片 + 物理删向量：向量必须删，否则成孤儿（切片 join 不上但仍占索引空间）
             chunkMapper.softDeleteById(chunkId);
@@ -183,6 +187,8 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
     @Override
     public ChunkVO setEnabled(Long chunkId, boolean enabled) {
         KnowledgeChunkEntity chunk = requireWritableChunk(chunkId);
+        // 与 delete 同理：禁用他人切片会让它静默退出召回，属于写他人数据
+        requireWritableDocument(chunk.getDocumentId());
         writeTransaction.executeWithoutResult(status -> chunkMapper.update(null,
                 new UpdateWrapper<KnowledgeChunkEntity>()
                         .eq("id", chunkId)
@@ -236,19 +242,6 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
         return vector;
     }
 
-    /** pgvector 字面量：[v1,v2,...] */
-    private String toVectorLiteral(float[] vector) {
-        StringBuilder sb = new StringBuilder(vector.length * 8 + 2);
-        sb.append('[');
-        for (int i = 0; i < vector.length; i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(vector[i]);
-        }
-        return sb.append(']').toString();
-    }
-
     /** 回写文档的切片数 / 字符数（手工增删改后前端列表要立刻对得上） */
     private void refreshDocumentStats(Long docId) {
         documentMapper.update(null, new UpdateWrapper<KnowledgeDocumentEntity>()
@@ -286,7 +279,7 @@ public class ChunkWriteServiceImpl implements ChunkWriteService {
         return doc;
     }
 
-    /** 可写切片：存在、未软删 */
+    /** 可写切片：存在、未软删（归属由调用点查所属文档补全校验） */
     private KnowledgeChunkEntity requireWritableChunk(Long chunkId) {
         KnowledgeChunkEntity chunk = chunkId == null ? null : chunkMapper.selectById(chunkId);
         if (chunk == null || chunk.getDeletedAt() != null) {
