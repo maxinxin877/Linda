@@ -596,8 +596,8 @@ function KnowledgePage() {
             style={{ width: 240 }}
           />
           <Button
+            style={{height:'32px'}}
             type="primary"
-            size="large"
             icon={<PlusOutlined />}
             aria-label="open-create-kb"
             onClick={openCreateModal}
