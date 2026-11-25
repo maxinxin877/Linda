@@ -23,6 +23,7 @@ import com.minicoze.server.workflow.mapper.WorkflowVersionMapper;
 import com.minicoze.server.workflow.service.WorkflowService;
 import com.minicoze.server.workflow.service.engine.VariableResolver;
 import com.minicoze.server.workflow.service.engine.WorkflowEngine;
+import com.minicoze.server.workflow.support.UrlGuard;
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
 import com.minicoze.server.workflow.vo.WorkflowVersionVO;
@@ -782,11 +783,21 @@ public class WorkflowServiceImpl implements WorkflowService {
             if (data == null || data.isNull()) {
                 continue;
             }
+            String nodeId = node.hasNonNull("id") ? node.get("id").asText() : "(无 id)";
             Set<String> unknown = VariableResolver.findUnknownNodes(data.toString(), nodeIds);
             if (!unknown.isEmpty()) {
-                String nodeId = node.hasNonNull("id") ? node.get("id").asText() : "(无 id)";
                 throw new BusinessException(ErrorCode.PARAM_INVALID,
                         "节点 [" + nodeId + "] 引用了画布上不存在的节点: " + String.join("、", unknown));
+            }
+            // HTTP 节点的地址在保存时先过一遍形态校验：等运行时才报"必须 https"，
+            // 使用者已经点过一次运行、看到的是运行失败而不是配置错误
+            if ("http".equals(node.path("type").asText())) {
+                String url = data.hasNonNull("url") ? data.get("url").asText() : null;
+                if (url == null || url.isBlank()) {
+                    throw new BusinessException(ErrorCode.PARAM_INVALID,
+                            "节点 [" + nodeId + "] 是 HTTP 节点，必须填写请求地址（url）");
+                }
+                UrlGuard.validateForSave(url, "节点 [" + nodeId + "] 的 url");
             }
         }
     }
