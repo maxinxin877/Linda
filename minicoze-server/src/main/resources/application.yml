@@ -289,6 +289,30 @@ minicoze:
     # 只对「长文档分析、多轮检索」这类确实需要更久时间的场景，按环境调大。
     run-timeout-ms: ${CORE_E_RUN_TIMEOUT_MS:60000}
 
+  # ---------------------------------------------------------------------------
+  # 测评管理（/v1/eval/**）
+  #
+  # 执行链路：评测引擎 → 核心 E 内部通道 → Python AI 服务 → 模型服务商。
+  # 三层缺一层实验就会全部 failed，且报错是「上游连接已关闭但未收到 done 帧」，
+  # 很像代码 bug，实际是环境没起全 —— 排查时先确认这三层。
+  # ---------------------------------------------------------------------------
+  eval:
+    # 单条评测的总超时（秒）。一条数据要真实调一次模型，秒级耗时；
+    # 给太小会把「模型确实慢」误判成失败，给太大则上游卡住时线程被长期占住。
+    # 池只有 10 个线程（workflowExecutor），几条卡死就能把整个评测堵住。
+    item-timeout-seconds: ${EVAL_ITEM_TIMEOUT_SECONDS:120}
+
+    # 代码评估器调用的 python 解释器。
+    # 默认走 PATH 里的 python；装在非标准位置时在这里指定绝对路径。
+    # ⚠️ 要求 Python 3.7+（用到 -I 隔离模式与 stdin/stdout reconfigure）
+    python-executable: ${EVAL_PYTHON:python}
+
+    # 代码评估器的单条执行超时（秒）。超时强制 kill 进程。
+    code-timeout-seconds: ${EVAL_CODE_TIMEOUT_SECONDS:30}
+
+    # 模型评估器调用上游的超时（毫秒）。打分只需要一句结论，不需要等长文生成。
+    model-evaluator-timeout-ms: ${EVAL_MODEL_TIMEOUT_MS:60000}
+
 
   internal:
     # Java↔Python 内部通道令牌，走 HTTP 头 X-Service-Token。
