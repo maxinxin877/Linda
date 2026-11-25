@@ -60,7 +60,7 @@ public interface ModelCatalogClient {
      * <p>默认实现直接拒绝：历史测试桩只关心 embedding 目录，不应因为接口新增方法就编译失败；
      * 真实现见 {@code ModelManagementCatalogProvider}。
      */
-    default VisionModel requireVisionModel(Long modelConfigId) {
+    default VisionModel requireVisionModel(Long modelConfigId, Long viewerId) {
         throw new com.minicoze.server.common.exception.BusinessException(
                 com.minicoze.server.common.ErrorCode.PARAM_INVALID, "视觉模型校验未实现");
     }

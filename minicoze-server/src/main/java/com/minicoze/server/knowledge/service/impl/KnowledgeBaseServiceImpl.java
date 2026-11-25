@@ -623,7 +623,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         if (dto.vlmModelConfigId() == null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "开启视觉模型兜底时必须选择视觉模型");
         }
-        modelCatalogClient.requireVisionModel(dto.vlmModelConfigId());
+        modelCatalogClient.requireVisionModel(dto.vlmModelConfigId(), CurrentUserHolder.requireUserId());
     }
 
     private ParseConfigVO toParseConfigVO(Map<String, Object> raw) {

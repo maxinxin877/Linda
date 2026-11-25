@@ -93,11 +93,11 @@ public class ModelManagementCatalogProvider implements ModelCatalogClient {
     }
 
     @Override
-    public VisionModel requireVisionModel(Long modelConfigId) {
+    public VisionModel requireVisionModel(Long modelConfigId, Long viewerId) {
         if (modelConfigId == null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "开启视觉模型兜底时必须选择视觉模型");
         }
-        for (EmbeddingModel model : fetchAll(false, "vision")) {
+        for (EmbeddingModel model : fetchAll(false, "vision", viewerId)) {
             if (!modelConfigId.equals(model.id())) {
                 continue;
             }
