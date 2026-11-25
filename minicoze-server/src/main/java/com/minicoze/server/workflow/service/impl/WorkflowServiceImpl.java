@@ -23,6 +23,7 @@ import com.minicoze.server.workflow.mapper.WorkflowVersionMapper;
 import com.minicoze.server.workflow.service.WorkflowService;
 import com.minicoze.server.workflow.service.engine.VariableResolver;
 import com.minicoze.server.workflow.service.engine.WorkflowEngine;
+import com.minicoze.server.workflow.support.UrlGuard;
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
 import com.minicoze.server.workflow.vo.WorkflowVersionVO;
@@ -396,6 +397,7 @@ public class WorkflowServiceImpl implements WorkflowService {
             item.put("seq", ++seq);
             item.put("nodeId", node.getNodeId());
             item.put("nodeType", node.getNodeType());
+            item.put("iteration", node.getIteration());
             item.put("status", node.getStatus());
             item.put("durationMs", node.getDurationMs());
             item.put("input", node.getInput());
@@ -657,6 +659,7 @@ public class WorkflowServiceImpl implements WorkflowService {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("nodeId", node.getNodeId());
             item.put("nodeType", node.getNodeType());
+            item.put("iteration", node.getIteration());
             item.put("status", node.getStatus());
             item.put("durationMs", node.getDurationMs());
             item.put("input", node.getInput());
@@ -771,10 +774,46 @@ public class WorkflowServiceImpl implements WorkflowService {
         }
 
         Set<String> nodeIds = new LinkedHashSet<>();
+        Map<String, String> nodeTypes = new LinkedHashMap<>();
         for (JsonNode node : nodes) {
             if (node.hasNonNull("id")) {
-                nodeIds.add(node.get("id").asText());
+                String id = node.get("id").asText();
+                nodeIds.add(id);
+                nodeTypes.put(id, node.path("type").asText(""));
             }
+        }
+
+        // 主流程连线上的节点：循环体节点必须不在其中，否则它会被主流程和循环各跑一次
+        Set<String> wiredNodeIds = new LinkedHashSet<>();
+        JsonNode edges = definition.get("edges");
+        if (edges != null && edges.isArray()) {
+            for (JsonNode edge : edges) {
+                if (edge.hasNonNull("source")) {
+                    wiredNodeIds.add(edge.get("source").asText());
+                }
+                if (edge.hasNonNull("target")) {
+                    wiredNodeIds.add(edge.get("target").asText());
+                }
+            }
+        }
+
+        // 循环体内引用的 {{item.xxx}} / {{loop_1.xxx}} 不是画布上的节点 id，
+        // 而是循环每轮注入的临时上下文。不把它们算作合法前缀的话，
+        // 任何带循环的画布都会在保存时被判「引用了不存在的节点」
+        Set<String> loopScopedNames = new LinkedHashSet<>();
+        for (JsonNode node : nodes) {
+            if (!"loop".equals(node.path("type").asText())) {
+                continue;
+            }
+            JsonNode data = node.get("data");
+            if (data == null || data.isNull()) {
+                continue;
+            }
+            if (node.hasNonNull("id")) {
+                loopScopedNames.add(node.get("id").asText());
+            }
+            String itemVar = data.hasNonNull("itemVar") ? data.get("itemVar").asText("") : "";
+            loopScopedNames.add(itemVar.isBlank() ? "item" : itemVar);
         }
 
         for (JsonNode node : nodes) {
@@ -782,12 +821,75 @@ public class WorkflowServiceImpl implements WorkflowService {
             if (data == null || data.isNull()) {
                 continue;
             }
+            String nodeId = node.hasNonNull("id") ? node.get("id").asText() : "(无 id)";
             Set<String> unknown = VariableResolver.findUnknownNodes(data.toString(), nodeIds);
+            unknown.removeAll(loopScopedNames);
             if (!unknown.isEmpty()) {
-                String nodeId = node.hasNonNull("id") ? node.get("id").asText() : "(无 id)";
                 throw new BusinessException(ErrorCode.PARAM_INVALID,
                         "节点 [" + nodeId + "] 引用了画布上不存在的节点: " + String.join("、", unknown));
             }
+            // HTTP 节点的地址在保存时先过一遍形态校验：等运行时才报"必须 https"，
+            // 使用者已经点过一次运行、看到的是运行失败而不是配置错误
+            if ("http".equals(node.path("type").asText())) {
+                String url = data.hasNonNull("url") ? data.get("url").asText() : null;
+                if (url == null || url.isBlank()) {
+                    throw new BusinessException(ErrorCode.PARAM_INVALID,
+                            "节点 [" + nodeId + "] 是 HTTP 节点，必须填写请求地址（url）");
+                }
+                UrlGuard.validateForSave(url, "节点 [" + nodeId + "] 的 url");
+            }
+            if ("loop".equals(node.path("type").asText())) {
+                validateLoopNode(data, nodeId, nodeIds, nodeTypes, wiredNodeIds);
+            }
+        }
+    }
+
+    /**
+     * 循环节点的保存时校验。
+     *
+     * <p>为什么这些必须在保存时拦：循环的错误一旦拖到运行时，表现是「跑了一半才炸」
+     * 或者更糟的「循环体被跑了两次，钱多花一倍」——后者不会报错，只会数字不对。
+     *
+     * <p>不校验 maxIterations 上限：越界由引擎夹到 100，属于策略而非配置错误，
+     * 保存时拒绝反而让人没法先画图后调参数。
+     */
+    private void validateLoopNode(JsonNode data, String nodeId, Set<String> nodeIds,
+                                  Map<String, String> nodeTypes, Set<String> wiredNodeIds) {
+        String bodyNodeId = data.hasNonNull("bodyNode") ? data.get("bodyNode").asText() : null;
+        if (bodyNodeId == null || bodyNodeId.isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "节点 [" + nodeId + "] 是循环节点，必须指定循环体节点（bodyNode）");
+        }
+        if (!nodeIds.contains(bodyNodeId)) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "节点 [" + nodeId + "] 的循环体节点不存在: " + bodyNodeId);
+        }
+        String bodyType = nodeTypes.getOrDefault(bodyNodeId, "");
+        if ("start".equals(bodyType) || "end".equals(bodyType)
+                || "condition".equals(bodyType) || "loop".equals(bodyType)) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "节点 [" + nodeId + "] 的循环体不能是 " + bodyType + " 节点");
+        }
+        if (wiredNodeIds.contains(bodyNodeId)) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "节点 [" + bodyNodeId + "] 被设为循环体，不能再接主流程连线（否则会被执行两次）");
+        }
+
+        if ("count".equalsIgnoreCase(data.path("mode").asText("array"))) {
+            if (data.path("count").asInt(0) <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "节点 [" + nodeId + "] 的循环次数必须大于 0");
+            }
+            return;
+        }
+        // items 有两种合法形态：真实数组，或「装着 JSON 数组的字符串」（编辑器里手填时是后者）。
+        // 只看 asText 会把真实数组判成空串，从而拒掉合法画布
+        JsonNode itemsNode = data.get("items");
+        boolean hasItems = itemsNode != null && !itemsNode.isNull()
+                && (itemsNode.isArray() ? !itemsNode.isEmpty() : !itemsNode.asText("").isBlank());
+        if (!hasItems) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "节点 [" + nodeId + "] 是数组循环，必须指定要遍历的数组（items）");
         }
     }
 

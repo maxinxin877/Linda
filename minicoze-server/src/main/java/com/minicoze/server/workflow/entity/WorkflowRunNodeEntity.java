@@ -25,6 +25,14 @@ public class WorkflowRunNodeEntity {
     private String status;
     private Integer durationMs;
     private String errorMessage;
+
+    /**
+     * 循环体内的第几次迭代（从 1 开始），非循环节点为 null。
+     *
+     * <p>为什么要单独一列：循环体节点会被执行多轮，只靠 node_id 无法区分
+     * 「同一个节点跑了三次」和「三个不同节点各跑一次」，报错与耗时也没法定位到具体那一轮。
+     */
+    private Integer iteration;
     private LocalDateTime startedAt;
     private LocalDateTime endedAt;
 
@@ -47,6 +55,8 @@ public class WorkflowRunNodeEntity {
     public void setDurationMs(Integer durationMs) { this.durationMs = durationMs; }
     public String getErrorMessage() { return errorMessage; }
     public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+    public Integer getIteration() { return iteration; }
+    public void setIteration(Integer iteration) { this.iteration = iteration; }
     public LocalDateTime getStartedAt() { return startedAt; }
     public void setStartedAt(LocalDateTime startedAt) { this.startedAt = startedAt; }
     public LocalDateTime getEndedAt() { return endedAt; }
