@@ -40,6 +40,8 @@ const TraceDetailPage = lazy(() => import('../pages/TraceDetailPage'));
 
 const PluginPage = lazy(() => import('../pages/Plugin'));
 const PluginDetailPage = lazy(() => import('../pages/PluginDetailPage'));
+const PluginEvalPage = lazy(() => import('../pages/PluginEvalPage'));
+const PluginEvalDetailPage = lazy(() => import('../pages/PluginEvalDetailPage'));
 const SdkPage = lazy(() => import('../pages/SdkPage'));
 const SettingPage = lazy(() => import('../pages/SettingPage'));
 const ProfilePage = lazy(() => import('../pages/ProfilePage'));
@@ -47,6 +49,7 @@ const WelcomePage = lazy(() => import('../pages/AppWelcomePage'));
 const NotFoundPage = lazy(() => import('../pages/NoFoundPage'));
 
 // API 管理与文档
+import ApiPortalPage from '@/pages/ApiPortalPage';
 import ApiKeysPage from '@/pages/ApiKeysPage';
 import ApiDocPage from '@/pages/ApiDocPage';
 import ApiTryPage from '@/pages/ApiTryPage';
@@ -122,7 +125,10 @@ const router = createBrowserRouter([
           { path: 'modal-config', element: withSuspense(<ModalConfigPage />) },
 
           { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
-          { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
+          // 文件资源已拆成独立一级页面（与知识库平级）。保留旧地址重定向，
+          // 避免收藏夹/文档里的老链接 404。注意历史版本这里曾写成 /app/flies（拼错）。
+          { path: 'knowledge/files', element: <Navigate to="/app/files" replace /> },
+          { path: 'files', element: withSuspense(<FileListPage />) },
           { path: 'knowledge/test/:id', element: withSuspense(<KnowledgeTestPage />) },
           { path: 'knowledge/documents/:docId/chunks', element: withSuspense(<ChunkManagePage />) },
           { path: 'knowledge/:id', element: withSuspense(<KnowledgeDetailPage />) },
@@ -136,12 +142,17 @@ const router = createBrowserRouter([
 
           { path: 'plugin', element: withSuspense(<PluginPage />) },
           { path: 'plugin/detail', element: withSuspense(<PluginDetailPage />) },
+          // 评测集 id 走 query 而不是 :id：与上面 plugin/detail?id= 同一套写法，
+          // 也不会插到 knowledge/:id 这类动态段前面去抢匹配
+          { path: 'plugin/eval', element: withSuspense(<PluginEvalPage />) },
+          { path: 'plugin/eval/detail', element: withSuspense(<PluginEvalDetailPage />) },
           { path: 'sdk', element: withSuspense(<SdkPage />) },
           { path: 'traces', element: withSuspense(<TraceListPage />) },
           { path: 'traces/:traceId', element: withSuspense(<TraceDetailPage />) },
           { path: 'settings', element: withSuspense(<SettingPage />) },
 
           // API 管理
+          { path: 'openapi', element: withSuspense(<ApiPortalPage />) },
           { path: 'keys', element: withSuspense(<ApiKeysPage />) },
           { path: 'docs', element: withSuspense(<ApiDocPage />) },
           { path: 'try', element: withSuspense(<ApiTryPage />) },

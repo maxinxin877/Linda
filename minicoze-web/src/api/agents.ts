@@ -55,6 +55,15 @@ export interface AgentDraft {
   topP?: number;
   maxTokens?: number;
   historyTurns?: number;
+  /**
+   * 工具调用轮数上限（1~10）。null 表示走后端默认 3 轮。
+   *
+   * 这个字段和 visionConfigId 曾被 merge-preview 的一次合并整条删掉，
+   * 表现为「配置页能设、实际不生效」。恢复时保留注释，避免再被删一次。
+   */
+  toolCallLimit?: number | null;
+  /** 视觉模型配置 id（model_config.id）；null 表示该 Agent 不支持读图 */
+  visionConfigId?: string | null;
 }
 export const getDraft = (id: string) => http.get<AgentDraft>(`/agents/${id}/draft`);
 export const saveDraft = (id: string, data: Omit<AgentDraft, 'agentId' | 'draftVersionId'>) =>
@@ -127,7 +136,7 @@ export interface ModelConfigPage {
 export const getModelConfigs = () =>
   http.get<ModelConfigPage>('/models', { params: { page: 1, pageSize: 100, onlyAvailable: true } });
 export const publishAgent = (id: string, revision: string) =>
-  http.post<{ agentId: string; versionId: string; versionNo: number; status: string }>(
+  http.post<{ agentId: string; versionId: string; versionNo: number; status: string; revision: string }>(
     `/agents/${id}/publish`,
     { revision }
   );

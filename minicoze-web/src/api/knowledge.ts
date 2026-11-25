@@ -41,6 +41,8 @@ export interface KnowledgeBaseItem {
   hybridAlpha?: number | null;
   /** 当前生效的混合检索权重（库级优先，否则全局默认 0） */
   effectiveHybridAlpha?: number | null;
+  /** 库级单文档命中上限（0~50）；null = 继承全局默认（per-doc-limit，默认 2）；0 = 该库显式关闭限额 */
+  maxHitsPerDocument?: number | null;
   createdAt: string;
   /** 最后更新时间：改名/改描述/状态变更/文档增删都会刷新 */
   updatedAt?: string | null;
@@ -174,6 +176,8 @@ export const createKnowledgeBase = (body: {
   parseConfig?: ParseConfigValue | null;
   /** 混合检索权重 0~1；不传 = 继承全局默认 0（纯向量） */
   hybridAlpha?: number | null;
+  /** 库级单文档命中上限（0~50）；不传 = 继承全局默认（per-doc-limit，默认 2）；0 = 关闭限额 */
+  maxHitsPerDocument?: number | null;
 }) => http.post<KnowledgeBaseItem>('/knowledge-bases', body);
 
 /** ⚠️ 后端禁止改 embeddingModelId/Dim（传了即 40000），这里只开放名称、描述与图标 */
@@ -183,14 +187,19 @@ export const updateKnowledgeBase = (
 ) => http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}`, body);
 
 /**
- * 更新库级检索配置（topK / 阈值 / 混合检索权重 α）。
+ * 更新库级检索配置（topK / 阈值 / 混合检索权重 α / 单文档命中上限）。
  *
  * ⚠️ 独立端点：这里字段传 null 的语义是「清空库级值、恢复继承全局默认」，
  * 与 updateKnowledgeBase 里「null = 不改」不同。
  */
 export const updateKnowledgeBaseRetrieveConfig = (
   kbId: string,
-  body: { topK?: number | null; scoreThreshold?: number | null; hybridAlpha?: number | null }
+  body: {
+    topK?: number | null;
+    scoreThreshold?: number | null;
+    hybridAlpha?: number | null;
+    maxHitsPerDocument?: number | null;
+  }
 ) => http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}/retrieve-config`, body);
 
 /**
@@ -305,8 +314,13 @@ export interface ModelEmbeddingProbe {
  */
 export const PROBE_TIMEOUT_MS = 40000;
 
-export const probeEmbeddingModel = (modelConfigId: string, dim?: number) =>
+export const probeEmbeddingModel = (
+  modelConfigId: string,
+  dim?: number,
+  options?: { silent?: boolean },
+) =>
   http.get<ModelEmbeddingProbe>(`/embeddings/models/${modelConfigId}/probe`, {
+    silent: options?.silent,
     params: dim === undefined ? undefined : { dim },
     timeout: PROBE_TIMEOUT_MS,
   });

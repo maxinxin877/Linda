@@ -14,7 +14,7 @@ import {
   Typography,
   theme
 } from 'antd';
-import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { ExperimentOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { listPlugins } from '../api/plugin';
 import type { PluginDetailVO, PluginStatus, PluginType, PluginVO } from '../types/plugin';
 import { EmptyState, ErrorState, LoadingState } from '../components/status';
@@ -158,6 +158,10 @@ function PluginPage() {
             { value: 'disabled', label: STATUS_LABEL.disabled.text }
           ]}
         />
+        {/* 插件评测不占侧边栏，入口就放在这里 */}
+        <Button icon={<ExperimentOutlined />} onClick={() => navigate('/app/plugin/eval')}>
+          评测
+        </Button>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
           新建插件
         </Button>

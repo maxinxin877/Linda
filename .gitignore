@@ -93,6 +93,12 @@ _*.json
 _*.txt
 _*.err
 _*.log
+
+# 例外：Python 包标识文件必须入库
+# 上面的 `_*.py` 会把 `__init__.py` 一起吃掉（它以 `_` 开头），
+# 结果 `from minicoze import MinicozeClient` 直接失败 —— 包看着在仓库里，实际不能用。
+# 注意：`.gitignore` 是后者覆盖前者，例外必须写在这几条之后。
+!**/__init__.py
 browser-screenshots/
 
 # 审计/联调过程文档（docs/28-35）按团队约定保留本地，不入库

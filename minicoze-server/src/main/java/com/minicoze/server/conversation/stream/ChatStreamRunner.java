@@ -85,6 +85,20 @@ public final class ChatStreamRunner {
      */
     public SseEmitter start(String tag, StartFrame startFrame, ContextBuilder context,
                             StreamTerminalPort port) {
+        return start(tag, startFrame, context, port, null);
+    }
+
+    /**
+     * 启动流并携带 Agent 级工具调用轮数。
+     *
+     * 这个重载曾被一次合并冲突解决误删，导致「配置页能设轮数、实际永远 3 轮」。
+     * 删的时候其余链条（AgentRuntimeConfigVO / AgentRunRequestDTO / Python schema）
+     * 都还在，半删状态就是它不该被删的证据。
+     *
+     * @param toolCallLimit Agent 级轮数上限；null 表示用链路默认值 3
+     */
+    public SseEmitter start(String tag, StartFrame startFrame, ContextBuilder context,
+                            StreamTerminalPort port, Integer toolCallLimit) {
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
 
         // start 帧：conversationId 在此之前已由 prepare 落库，故是首帧
@@ -134,7 +148,7 @@ public final class ChatStreamRunner {
         });
 
         try {
-            streamExecutor.execute(() -> runLoop(tag, emitter, context, port, outcome));
+            streamExecutor.execute(() -> runLoop(tag, emitter, context, port, outcome, toolCallLimit));
         } catch (TaskRejectedException ex) {
             // 流式池饱和：队列为 0 + AbortPolicy，这里必然立刻抛而不是排队。
             // 排队毫无意义 —— start 帧已经发出去了，用户只会干等 300s 拿一个含糊的超时。
@@ -157,7 +171,7 @@ public final class ChatStreamRunner {
      * 逐帧落库会把一次流式变成上千次写。
      */
     private void runLoop(String tag, SseEmitter emitter, ContextBuilder context,
-                         StreamTerminalPort port, StreamOutcome outcome) {
+                         StreamTerminalPort port, StreamOutcome outcome, Integer toolCallLimit) {
         StringBuilder buffer = new StringBuilder();
 
         // 取消句柄必须在外层持有：abort 从另一个线程打断流后，
@@ -165,7 +179,7 @@ public final class ChatStreamRunner {
         StreamCancelHandle[] handle = {StreamCancelHandle.NONE};
 
         try {
-            AgentRunRequestDTO runReq = new AgentRunRequestDTO(context.build(), null, null);
+            AgentRunRequestDTO runReq = new AgentRunRequestDTO(context.build(), toolCallLimit, null);
 
             handle[0] = pythonAgentClient.run(runReq, event -> {
                 // 必须就地兜住：本方法跑在 Reactor 的事件回调里，异常冒出去后外层
@@ -245,9 +259,19 @@ public final class ChatStreamRunner {
                 // 与 50000（内部错误），硬编码会让前端看到的诊断方向是错的。
                 int code = intCode(data, "code", ErrorCode.UPSTREAM_ERROR.getCode());
                 String msg = str(data, "message");
+                // 上游原文与浏览器看到的文案必须分开走：
+                // 浏览器要人话（「余额不足，请充值」），库里要凭据（厂商 request_id）。
+                // 早先两者合一，结果气泡里直接显示厂商 JSON，落库也只剩那句 JSON，
+                // 拿不到 request_id 就没法找厂商对账。
+                String upstream = upstreamDetail(data);
+                if (upstream != null) {
+                    log.warn("[{}] 本轮失败 code={} 上游详情={} traceId={}",
+                            tag, code, upstream, port.traceId());
+                }
+                String persistMsg = persistMessage(msg, upstream);
                 ssePublisher.sendError(emitter, code, msg);
                 if (outcome.claim()) {
-                    port.fail(code, msg);
+                    port.fail(code, persistMsg);
                 }
             }
             default -> log.debug("[{}] 忽略未知事件类型 type={}", tag, type);
@@ -397,5 +421,46 @@ public final class ChatStreamRunner {
         }
         Object v = data.get("reasoning");
         return Boolean.TRUE.equals(v) || "true".equals(String.valueOf(v));
+    }
+
+    /**
+     * 提取上游失败详情，拼成一行可读文本；没有则返回 null。
+     *
+     * Python 把厂商原始响应体放在 {@code detail} 里（见 app/errors.py 的
+     * {@code AgentError.to_payload}）。这里只取两个已知键，不整包序列化：
+     * 一是避免把未知结构原样泄进日志，二是这两个键已够定位
+     * 「哪家、什么状态、request_id 是多少」。
+     */
+    private String upstreamDetail(Map<String, Object> data) {
+        if (data == null || !(data.get("detail") instanceof Map<?, ?> detail)) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        Object status = detail.get("httpStatus");
+        if (status != null) {
+            sb.append("httpStatus=").append(status);
+        }
+        Object body = detail.get("upstreamBody");
+        if (body != null) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append("upstreamBody=").append(body);
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
+    /**
+     * 拼出落库用的错误信息：面向用户的那句 + 上游诊断详情。
+     *
+     * 为什么落库要带详情而 SSE 不带：同一个错误有两个读者。
+     * 用户只需要知道「该去充值/换 Key」；而三个月后有人查
+     * 「这家厂商到底报了什么」时，需要原文里的 request_id。
+     */
+    private String persistMessage(String message, String upstream) {
+        if (upstream == null || upstream.isEmpty()) {
+            return message;
+        }
+        return message + " | " + upstream;
     }
 }

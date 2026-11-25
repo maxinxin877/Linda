@@ -3,6 +3,7 @@ package com.minicoze.server.conversation.controller;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executor;
 
 import com.minicoze.server.config.TraceExecutorConfig;
@@ -21,11 +22,14 @@ import com.minicoze.server.common.model.AgentRuntimeContext;
 import com.minicoze.server.common.model.agent.AgentMetaBundle;
 import com.minicoze.server.conversation.service.AgentConfigService;
 import com.minicoze.server.conversation.service.AgentRunSummary;
+import com.minicoze.server.conversation.service.AttachmentDocumentService;
+import com.minicoze.server.conversation.service.AttachmentVisionService;
 import com.minicoze.server.conversation.service.ChatPrepare;
 import com.minicoze.server.conversation.service.ChatService;
 import com.minicoze.server.conversation.service.MessageService;
 import com.minicoze.server.conversation.service.PythonAgentClientService;
 import com.minicoze.server.conversation.service.SseEventPublisher;
+import com.minicoze.server.conversation.service.TokenEstimator;
 import com.minicoze.server.conversation.mapper.ConversationMapper;
 import com.minicoze.server.conversation.stream.ChatStreamRunner;
 import com.minicoze.server.conversation.stream.ContextCompressionService;
@@ -95,6 +99,12 @@ public class ChatController {
     /** 上下文压缩。失败自动降级为原截断路径，不影响对话 */
     private final ContextCompressionService compressionService;
 
+    /** 图片转文字：主模型多数不吃图，Agent 可单独绑视觉模型 */
+    private final AttachmentVisionService attachmentVisionService;
+
+    /** 文档解析：把上传的 pdf/docx/xlsx 等提取成文字进上下文 */
+    private final AttachmentDocumentService attachmentDocumentService;
+
     public ChatController(ChatService chatService,
                           MessageService messageService,
                           AgentConfigService agentConfigService,
@@ -102,6 +112,8 @@ public class ChatController {
                           SseEventPublisher ssePublisher,
                           ConversationMapper conversationMapper,
                           ContextCompressionService compressionService,
+                          AttachmentVisionService attachmentVisionService,
+                          AttachmentDocumentService attachmentDocumentService,
                           @Qualifier(TraceExecutorConfig.STREAM_EXECUTOR_NAME) Executor streamExecutor) {
         this.chatService = chatService;
         this.messageService = messageService;
@@ -109,6 +121,8 @@ public class ChatController {
         this.pythonAgentClient = pythonAgentClient;
         this.conversationMapper = conversationMapper;
         this.compressionService = compressionService;
+        this.attachmentVisionService = attachmentVisionService;
+        this.attachmentDocumentService = attachmentDocumentService;
         this.runner = new ChatStreamRunner(pythonAgentClient, ssePublisher, streamExecutor);
     }
 
@@ -161,7 +175,28 @@ public class ChatController {
                 new ChatStreamRunner.StartFrame(prep.conversationId(), prep.userMessageId(),
                         prep.assistantMessageId(), prep.assistantSeq()),
                 () -> buildRuntimeContext(prep, req, port),
-                port);
+                port,
+                // Agent 级轮数上限：缺了这行，配置页设的值永远送不到 Python，
+                // 表现为「设了 10 轮实际还是 3 轮」。曾被合并冲突误删过。
+                prep.agentInfo() == null ? null : prep.agentInfo().toolCallLimit());
+    }
+
+    /**
+     * 本轮文档注入预算。
+     *
+     * 历史已经很长时归零：文档正文不进 message.content，压缩服务看不见它，
+     * 所以它是纯「叠加」的。历史 6000 token 再叠 6000 文档会远超模型窗口。
+     */
+    private int documentBudget(List<AgentRuntimeContext.AgentMessage> history) {
+        if (history == null || history.isEmpty()) {
+            return AttachmentDocumentService.INJECT_TOKEN_BUDGET;
+        }
+        int historyTokens = TokenEstimator.estimateMessages(
+                history.stream().map(AgentRuntimeContext.AgentMessage::content).toList());
+        if (historyTokens > AttachmentDocumentService.HISTORY_GUARD_TOKENS) {
+            return 0;
+        }
+        return AttachmentDocumentService.INJECT_TOKEN_BUDGET;
     }
 
     /** 组装 Python 侧上下文。在主循环线程执行（含查历史）。 */
@@ -178,12 +213,44 @@ public class ChatController {
         // 不会影响本轮对话。
         history = compressIfNeeded(prep, history, port);
 
-        return agentConfigService.buildContext(
+        // 图片转文字：必须在**这里**做，而不是 prepare。
+        // 视觉是外部 HTTP（数百毫秒到数秒），prepare 全程持会话行锁，
+        // 放进去会让同一会话的并发请求排队等到超时。
+        // 本方法跑在流式线程里，等网络不占锁。
+        String userContent = prep.userContent();
+
+        // 文档解析：同样在这里做（解析 50 页 PDF 约 1~2 秒，不能占锁）。
+        // 顺序放在视觉之前：文档是文字主体，图片描述是补充，
+        // 模型先读到正文再读到转述，理解成本更低。
+        int docBudget = documentBudget(history);
+        String documentText = attachmentDocumentService.describeDocuments(
+                prep.userMessageId(), prep.userId(), prep.traceId(), docBudget);
+        if (documentText != null && !documentText.isEmpty()) {
+            userContent = userContent + documentText;
+        }
+
+        // 图片不再预转述，改为按需工具（vision__describe_image）。
+        //
+        // 为什么改：预转述是「不管用户问不问，先花一次视觉调用写段通用描述」。
+        // 三个问题 —— 用户没问图时白花钱、问具体细节答不准（通用描述里没那个数）、
+        // 两次有损压缩（视觉模型写一遍、主模型再读一遍）。
+        // 改成工具后，模型只在真需要看图时才调用，并且带着具体问题去问。
+        //
+        // 注入判定必须在 buildContext 之前做：判定为真时还要往本轮文本里
+        // 追加一句提示，而那句提示是 content 的一部分。
+        boolean exposeVision = shouldExposeVisionTool(prep);
+        if (exposeVision) {
+            // 只在**本轮给模型看的文本**里加，不写 message.content：
+            // 历史里用户看到的仍应是自己写的原文。
+            userContent = userContent + visionReminder();
+        }
+
+        AgentRuntimeContext context = agentConfigService.buildContext(
                 prep.agentInfo(),
                 history,
                 // 用 userContent 不用 firstUserText：后者只有 30 字（标题素材），
                 // 当输入传给模型会静默截断超长提问
-                prep.userContent(),
+                userContent,
                 req.variables(),
                 // 透传给 Python 供知识库检索写 retrieve_trace.conversation_id
                 // （RAG §2.12 双通道：头走 trace_id，body 走 conversation_id）。
@@ -197,7 +264,95 @@ public class ChatController {
                 // agentId 必传：Python 拿它当工具调用的归属列
                 // （plugin_invocation.agent_id NOT NULL），缺了插件/工作流 100% 失败
                 prep.agentId());
+
+        return maybeExposeVisionTool(context, prep);
     }
+
+    /**
+     * 本轮是否该给模型暴露视觉工具。
+     *
+     * 三个条件缺一不可，否则每个纯文字对话都会多一个用不上的工具：
+     * 污染提示词、增加模型误调概率，还白算一遍 token。
+     */
+    private boolean shouldExposeVisionTool(ChatPrepare prep) {
+        Long visionConfigId = prep.agentInfo() == null
+                ? null : prep.agentInfo().visionConfigIdAsLong();
+        if (visionConfigId == null) {
+            log.info("[vision] 不注入视觉工具：Agent 未配置视觉模型 traceId={}", prep.traceId());
+            return false;
+        }
+        int imageCount = attachmentVisionService.countImages(prep.userMessageId());
+        if (imageCount == 0) {
+            log.info("[vision] 不注入视觉工具：本轮没有图片附件 messageId={} traceId={}",
+                    prep.userMessageId(), prep.traceId());
+            return false;
+        }
+        log.info("[vision] 判定需要视觉工具 图片数={} messageId={} traceId={}",
+                imageCount, prep.userMessageId(), prep.traceId());
+        return true;
+    }
+
+    /**
+     * 贴近本轮问题的一句提醒。
+     *
+     * 为什么不能只靠 system prompt：实测同一张图、同一个问题，
+     * 系统提示里的说明有时会被模型完全忽略（它直接答「你没传图」）。
+     * 把提醒挂在用户问题后面，按 recency 才稳得住。
+     *
+     * 这段只进发给模型的 content，不写库 —— 用户历史里看到的仍是原文。
+     */
+    private String visionReminder() {
+        return "\n\n[系统提示] 本轮用户上传了图片，图片内容没有随消息附上。"
+                + "回答任何与图片有关的问题前，必须先调用 "
+                + VISION_TOOL_NAME + "，并把用户的问题作为 question 传入；"
+                + "不要声称「没有收到图片」或凭猜测作答。";
+    }
+
+    /**
+     * 本轮有图片、且 Agent 配了视觉模型时，把视觉工具注入给模型。
+     *
+     * 三个条件缺一不可，否则每个纯文字对话都会多一个用不上的工具：
+     * 污染提示词、增加模型误调概率，还白算一遍 token。
+     *
+     * 工具定义在这里下发而不是让用户去插件市场绑定：图片理解是平台基础能力，
+     * 不该要求每个使用者先绑一个插件。
+     */
+    private AgentRuntimeContext maybeExposeVisionTool(AgentRuntimeContext context, ChatPrepare prep) {
+        if (!shouldExposeVisionTool(prep)) {
+            return context;
+        }
+
+        List<AgentRuntimeContext.AgentTool> tools = new ArrayList<>(context.tools());
+        tools.add(new AgentRuntimeContext.AgentTool(
+                VISION_TOOL_NAME,
+                "当用户的问题需要依据本轮上传的图片内容才能回答时调用。"
+                        + "把问题写成具体的问法（例如「第三行的金额是多少」），"
+                        + "不要只写「描述一下图片」。图片里没有相关信息时它会如实说明。",
+                VISION_TOOL_PARAMETERS,
+                // refId / pluginCode 留空：这个工具由 Python 内部的视觉分支直接执行，
+                // 不走核心 F 的 plugin_invoke 通道
+                null, null));
+        log.info("[vision] 已注入视觉工具 工具总数={} messageId={} traceId={}",
+                tools.size(), prep.userMessageId(), prep.traceId());
+        return new AgentRuntimeContext(context.agentConfig(), context.messages(), tools,
+                context.variables(), context.conversationId(), context.traceId(),
+                context.userMessageId());
+    }
+
+    /** 视觉工具的完整名：plugin.code + __ + tool.code 的形态，与既有工具保持一致 */
+    private static final String VISION_TOOL_NAME = "vision__describe_image";
+
+    private static final Map<String, Object> VISION_TOOL_PARAMETERS = Map.of(
+            "type", "object",
+            "properties", Map.of(
+                    "question", Map.of(
+                            "type", "string",
+                            "description", "针对图片的具体问题"),
+                    "image_index", Map.of(
+                            "type", "integer",
+                            "description", "第几张图，从 1 开始；省略表示全部",
+                            "minimum", 1)),
+            "required", List.of("question"));
 
     /**
      * 按需压缩历史消息。

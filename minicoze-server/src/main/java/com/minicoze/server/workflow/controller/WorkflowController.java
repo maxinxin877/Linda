@@ -4,11 +4,14 @@ import com.minicoze.server.common.Result;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.security.TraceIdContext;
 import com.minicoze.server.workflow.dto.CreateWorkflowRequestDTO;
+import com.minicoze.server.workflow.dto.PublishWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.UpdateWorkflowRequestDTO;
 import com.minicoze.server.workflow.dto.RunWorkflowRequestDTO;
 import com.minicoze.server.workflow.service.WorkflowService;
 import com.minicoze.server.workflow.vo.WorkflowDetailVO;
 import com.minicoze.server.workflow.vo.WorkflowVO;
+import com.minicoze.server.workflow.vo.WorkflowVersionVO;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -63,6 +66,36 @@ public class WorkflowController {
     public Result<Void> delete(@PathVariable String workflowId) {
         workflowService.deleteWorkflow(workflowId);
         return Result.success(null);
+    }
+
+    @Operation(summary = "发布工作流",
+            description = "把当前画布固化成不可变快照（版本号从 1 递增），并把状态置为 active。"
+                    + "发布后 Agent 只跑这一版，编辑器里继续改草稿不影响线上。")
+    @PostMapping("/{workflowId}/publish")
+    public Result<WorkflowVersionVO> publish(
+            @PathVariable String workflowId,
+            @RequestBody(required = false) PublishWorkflowRequestDTO request) {
+        JsonNode definition = request == null ? null : request.definition();
+        String note = request == null ? null : request.note();
+        return Result.success(workflowService.publishWorkflow(workflowId, definition, note));
+    }
+
+    @Operation(summary = "发布版本列表", description = "按版本号倒序，不含画布内容")
+    @GetMapping("/{workflowId}/versions")
+    public Result<Map<String, Object>> listVersions(@PathVariable String workflowId) {
+        List<WorkflowVersionVO> list = workflowService.listWorkflowVersions(workflowId);
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", list.size());
+        data.put("list", list);
+        return Result.success(data);
+    }
+
+    @Operation(summary = "查看某个发布版本", description = "含完整画布与入参 schema，用于回溯与对比")
+    @GetMapping("/{workflowId}/versions/{versionNo}")
+    public Result<Map<String, Object>> getVersion(
+            @PathVariable String workflowId,
+            @PathVariable Integer versionNo) {
+        return Result.success(workflowService.getWorkflowVersion(workflowId, versionNo));
     }
 
     // 「查询工作流被哪些 Agent 绑定」接口已随绑定表移交核心 A 一并下线：

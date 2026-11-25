@@ -104,7 +104,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             embeddingModel = envEmbedder.modelName();
             embeddingDim = envEmbedder.dimensions();
         } else {
-            ModelCatalogClient.EmbeddingModel model = modelCatalogClient.requireEmbeddingModel(modelConfigId);
+            // ⚠️ 必须带当前用户：平台视角（null）不过滤 created_by，
+            //    任何人都能引用别人的模型建库。
+            //    这里用 requireUserId() 而非 currentOwner()：建库本来就要写 created_by，
+            //    末尾那句 requireUserId() 已经保证内部通道进不来；提前取一次用户，
+            //    归属校验就不会因为「内部通道 → owner 为 null」而被跳过。
+            ModelCatalogClient.EmbeddingModel model =
+                    modelCatalogClient.requireEmbeddingModel(modelConfigId, CurrentUserHolder.requireUserId());
             embeddingModel = model.modelName();
             embeddingDim = model.embeddingDim() == null ? 0 : model.embeddingDim();
             // 用户可以选该模型支持的其它维度档位（上游支持可变 dimensions 时才放开）
@@ -137,6 +143,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         entity.setIconValue(icon.value());
         // 混合检索权重：null = 继承全局默认 0（纯向量），存量库行为不变
         entity.setHybridAlpha(checkHybridAlpha(dto.hybridAlpha()));
+        // 单文档命中上限：null = 继承全局默认（per-doc-limit，默认 2），存量库行为不变
+        entity.setMaxHitsPerDocument(KbConfigValidator.checkMaxHitsPerDocument(dto.maxHitsPerDocument()));
         // 库级切分配置：不传 = 用全局默认档；校验规则与独立端点一致
         if (dto.chunkConfig() != null) {
             entity.setChunkConfig(com.minicoze.server.knowledge.chunk.ChunkConfig.resolve(

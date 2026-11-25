@@ -12,7 +12,7 @@ import {
   Divider,
   Collapse,
 } from 'antd';
-import { DatabaseOutlined, DeleteOutlined } from '@ant-design/icons';
+import { DatabaseOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { message } from '@/utils/message';
 import { ConfirmDelete } from '@/utils/confirm';
 import EmptyState from '@/components/status/EmptyState';
@@ -128,6 +128,10 @@ function KnowledgeBindingDrawer({
         })),
     [allKbs, boundIds]
   );
+
+  const openKnowledgeManagement = () => {
+    window.open('/app/knowledge', '_blank', 'noopener,noreferrer');
+  };
 
   /**
    * 绑定项的展示信息。
@@ -323,7 +327,38 @@ function KnowledgeBindingDrawer({
             <Text type="secondary" style={{ fontSize: 13, display: 'block' }}>
               选择要绑定到该 Agent 的知识库，并为每个库单独配置召回参数
             </Text>
-            <Space.Compact className="knowledge-binding-add-row"><Select showSearch placeholder="请选择要绑定的知识库" options={availableOptions} onChange={addBinding} value={null} notFoundContent="没有可绑定的知识库" optionFilterProp="label" /><Button type="primary" disabled={availableOptions.length === 0}>添加</Button></Space.Compact>
+            <div className="knowledge-binding-add-actions">
+              {allKbs.length === 0 ? (
+                <EmptyState
+                  type="custom"
+                  title="暂无可用知识库"
+                  description="请先创建知识库，创建后刷新此列表即可绑定"
+                  action={(
+                    <Space>
+                      <Button type="primary" icon={<PlusOutlined />} onClick={openKnowledgeManagement}>
+                        创建知识库
+                      </Button>
+                      <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+                        刷新知识库列表
+                      </Button>
+                    </Space>
+                  )}
+                />
+              ) : availableOptions.length === 0 ? (
+                <div className="knowledge-binding-all-bound">
+                  <Text type="secondary">所有可用知识库均已绑定</Text>
+                  <Button type="link" icon={<ReloadOutlined />} onClick={() => void load()}>
+                    刷新知识库列表
+                  </Button>
+                </div>
+              ) : (
+                <Space.Compact className="knowledge-binding-add-row">
+                  <Select showSearch placeholder="请选择要绑定的知识库" options={availableOptions} onChange={addBinding} value={null} optionFilterProp="label" />
+                  <Button type="primary" disabled={availableOptions.length === 0}>添加</Button>
+                  <Button aria-label="刷新知识库列表" icon={<ReloadOutlined />} onClick={() => void load()} />
+                </Space.Compact>
+              )}
+            </div>
           </div>
 
           <Divider style={{ margin: '4px 0 16px' }} />
@@ -338,11 +373,6 @@ function KnowledgeBindingDrawer({
             <Collapse className="knowledge-binding-collapse" defaultActiveKey={bindings[0] ? [bindings[0].knowledgeBaseId] : []} items={bindings.map((b) => { const meta = bindingMeta(b.knowledgeBaseId); return { key: b.knowledgeBaseId, label: <span className="knowledge-binding-collapse-label"><DatabaseOutlined /><Text ellipsis={{ tooltip: meta.name }}>{meta.name}</Text>{!meta.missing && <Tag>{meta.docCount} 文档</Tag>}</span>, extra: <span onClick={(event) => event.stopPropagation()}><Space size={8}><Tooltip title={meta.missing ? '知识库已删除，无法参与召回' : '停用后不参与召回'}><Switch size="small" disabled={meta.missing} checked={b.enabled !== false} onChange={(checked) => updateBinding(b.knowledgeBaseId, { enabled: checked })} /></Tooltip><Button type="link" danger size="small" icon={<DeleteOutlined />} onClick={() => removeBinding(b.knowledgeBaseId)}>移除</Button></Space></span>, children: renderBinding(b) }; })} />
           )}
 
-          {bindings.length > 0 && (
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              已绑定 {bindings.length} 个知识库，保存后生效
-            </Text>
-          )}
         </>
       )}
       </div>

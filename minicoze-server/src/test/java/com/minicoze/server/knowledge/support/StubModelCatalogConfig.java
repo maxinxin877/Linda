@@ -104,7 +104,7 @@ public class StubModelCatalogConfig {
             String modelName = MODEL_NAMES.get(String.valueOf(modelConfigId));
             if (modelName == null) {
                 // 与 requireEmbeddingModel 保持同一套归类
-                new StubCatalogClient().requireEmbeddingModel(modelConfigId);
+                new StubCatalogClient().requireEmbeddingModel(modelConfigId, null);
                 throw new BusinessException(ErrorCode.MODEL_CONFIG_NOT_FOUND, "embedding model not found");
             }
             return new EmbeddingCredentialProvider.EmbeddingCredential(
@@ -161,7 +161,7 @@ public class StubModelCatalogConfig {
         }
 
         @Override
-        public EmbeddingModel requireEmbeddingModel(Long modelConfigId) {
+        public EmbeddingModel requireEmbeddingModel(Long modelConfigId, Long viewerId) {
             if (modelConfigId == null) {
                 throw new BusinessException(ErrorCode.PARAM_INVALID, "embeddingModelId is required");
             }

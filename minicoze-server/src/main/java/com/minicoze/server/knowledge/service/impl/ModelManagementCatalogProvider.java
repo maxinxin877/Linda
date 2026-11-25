@@ -14,9 +14,13 @@ import org.springframework.stereotype.Service;
  * 模型目录来源：<b>进程内调用基础 D</b>（同进程 Service 接口）。
  *
  * <p>基础 D（模型管理）与 RAG 是同一个 Spring Boot 工程内的两个模块，
- * 目录查询不需要绕一圈 HTTP：本类直接调 {@link ModelConfigService#list}，
- * {@code viewerId} 传 {@code null} 表示「平台视角、不过滤租户」——
- * 这正是基础 D {@code ModelConfigService#list} 契约里写明的服务间用法。
+ * 目录查询不需要绕一圈 HTTP：本类直接调 {@link ModelConfigService#list}。
+ *
+ * 🔴 viewerId 的两种用法不能混：
+ * - null = 平台视角，不过滤 {@code created_by} —— 仅用于内部通道
+ *   与「探活列表」这类不以用户身份查询的场景；
+ * - 当前用户 id = 只看「本人 + 系统内置」—— 建库校验必须走这条，
+ *   否则任何登录用户都能引用别人的模型建库。
  *
  * <p>🔴 <b>为什么不走 HTTP</b>：基础 D 的 {@code GET /api/models} 是<b>面向前端</b>的接口，
  * 无条件 {@code requireUserId()}，内部服务身份（{@code service:internal}）会被判 40100；
@@ -37,7 +41,7 @@ public class ModelManagementCatalogProvider implements ModelCatalogClient {
     /** 翻页护栏：防止 total 撒谎导致无限翻页 */
     private static final int MAX_PAGES = 100;
 
-    /** 平台视角：不按 created_by 过滤 */
+    /** 平台视角：不按 created_by 过滤。仅用于内部通道与「探活列表」这类不以用户身份查询的场景。 */
     private static final Long VIEWER_ALL = null;
 
     private final ModelConfigService modelConfigService;
@@ -48,7 +52,7 @@ public class ModelManagementCatalogProvider implements ModelCatalogClient {
 
     @Override
     public List<EmbeddingModel> listEmbeddingModels() {
-        return fetchAll(true, "embedding").stream()
+        return fetchAll(true, "embedding", VIEWER_ALL).stream()
                 .filter(ModelManagementCatalogProvider::isUsable)
                 .toList();
     }
@@ -59,11 +63,13 @@ public class ModelManagementCatalogProvider implements ModelCatalogClient {
     }
 
     @Override
-    public EmbeddingModel requireEmbeddingModel(Long modelConfigId) {
+    public EmbeddingModel requireEmbeddingModel(Long modelConfigId, Long viewerId) {
         if (modelConfigId == null) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "embeddingModelId 必填");
         }
-        for (EmbeddingModel model : fetchAll(false, null)) {
+        // ⚠️ viewerId 不能省：传 VIEWER_ALL（平台视角）就等于不过滤 created_by，
+        //    任何登录用户都能引用别人的模型建库（详见接口注释）。
+        for (EmbeddingModel model : fetchAll(false, null, viewerId)) {
             if (!modelConfigId.equals(model.id())) {
                 continue;
             }
@@ -78,7 +84,12 @@ public class ModelManagementCatalogProvider implements ModelCatalogClient {
             }
             return model;
         }
-        throw new BusinessException(ErrorCode.MODEL_CONFIG_NOT_FOUND, "Embedding 模型配置不存在或已删除");
+        // 查不到 = 不存在、已软删、或不属于当前用户 —— 三种成因不区分开。
+        // 区分开等于对外暴露「这个模型存在，只是你不能用」。
+        // 文案要写「无权使用」而不是「不存在」：用户明明在模型管理里看到这个模型，
+        // 只说「不存在」会让他以为是系统 bug 去反复建模型。
+        throw new BusinessException(ErrorCode.MODEL_CONFIG_NOT_FOUND,
+                "Embedding 模型配置不存在或无权使用，请选择你自己创建的模型");
     }
 
     @Override
@@ -107,12 +118,14 @@ public class ModelManagementCatalogProvider implements ModelCatalogClient {
      *
      * @param onlyAvailable true 时只要 active 且服务商 active 的模型
      * @param modelType     模型类型；{@code null} 表示不过滤（含 chat / 停用，供建库校验归类）
+     * @param viewerId      当前查看者；{@code null} = 平台视角不过滤（仅内部通道用），
+     *                      非 null 时只看「本人 + 系统内置」
      */
-    private List<EmbeddingModel> fetchAll(boolean onlyAvailable, String modelType) {
+    private List<EmbeddingModel> fetchAll(boolean onlyAvailable, String modelType, Long viewerId) {
         List<EmbeddingModel> all = new ArrayList<>();
         for (int page = 1; page <= MAX_PAGES; page++) {
             ModelConfigPageVO pageData = modelConfigService.list(
-                    null, null, null, onlyAvailable, modelType, page, PAGE_SIZE, VIEWER_ALL);
+                    null, null, null, onlyAvailable, modelType, page, PAGE_SIZE, viewerId);
             if (pageData == null || pageData.list() == null || pageData.list().isEmpty()) {
                 break;
             }

@@ -58,6 +58,11 @@ class AdapterTest {
             }
 
             @Override
+            public void deletePlugin(String pluginId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public List<com.minicoze.server.plugin.vo.PluginVO> listPlugins(String keyword) {
                 throw new UnsupportedOperationException();
             }

@@ -8,6 +8,8 @@ export interface RetrievalConfigValue {
   scoreThreshold: number | null;
   /** 混合检索权重 0~1；null = 继承全局默认 0（纯向量） */
   hybridAlpha: number | null;
+  /** 单文档命中上限 0~50；null = 继承全局默认（默认 2）；0 = 该库显式关闭限额 */
+  maxHitsPerDocument: number | null;
 }
 
 interface Props {
@@ -30,13 +32,20 @@ interface Props {
    *
    * 不填就只显示「默认」两个字 —— 用户看不到具体数字，会以为没生效。
    */
-  globalDefaults?: { topK: number; minScore: number };
+  globalDefaults?: { topK: number; minScore: number; maxHitsPerDocument?: number };
+  /**
+   * 是否展示「单文档命中上限」。
+   *
+   * ⚠️ 检索测试页也会复用这个面板，但那边不该改限额 —— 限额是**库级**配置，
+   * 改它要回库详情页，不能在测试页随手改。所以默认关。
+   */
+  showMaxHits?: boolean;
 }
 
 /**
- * 检索配置面板：召回条数 / 相似度阈值 / 混合检索权重。
+ * 检索配置面板：召回条数 / 相似度阈值 / 混合检索权重 / 单文档命中上限。
  *
- * 三个字段的端点语义都一样：null = 继承全局默认（库里存 NULL），
+ * 四个字段的端点语义都一样：null = 继承全局默认（库里存 NULL），
  * 所以组件只负责「值 + 改值」，不关心最终怎么提交。
  */
 export default function RetrievalConfigPanel({
@@ -47,15 +56,19 @@ export default function RetrievalConfigPanel({
   showInherit = true,
   inheritText = '继承全局默认',
   globalDefaults,
+  showMaxHits = false,
 }: Props) {
-  // 三项全空才算「继承」：只要有一项落库了，这个库就不是完全跟随全局，
-  // 开关还显示「继承」会让用户以为三项都没生效。
+  // 全空才算「继承」：只要有一项落库了，这个库就不是完全跟随全局，
+  // 开关还显示「继承」会让用户以为所有项都没生效。
   const inheriting =
     showInherit &&
     value.topK === null &&
     value.scoreThreshold === null &&
-    (!showAlpha || value.hybridAlpha === null);
+    (!showAlpha || value.hybridAlpha === null) &&
+    (!showMaxHits || value.maxHitsPerDocument === null);
   const patch = (partial: Partial<RetrievalConfigValue>) => onChange({ ...value, ...partial });
+
+  const maxHitsDefault = globalDefaults?.maxHitsPerDocument ?? 2;
 
   return (
     <div>
@@ -68,11 +81,17 @@ export default function RetrievalConfigPanel({
             onChange={(checked) =>
               patch(
                 checked
-                  ? { topK: null, scoreThreshold: null, hybridAlpha: null }
+                  ? {
+                      topK: null,
+                      scoreThreshold: null,
+                      hybridAlpha: null,
+                      maxHitsPerDocument: null,
+                    }
                   : {
                       topK: value.topK ?? globalDefaults?.topK ?? 5,
                       scoreThreshold: value.scoreThreshold ?? globalDefaults?.minScore ?? 0.35,
                       hybridAlpha: value.hybridAlpha ?? 0,
+                      maxHitsPerDocument: value.maxHitsPerDocument ?? maxHitsDefault,
                     }
               )
             }
@@ -134,6 +153,26 @@ export default function RetrievalConfigPanel({
           </Col>
         )}
       </Row>
+      {showMaxHits && (
+        <Row gutter={16} style={{ marginTop: 16 }}>
+          <Col span={showAlpha ? 8 : 12}>
+            <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 8 }}>单文档命中上限</div>
+            <InputNumber
+              min={0}
+              max={50}
+              step={1}
+              value={value.maxHitsPerDocument ?? undefined}
+              placeholder={`默认 ${maxHitsDefault}`}
+              onChange={(v) => patch({ maxHitsPerDocument: typeof v === 'number' ? v : null })}
+              disabled={disabled}
+              style={{ width: '100%' }}
+            />
+            <Text type="secondary" style={{ display: 'block', fontSize: 11, marginTop: 6 }}>
+              同一篇文档最多贡献几条命中（0~50）。0 = 不限；防止一篇长文档挤占全部召回位。
+            </Text>
+          </Col>
+        </Row>
+      )}
     </div>
   );
 }

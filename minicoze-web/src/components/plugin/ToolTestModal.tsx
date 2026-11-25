@@ -7,7 +7,7 @@ import { buildExample, parseSchema, toArgs } from '../../utils/jsonSchemaForm';
 import SchemaFieldList from './SchemaFieldList';
 import ToolResultView from './ToolResultView';
 
-const { Text, Paragraph } = Typography;
+const { Paragraph } = Typography;
 const { TextArea } = Input;
 
 interface ToolTestModalProps {
@@ -116,23 +116,6 @@ function ToolTestModal({ open, pluginId, tool, onClose }: ToolTestModalProps) {
       ]}
     >
       <Paragraph type="secondary">{tool.description}</Paragraph>
-
-      <Alert
-        style={{ marginBottom: token.marginMD }}
-        type="warning"
-        showIcon
-        message="真实执行：POST /plugins/{id}/tools/{toolId}/test"
-        description={
-          <Text>
-            后端会把入参转发给本机 Python 执行器（
-            <code>{'/ai/tools/{插件code__工具code}/invoke'}</code>
-            ），由它真的联网执行，耗时是实测值。
-            Python 服务没启动、或这个工具在 Python 侧没有实现，都会照实报错。
-            目前 Python 只实现了 4 个内置工具（当前时间、文本回显、天气、网页搜索），其余会报「没有注册」。
-            缺必填参数仍在转发之前被拦下，报 40000。
-          </Text>
-        }
-      />
 
       {wholeFallback ? (
         <Form layout="vertical">

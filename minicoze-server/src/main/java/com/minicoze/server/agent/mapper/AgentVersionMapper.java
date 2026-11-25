@@ -16,7 +16,8 @@ public interface AgentVersionMapper extends BaseMapper<AgentVersionEntity> {
 
     @Select("SELECT EXISTS (SELECT 1 FROM agent_version av "
             + "JOIN agent a ON a.id = av.agent_id "
-            + "WHERE av.model_config_id = #{modelConfigId} "
+            + "WHERE (av.model_config_id = #{modelConfigId} "
+            + "OR av.vision_config_id = #{modelConfigId}) "
             + "AND a.deleted_at IS NULL)")
     boolean existsModelConfigReference(@Param("modelConfigId") Long modelConfigId);
 

@@ -1,4 +1,5 @@
 import type { AgentItem } from '../api/agents';
+import type { ChatAttachmentRef } from '../types/api';
 import {
   ChatStreamError,
   dispatchSseEnvelope,
@@ -58,6 +59,22 @@ export type ChatMessage = {
   stats?: SseDoneData;
   usage?: ChatMessageUsage;
   errorMessage?: string;
+  /**
+   * 失败时的业务码。
+   *
+   * 为什么要存：同样的文案在不同码下要做不同事 ——
+   * 50202（额度不足）要引导去充值，50000 只能让用户重试。
+   * 只留 message 的话，前端无从判断该不该给跳转入口。
+   */
+  errorCode?: number;
+  /**
+   * 本轮附件。
+   *
+   * 用户消息才有值；assistant 消息恒为空。
+   * 刚发出去时来自上传结果（无行 id），从历史拉回来时来自接口（有行 id），
+   * 渲染层两者都要能处理。
+   */
+  attachments?: ChatAttachmentRef[];
 };
 
 export type ChatSession = {

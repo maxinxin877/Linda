@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +32,7 @@ import com.minicoze.server.conversation.dto.ChatRequestDTO;
 import com.minicoze.server.conversation.entity.MessageEntity;
 import com.minicoze.server.conversation.service.AgentConfigService;
 import com.minicoze.server.conversation.service.AgentRunSummary;
+import com.minicoze.server.conversation.service.AttachmentVisionService;
 import com.minicoze.server.conversation.service.ChatPrepare;
 import com.minicoze.server.conversation.service.ChatService;
 import com.minicoze.server.conversation.service.MessageService;
@@ -79,6 +82,35 @@ class ChatControllerStreamTerminalTest {
     private static final Long USER_ID = 9L;
     private static final String TRACE_ID = "b".repeat(32);
 
+    /**
+     * 视觉能力的空桩。
+     *
+     * 本类只测终态语义，不涉及图片理解，所以两个 describeImages 都返回空串、
+     * countImages 返回 0（= 本轮没有图片，控制器不会注入视觉工具）。
+     * 用匿名实现而不是 lambda：该接口有三个方法，已不是函数接口。
+     */
+    private static AttachmentVisionService noopVision() {
+        return new AttachmentVisionService() {
+            @Override
+            public String describeImages(Long userMessageId, Long visionConfigId,
+                                         Long userId, String traceId) {
+                return "";
+            }
+
+            @Override
+            public String describeImages(Long userMessageId, Long visionConfigId,
+                                         Long userId, String traceId,
+                                         String question, Integer imageIndex) {
+                return "";
+            }
+
+            @Override
+            public int countImages(Long userMessageId) {
+                return 0;
+            }
+        };
+    }
+
     /** 两个桩共享同一份调用序列，才能断言「先终态、后断流」 */
     private final List<String> events = new ArrayList<>();
 
@@ -103,7 +135,12 @@ class ChatControllerStreamTerminalTest {
                 new StubAgentConfigService(), pythonAgentClient,
                 ssePublisher,
                 // 本类测的是终态语义，不涉及压缩：直接传空桩
-                null, compression(), (Executor) Runnable::run);
+                null, compression(),
+                // 也不涉及图片理解：传空桩，describeImages 返回空串
+                noopVision(),
+                // 也不涉及文档解析
+                (messageId, userId, traceId, budget) -> "",
+                (Executor) Runnable::run);
     }
 
     @AfterEach
@@ -327,6 +364,22 @@ class ChatControllerStreamTerminalTest {
     }
 
     @Test
+    @DisplayName("Agent 工具轮数上限会以 toolCallLimit 字段转发给 Python")
+    void configuredToolCallLimitIsForwardedToPython() throws Exception {
+        // 这条用例曾被一次合并冲突解决误删，于是「配置页设了轮数、实际仍走默认 3 轮」
+        // 这种静默失效没有任何守卫。恢复它，并断言具体数值而不是「非空」。
+        chatService.toolCallLimit = 6;
+        pythonAgentClient.emitDone = true;
+
+        controller.chat(req());
+
+        assertNotNull(pythonAgentClient.lastRequest);
+        String requestJson = new ObjectMapper().writeValueAsString(pythonAgentClient.lastRequest);
+        assertEquals(6, new ObjectMapper().readTree(requestJson).path("toolCallLimit").asInt(),
+                "轮数上限没送到 Python：模型会一直在默认 3 轮收尾");
+    }
+
+    @Test
     @DisplayName("三个回调都要断流（缺一个就有一条路径漏）")
     void allThreeCallbacksCancel() {
         // 分别用三个全新实例，避免「第一个 claim 成功后其余直接空转」掩盖缺失
@@ -334,7 +387,10 @@ class ChatControllerStreamTerminalTest {
             RecordingPythonAgentClient client = new RecordingPythonAgentClient(new ArrayList<>());
             ChatController c = new ChatController(new RecordingChatService(new ArrayList<>()),
                     new StubMessageService(new ArrayList<>()), new StubAgentConfigService(), client,
-                    new RecordingSsePublisher(), null, compression(), (Executor) Runnable::run);
+                    new RecordingSsePublisher(), null, compression(),
+                    noopVision(),
+                    (messageId, userId, traceId, budget) -> "",
+                    (Executor) Runnable::run);
 
             SseEmitter emitter = c.chat(req());
             switch (which) {
@@ -417,6 +473,8 @@ class ChatControllerStreamTerminalTest {
         String lastFailMessage;
         RuntimeException finishThrows;
         RuntimeException failThrows;
+        /** 非 null 时 prepare 会把 AgentInfo 带上这个轮数上限（用于验证透传） */
+        Integer toolCallLimit;
 
         RecordingChatService(List<String> events) {
             this.events = events;
@@ -425,10 +483,14 @@ class ChatControllerStreamTerminalTest {
         @Override
         public ChatPrepare prepare(ChatRequestDTO req, String traceId, Long userId) {
             events.add("prepare");
-            // 12 个参数按 ChatPrepare 声明顺序，agentInfo 传 null 走「核心 A 未接入」分支；
-            // 末尾 prepareCostMs 只是观测字段，这里给 0 不影响任何断言
+            // agentInfo 只有配了轮数上限时才构造（本类不需要其它字段）
+            AgentInfo info = toolCallLimit == null ? null : new AgentInfo(
+                    1L, null, null, null, null, null, null, null, null,
+                    List.of(), List.of(), List.of(), toolCallLimit,
+                    // 本类不测视觉：visionConfigId 传 null
+                    null, userId);
             return new ChatPrepare(1L, 2L, userId, 11L, 12L, 2, traceId, false,
-                    req.content(), "你好", null, 0);
+                    req.content(), "你好", info, 0);
         }
 
         @Override
@@ -481,6 +543,8 @@ class ChatControllerStreamTerminalTest {
         RuntimeException cancelThrows;
         boolean emitDone;
         boolean returnCancelledHandle;
+        /** 最近一次发给 Python 的请求体，用于断言字段透传 */
+        AgentRunRequestDTO lastRequest;
 
         RecordingPythonAgentClient(List<String> events) {
             this.events = events;
@@ -489,6 +553,7 @@ class ChatControllerStreamTerminalTest {
         @Override
         public StreamCancelHandle run(AgentRunRequestDTO request,
                 java.util.function.Consumer<AgentStreamEvent> onEvent) {
+            lastRequest = request;
             if (emitDone) {
                 // 真推一帧 done → 走到 switch 的 DONE 分支 → 那里调 safeFinish
                 onEvent.accept(new AgentStreamEvent(SseEventType.DONE, Map.of("message", "ok")));

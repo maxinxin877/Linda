@@ -109,9 +109,23 @@ public class DagParser {
      * 不能拿这条规则去卡裁剪后的子图。
      */
     public static void assertSingleStart(CanvasGraphDTO graph) {
+        assertSingleStart(graph, Set.of());
+    }
+
+    /**
+     * 同上，但忽略一组「不参与主流程」的节点（循环体）。
+     *
+     * <p>循环体节点按约定不接任何主流程连线，因此入度天然是 0，
+     * 会让「入度为 0 的节点恰好一个」误判成两个起点。它只由循环节点驱动，
+     * 不该参与起点计数；但连线指向真正不存在的节点仍然要报错。
+     *
+     * @param ignored 不参与起点计数的节点 id（如所有循环体节点）
+     */
+    public static void assertSingleStart(CanvasGraphDTO graph, Set<String> ignored) {
         if (graph.getNodes() == null || graph.getNodes().isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "画布不能为空");
         }
+        Set<String> excluded = ignored == null ? Set.of() : ignored;
 
         Map<String, Integer> inDegree = new HashMap<>();
         for (CanvasGraphDTO.Node node : graph.getNodes()) {
@@ -119,27 +133,38 @@ public class DagParser {
             if (id == null || id.trim().isEmpty()) {
                 throw new BusinessException(ErrorCode.PARAM_INVALID, "存在没有 ID 的节点");
             }
-            inDegree.put(id, 0);
+            if (!excluded.contains(id)) {
+                inDegree.put(id, 0);
+            }
         }
 
         if (graph.getEdges() != null) {
             for (CanvasGraphDTO.Edge edge : graph.getEdges()) {
-                if (!inDegree.containsKey(edge.getSource()) || !inDegree.containsKey(edge.getTarget())) {
+                boolean knownSource = inDegree.containsKey(edge.getSource()) || excluded.contains(edge.getSource());
+                boolean knownTarget = inDegree.containsKey(edge.getTarget()) || excluded.contains(edge.getTarget());
+                if (!knownSource || !knownTarget) {
                     throw new BusinessException(ErrorCode.PARAM_INVALID,
                             "连线指向了不存在的节点: " + edge.getSource() + " -> " + edge.getTarget());
+                }
+                if (!inDegree.containsKey(edge.getSource()) || !inDegree.containsKey(edge.getTarget())) {
+                    // 一端是循环体：那条边不参与主流程度数统计
+                    continue;
                 }
                 inDegree.put(edge.getTarget(), inDegree.get(edge.getTarget()) + 1);
             }
         }
 
-        int startCount = 0;
-        for (Integer degree : inDegree.values()) {
-            if (degree == 0) {
-                startCount++;
+        List<String> zeroDegree = new ArrayList<>();
+        for (Map.Entry<String, Integer> entry : inDegree.entrySet()) {
+            if (entry.getValue() == 0) {
+                zeroDegree.add(entry.getKey());
             }
         }
-        if (startCount != 1) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "工作流必须有且仅有一个开始节点");
+        if (zeroDegree.size() != 1) {
+            // 列出具体是哪些节点：孤立节点（画了没连线）与「两个开始节点」表现一样，
+            // 只说「必须有且仅有一个开始节点」会让人找不到是哪个节点没接线
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "工作流必须有且仅有一个开始节点（入度为 0 的节点: " + zeroDegree + "）");
         }
     }
 }

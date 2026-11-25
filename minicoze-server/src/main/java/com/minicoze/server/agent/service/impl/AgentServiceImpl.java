@@ -45,6 +45,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import com.minicoze.server.agent.mapper.AgentKbBindingMapper;
 import com.minicoze.server.agent.mapper.AgentWorkflowBindingMapper;
 import com.minicoze.server.agent.entity.AgentKbBindingEntity;
@@ -194,7 +195,9 @@ public class AgentServiceImpl implements AgentService {
                 draft.getTemperature(),
                 draft.getTopP(),
                 draft.getMaxTokens(),
-                draft.getHistoryTurns());
+                draft.getHistoryTurns(),
+                draft.getToolCallLimit(),
+                stringValue(draft.getVisionConfigId()));
     }
 
     @Override
@@ -217,6 +220,11 @@ public class AgentServiceImpl implements AgentService {
         draft.setTopP(request.topP());
         draft.setMaxTokens(request.maxTokens());
         draft.setHistoryTurns(request.historyTurns());
+        draft.setToolCallLimit(request.toolCallLimit());
+        draft.setVisionConfigId(request.visionConfigId());
+        if (request.visionConfigId() != null) {
+            requireActiveVisionModel(request.visionConfigId(), userId);
+        }
         agentVersionMapper.updateById(draft);
         if (agentMapper.bumpRevision(userId, agentId, request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
         return new SaveDraftVO(agentId.toString(), draft.getId().toString(), Long.toString(request.revision() + 1));
@@ -231,11 +239,21 @@ public class AgentServiceImpl implements AgentService {
         AgentVersionEntity draft = agentVersionMapper.selectDraft(agent.getCurrentDraftId(), agentId);
         if (draft == null) throw new BusinessException(ErrorCode.NOT_FOUND);
 
-        int updated = agentMapper.updateBasics(userId, agentId, request.revision(), request.name().trim(),
-                trimToNull(request.description()), trimToNull(request.avatarUrl()));
+        String name = request.name().trim();
+        String description = trimToNull(request.description());
+        String avatarUrl = trimToNull(request.avatarUrl());
+        String systemPrompt = trimToNull(request.systemPrompt());
+        String welcomeMessage = trimToNull(request.welcomeMessage());
+        if (sameConfiguration(agent, draft, request, name, description, avatarUrl,
+                systemPrompt, welcomeMessage)) {
+            return new AgentConfigurationVO(toDetail(agent), toDraftVO(agent, draft));
+        }
+
+        int updated = agentMapper.updateBasics(userId, agentId, request.revision(), name,
+                description, avatarUrl);
         if (updated != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
-        draft.setSystemPrompt(trimToNull(request.systemPrompt()));
-        draft.setWelcomeMessage(trimToNull(request.welcomeMessage()));
+        draft.setSystemPrompt(systemPrompt);
+        draft.setWelcomeMessage(welcomeMessage);
         draft.setModelConfigId(request.modelConfigId());
         if (request.modelConfigId() != null) {
             ModelConfigVO model = requireActiveModel(request.modelConfigId(), userId);
@@ -249,6 +267,11 @@ public class AgentServiceImpl implements AgentService {
         draft.setTopP(request.topP());
         draft.setMaxTokens(request.maxTokens());
         draft.setHistoryTurns(request.historyTurns());
+        draft.setToolCallLimit(request.toolCallLimit());
+        draft.setVisionConfigId(request.visionConfigId());
+        if (request.visionConfigId() != null) {
+            requireActiveVisionModel(request.visionConfigId(), userId);
+        }
         agentVersionMapper.updateById(draft);
         // 基础信息更新和草稿保存共用一次版本递增，避免前端在两个接口之间丢失 revision。
         // updateBasics 已递增 revision，因此这里不再调用 bumpRevision。
@@ -256,13 +279,7 @@ public class AgentServiceImpl implements AgentService {
         if (latest == null || !Long.toString(request.revision() + 1).equals(Long.toString(latest.getRevision()))) {
             throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
         }
-        AgentDraftVO latestDraft = new AgentDraftVO(
-                agentId.toString(), draft.getId().toString(), latest.getRevision().toString(),
-                draft.getSystemPrompt(), draft.getWelcomeMessage(),
-                draft.getModelConfigId() == null ? null : draft.getModelConfigId().toString(),
-                draft.getModelProvider(), draft.getModelName(), draft.getTemperature(), draft.getTopP(),
-                draft.getMaxTokens(), draft.getHistoryTurns());
-        return new AgentConfigurationVO(toDetail(latest), latestDraft);
+        return new AgentConfigurationVO(toDetail(latest), toDraftVO(latest, draft));
     }
 
     @Override
@@ -430,8 +447,8 @@ public class AgentServiceImpl implements AgentService {
                     version.getSystemPrompt(),
                     version.getModelConfigId() == null ? null : version.getModelConfigId().toString(),
                     version.getModelProvider(), version.getModelName(),
-                    version.getTemperature(), version.getTopP(), version.getMaxTokens(), version.getHistoryTurns(),
-                    workflows.join(), kbs.join(), plugins.join());
+                    version.getTemperature(), version.getTopP(), version.getMaxTokens(), version.getHistoryTurns(), version.getToolCallLimit(),
+                    workflows.join(), kbs.join(), plugins.join(), stringValue(version.getVisionConfigId()));
         } catch (RuntimeException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "查询 Agent 运行配置失败");
         }
@@ -477,6 +494,9 @@ public class AgentServiceImpl implements AgentService {
         ModelConfigVO model = requireActiveModel(draft.getModelConfigId(), userId);
         draft.setModelProvider(model.providerCode());
         draft.setModelName(model.modelName());
+        if (draft.getVisionConfigId() != null) {
+            requireActiveVisionModel(draft.getVisionConfigId(), userId);
+        }
         int versionNo = agentVersionMapper.maxVersionNo(agentId) + 1;
         LocalDateTime publishedAt = LocalDateTime.now(CN);
         AgentVersionEntity published = new AgentVersionEntity();
@@ -487,6 +507,8 @@ public class AgentServiceImpl implements AgentService {
         published.setTopP(draft.getTopP());
         published.setMaxTokens(draft.getMaxTokens());
         published.setHistoryTurns(draft.getHistoryTurns());
+        published.setToolCallLimit(draft.getToolCallLimit());
+        published.setVisionConfigId(draft.getVisionConfigId());
         published.setCreatedBy(userId); published.setPublishedAt(publishedAt); agentVersionMapper.insert(published);
         Map<String, Object> config = new LinkedHashMap<>();
         config.put("systemPrompt", published.getSystemPrompt());
@@ -498,6 +520,8 @@ public class AgentServiceImpl implements AgentService {
         config.put("topP", published.getTopP());
         config.put("maxTokens", published.getMaxTokens());
         config.put("historyTurns", published.getHistoryTurns());
+        config.put("toolCallLimit", published.getToolCallLimit());
+        config.put("visionConfigId", published.getVisionConfigId());
         AgentConfigSnapshotEntity snapshot = new AgentConfigSnapshotEntity();
         snapshot.setAgentId(agentId);
         snapshot.setAgentVersionId(published.getId());
@@ -505,7 +529,8 @@ public class AgentServiceImpl implements AgentService {
         snapshot.setConfigHash(sha256(config.toString()));
         snapshotMapper.insert(snapshot);
         if (agentMapper.publish(userId, agentId, published.getId(), request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
-        return new PublishAgentVO(agentId.toString(), published.getId().toString(), versionNo, "PUBLISHED", cn(publishedAt));
+        return new PublishAgentVO(agentId.toString(), published.getId().toString(), versionNo,
+                "PUBLISHED", cn(publishedAt), Long.toString(request.revision() + 1));
     }
 
 /** DB 是无时区 TIMESTAMP，统一按东八区解释（中国无夏令时） */
@@ -535,6 +560,54 @@ public class AgentServiceImpl implements AgentService {
             throw new BusinessException(ErrorCode.MODEL_STATUS_ILLEGAL);
         }
         return model;
+    }
+
+    private boolean sameConfiguration(AgentEntity agent, AgentVersionEntity draft,
+                                      SaveAgentConfigurationRequestDTO request,
+                                      String name, String description, String avatarUrl,
+                                      String systemPrompt, String welcomeMessage) {
+        return Objects.equals(agent.getName(), name)
+                && Objects.equals(agent.getDescription(), description)
+                && Objects.equals(agent.getAvatarUrl(), avatarUrl)
+                && Objects.equals(draft.getSystemPrompt(), systemPrompt)
+                && Objects.equals(draft.getWelcomeMessage(), welcomeMessage)
+                && Objects.equals(draft.getModelConfigId(), request.modelConfigId())
+                && Objects.equals(draft.getVisionConfigId(), request.visionConfigId())
+                && sameDecimalOrDefault(draft.getTemperature(), request.temperature(), new java.math.BigDecimal("0.7"))
+                && sameDecimalOrDefault(draft.getTopP(), request.topP(), java.math.BigDecimal.ONE)
+                && sameIntegerOrDefault(draft.getMaxTokens(), request.maxTokens(), 1024)
+                && sameIntegerOrDefault(draft.getHistoryTurns(), request.historyTurns(), 10)
+                && sameIntegerOrDefault(draft.getToolCallLimit(), request.toolCallLimit(), 3);
+    }
+
+    private boolean sameDecimalOrDefault(java.math.BigDecimal current,
+                                         java.math.BigDecimal requested,
+                                         java.math.BigDecimal defaultValue) {
+        java.math.BigDecimal effectiveCurrent = current == null ? defaultValue : current;
+        java.math.BigDecimal effectiveRequested = requested == null ? defaultValue : requested;
+        return effectiveCurrent.compareTo(effectiveRequested) == 0;
+    }
+
+    private boolean sameIntegerOrDefault(Integer current, Integer requested, int defaultValue) {
+        return Objects.equals(current == null ? defaultValue : current,
+                requested == null ? defaultValue : requested);
+    }
+
+    private AgentDraftVO toDraftVO(AgentEntity agent, AgentVersionEntity draft) {
+        return new AgentDraftVO(
+                stringValue(agent.getId()), stringValue(draft.getId()), stringValue(agent.getRevision()),
+                draft.getSystemPrompt(), draft.getWelcomeMessage(),
+                stringValue(draft.getModelConfigId()), draft.getModelProvider(), draft.getModelName(),
+                draft.getTemperature(), draft.getTopP(), draft.getMaxTokens(), draft.getHistoryTurns(),
+                draft.getToolCallLimit(), stringValue(draft.getVisionConfigId()));
+    }
+
+    private void requireActiveVisionModel(Long visionConfigId, Long viewerId) {
+        ModelConfigVO model = requireActiveModel(visionConfigId, viewerId);
+        if (!"vision".equalsIgnoreCase(model.modelType())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "所选模型不是视觉理解类型，请重新选择");
+        }
     }
 
     @Override
