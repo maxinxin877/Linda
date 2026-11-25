@@ -2,6 +2,8 @@ package com.minicoze.server.workflow.service.engine;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.common.support.JsonTruncator;
@@ -10,11 +12,13 @@ import com.minicoze.server.workflow.entity.WorkflowRunNodeEntity;
 import com.minicoze.server.workflow.mapper.WorkflowRunNodeMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -60,7 +64,14 @@ public class WorkflowEngine {
 
     private static final String TYPE_CONDITION = "condition";
     private static final String TYPE_LLM = "llm";
+    private static final String TYPE_LOOP = "loop";
+    private static final String TYPE_START = "start";
+    private static final String TYPE_HTTP = "http";
     private static final String STATUS_SKIPPED = "skipped";
+
+    /** 循环默认轮数上限；用户可在节点里调小，调大也越不过硬上限 */
+    private static final int DEFAULT_MAX_ITERATIONS = 20;
+    private static final int HARD_MAX_ITERATIONS = 100;
 
     private final NodeExecutorFactory executorFactory;
     private final ObjectMapper objectMapper;
@@ -90,22 +101,44 @@ public class WorkflowEngine {
      */
     private final int maxModelCalls;
 
+    /**
+     * 单次运行允许发起的 HTTP 请求次数上限。
+     *
+     * <p>为什么需要：HTTP 节点能打任意公网地址，循环体里放一个 HTTP 节点就是
+     * 「一次运行打 N 次外部接口」。没有上限时，画布上一个 20 轮的循环就能把对方打成 DDoS，
+     * 而调用记录里只会看到一次「成功的运行」。
+     */
+    private final int maxHttpCalls;
+
+    /**
+     * 测试用构造器：HTTP 额度固定 10。生产装配走下面带 {@code @Autowired} 的那个。
+     */
+    public WorkflowEngine(NodeExecutorFactory executorFactory, ObjectMapper objectMapper,
+                          WorkflowRunNodeMapper nodeMapper, long runTimeoutMs, int maxModelCalls) {
+        this(executorFactory, objectMapper, nodeMapper, runTimeoutMs, maxModelCalls, 10);
+    }
+
+    @Autowired
     public WorkflowEngine(NodeExecutorFactory executorFactory, ObjectMapper objectMapper,
                           WorkflowRunNodeMapper nodeMapper,
                           @Value("${minicoze.workflow.run-timeout-ms:120000}") long runTimeoutMs,
-                          @Value("${minicoze.workflow.max-model-calls:10}") int maxModelCalls) {
+                          @Value("${minicoze.workflow.max-model-calls:10}") int maxModelCalls,
+                          @Value("${minicoze.workflow.max-http-calls:10}") int maxHttpCalls) {
         this.executorFactory = executorFactory;
         this.objectMapper = objectMapper;
         this.nodeMapper = nodeMapper;
         this.runTimeoutMs = runTimeoutMs;
         this.maxModelCalls = maxModelCalls;
+        this.maxHttpCalls = maxHttpCalls;
     }
 
     public JsonNode runWorkflow(CanvasGraphDTO graph, JsonNode initialInput, String traceId, Long runId, String agentId) {
         // 图级校验只做一次：单起点 + 无环。分支裁剪后的子图不再适用「单起点」规则，
         // 所以绝不能把这两条塞进下面的循环里。
-        DagParser.assertSingleStart(graph);
-        DagParser.getExecutionOrder(graph);
+        // 循环体节点按约定不接主流程连线，入度恒为 0，必须排除在「起点」之外。
+        Set<String> loopBodyNodeIds = loopBodyNodeIds(graph);
+        DagParser.assertSingleStart(graph, loopBodyNodeIds);
+        DagParser.getExecutionOrder(graph, Set.of());
 
         Map<String, String> context = new HashMap<>();
         Set<String> executed = new LinkedHashSet<>();
@@ -113,13 +146,11 @@ public class WorkflowEngine {
 
         String currentInput = initialInput != null ? initialInput.toString() : "{}";
 
-        // 闸门起点：整条链路共用这一个截止时刻，不随分支/重试重置。
-        long startedAtMs = System.currentTimeMillis();
-        long deadlineMs = startedAtMs + runTimeoutMs;
-        int modelCallsUsed = 0;
+        // 闸门：整条运行共用一个预算，循环体内的节点也在这份预算里扣
+        RunBudget budget = new RunBudget(runTimeoutMs, maxModelCalls, maxHttpCalls);
 
         while (true) {
-            assertNotTimedOut(startedAtMs, deadlineMs, executed);
+            budget.assertNotTimedOut(executed);
             // ⚠️ 性能隐患（已知，暂不改）：每执行一个节点就把整张图的入度表、邻接表
             // 重建一遍再跑一次 Kahn 拓扑排序。单次排序是 O(V+E)，循环 V 次后总开销
             // O(V·(V+E))；V=100、E=200 时约 3 万次操作，当前规模无感。
@@ -132,7 +163,7 @@ public class WorkflowEngine {
 
             String nextNodeId = null;
             for (String id : order) {
-                if (!executed.contains(id)) {
+                if (!executed.contains(id) && !loopBodyNodeIds.contains(id)) {
                     nextNodeId = id;
                     break;
                 }
@@ -142,14 +173,15 @@ public class WorkflowEngine {
             }
 
             CanvasGraphDTO.Node currentNode = findNodeById(graph, nextNodeId);
-            NodeExecutor executor = executorFactory.getExecutor(currentNode.getType());
+            // 循环没有独立执行器：它要驱动「循环体节点」反复执行，只有引擎知道拓扑与预算，
+            // 所以这里刻意不查 executorFactory，走到下面的 executeLoop
+            boolean isLoop = TYPE_LOOP.equals(currentNode.getType());
+            NodeExecutor executor = isLoop ? null : executorFactory.getExecutor(currentNode.getType());
 
-            // 模型调用额度检查放在「落 running 行之前」：被拦下的节点不应该在
+            // 模型调用与 HTTP 请求的额度检查放在「落 running 行之前」：被拦下的节点不应该在
             // 运行记录里留下一条只有开始时间、没有结束时间的假记录。
-            if (TYPE_LLM.equals(currentNode.getType()) && modelCallsUsed >= maxModelCalls) {
-                throw new BusinessException(ErrorCode.PARAM_INVALID,
-                        "模型调用次数超过上限 (" + modelCallsUsed + "/" + maxModelCalls + ")，已中断执行");
-            }
+            budget.assertModelCallQuota(currentNode.getType());
+            budget.assertHttpCallQuota(currentNode.getType());
 
             log.info("工作流节点开始执行 nodeId={} nodeType={} traceId={}", nextNodeId, currentNode.getType(), traceId);
 
@@ -175,7 +207,10 @@ public class WorkflowEngine {
                     currentNode.setData(objectMapper.readTree(resolvedDataStr));
                 }
 
-                String output = executor.execute(currentNode, currentInput, traceId, agentId);
+                String output = isLoop
+                        ? executeLoop(graph, currentNode, nextNodeId, context, currentInput, traceId, agentId,
+                                runId, budget, executed)
+                        : executor.execute(currentNode, currentInput, traceId, agentId);
 
                 // 只截落库的那份；下游 currentInput 与 context 用的仍是完整 output，
                 // 截断不能影响执行语义
@@ -189,7 +224,10 @@ public class WorkflowEngine {
                 executed.add(nextNodeId);
 
                 if (TYPE_LLM.equals(currentNode.getType())) {
-                    modelCallsUsed += modelCallsOf(output);
+                    budget.recordModelCalls(modelCallsOf(output));
+                }
+                if (TYPE_HTTP.equals(currentNode.getType())) {
+                    budget.recordHttpCall();
                 }
 
                 if (TYPE_CONDITION.equals(currentNode.getType())) {
@@ -274,23 +312,329 @@ public class WorkflowEngine {
         return visited;
     }
 
-    /**
-     * 总超时闸门：在「取下一个节点之前」检查，超了就中断整轮运行。
-     *
-     * <p>抛业务异常（40000）而不是系统异常：超时是用户配置或图设计导致的预期结果，
-     * 前端需要拿到可读原因（已跑多久、上限多少），而不是「服务内部错误」。
-     * 已执行节点的数据保留在 run_node 里，前端仍能看到跑到哪一步。
-     */
-    private void assertNotTimedOut(long startedAtMs, long deadlineMs, Set<String> executed) {
-        long now = System.currentTimeMillis();
-        if (now <= deadlineMs) {
-            return;
+    /** 收集所有循环节点声明的循环体节点 id（它们只能由循环驱动） */
+    private Set<String> loopBodyNodeIds(CanvasGraphDTO graph) {
+        Set<String> ids = new LinkedHashSet<>();
+        if (graph.getNodes() == null) {
+            return ids;
         }
-        long costMs = now - startedAtMs;
-        log.warn("工作流执行超时中断 costMs={} limitMs={} executed={}", costMs, runTimeoutMs, executed);
-        throw new BusinessException(ErrorCode.PARAM_INVALID,
-                "工作流执行超时（已运行 " + costMs + "ms，上限 " + runTimeoutMs + "ms），已中断；"
-                        + "已完成节点: " + executed);
+        for (CanvasGraphDTO.Node node : graph.getNodes()) {
+            if (!TYPE_LOOP.equals(node.getType()) || node.getData() == null) {
+                continue;
+            }
+            String bodyNodeId = node.getData().path("bodyNode").asText("");
+            if (!bodyNodeId.isBlank()) {
+                ids.add(bodyNodeId);
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * 循环节点：把「循环体节点」按 items/count 反复执行，然后输出汇总。
+     *
+     * <p>为什么由引擎驱动而不是做成一个 {@link NodeExecutor}：循环要反复调用别的节点，
+     * 要跨轮共享同一份超时/模型调用预算，还要把每轮写成一条带 iteration 的运行记录。
+     * 这三件事执行器都拿不到（接口只有 node + input + traceId + agentId）。
+     *
+     * <p>每轮循环体都有独立的执行记录行（同一个 nodeId、不同 iteration），
+     * 否则「跑到第 3 轮挂了」在流水里根本看不出来。
+     */
+    private String executeLoop(CanvasGraphDTO graph, CanvasGraphDTO.Node loopNode, String loopNodeId,
+                               Map<String, String> context, String input, String traceId, String agentId,
+                               Long runId, RunBudget budget, Set<String> executed) throws Exception {
+        JsonNode data = loopNode.getData() == null ? objectMapper.createObjectNode() : loopNode.getData();
+
+        String bodyNodeId = data.path("bodyNode").asText("");
+        if (bodyNodeId.isBlank()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "循环节点 [" + loopNodeId + "] 未指定循环体节点（bodyNode）");
+        }
+        CanvasGraphDTO.Node bodyNode = findNodeById(graph, bodyNodeId);
+        String bodyType = bodyNode.getType();
+        if (TYPE_CONDITION.equals(bodyType) || TYPE_LOOP.equals(bodyType) || TYPE_START.equals(bodyType)) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "循环节点 [" + loopNodeId + "] 的循环体不能是 " + bodyType + " 节点");
+        }
+        NodeExecutor bodyExecutor = executorFactory.getExecutor(bodyType);
+
+        String itemVar = data.path("itemVar").asText("item");
+        if (itemVar.isBlank()) {
+            itemVar = "item";
+        }
+        int maxIterations = data.path("maxIterations").asInt(DEFAULT_MAX_ITERATIONS);
+        if (maxIterations <= 0) {
+            maxIterations = DEFAULT_MAX_ITERATIONS;
+        }
+        if (maxIterations > HARD_MAX_ITERATIONS) {
+            maxIterations = HARD_MAX_ITERATIONS;
+        }
+        // continue：某轮失败只记失败、继续下一轮；fail（默认）：立刻中断整条运行
+        boolean continueOnError = "continue".equalsIgnoreCase(data.path("onItemError").asText("fail"));
+
+        LoopItems plan = resolveLoopItems(data, loopNodeId, maxIterations);
+
+        // 循环体的 data 是模板：每轮都要从这份原始模板重新解析，
+        // 不能拿上一轮替换过的结果当模板（否则第二轮会把第一轮的值当变量名再解析一次）
+        JsonNode rawBodyData = bodyNode.getData() == null ? null : bodyNode.getData().deepCopy();
+
+        List<String> outputs = new ArrayList<>(plan.items().size());
+        int failed = 0;
+        try {
+            for (int i = 0; i < plan.items().size(); i++) {
+                // 跨轮也要检查超时：单轮很快、轮数很多时，整轮超时只能在这里兑现
+                budget.assertNotTimedOut(executed);
+                budget.assertModelCallQuota(bodyType);
+                budget.assertHttpCallQuota(bodyType);
+
+                ObjectNode iterContext = buildIterationContext(loopNodeId, itemVar, plan.items().get(i), i);
+                String iterContextJson = iterContext.toString();
+
+                if (rawBodyData != null) {
+                    String resolved = VariableResolver.resolve(rawBodyData.toString(),
+                            withLoopContext(context, loopNodeId, itemVar, iterContextJson));
+                    bodyNode.setData(objectMapper.readTree(resolved));
+                }
+
+                WorkflowRunNodeEntity row = new WorkflowRunNodeEntity();
+                row.setRunId(runId);
+                row.setNodeId(bodyNodeId);
+                row.setNodeType(bodyType);
+                row.setIteration(i + 1);
+                row.setInput(JsonTruncator.truncate(iterContext));
+                row.setStatus("running");
+                row.setStartedAt(LocalDateTime.now());
+                nodeMapper.insert(row);
+
+                long startTime = System.currentTimeMillis();
+                try {
+                    String out = bodyExecutor.execute(bodyNode, iterContextJson, traceId, agentId);
+                    row.setOutput(JsonTruncator.truncate(objectMapper.valueToTree(out)));
+                    row.setStatus("success");
+                    row.setDurationMs((int) (System.currentTimeMillis() - startTime));
+                    row.setEndedAt(LocalDateTime.now());
+                    nodeMapper.updateById(row);
+                    if (TYPE_LLM.equals(bodyType)) {
+                        budget.recordModelCalls(modelCallsOf(out));
+                    }
+                    if (TYPE_HTTP.equals(bodyType)) {
+                        budget.recordHttpCall();
+                    }
+                    outputs.add(out);
+                } catch (BusinessException e) {
+                    markNodeFailed(row, startTime, traceId, e);
+                    failed++;
+                    if (!continueOnError) {
+                        throw e;
+                    }
+                } catch (Exception e) {
+                    markNodeFailed(row, startTime, traceId, e);
+                    failed++;
+                    if (!continueOnError) {
+                        throw new BusinessException(ErrorCode.INTERNAL_ERROR,
+                                "循环体节点执行失败 [" + bodyNodeId + "] 第 " + (i + 1) + " 轮: " + e.getMessage());
+                    }
+                }
+            }
+        } finally {
+            // 循环体已被本节点消化掉，不能让主流程再单独跑一次
+            executed.add(bodyNodeId);
+            if (rawBodyData != null) {
+                bodyNode.setData(rawBodyData);
+            }
+        }
+
+        ObjectNode result = objectMapper.createObjectNode();
+        ArrayNode itemsNode = result.putArray("items");
+        for (String out : outputs) {
+            itemsNode.add(toJsonOrText(out));
+        }
+        result.put("count", plan.items().size());
+        result.put("failed", failed);
+        result.put("truncated", plan.truncated());
+        return result.toString();
+    }
+
+    /**
+     * 解析循环要跑几轮、每轮拿什么数据。
+     *
+     * <p>array 模式的 items 是变量引用，引擎已经把 {@code {{n1.list}}} 替换成数组文本，
+     * 所以这里可能拿到「数组」也可能拿到「装着 JSON 数组的字符串」，两种都要认。
+     * 超过上限不报错而是截断并标记 truncated：「只跑前 20 条」是更常见的诉求，
+     * 直接失败会让人以为配置错了。
+     */
+    private LoopItems resolveLoopItems(JsonNode data, String loopNodeId, int maxIterations) {
+        String mode = data.path("mode").asText("array");
+        if ("count".equalsIgnoreCase(mode)) {
+            int count = data.path("count").asInt(0);
+            if (count <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "循环节点 [" + loopNodeId + "] 的循环次数必须大于 0（当前 " + count + "）");
+            }
+            int actual = Math.min(count, maxIterations);
+            List<JsonNode> items = new ArrayList<>(actual);
+            for (int i = 0; i < actual; i++) {
+                items.add(objectMapper.getNodeFactory().numberNode(i));
+            }
+            return new LoopItems(items, actual < count);
+        }
+
+        JsonNode raw = data.get("items");
+        JsonNode array = raw;
+        if (raw != null && raw.isTextual()) {
+            String text = raw.asText().trim();
+            try {
+                array = objectMapper.readTree(text);
+            } catch (Exception e) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "循环节点 [" + loopNodeId + "] 的 items 不是合法 JSON 数组: " + preview(text));
+            }
+        }
+        if (array == null || !array.isArray()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "循环节点 [" + loopNodeId + "] 的 items 必须是数组（当前值: "
+                            + (raw == null ? "空" : preview(raw.asText())) + "）");
+        }
+        List<JsonNode> items = new ArrayList<>(array.size());
+        array.forEach(items::add);
+        boolean truncated = items.size() > maxIterations;
+        if (truncated) {
+            items = new ArrayList<>(items.subList(0, maxIterations));
+        }
+        return new LoopItems(items, truncated);
+    }
+
+    /**
+     * 每轮给循环体提供的数据：item 本身 + 序号。
+     *
+     * <p>暴露三个名字而不是一个：{@code {{loop_1.name}}}（按节点 id，与其它节点引用一致）、
+     * {@code {{item.name}}}（itemVar 默认值）、{@code {{loop_1._index}}/{{loop_1._iteration}}}
+     * （0 起/1 起两套，前者给数组下标用，后者给人看）。
+     * item 不是对象时无法展开字段，统一放到 {@code value} 里。
+     */
+    private ObjectNode buildIterationContext(String loopNodeId, String itemVar, JsonNode item, int index) {
+        ObjectNode node = objectMapper.createObjectNode();
+        if (item != null && item.isObject()) {
+            node.setAll((ObjectNode) item);
+        } else {
+            node.set("value", item == null ? objectMapper.getNodeFactory().nullNode() : item);
+        }
+        node.put("_index", index);
+        node.put("_iteration", index + 1);
+        return node;
+    }
+
+    /** 循环上下文是每轮新增的两个 key，其余上下文（上游节点输出）保持不变 */
+    private Map<String, String> withLoopContext(Map<String, String> context, String loopNodeId,
+                                                String itemVar, String iterContextJson) {
+        Map<String, String> scoped = new HashMap<>(context);
+        scoped.put(loopNodeId, iterContextJson);
+        if (!itemVar.equals(loopNodeId)) {
+            scoped.put(itemVar, iterContextJson);
+        }
+        return scoped;
+    }
+
+    private JsonNode toJsonOrText(String value) {
+        if (value == null || value.isBlank()) {
+            return objectMapper.getNodeFactory().textNode("");
+        }
+        try {
+            return objectMapper.readTree(value);
+        } catch (Exception e) {
+            return objectMapper.getNodeFactory().textNode(value);
+        }
+    }
+
+    private String preview(String text) {
+        if (text == null) {
+            return "空";
+        }
+        return text.length() <= 80 ? text : text.substring(0, 80) + "…";
+    }
+
+    /** 循环计划：跑哪些 item、是否因为超过上限被截断 */
+    private record LoopItems(List<JsonNode> items, boolean truncated) {
+    }
+
+    /**
+     * 单次运行的预算：总时长截止时刻 + 已消耗的模型调用次数。
+     *
+     * <p>抽成对象是因为循环体也要扣同一份额度 —— 如果各自持有局部变量，
+     * 循环里跑 20 轮 LLM 就能绕过上限，熔断形同虚设。
+     */
+    private static final class RunBudget {
+
+        private final long runTimeoutMs;
+        private final int maxModelCalls;
+        private final int maxHttpCalls;
+        private final long startedAtMs;
+        private final long deadlineMs;
+        private int modelCallsUsed;
+        private int httpCallsUsed;
+
+        RunBudget(long runTimeoutMs, int maxModelCalls, int maxHttpCalls) {
+            this.runTimeoutMs = runTimeoutMs;
+            this.maxModelCalls = maxModelCalls;
+            this.maxHttpCalls = maxHttpCalls;
+            this.startedAtMs = System.currentTimeMillis();
+            this.deadlineMs = startedAtMs + runTimeoutMs;
+        }
+
+        /**
+         * 总超时闸门：在「取下一个节点之前」检查，超了就中断整轮运行。
+         *
+         * <p>抛业务异常（40000）而不是系统异常：超时是用户配置或图设计导致的预期结果，
+         * 前端需要拿到可读原因（已跑多久、上限多少），而不是「服务内部错误」。
+         * 已执行节点的数据保留在 run_node 里，前端仍能看到跑到哪一步。
+         */
+        void assertNotTimedOut(Set<String> executed) {
+            long now = System.currentTimeMillis();
+            if (now <= deadlineMs) {
+                return;
+            }
+            long costMs = now - startedAtMs;
+            log.warn("工作流执行超时中断 costMs={} limitMs={} executed={}", costMs, runTimeoutMs, executed);
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "工作流执行超时（已运行 " + costMs + "ms，上限 " + runTimeoutMs + "ms），已中断；"
+                            + "已完成节点: " + executed);
+        }
+
+        /**
+         * 模型调用额度：只在「下一个要执行的节点是 LLM」时拦，且拦在落 running 行之前。
+         *
+         * <p>循环体的每一轮也走这里，所以「20 轮 LLM」会按真实次数累计并被拦。
+         */
+        void assertModelCallQuota(String nodeType) {
+            if (!TYPE_LLM.equals(nodeType) || modelCallsUsed < maxModelCalls) {
+                return;
+            }
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "模型调用次数超过上限 (" + modelCallsUsed + "/" + maxModelCalls + ")，已中断执行");
+        }
+
+        void recordModelCalls(int calls) {
+            modelCallsUsed += calls;
+        }
+
+        /**
+         * HTTP 请求额度：只在「下一个要执行的节点是 HTTP」时拦。
+         *
+         * <p>与模型额度不同，这里按「节点次数」计而不是按响应内容计：HTTP 节点一次执行就是一次外部请求，
+         * 无论成功失败都算数（失败重试也是真实请求）。循环体里放 HTTP 节点时，
+         * 每轮都会扣一次，所以 20 轮 = 20 次请求会被拦在第 N 轮。
+         */
+        void assertHttpCallQuota(String nodeType) {
+            if (!TYPE_HTTP.equals(nodeType) || httpCallsUsed < maxHttpCalls) {
+                return;
+            }
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "HTTP 请求次数超过上限 (" + httpCallsUsed + "/" + maxHttpCalls + ")，已中断执行");
+        }
+
+        void recordHttpCall() {
+            httpCallsUsed++;
+        }
     }
 
     /**
@@ -317,7 +661,8 @@ public class WorkflowEngine {
         }
     }
 
-    private String parseBranch(String output) {        if (output == null || output.isBlank()) {
+    private String parseBranch(String output) {
+        if (output == null || output.isBlank()) {
             return null;
         }
         try {
