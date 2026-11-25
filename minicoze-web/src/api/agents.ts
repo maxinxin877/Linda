@@ -136,7 +136,7 @@ export interface ModelConfigPage {
 export const getModelConfigs = () =>
   http.get<ModelConfigPage>('/models', { params: { page: 1, pageSize: 100, onlyAvailable: true } });
 export const publishAgent = (id: string, revision: string) =>
-  http.post<{ agentId: string; versionId: string; versionNo: number; status: string }>(
+  http.post<{ agentId: string; versionId: string; versionNo: number; status: string; revision: string }>(
     `/agents/${id}/publish`,
     { revision }
   );

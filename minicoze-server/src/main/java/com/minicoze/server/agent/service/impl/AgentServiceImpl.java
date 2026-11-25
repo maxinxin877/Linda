@@ -529,7 +529,8 @@ public class AgentServiceImpl implements AgentService {
         snapshot.setConfigHash(sha256(config.toString()));
         snapshotMapper.insert(snapshot);
         if (agentMapper.publish(userId, agentId, published.getId(), request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
-        return new PublishAgentVO(agentId.toString(), published.getId().toString(), versionNo, "PUBLISHED", cn(publishedAt));
+        return new PublishAgentVO(agentId.toString(), published.getId().toString(), versionNo,
+                "PUBLISHED", cn(publishedAt), Long.toString(request.revision() + 1));
     }
 
 /** DB 是无时区 TIMESTAMP，统一按东八区解释（中国无夏令时） */
