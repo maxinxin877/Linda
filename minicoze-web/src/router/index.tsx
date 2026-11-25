@@ -125,7 +125,10 @@ const router = createBrowserRouter([
           { path: 'modal-config', element: withSuspense(<ModalConfigPage />) },
 
           { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
-          { path: 'knowledge/files', element: withSuspense(<FileListPage />) },
+          // 文件资源已拆成独立一级页面（与知识库平级）。保留旧地址重定向，
+          // 避免收藏夹/文档里的老链接 404。注意历史版本这里曾写成 /app/flies（拼错）。
+          { path: 'knowledge/files', element: <Navigate to="/app/files" replace /> },
+          { path: 'files', element: withSuspense(<FileListPage />) },
           { path: 'knowledge/test/:id', element: withSuspense(<KnowledgeTestPage />) },
           { path: 'knowledge/documents/:docId/chunks', element: withSuspense(<ChunkManagePage />) },
           { path: 'knowledge/:id', element: withSuspense(<KnowledgeDetailPage />) },
