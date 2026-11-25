@@ -68,7 +68,7 @@ public class ModelConfigController {
             @RequestParam(required = false) String status,
             @Parameter(description = "true 时只返回 active 模型")
             @RequestParam(required = false, defaultValue = "false") boolean onlyAvailable,
-            @Parameter(description = "chat / embedding / vision / video")
+            @Parameter(description = "chat / embedding / vision / video / rerank")
             @RequestParam(required = false) String modelType,
             @Parameter(description = "页码，默认 1")
             @RequestParam(required = false) Integer page,
