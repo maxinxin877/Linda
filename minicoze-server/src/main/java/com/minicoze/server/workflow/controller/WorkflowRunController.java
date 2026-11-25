@@ -1,6 +1,8 @@
 package com.minicoze.server.workflow.controller;
 
 import com.minicoze.server.common.Result;
+import com.minicoze.server.security.CurrentUserHolder;
+import com.minicoze.server.workflow.service.WorkflowRunQueryService;
 import com.minicoze.server.workflow.service.WorkflowService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -8,6 +10,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -21,15 +24,36 @@ import java.util.Map;
  *
  * <p>刻意不做 SSE：一期没有事件通道，加推送要动整条执行链路；1 秒轮询在 MVP 完全够用。
  */
-@Tag(name = "工作流-运行记录", description = "按 runId 查询运行快照，供前端轮询")
+@Tag(name = "工作流-运行记录", description = "运行记录列表与按 runId 查询快照")
 @RestController
 @RequestMapping("/workflow-runs")
 public class WorkflowRunController {
 
     private final WorkflowService workflowService;
+    private final WorkflowRunQueryService workflowRunQueryService;
 
-    public WorkflowRunController(WorkflowService workflowService) {
+    public WorkflowRunController(WorkflowService workflowService,
+            WorkflowRunQueryService workflowRunQueryService) {
         this.workflowService = workflowService;
+        this.workflowRunQueryService = workflowRunQueryService;
+    }
+
+    @Operation(summary = "运行记录分页列表",
+            description = "只返回当前用户名下工作流的运行。workflowId / status 为空表示不过滤；"
+                    + "status 只支持 running / success / failed。按开始时间倒序。"
+                    + "返回 {total, page, pageSize, list}，list 不含节点明细与 input/output。")
+    @GetMapping
+    public Result<Map<String, Object>> list(
+            @Parameter(description = "只看某个工作流的运行，雪花 id 字符串")
+            @RequestParam(required = false) String workflowId,
+            @Parameter(description = "按状态筛选：running / success / failed")
+            @RequestParam(required = false) String status,
+            @Parameter(description = "页码，从 1 开始")
+            @RequestParam(defaultValue = "1") int page,
+            @Parameter(description = "每页条数，1~100，默认 20")
+            @RequestParam(defaultValue = "20") int pageSize) {
+        return Result.success(workflowRunQueryService.listRuns(
+                CurrentUserHolder.requireUserId(), workflowId, status, page, pageSize));
     }
 
     @Operation(summary = "按运行 ID 查快照",
