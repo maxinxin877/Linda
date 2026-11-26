@@ -22,6 +22,7 @@ import com.minicoze.server.plugin.mapper.PluginToolMapper;
 import com.minicoze.server.plugin.service.PluginService;
 import com.minicoze.server.plugin.support.PluginArgsValidator;
 import com.minicoze.server.plugin.support.PluginInvokeRetrier;
+import com.minicoze.server.plugin.support.PluginRateLimiter;
 import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginToolVO;
 import com.minicoze.server.plugin.vo.PluginVO;
@@ -64,6 +65,9 @@ public class PluginServiceImpl implements PluginService {
     private final PluginInvocationMapper invocationMapper;
     private final AgentMapper agentMapper;
     private final ObjectMapper objectMapper;
+
+    /** 插件级限流：按 pluginId 计窗口内调用次数，超限抛 42900 */
+    private final PluginRateLimiter pluginRateLimiter;
     /** 非 final：单测需要注入可控的 RestTemplate 来模拟 Python 侧的各种返回。 */
     private RestTemplate restTemplate;
 
@@ -134,12 +138,13 @@ public class PluginServiceImpl implements PluginService {
 
     public PluginServiceImpl(PluginMapper pluginMapper, PluginToolMapper toolMapper,
                              PluginInvocationMapper invocationMapper, AgentMapper agentMapper,
-                             ObjectMapper objectMapper) {
+                             ObjectMapper objectMapper, PluginRateLimiter pluginRateLimiter) {
         this.pluginMapper = pluginMapper;
         this.toolMapper = toolMapper;
         this.invocationMapper = invocationMapper;
         this.agentMapper = agentMapper;
         this.objectMapper = objectMapper;
+        this.pluginRateLimiter = pluginRateLimiter;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(3000);
         // 读超时必须比 Python 侧最慢的工具更长，否则会「Java 先放弃、Python 还在跑」：
@@ -318,6 +323,11 @@ public class PluginServiceImpl implements PluginService {
         // 不校验就等于「谁都能拿别人的 Agent 身份写工具流水」，审计与配额统计全部失真。
         // 必须在 insert 流水之前校验，否则一条越权请求还会留下一条脏流水。
         assertAgentOwnedByCurrentUser(agentIdVal);
+
+        // 频率闸放在写流水之前：被限流拒掉的调用不该在流水里落一行 failed，
+        // 否则看板会把「保护性拒绝」当成工具故障，成功率被稀释、排障时误判。
+        // 同理也不占用窗口名额（拒绝本身不计入），恢复正常后不用再等一个窗口。
+        pluginRateLimiter.acquire(pluginIdVal, toolCode);
 
         long startTime = System.currentTimeMillis();
         // 重试次数由监听器累加：重试过的调用耗时天然偏高，不记次数就分不清

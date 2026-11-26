@@ -1,5 +1,6 @@
 package com.minicoze.server.plugin.service;
 
+import com.minicoze.server.plugin.support.PluginRateLimiter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -66,7 +67,7 @@ class PluginAuthorizationTest {
     @BeforeEach
     void setUp() {
         service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper, agentMapper,
-                new ObjectMapper());
+                new ObjectMapper(), new PluginRateLimiter(true, 60, 60000));
         // 默认无登录态：多数用例只关心「没有用户身份时不误伤」
         SecurityContextHolder.clearContext();
     }

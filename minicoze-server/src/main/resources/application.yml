@@ -298,6 +298,16 @@ minicoze:
     #    令牌要求：>= 32 字节随机串，注入 .env / K8s Secret，禁止入库、禁止硬编码。
     #    轮换期可同时配置 primary + previous，服务端暂不接受双值（待 B7 收敛）。
     token: ${AGENT_INTERNAL_TOKEN:}
+  # 插件调用（核心 F）。这些键此前只靠 @Value 默认值生效，写在这里是为了让
+  # 运维改配置时能看见；环境变量名与键名一一对应（Spring 宽松绑定）。
+  plugin:
+    # 传输层重试：只对「连不上/超时」这类瞬时失败重试，4xx 不重试
+    max-attempts: ${MINICOZE_PLUGIN_MAX_ATTEMPTS:2}
+    retry-backoff-ms: ${MINICOZE_PLUGIN_RETRY_BACKOFF_MS:300}
+    # 按插件计的滑动窗口限流（42900）。被拒绝的调用不计入窗口
+    rate-limit-enabled: ${MINICOZE_PLUGIN_RATE_LIMIT_ENABLED:true}
+    rate-limit-per-minute: ${MINICOZE_PLUGIN_RATE_LIMIT_PER_MINUTE:60}
+    rate-limit-window-ms: ${MINICOZE_PLUGIN_RATE_LIMIT_WINDOW_MS:60000}
   # 本地开发临时通道：核心 A（agent/agent_version 表）与基础 D（model_config 表）
   # 都还没落地时，模型连接信息无处可取。开了这个开关，DevLlmConfig 会用下面的
   # 配置项直接顶替两个 Provider，让对话链路能先跑起来。

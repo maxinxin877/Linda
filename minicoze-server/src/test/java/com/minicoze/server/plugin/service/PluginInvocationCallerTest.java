@@ -1,5 +1,6 @@
 package com.minicoze.server.plugin.service;
 
+import com.minicoze.server.plugin.support.PluginRateLimiter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -69,7 +70,7 @@ class PluginInvocationCallerTest {
     @BeforeEach
     void setUp() throws Exception {
         service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper, agentMapper,
-                objectMapper);
+                objectMapper, new PluginRateLimiter(true, 60, 60000));
         // 单测不走 Spring 注入，@Value 字段是 0（等于不重试），这里按生产默认值补上
         setField("pluginMaxAttempts", 2);
         setField("pluginRetryBackoffMs", 1L);

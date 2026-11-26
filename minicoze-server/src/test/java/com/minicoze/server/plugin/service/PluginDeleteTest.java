@@ -1,5 +1,6 @@
 package com.minicoze.server.plugin.service;
 
+import com.minicoze.server.plugin.support.PluginRateLimiter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -89,7 +90,7 @@ class PluginDeleteTest {
     @BeforeEach
     void setUp() {
         service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper, agentMapper,
-                new ObjectMapper());
+                new ObjectMapper(), new PluginRateLimiter(true, 60, 60000));
     }
 
     private PluginEntity plugin(long id, String code, String type, String status, LocalDateTime deletedAt) {
