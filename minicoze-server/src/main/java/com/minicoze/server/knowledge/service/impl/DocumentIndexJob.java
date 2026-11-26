@@ -111,10 +111,19 @@ public class DocumentIndexJob {
             //    parse_config 为 null（存量库）时 fromMap 返回 null = 全关，行为与上线前一致。
             ParseConfig parseConfig = ParseConfig.fromMap(doc.getParseConfig());
             ParsedDocument parsed = parserRegistry.parse(bytes, doc.getFileType(), parseConfig);
-            // 清洗在 parse 之后、chunk 之前：清洗只删块，不改块类型与页码，
-            // 所以切片溯源（页码）不受影响。
-            ParsedDocument effective = parsed.withBlocks(cleaner.clean(parsed.blocks(), parseConfig));
-            updateParsedStats(docId, parsed, (long) effective.toPlainText().length());
+            // 清洗在 parse 之后、chunk 之前：清洗只删块/改文本，不改块页码，
+            // 所以切片溯源（页码）不受影响。统计写入 warnings，便于解释「内容为什么少了」。
+            DocumentCleaner.CleanResult cleaned = cleaner.cleanWithStats(parsed.blocks(), parseConfig);
+            List<String> warnings = new ArrayList<>(parsed.warnings());
+            String cleanSummary = cleanSummary(cleaned);
+            if (!cleanSummary.isEmpty()) {
+                warnings.add(cleanSummary);
+            }
+            ParsedDocument effective = parsed.withBlocks(cleaned.blocks());
+            ParsedDocument parsedWithWarnings = new ParsedDocument(
+                    parsed.fileType(), parsed.pageCount(), cleaned.blocks(),
+                    parsed.strategy(), parsed.parseMs(), warnings);
+            updateParsedStats(docId, parsedWithWarnings, (long) effective.toPlainText().length());
 
             stage = "CHUNKING";
             // 状态推进失败 = 文档已被软删：本次运行到此为止，不再往下写切片
@@ -306,6 +315,27 @@ public class DocumentIndexJob {
     private boolean isStatus(Long docId, String expected) {
         KnowledgeDocumentEntity doc = documentMapper.selectById(docId);
         return doc != null && doc.getDeletedAt() == null && expected.equals(doc.getStatus());
+    }
+
+    /**
+     * 清洗统计转成一条 warning：让用户能解释「内容为什么比原文少」。
+     * 没有任何删除/改动时返回空串，避免给干净文档塞噪声。
+     */
+    private static String cleanSummary(DocumentCleaner.CleanResult cleaned) {
+        List<String> parts = new ArrayList<>();
+        if (cleaned.normalizedBlocks() > 0) {
+            parts.add("规范化 " + cleaned.normalizedBlocks() + " 块");
+        }
+        if (cleaned.removedPageNumbers() > 0) {
+            parts.add("去页码 " + cleaned.removedPageNumbers() + " 行");
+        }
+        if (cleaned.removedDuplicates() > 0) {
+            parts.add("去重复块 " + cleaned.removedDuplicates() + " 个");
+        }
+        if (cleaned.removedHeaders() > 0) {
+            parts.add("去页眉页脚 " + cleaned.removedHeaders() + " 行");
+        }
+        return parts.isEmpty() ? "" : "清洗：" + String.join("，", parts);
     }
 
     private void updateParsedStats(Long docId, ParsedDocument parsed, long parsedChars) {

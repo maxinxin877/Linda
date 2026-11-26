@@ -232,6 +232,11 @@ minicoze:
       # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，
       # 生产必须 false —— 打开等于允许 SSRF 打内网与云元数据地址
       allow-private-addresses: ${KNOWLEDGE_FILE_FETCH_ALLOW_PRIVATE_ADDRESSES:false}
+    # 内容清洗的全局默认（库级开关仍按 parse_config 快照）
+    clean:
+      # 文本规范化：NBSP/全角空格归一、零宽/软连字符剔除、空白压缩。
+      # 纯噪声清理，不改语义；关闭后与改造前完全一致（用于回退对比）。
+      normalize-text: ${KNOWLEDGE_CLEAN_NORMALIZE_TEXT:true}
     # PDF 解析策略：探测 → 按复杂度路由。缺省 fast+standard；云端 OCR/VLM 由库级开关决定是否真正调用。
     # 打开 standard 会调用 minicoze-ai 的表格子服务；OCR/VLM 还需要 ACK 凭据与库级许可。
     pdf:
