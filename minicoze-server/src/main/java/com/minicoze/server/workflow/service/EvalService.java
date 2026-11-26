@@ -6,6 +6,7 @@ import com.minicoze.server.workflow.dto.CreatePluginEvalDatasetRequestDTO;
 import com.minicoze.server.workflow.dto.ImportEvalCasesRequestDTO;
 import com.minicoze.server.workflow.vo.EvalCaseResultVO;
 import com.minicoze.server.workflow.vo.EvalCaseVO;
+import com.minicoze.server.workflow.vo.EvalCompareVO;
 import com.minicoze.server.workflow.vo.EvalDatasetVO;
 import com.minicoze.server.workflow.vo.EvalRunVO;
 import java.util.List;
@@ -46,6 +47,16 @@ public interface EvalService {
     EvalRunVO getRun(String evalRunId);
 
     List<EvalCaseResultVO> listResults(String evalRunId);
+
+    /**
+     * 对比同一评测集的两批次。
+     *
+     * 只允许同一数据集内的两次批次互比：跨集的用例集合不同，比出来的差异没有含义。
+     *
+     * @param baseRunId   基准批次（旧）
+     * @param targetRunId 目标批次（新）
+     */
+    EvalCompareVO compareRuns(String baseRunId, String targetRunId);
 
     /**
      * 创建插件评测数据集：目标是「某个插件的某个工具」。

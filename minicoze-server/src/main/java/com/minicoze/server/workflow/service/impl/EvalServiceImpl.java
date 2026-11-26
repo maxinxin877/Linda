@@ -27,6 +27,7 @@ import com.minicoze.server.workflow.service.WorkflowService;
 import com.minicoze.server.workflow.service.eval.EvalScorer;
 import com.minicoze.server.workflow.vo.EvalCaseResultVO;
 import com.minicoze.server.workflow.vo.EvalCaseVO;
+import com.minicoze.server.workflow.vo.EvalCompareVO;
 import com.minicoze.server.workflow.vo.EvalDatasetVO;
 import com.minicoze.server.workflow.vo.EvalRunVO;
 import java.time.LocalDateTime;
@@ -376,7 +377,158 @@ public class EvalServiceImpl implements EvalService {
         return result;
     }
 
+    @Override
+    public EvalCompareVO compareRuns(String baseRunId, String targetRunId) {
+        EvalRunEntity base = loadRun(baseRunId);
+        EvalRunEntity target = loadRun(targetRunId);
+        // 同一个数据集才可比：换数据集等于换了整套用例，差异会全是「只在一边存在」
+        if (!java.util.Objects.equals(base.getDatasetId(), target.getDatasetId())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "两次批次不属于同一个评测集，无法对比（base datasetId=" + base.getDatasetId()
+                            + "，target datasetId=" + target.getDatasetId() + "）");
+        }
+        if (java.util.Objects.equals(base.getId(), target.getId())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "同一个批次不能和自己对比");
+        }
+        requireDataset(String.valueOf(base.getDatasetId()));
+
+        Map<Long, EvalCaseResultEntity> baseRows = indexByCaseId(base.getId());
+        Map<Long, EvalCaseResultEntity> targetRows = indexByCaseId(target.getId());
+        List<EvalCompareVO.CaseDiff> diffs = new ArrayList<>();
+        int regressed = 0;
+        int fixed = 0;
+        for (Map.Entry<Long, EvalCaseResultEntity> entry : baseRows.entrySet()) {
+            EvalCaseResultEntity baseRow = entry.getValue();
+            EvalCaseResultEntity targetRow = targetRows.get(entry.getKey());
+            EvalCompareVO.CaseDiff diff = toDiff(baseRow, targetRow);
+            if ("regressed".equals(diff.change())) {
+                regressed++;
+            } else if ("fixed".equals(diff.change())) {
+                fixed++;
+            }
+            diffs.add(diff);
+        }
+        for (Map.Entry<Long, EvalCaseResultEntity> entry : targetRows.entrySet()) {
+            if (!baseRows.containsKey(entry.getKey())) {
+                diffs.add(toDiff(null, entry.getValue()));
+            }
+        }
+
+        EvalCompareVO.Delta delta = new EvalCompareVO.Delta(
+                intOf(target.getPassed()) - intOf(base.getPassed()),
+                intOf(target.getFailed()) - intOf(base.getFailed()),
+                intOf(target.getSkipped()) - intOf(base.getSkipped()),
+                round(passRateOf(target) - passRateOf(base)),
+                longOf(target.getTotalTokens()) - longOf(base.getTotalTokens()));
+        return new EvalCompareVO(toBrief(base), toBrief(target), delta, diffs, regressed, fixed);
+    }
+
     // ==================== 内部 ====================
+
+    private EvalRunEntity loadRun(String evalRunId) {
+        EvalRunEntity run = runMapper.selectById(parseId(evalRunId, "evalRunId"));
+        if (run == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "评测批次不存在: " + evalRunId);
+        }
+        return run;
+    }
+
+    /**
+     * 按 caseId 建索引。
+     *
+     * 用 LinkedHashMap 是为了让返回顺序稳定（按插入的 id 升序），
+     * 否则前端每次刷新顺序可能变化，看回归列表时很乱。
+     */
+    private Map<Long, EvalCaseResultEntity> indexByCaseId(Long evalRunId) {
+        List<EvalCaseResultEntity> rows = resultMapper.selectList(new LambdaQueryWrapper<EvalCaseResultEntity>()
+                .eq(EvalCaseResultEntity::getEvalRunId, evalRunId)
+                .orderByAsc(EvalCaseResultEntity::getId));
+        Map<Long, EvalCaseResultEntity> index = new java.util.LinkedHashMap<>();
+        for (EvalCaseResultEntity row : rows) {
+            index.put(row.getCaseId(), row);
+        }
+        return index;
+    }
+
+    private EvalCompareVO.CaseDiff toDiff(EvalCaseResultEntity baseRow, EvalCaseResultEntity targetRow) {
+        if (baseRow == null) {
+            return new EvalCompareVO.CaseDiff(
+                    String.valueOf(targetRow.getCaseId()), targetRow.getCaseName(), "onlyInTarget",
+                    null, targetRow.getStatus(), null, Boolean.TRUE.equals(targetRow.getPassed()),
+                    null, targetRow.getDurationMs(), null, targetRow.getTotalTokens(),
+                    null, targetRow.getErrorMessage());
+        }
+        if (targetRow == null) {
+            return new EvalCompareVO.CaseDiff(
+                    String.valueOf(baseRow.getCaseId()), baseRow.getCaseName(), "onlyInBase",
+                    baseRow.getStatus(), null, Boolean.TRUE.equals(baseRow.getPassed()), null,
+                    baseRow.getDurationMs(), null, baseRow.getTotalTokens(), null,
+                    baseRow.getErrorMessage(), null);
+        }
+        return new EvalCompareVO.CaseDiff(
+                String.valueOf(baseRow.getCaseId()),
+                targetRow.getCaseName() == null ? baseRow.getCaseName() : targetRow.getCaseName(),
+                changeOf(baseRow, targetRow),
+                baseRow.getStatus(), targetRow.getStatus(),
+                Boolean.TRUE.equals(baseRow.getPassed()), Boolean.TRUE.equals(targetRow.getPassed()),
+                baseRow.getDurationMs(), targetRow.getDurationMs(),
+                baseRow.getTotalTokens(), targetRow.getTotalTokens(),
+                baseRow.getErrorMessage(), targetRow.getErrorMessage());
+    }
+
+    /**
+     * 判定单条用例的变化。
+     *
+     * skipped 单独归到 unchanged 之外：一条从 success 变 skipped（因为批次被中止）不算代码回归，
+     * 但也不能说「没变化」——前端需要能把这两种情况分开显示。
+     */
+    private String changeOf(EvalCaseResultEntity baseRow, EvalCaseResultEntity targetRow) {
+        boolean basePassed = Boolean.TRUE.equals(baseRow.getPassed());
+        boolean targetPassed = Boolean.TRUE.equals(targetRow.getPassed());
+        if (basePassed && !targetPassed) {
+            return "regressed";
+        }
+        if (!basePassed && targetPassed) {
+            return "fixed";
+        }
+        return "unchanged";
+    }
+
+    private EvalCompareVO.RunBrief toBrief(EvalRunEntity run) {
+        return new EvalCompareVO.RunBrief(
+                String.valueOf(run.getId()),
+                String.valueOf(run.getDatasetId()),
+                run.getTargetType(),
+                run.getWorkflowVersion(),
+                run.getStatus(),
+                intOf(run.getTotal()),
+                intOf(run.getPassed()),
+                intOf(run.getFailed()),
+                intOf(run.getSkipped()),
+                passRateOf(run),
+                longOf(run.getTotalTokens()),
+                run.getStartedAt(),
+                run.getEndedAt());
+    }
+
+    private double passRateOf(EvalRunEntity run) {
+        int passed = intOf(run.getPassed());
+        int failed = intOf(run.getFailed());
+        int judged = passed + failed;
+        return judged == 0 ? 0d : round((double) passed / judged);
+    }
+
+    private double round(double value) {
+        return Math.round(value * 10000d) / 10000d;
+    }
+
+    private int intOf(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private long longOf(Long value) {
+        return value == null ? 0L : value;
+    }
 
     private void executeBatch(Long evalRunId, List<EvalCaseEntity> cases,
                               int maxFailures, Long userId,

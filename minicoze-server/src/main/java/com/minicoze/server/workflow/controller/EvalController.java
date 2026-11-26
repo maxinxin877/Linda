@@ -9,6 +9,7 @@ import com.minicoze.server.workflow.dto.StartEvalRunRequestDTO;
 import com.minicoze.server.workflow.service.EvalService;
 import com.minicoze.server.workflow.vo.EvalCaseResultVO;
 import com.minicoze.server.workflow.vo.EvalCaseVO;
+import com.minicoze.server.workflow.vo.EvalCompareVO;
 import com.minicoze.server.workflow.vo.EvalDatasetVO;
 import com.minicoze.server.workflow.vo.EvalRunVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -106,6 +107,14 @@ public class EvalController {
                                       @RequestBody(required = false) StartEvalRunRequestDTO request) {
         Integer maxFailures = request == null ? null : request.maxFailures();
         return Result.success(evalService.startRun(datasetId, maxFailures));
+    }
+
+    @Operation(summary = "对比两批次的用例差异",
+            description = "同一评测集内互比；逐条给 regressed/fixed/unchanged/onlyInBase/onlyInTarget 与总量差值")
+    @GetMapping("/runs/compare")
+    public Result<EvalCompareVO> compareRuns(@RequestParam String baseRunId,
+                                             @RequestParam String targetRunId) {
+        return Result.success(evalService.compareRuns(baseRunId, targetRunId));
     }
 
     @Operation(summary = "查询批次进度")
