@@ -3,15 +3,18 @@ package com.minicoze.server.workflow.controller;
 import com.minicoze.server.common.Result;
 import com.minicoze.server.workflow.dto.CreateEvalCaseRequestDTO;
 import com.minicoze.server.workflow.dto.CreateEvalDatasetRequestDTO;
+import com.minicoze.server.workflow.dto.CreateEvalScheduleRequestDTO;
 import com.minicoze.server.workflow.dto.CreatePluginEvalDatasetRequestDTO;
 import com.minicoze.server.workflow.dto.ImportEvalCasesRequestDTO;
 import com.minicoze.server.workflow.dto.StartEvalRunRequestDTO;
+import com.minicoze.server.workflow.dto.UpdateEvalCaseRequestDTO;
 import com.minicoze.server.workflow.service.EvalService;
 import com.minicoze.server.workflow.vo.EvalCaseResultVO;
 import com.minicoze.server.workflow.vo.EvalCaseVO;
 import com.minicoze.server.workflow.vo.EvalCompareVO;
 import com.minicoze.server.workflow.vo.EvalDatasetVO;
 import com.minicoze.server.workflow.vo.EvalRunVO;
+import com.minicoze.server.workflow.vo.EvalScheduleVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.HashMap;
@@ -21,6 +24,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -100,6 +104,15 @@ public class EvalController {
         return Result.success(null);
     }
 
+    @Operation(summary = "修改用例",
+            description = "name/input/expect 整体替换，enabled 不传则保持原值；不提供删除重建，"
+                    + "因为 caseId 变了会让批次对比认不出同一条用例")
+    @PutMapping("/datasets/{datasetId}/cases/{caseId}")
+    public Result<EvalCaseVO> updateCase(@PathVariable String datasetId, @PathVariable String caseId,
+                                         @RequestBody UpdateEvalCaseRequestDTO request) {
+        return Result.success(evalService.updateCase(datasetId, caseId, request));
+    }
+
     @Operation(summary = "启动批量评测",
             description = "立即返回 running 批次，前端轮询 /eval/runs/{evalRunId} 看进度；maxFailures 用于失败即停")
     @PostMapping("/datasets/{datasetId}/runs")
@@ -107,6 +120,13 @@ public class EvalController {
                                       @RequestBody(required = false) StartEvalRunRequestDTO request) {
         Integer maxFailures = request == null ? null : request.maxFailures();
         return Result.success(evalService.startRun(datasetId, maxFailures));
+    }
+
+    @Operation(summary = "中止评测批次",
+            description = "当前用例跑完后不再跑后续用例，剩余用例记为 skipped；已结束的批次返回 40000")
+    @PostMapping("/runs/{evalRunId}/cancel")
+    public Result<Map<String, Object>> cancelRun(@PathVariable String evalRunId) {
+        return Result.success(evalService.cancelRun(evalRunId));
     }
 
     @Operation(summary = "对比两批次的用例差异",
@@ -156,5 +176,36 @@ public class EvalController {
         data.put("total", list.size());
         data.put("list", list);
         return Result.success(data);
+    }
+
+    @Operation(summary = "新建评测定时",
+            description = "固定间隔（分钟，5~10080），下次运行时间 = 现在 + 间隔；插件评测集不支持定时")
+    @PostMapping("/schedules")
+    public Result<EvalScheduleVO> createSchedule(@RequestBody CreateEvalScheduleRequestDTO request) {
+        return Result.success(evalService.createSchedule(request));
+    }
+
+    @Operation(summary = "查询某个数据集的定时配置")
+    @GetMapping("/schedules")
+    public Result<Map<String, Object>> listSchedules(@RequestParam String datasetId) {
+        List<EvalScheduleVO> list = evalService.listSchedules(datasetId);
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", list.size());
+        data.put("list", list);
+        return Result.success(data);
+    }
+
+    @Operation(summary = "删除定时配置", description = "软删并停用；已产生的历史批次保留")
+    @DeleteMapping("/schedules/{scheduleId}")
+    public Result<Void> deleteSchedule(@PathVariable String scheduleId) {
+        evalService.deleteSchedule(scheduleId);
+        return Result.success(null);
+    }
+
+    @Operation(summary = "手动触发一次定时配置",
+            description = "立即跑一次，并同步推后下次时间；用于演示与排障")
+    @PostMapping("/schedules/{scheduleId}/run")
+    public Result<EvalRunVO> triggerSchedule(@PathVariable String scheduleId) {
+        return Result.success(evalService.triggerSchedule(scheduleId));
     }
 }

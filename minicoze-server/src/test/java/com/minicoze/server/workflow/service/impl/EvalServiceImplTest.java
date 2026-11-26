@@ -13,6 +13,7 @@ import com.minicoze.server.workflow.entity.EvalDatasetEntity;
 import com.minicoze.server.workflow.entity.EvalRunEntity;
 import com.minicoze.server.workflow.mapper.EvalCaseMapper;
 import com.minicoze.server.workflow.mapper.EvalCaseResultMapper;
+import com.minicoze.server.workflow.mapper.EvalScheduleMapper;
 import com.minicoze.server.workflow.mapper.EvalDatasetMapper;
 import com.minicoze.server.workflow.mapper.EvalRunMapper;
 import com.minicoze.server.workflow.service.WorkflowService;
@@ -64,7 +65,7 @@ class EvalServiceImplTest {
         workflowService = mock(WorkflowService.class);
         pluginService = mock(PluginService.class);
         executor = mock(ThreadPoolTaskExecutor.class);
-        service = new EvalServiceImpl(datasetMapper, caseMapper, runMapper, resultMapper,
+        service = new EvalServiceImpl(datasetMapper, caseMapper, runMapper, resultMapper, mock(EvalScheduleMapper.class),
                 workflowService, pluginService, new EvalScorer(new ObjectMapper()), new ObjectMapper(), executor);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(String.valueOf(ME), null, List.of()));

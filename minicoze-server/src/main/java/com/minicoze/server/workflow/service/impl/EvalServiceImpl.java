@@ -13,13 +13,17 @@ import com.minicoze.server.security.TraceIdContext;
 import com.minicoze.server.workflow.dto.CreateEvalCaseRequestDTO;
 import com.minicoze.server.workflow.dto.CreateEvalDatasetRequestDTO;
 import com.minicoze.server.workflow.dto.CreatePluginEvalDatasetRequestDTO;
+import com.minicoze.server.workflow.dto.CreateEvalScheduleRequestDTO;
 import com.minicoze.server.workflow.dto.ImportEvalCasesRequestDTO;
+import com.minicoze.server.workflow.dto.UpdateEvalCaseRequestDTO;
 import com.minicoze.server.workflow.entity.EvalCaseEntity;
 import com.minicoze.server.workflow.entity.EvalCaseResultEntity;
+import com.minicoze.server.workflow.entity.EvalScheduleEntity;
 import com.minicoze.server.workflow.entity.EvalDatasetEntity;
 import com.minicoze.server.workflow.entity.EvalRunEntity;
 import com.minicoze.server.workflow.mapper.EvalCaseMapper;
 import com.minicoze.server.workflow.mapper.EvalCaseResultMapper;
+import com.minicoze.server.workflow.mapper.EvalScheduleMapper;
 import com.minicoze.server.workflow.mapper.EvalDatasetMapper;
 import com.minicoze.server.workflow.mapper.EvalRunMapper;
 import com.minicoze.server.workflow.service.EvalService;
@@ -30,6 +34,7 @@ import com.minicoze.server.workflow.vo.EvalCaseVO;
 import com.minicoze.server.workflow.vo.EvalCompareVO;
 import com.minicoze.server.workflow.vo.EvalDatasetVO;
 import com.minicoze.server.workflow.vo.EvalRunVO;
+import com.minicoze.server.workflow.vo.EvalScheduleVO;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -65,6 +70,10 @@ public class EvalServiceImpl implements EvalService {
     private static final String STATUS_FAILED = "failed";
     private static final String STATUS_SKIPPED = "skipped";
     private static final int MAX_CASES_PER_IMPORT = 200;
+    private static final int DEFAULT_INTERVAL_MINUTES = 1440;
+    private static final int MIN_INTERVAL_MINUTES = 5;
+    private static final int MAX_INTERVAL_MINUTES = 10080;
+    private static final int MAX_DUE_PER_TICK = 20;
     private static final String TARGET_WORKFLOW = "workflow";
     private static final String TARGET_PLUGIN = "plugin";
 
@@ -72,16 +81,27 @@ public class EvalServiceImpl implements EvalService {
     private final EvalCaseMapper caseMapper;
     private final EvalRunMapper runMapper;
     private final EvalCaseResultMapper resultMapper;
+    private final EvalScheduleMapper scheduleMapper;
     private final WorkflowService workflowService;
     private final PluginService pluginService;
     private final EvalScorer scorer;
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor executor;
 
+    /**
+     * 已提交中止的批次。
+     *
+     * <p>为什么用内存表而不是落库：中止是「这一次执行」的意图，进程重启后批次已经不在跑，
+     * 记录它反而要额外想清楚怎么清理。多实例部署时这条路径不成立（请求可能落到另一个实例），
+     * 但那需要先把评测执行改成分布式调度，现在不做。
+     */
+    private final java.util.Map<Long, Long> cancelRequests = new java.util.concurrent.ConcurrentHashMap<>();
+
     public EvalServiceImpl(EvalDatasetMapper datasetMapper,
                            EvalCaseMapper caseMapper,
                            EvalRunMapper runMapper,
                            EvalCaseResultMapper resultMapper,
+                           EvalScheduleMapper scheduleMapper,
                            WorkflowService workflowService,
                            PluginService pluginService,
                            EvalScorer scorer,
@@ -91,6 +111,7 @@ public class EvalServiceImpl implements EvalService {
         this.caseMapper = caseMapper;
         this.runMapper = runMapper;
         this.resultMapper = resultMapper;
+        this.scheduleMapper = scheduleMapper;
         this.workflowService = workflowService;
         this.pluginService = pluginService;
         this.scorer = scorer;
@@ -260,6 +281,205 @@ public class EvalServiceImpl implements EvalService {
             throw new BusinessException(ErrorCode.NOT_FOUND, "用例不存在: " + caseId);
         }
         caseMapper.deleteById(entity.getId());
+    }
+
+    @Override
+    public EvalCaseVO updateCase(String datasetId, String caseId, UpdateEvalCaseRequestDTO request) {
+        EvalDatasetEntity dataset = requireDataset(datasetId);
+        EvalCaseEntity entity = caseMapper.selectById(parseId(caseId, "caseId"));
+        if (entity == null || !dataset.getId().equals(entity.getDatasetId())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "用例不存在: " + caseId);
+        }
+        // 复用创建时那套校验：改出来的用例和新建的用例必须满足同一套约束，
+        // 否则会出现「新建时报错、改一改反而能存进去」的怪状态
+        validateCase(new CreateEvalCaseRequestDTO(
+                request == null ? null : request.name(),
+                request == null ? null : request.input(),
+                request == null ? null : request.expect(),
+                request == null ? null : request.tags()));
+        entity.setName(request.name().trim());
+        entity.setInput(request.input());
+        entity.setExpect(request.expect());
+        entity.setTags(request.tags());
+        if (request.enabled() != null) {
+            entity.setEnabled(request.enabled());
+        }
+        entity.setUpdatedAt(LocalDateTime.now());
+        caseMapper.updateById(entity);
+        return toCaseVO(entity);
+    }
+
+    @Override
+    public Map<String, Object> cancelRun(String evalRunId) {
+        Long runId = parseId(evalRunId, "evalRunId");
+        EvalRunEntity run = runMapper.selectById(runId);
+        if (run == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "评测批次不存在: " + evalRunId);
+        }
+        // 归属校验走数据集：批次本身没记 created_by 之外的权限信息，
+        // 而「谁能看这个批次」在 requireDataset 里已经有唯一口径
+        requireDataset(String.valueOf(run.getDatasetId()));
+        if (!STATUS_RUNNING.equals(run.getStatus())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "该批次已结束（status=" + run.getStatus() + "），不能中止");
+        }
+        cancelRequests.put(runId, System.currentTimeMillis());
+
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("evalRunId", String.valueOf(runId));
+        data.put("status", "cancelling");
+        data.put("message", "已提交中止请求，当前用例执行完后不再跑后续用例");
+        return data;
+    }
+
+    // ==================== 定时评测 ====================
+
+    @Override
+    public EvalScheduleVO createSchedule(CreateEvalScheduleRequestDTO request) {
+        Long userId = CurrentUserHolder.requireUserId();
+        Long datasetId = parseId(request == null ? null : request.datasetId(), "datasetId");
+        EvalDatasetEntity dataset = requireDataset(String.valueOf(datasetId));
+        if (TARGET_PLUGIN.equals(dataset.getTargetType())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "插件评测暂不支持定时跑");
+        }
+        int interval = clampInterval(request.intervalMinutes());
+        LocalDateTime now = LocalDateTime.now();
+        EvalScheduleEntity entity = new EvalScheduleEntity();
+        entity.setDatasetId(dataset.getId());
+        entity.setName(request.name() == null || request.name().isBlank() ? dataset.getName() : request.name().trim());
+        entity.setIntervalMinutes(interval);
+        entity.setMaxFailures(request.maxFailures());
+        entity.setEnabled(true);
+        entity.setNextRunAt(now.plusMinutes(interval));
+        entity.setCreatedBy(userId);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        scheduleMapper.insert(entity);
+        return EvalScheduleVO.of(entity);
+    }
+
+    @Override
+    public List<EvalScheduleVO> listSchedules(String datasetId) {
+        EvalDatasetEntity dataset = requireDataset(datasetId);
+        List<EvalScheduleEntity> list = scheduleMapper.selectList(new LambdaQueryWrapper<EvalScheduleEntity>()
+                .eq(EvalScheduleEntity::getDatasetId, dataset.getId())
+                .isNull(EvalScheduleEntity::getDeletedAt)
+                .orderByDesc(EvalScheduleEntity::getCreatedAt));
+        List<EvalScheduleVO> result = new ArrayList<>(list.size());
+        for (EvalScheduleEntity item : list) {
+            result.add(EvalScheduleVO.of(item));
+        }
+        return result;
+    }
+
+    @Override
+    public void deleteSchedule(String scheduleId) {
+        EvalScheduleEntity entity = requireSchedule(scheduleId);
+        // 软删除：last_run_id 还指着历史批次，删掉之后没人说得清那批是谁触发的
+        entity.setEnabled(false);
+        entity.setDeletedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        scheduleMapper.updateById(entity);
+    }
+
+    @Override
+    public EvalRunVO triggerSchedule(String scheduleId) {
+        EvalScheduleEntity entity = requireSchedule(scheduleId);
+        EvalDatasetEntity dataset = requireDataset(String.valueOf(entity.getDatasetId()));
+        return runSchedule(entity, dataset);
+    }
+
+    @Override
+    public int runDueSchedules() {
+        LocalDateTime now = LocalDateTime.now();
+        List<EvalScheduleEntity> due = scheduleMapper.selectList(new LambdaQueryWrapper<EvalScheduleEntity>()
+                .eq(EvalScheduleEntity::getEnabled, true)
+                .le(EvalScheduleEntity::getNextRunAt, now)
+                .isNull(EvalScheduleEntity::getDeletedAt)
+                .orderByAsc(EvalScheduleEntity::getNextRunAt)
+                .last("LIMIT " + MAX_DUE_PER_TICK));
+        int triggered = 0;
+        for (EvalScheduleEntity entity : due) {
+            try {
+                // 调度线程没有登录身份，这里不能走 requireDataset（它要取当前用户做归属校验）。
+                // 定时配置本身就是「所有者事先授权好的自动化」，按 id 直取；
+                // 真正需要的身份在 startRunAsUser 里补成数据集所有者。
+                EvalDatasetEntity dataset = loadDatasetForSchedule(entity.getDatasetId());
+                runSchedule(entity, dataset);
+                triggered++;
+            } catch (RuntimeException ex) {
+                // 一条时间表炸掉不能拖累其他时间表：先把下次时间推走，否则它会每 60 秒重试一次
+                log.error("定时评测触发失败 scheduleId={} datasetId={}", entity.getId(), entity.getDatasetId(), ex);
+                advanceNextRun(entity, null);
+            }
+        }
+        return triggered;
+    }
+
+    private EvalDatasetEntity loadDatasetForSchedule(Long datasetId) {
+        EvalDatasetEntity dataset = datasetId == null ? null : datasetMapper.selectById(datasetId);
+        if (dataset == null || dataset.getDeletedAt() != null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "评测集不存在或已删除: " + datasetId);
+        }
+        return dataset;
+    }
+
+    /**
+     * 跑一次时间表并把下次时间推后。
+     *
+     * 下次时间是「本次开始时间 + 间隔」而不是固定对齐整点：评测量级小，
+     * 对齐整点没有收益，反而要先想清楚跨天/跨月怎么算。
+     */
+    private EvalRunVO runSchedule(EvalScheduleEntity entity, EvalDatasetEntity dataset) {
+        Long ownerId = dataset.getCreatedBy() == null ? entity.getCreatedBy() : dataset.getCreatedBy();
+        Long userId = ownerId == null ? CurrentUserHolder.requireUserId() : ownerId;
+        EvalRunVO vo = startRunAsUser(String.valueOf(dataset.getId()), entity.getMaxFailures(), userId);
+        advanceNextRun(entity, vo.evalRunId());
+        return vo;
+    }
+
+    private void advanceNextRun(EvalScheduleEntity entity, String lastRunId) {
+        LocalDateTime now = LocalDateTime.now();
+        entity.setLastRunAt(now);
+        if (lastRunId != null) {
+            entity.setLastRunId(parseId(lastRunId, "evalRunId"));
+        }
+        entity.setNextRunAt(now.plusMinutes(clampInterval(entity.getIntervalMinutes())));
+        entity.setUpdatedAt(now);
+        scheduleMapper.updateById(entity);
+    }
+
+    @Override
+    public EvalRunVO startRunAsUser(String datasetId, Integer maxFailures, Long userId) {
+        // 定时任务线程没有请求身份，而 startRun 一路要身份（归属校验 + 批次 created_by）。
+        // 这里临时借用数据集所有者的身份，跑完必须还原，否则这个线程下一次任务会带着别人的身份跑
+        SecurityContext previous = SecurityContextHolder.getContext();
+        try {
+            SecurityContextHolder.setContext(SecurityContextHolder.createEmptyContext());
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(String.valueOf(userId), null, List.of()));
+            return startRun(datasetId, maxFailures);
+        } finally {
+            SecurityContextHolder.setContext(previous);
+        }
+    }
+
+    private EvalScheduleEntity requireSchedule(String scheduleId) {
+        EvalScheduleEntity entity = scheduleMapper.selectById(parseId(scheduleId, "scheduleId"));
+        if (entity == null || entity.getDeletedAt() != null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "定时配置不存在: " + scheduleId);
+        }
+        // 归属跟着数据集走：定时配置自己不需要再存一份 owner
+        requireDataset(String.valueOf(entity.getDatasetId()));
+        return entity;
+    }
+
+    private int clampInterval(Integer minutes) {
+        int value = minutes == null ? DEFAULT_INTERVAL_MINUTES : minutes;
+        if (value < MIN_INTERVAL_MINUTES) {
+            return MIN_INTERVAL_MINUTES;
+        }
+        return Math.min(value, MAX_INTERVAL_MINUTES);
     }
 
     // ==================== 批量执行 ====================
@@ -542,6 +762,7 @@ public class EvalServiceImpl implements EvalService {
         int skipped = 0;
         long totalTokens = 0L;
         String haltedReason = null;
+        boolean aborted = false;
 
         try {
             SecurityContextHolder.setContext(SecurityContextHolder.createEmptyContext());
@@ -550,6 +771,13 @@ public class EvalServiceImpl implements EvalService {
             TraceIdContext.bind(traceId);
 
             for (EvalCaseEntity evalCase : cases) {
+                // 中止检查放在每个用例之前：正在跑的那条继续跑完，
+                // 这样它的结果和 token 不会白花，也不会留下半条记录
+                if (!halted.get() && cancelRequests.containsKey(evalRunId)) {
+                    halted.set(true);
+                    aborted = true;
+                    haltedReason = "用户已中止，剩余用例未执行";
+                }
                 if (halted.get()) {
                     skipped++;
                     insertSkipped(evalRunId, evalCase, "已中止，未执行");
@@ -584,6 +812,8 @@ public class EvalServiceImpl implements EvalService {
         } finally {
             SecurityContextHolder.setContext(previous);
             TraceIdContext.clear();
+            // 中止意图是一次性的：留着会让「下一次跑同一批次 id」的假设变得不可靠
+            cancelRequests.remove(evalRunId);
         }
 
         // 汇总回写必须自兜：线程池会吞掉 Runnable 抛出的异常，
@@ -600,8 +830,10 @@ public class EvalServiceImpl implements EvalService {
             finish.setTotalTokens(totalTokens);
             finish.setHaltedReason(haltedReason);
             finish.setEndedAt(LocalDateTime.now());
-            // 一条都没跑成（例如第一批就抛异常）才算批次失败；有结果就是 success，好坏看 passRate
-            finish.setStatus(passed + failed == 0 ? STATUS_FAILED : STATUS_SUCCESS);
+            // 一条都没跑成（例如第一批就抛异常）才算批次失败；正常跑完就是 success，好坏看 passRate。
+            // 被用户中止的批次也记 failed：passRate 是在「剩余用例没跑」的口径下算的，
+            // 标成 success 会让人误以为整批做完了
+            finish.setStatus(passed + failed == 0 || aborted ? STATUS_FAILED : STATUS_SUCCESS);
             runMapper.updateById(finish);
         } catch (RuntimeException ex) {
             log.error("评测批次终态回写失败 evalRunId={} passed={} failed={} skipped={}",

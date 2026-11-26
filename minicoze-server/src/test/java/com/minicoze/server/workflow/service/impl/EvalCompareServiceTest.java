@@ -10,6 +10,7 @@ import com.minicoze.server.workflow.entity.EvalDatasetEntity;
 import com.minicoze.server.workflow.entity.EvalRunEntity;
 import com.minicoze.server.workflow.mapper.EvalCaseMapper;
 import com.minicoze.server.workflow.mapper.EvalCaseResultMapper;
+import com.minicoze.server.workflow.mapper.EvalScheduleMapper;
 import com.minicoze.server.workflow.mapper.EvalDatasetMapper;
 import com.minicoze.server.workflow.mapper.EvalRunMapper;
 import com.minicoze.server.workflow.service.WorkflowService;
@@ -60,6 +61,7 @@ class EvalCompareServiceTest {
                 caseMapper,
                 runMapper,
                 resultMapper,
+                mock(EvalScheduleMapper.class),
                 mock(WorkflowService.class),
                 mock(PluginService.class),
                 new EvalScorer(new ObjectMapper()),
