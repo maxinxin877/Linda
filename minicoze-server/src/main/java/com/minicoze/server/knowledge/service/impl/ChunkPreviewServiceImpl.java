@@ -98,7 +98,8 @@ public class ChunkPreviewServiceImpl implements ChunkPreviewService {
                 kb == null ? null : kb.getParseConfig());
 
         // 🔴 先解析出配置再 parse：云端识别开关是「解析时」的许可，预览必须与索引同一口径
-        ParsedDocument parsed = parserRegistry.parse(bytes, doc.getFileType(), parseConfig);
+        // 预览要秒回：禁止 MinerU 整篇解析（索引/重建仍允许）
+        ParsedDocument parsed = parserRegistry.parse(bytes, doc.getFileType(), parseConfig, false);
         ParsedDocument effective = parsed.withBlocks(cleaner.clean(parsed.blocks(), parseConfig));
         int limit = resolveLimit(dto == null ? null : dto.limit());
 

@@ -3,6 +3,7 @@ package com.minicoze.server.knowledge.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -167,7 +168,7 @@ class ChunkPreviewServiceImplTest {
         when(documentMapper.selectById(101L)).thenReturn(document);
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
         when(fileFetcher.fetch("local://files/1")).thenReturn(new byte[0]);
-        when(parserRegistry.parse(any(byte[].class), eq("md"), any())).thenAnswer(inv -> sampleDoc());
+        when(parserRegistry.parse(any(byte[].class), eq("md"), any(), anyBoolean())).thenAnswer(inv -> sampleDoc());
 
         for (ChunkConfigDTO cfg : List.of(
                 new ChunkConfigDTO("default", null, null, null),
@@ -198,7 +199,7 @@ class ChunkPreviewServiceImplTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
         when(fileFetcher.fetch("local://files/1")).thenReturn(new byte[0]);
-        when(parserRegistry.parse(any(byte[].class), eq("md"), any())).thenAnswer(inv -> sampleDoc());
+        when(parserRegistry.parse(any(byte[].class), eq("md"), any(), anyBoolean())).thenAnswer(inv -> sampleDoc());
 
         ChunkPreviewVO vo = service().preview(5L, 101L,
                 new ChunkPreviewDTO(new ChunkConfigDTO("default", null, null, null), null, null));
@@ -217,7 +218,7 @@ class ChunkPreviewServiceImplTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
         when(fileFetcher.fetch("local://files/1")).thenReturn(new byte[0]);
-        when(parserRegistry.parse(any(byte[].class), eq("md"), any()))
+        when(parserRegistry.parse(any(byte[].class), eq("md"), any(), anyBoolean()))
                 .thenAnswer(inv -> new ParsedDocument("pdf", 3, List.of(
                         DocBlock.heading("标题A", 1, 2),
                         DocBlock.paragraph("第一页的正文内容，用于测试页码。", 1),
@@ -252,7 +253,7 @@ class ChunkPreviewServiceImplTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
         when(fileFetcher.fetch("local://files/1")).thenReturn(new byte[0]);
-        when(parserRegistry.parse(any(byte[].class), eq("md"), any())).thenAnswer(inv -> sampleDoc());
+        when(parserRegistry.parse(any(byte[].class), eq("md"), any(), anyBoolean())).thenAnswer(inv -> sampleDoc());
 
         ChunkPreviewVO vo = service().preview(5L, 101L,
                 new ChunkPreviewDTO(new ChunkConfigDTO("default", null, null, null),
@@ -272,7 +273,7 @@ class ChunkPreviewServiceImplTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
         when(fileFetcher.fetch("local://files/1")).thenReturn(new byte[0]);
-        when(parserRegistry.parse(any(byte[].class), eq("md"), any())).thenAnswer(inv -> sampleDoc());
+        when(parserRegistry.parse(any(byte[].class), eq("md"), any(), anyBoolean())).thenAnswer(inv -> sampleDoc());
 
         assertThatThrownBy(() -> service().preview(5L, 101L,
                 new ChunkPreviewDTO(null, null, 0)))
@@ -310,7 +311,7 @@ class ChunkPreviewServiceImplTest {
         when(documentMapper.selectById(101L)).thenReturn(doc(101L, 5L));
         when(knowledgeBaseMapper.selectById(5L)).thenReturn(kb(5L, 9001L));
         when(fileFetcher.fetch("local://files/1")).thenReturn(new byte[0]);
-        when(parserRegistry.parse(any(byte[].class), eq("md"), any())).thenAnswer(inv -> sampleDoc());
+        when(parserRegistry.parse(any(byte[].class), eq("md"), any(), anyBoolean())).thenAnswer(inv -> sampleDoc());
 
         ChunkPreviewVO vo = service().preview(5L, 101L, new ChunkPreviewDTO(null, null, null));
 

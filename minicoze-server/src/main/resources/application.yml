@@ -241,8 +241,8 @@ minicoze:
     # 打开 standard 会调用 minicoze-ai 的表格子服务；OCR/VLM 还需要 ACK 凭据与库级许可。
     pdf:
       max-pages: ${KNOWLEDGE_PDF_MAX_PAGES:500}
-      # 云端补扫总预算（OCR+VLM 合计毫秒）；用尽后停在已有结果，避免撞索引 30 分钟兜底
-      supplement-budget-ms: ${KNOWLEDGE_PDF_SUPPLEMENT_BUDGET_MS:600000}
+      # 解析增强总预算（MinerU + OCR + VLM 合计毫秒）；用尽后停在已有结果，避免撞索引 30 分钟兜底
+      supplement-budget-ms: ${KNOWLEDGE_PDF_SUPPLEMENT_BUDGET_MS:900000}
       # 缺省 fast+standard：表格候选页会调 minicoze-ai 的 pdfplumber 子服务；
       # 子服务不可用时自动降级为 fast 并记 warning，不影响入库。
       enabled-strategies: ${KNOWLEDGE_PDF_STRATEGIES:fast,standard}

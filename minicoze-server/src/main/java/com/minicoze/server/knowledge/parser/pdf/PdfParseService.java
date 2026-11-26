@@ -69,7 +69,16 @@ public class PdfParseService {
     }
 
     public ParsedDocument parse(byte[] bytes, ParseConfig config) {
+        return parse(bytes, config, true);
+    }
+
+    /**
+     * @param allowMineru 是否允许整篇 MinerU：索引/重建传 true；切分预览传 false（预览要秒回，不能等整篇模型）
+     */
+    public ParsedDocument parse(byte[] bytes, ParseConfig config, boolean allowMineru) {
         long startedAt = System.currentTimeMillis();
+        // 增强总预算：MinerU 与 OCR/VLM 共享，避免两段各自超时叠加撞索引兜底
+        long deadline = startedAt + Math.max(0L, properties.getSupplementBudgetMs());
         PdfProbe probe = detector.probe(bytes);
 
         if (probe.pages() > properties.getMaxPages()) {
@@ -86,27 +95,32 @@ public class PdfParseService {
         // MinerU 是「替换」语义（它输出整篇结构化块），不能与常规补扫叠加，否则同页内容重复。
         List<DocBlock> merged = base.blocks();
         boolean usedMineru = false;
-        if (shouldUseMineru(merged, probe)) {
-            try {
-                MineruClient.MineruResult result = mineruClient.get().parse(bytes);
-                if (!result.isEmpty()) {
-                    merged = result.blocks();
-                    usedMineru = true;
-                    warnings.add("MinerU 整篇兜底：解析 " + result.pages() + " 页，"
-                            + result.blocks().size() + " 块");
-                    warnings.addAll(result.warnings());
-                } else {
-                    warnings.add("MinerU 未解析出内容，回退常规补扫");
+        if (allowMineru && shouldUseMineru(merged, probe)) {
+            if (System.currentTimeMillis() >= deadline) {
+                warnings.add("解析增强总预算已用尽（" + properties.getSupplementBudgetMs()
+                        + "ms），跳过 MinerU");
+            } else {
+                try {
+                    MineruClient.MineruResult result = mineruClient.get().parse(bytes);
+                    if (!result.isEmpty()) {
+                        merged = result.blocks();
+                        usedMineru = true;
+                        warnings.add("MinerU 整篇兜底：解析 " + result.pages() + " 页，"
+                                + result.blocks().size() + " 块");
+                        warnings.addAll(result.warnings());
+                    } else {
+                        warnings.add("MinerU 未解析出内容，回退常规补扫");
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("[knowledge] MinerU 兜底失败：{}", e.getMessage());
+                    warnings.add("MinerU 失败，回退常规补扫：" + e.getMessage());
                 }
-            } catch (RuntimeException e) {
-                log.warn("[knowledge] MinerU 兜底失败：{}", e.getMessage());
-                warnings.add("MinerU 失败，回退常规补扫：" + e.getMessage());
             }
         }
 
         Supplement supplement = usedMineru
                 ? new Supplement(merged, false, false)
-                : supplement(merged, probe, config, bytes, warnings);
+                : supplement(merged, probe, config, bytes, warnings, deadline);
         List<DocBlock> blocks = supplement.blocks();
 
         if (blocks.isEmpty() && probe.pages() > 0) {
@@ -194,9 +208,13 @@ public class PdfParseService {
 
     /**
      * 触发条件：MinerU 已启用，且「完全没有文本层」或「低质量页占比 ≥ 阈值」。
+     *
+     * <p>为什么放在补扫之前：MinerU 输出整篇结构化块，是替换语义；
+     * 先跑 OCR/VLM 再整篇替换等于白花钱，还可能让两套结果混在一起。
      */
     private boolean shouldUseMineru(List<DocBlock> blocks, PdfProbe probe) {
         if (!properties.getMineru().isEnabled()) {
+            // 全局开关在编排层兜底判断：不能只依赖客户端的 available()（测试替身/未来实现可能不检查配置）
             return false;
         }
         if (mineruClient.isEmpty() || !mineruClient.get().available() || probe.pages() <= 0) {
@@ -235,7 +253,7 @@ public class PdfParseService {
     }
 
     private Supplement supplement(List<DocBlock> base, PdfProbe probe, ParseConfig config,
-                                  byte[] pdfBytes, List<String> warnings) {
+                                  byte[] pdfBytes, List<String> warnings, long deadline) {
         boolean ocrAllowed = config != null && config.cloudOcr();
         boolean vlmAllowed = config != null && config.cloudVlm();
         if ((!ocrAllowed && !vlmAllowed) || probe.pages() <= 0) {
@@ -243,8 +261,6 @@ public class PdfParseService {
         }
 
         double threshold = properties.getDetect().getScanCharsPerPage();
-        long startedAt = System.currentTimeMillis();
-        long budget = Math.max(0L, properties.getSupplementBudgetMs());
         List<DocBlock> current = base;
         boolean usedOcr = false;
         boolean usedVlm = false;
@@ -253,8 +269,8 @@ public class PdfParseService {
         if (ocrAllowed) {
             if (ocrClient.isEmpty() || !ocrClient.get().available()) {
                 warnings.add("已允许云端识别，但 OCR 客户端未配置，跳过");
-            } else if (System.currentTimeMillis() - startedAt >= budget) {
-                warnings.add("云端补扫总预算已用尽（" + budget + "ms），跳过 OCR");
+            } else if (System.currentTimeMillis() >= deadline) {
+                warnings.add("解析增强总预算已用尽，跳过 OCR");
             } else {
                 List<Integer> pages = pagesBelow(current, probe.pages(), threshold,
                         properties.getOcr().getMaxPagesPerDoc());
@@ -291,8 +307,8 @@ public class PdfParseService {
                 warnings.add("已开启视觉模型兜底但未选择视觉模型，跳过");
             } else if (vlmClient.isEmpty() || !vlmClient.get().available()) {
                 warnings.add("已允许视觉模型兜底，但客户端未配置，跳过");
-            } else if (System.currentTimeMillis() - startedAt >= budget) {
-                warnings.add("云端补扫总预算已用尽（" + budget + "ms），跳过视觉模型");
+            } else if (System.currentTimeMillis() >= deadline) {
+                warnings.add("解析增强总预算已用尽，跳过视觉模型");
             } else {
                 // 不再要求「OCR 成功过」：OCR 完全失败时恰好是最需要兜底的场景，
                 // 只要该页合并后仍低于阈值就交给 VLM；OCR 低置信页即使字数够也一起升级。

@@ -33,6 +33,18 @@ public interface DocumentParser {
     }
 
     /**
+     * 解析为块序列（带库级配置 + 是否允许昂贵兜底）。
+     *
+     * <p>默认忽略「是否允许昂贵兜底」，只有 PDF 这类可能触发整篇模型（MinerU）的解析器才覆写。
+     * 切分预览传 false，避免为了预览等几十秒的整篇解析。
+     */
+    default ParsedDocument parse(byte[] bytes, String fileType,
+                                 com.minicoze.server.knowledge.parser.ParseConfig config,
+                                 boolean allowExpensive) {
+        return parse(bytes, fileType, config);
+    }
+
+    /**
      * 解析为块序列。
      *
      * @param bytes    文件字节

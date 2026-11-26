@@ -310,6 +310,7 @@ class PdfParseServiceTest {
         properties.setEnabledStrategies(List.of("fast"));
         properties.getMineru().setEnabled(true);
         properties.getMineru().setLowQualityRatio(0.3);
+        // 2 页都只有 5 个字符 → 低质量页占比 100%
         when(detector.probe(any())).thenReturn(new PdfProbe(2,
                 List.of(DocBlock.paragraph("短文本", 1), DocBlock.paragraph("短文本", 2)), 5, 0.9, 0));
         FakeMineruClient mineru = new FakeMineruClient(true,
@@ -324,6 +325,7 @@ class PdfParseServiceTest {
         assertThat(doc.strategy()).isEqualTo("FAST+MINERU");
         assertThat(doc.blocks()).hasSize(3);
         assertThat(doc.blocks().get(0).type()).isEqualTo(BlockType.HEADING);
+        assertThat(doc.blocks()).anyMatch(b -> b.text().contains("MinerU 识别出的正文内容"));
         assertThat(doc.warnings()).anyMatch(w -> w.contains("MinerU 整篇兜底"));
     }
 
@@ -357,6 +359,23 @@ class PdfParseServiceTest {
         assertThat(doc.strategy()).isEqualTo("FAST");
         assertThat(doc.blocks()).anyMatch(b -> b.text().contains("原有内容"));
         assertThat(doc.warnings()).anyMatch(w -> w.contains("MinerU 未解析出内容"));
+    }
+
+    @Test
+    @DisplayName("预览模式（allowMineru=false）即使低质量也不调用 MinerU")
+    void mineruSkippedWhenPreview() {
+        properties.setEnabledStrategies(List.of("fast"));
+        properties.getMineru().setEnabled(true);
+        when(detector.probe(any())).thenReturn(new PdfProbe(1,
+                List.of(DocBlock.paragraph("短文本", 1)), 5, 1, 0));
+        FakeMineruClient mineru = new FakeMineruClient(true,
+                List.of(DocBlock.paragraph("不该被调用", 1)), 1);
+
+        ParsedDocument doc = service(standardDisabled(), Optional.empty(), Optional.empty(),
+                Optional.of(mineru)).parse(new byte[]{1}, ParseConfig.defaults(), false);
+
+        assertThat(mineru.calls).isZero();
+        assertThat(doc.strategy()).isEqualTo("FAST");
     }
 
     private static PdfParserStrategy standardDisabled() {

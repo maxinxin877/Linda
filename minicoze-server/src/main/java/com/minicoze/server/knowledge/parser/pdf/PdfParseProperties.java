@@ -21,8 +21,8 @@ public class PdfParseProperties {
     /** 超限直接判解析失败，避免页数炸弹把索引线程拖死 */
     private int maxPages = 500;
 
-    /** 云端补扫总预算（毫秒）：OCR+VLM 合计超过就停手，避免撞索引 30 分钟兜底 */
-    private long supplementBudgetMs = 600_000L;
+    /** 解析增强总预算（毫秒）：MinerU + OCR + VLM 合计超过就停手，避免撞索引 30 分钟兜底 */
+    private long supplementBudgetMs = 900_000L;
 
     /** 已启用的策略（小写）：fast / standard / ocr / precise。缺省 fast+standard */
     private List<String> enabledStrategies = new ArrayList<>(List.of("fast", "standard"));
