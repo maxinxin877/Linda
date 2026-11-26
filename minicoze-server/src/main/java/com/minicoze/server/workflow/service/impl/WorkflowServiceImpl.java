@@ -321,6 +321,9 @@ public class WorkflowServiceImpl implements WorkflowService {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("runId", runEntity.getId());
         data.put("status", runEntity.getStatus());
+        // 失败原因必须出现在详情里：中止、超时、额度熔断都只有这一句人类可读的解释，
+        // 前端以前只能看到「failed」而不知道是被谁停掉的
+        data.put("errorMessage", runEntity.getErrorMessage());
         data.put("durationMs", elapsedMs(runEntity));
         if (result != null) {
             data.put("result", result);

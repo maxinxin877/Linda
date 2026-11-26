@@ -111,11 +111,30 @@ public class WorkflowEngine {
     private final int maxHttpCalls;
 
     /**
-     * 测试用构造器：HTTP 额度固定 10。生产装配走下面带 {@code @Autowired} 的那个。
+     * 中止请求登记表：接口线程写、引擎线程读。
+     *
+     * <p>为什么不是「直接杀掉线程」：引擎是同步调用执行器，节点内部阻塞时本线程
+     * 没有可中断点；强杀要么丢连接、要么让已发出的模型调用收不到回包。
+     * 因此这里和超时同一个策略——在节点之间检查，当前节点跑完就停。
+     */
+    private final WorkflowRunCancellationRegistry cancellationRegistry;
+
+    /**
+     * 测试用构造器：HTTP 额度固定 10、中止表独立。生产装配走下面带 {@code @Autowired} 的那个。
      */
     public WorkflowEngine(NodeExecutorFactory executorFactory, ObjectMapper objectMapper,
                           WorkflowRunNodeMapper nodeMapper, long runTimeoutMs, int maxModelCalls) {
         this(executorFactory, objectMapper, nodeMapper, runTimeoutMs, maxModelCalls, 10);
+    }
+
+    /**
+     * 测试用构造器：中止表独立，测试里要验证中止就自己 new 一个传进来。
+     */
+    public WorkflowEngine(NodeExecutorFactory executorFactory, ObjectMapper objectMapper,
+                          WorkflowRunNodeMapper nodeMapper, long runTimeoutMs, int maxModelCalls,
+                          int maxHttpCalls) {
+        this(executorFactory, objectMapper, nodeMapper, runTimeoutMs, maxModelCalls, maxHttpCalls,
+                new WorkflowRunCancellationRegistry());
     }
 
     @Autowired
@@ -123,13 +142,15 @@ public class WorkflowEngine {
                           WorkflowRunNodeMapper nodeMapper,
                           @Value("${minicoze.workflow.run-timeout-ms:120000}") long runTimeoutMs,
                           @Value("${minicoze.workflow.max-model-calls:10}") int maxModelCalls,
-                          @Value("${minicoze.workflow.max-http-calls:10}") int maxHttpCalls) {
+                          @Value("${minicoze.workflow.max-http-calls:10}") int maxHttpCalls,
+                          WorkflowRunCancellationRegistry cancellationRegistry) {
         this.executorFactory = executorFactory;
         this.objectMapper = objectMapper;
         this.nodeMapper = nodeMapper;
         this.runTimeoutMs = runTimeoutMs;
         this.maxModelCalls = maxModelCalls;
         this.maxHttpCalls = maxHttpCalls;
+        this.cancellationRegistry = cancellationRegistry;
     }
 
     public JsonNode runWorkflow(CanvasGraphDTO graph, JsonNode initialInput, String traceId, Long runId, String agentId) {
@@ -151,6 +172,7 @@ public class WorkflowEngine {
 
         while (true) {
             budget.assertNotTimedOut(executed);
+            assertNotCancelled(runId, executed);
             // ⚠️ 性能隐患（已知，暂不改）：每执行一个节点就把整张图的入度表、邻接表
             // 重建一遍再跑一次 Kahn 拓扑排序。单次排序是 O(V+E)，循环 V 次后总开销
             // O(V·(V+E))；V=100、E=200 时约 3 万次操作，当前规模无感。
@@ -253,6 +275,25 @@ public class WorkflowEngine {
 
         log.info("工作流执行完毕 runId={} executed={} skipped={}", runId, executed, skipped);
         return parseToJsonNode(currentInput);
+    }
+
+    /**
+     * 中止闸门：用户点了「中止」就在这里中断，交给上层把运行记成 failed。
+     *
+     * 为什么只抛异常、不自己写终态：终态的写法有四处（同步失败、异步失败、超时、
+     * 正常结束），由 WorkflowServiceImpl 统一收口才不会漏字段（endedAt / durationMs）。
+     * 引擎只管「停下来」。
+     *
+     * 消息里带已完成节点，是因为前端看到 failed 后第一件事就是问「跑到哪一步了」，
+     * 而中止不像节点失败那样有 failedNodeId 可指。
+     */
+    private void assertNotCancelled(Long runId, Set<String> executed) {
+        if (cancellationRegistry != null && cancellationRegistry.isRequested(runId)) {
+            // 消费掉登记：否则这个 runId 的残留会让同一进程里的后续判断一直命中
+            cancellationRegistry.clear(runId);
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "运行已被用户中止，已中断；已完成节点: " + executed);
+        }
     }
 
     /**
@@ -384,6 +425,9 @@ public class WorkflowEngine {
             for (int i = 0; i < plan.items().size(); i++) {
                 // 跨轮也要检查超时：单轮很快、轮数很多时，整轮超时只能在这里兑现
                 budget.assertNotTimedOut(executed);
+                // 同理，中止请求也必须在轮与轮之间兑现：20 轮 LLM 的循环里
+                // 如果只在外层节点之间检查，用户点了中止还要等整轮跑完才停
+                assertNotCancelled(runId, executed);
                 budget.assertModelCallQuota(bodyType);
                 budget.assertHttpCallQuota(bodyType);
 
