@@ -5,6 +5,7 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.service.engine.NodeExecutor;
+import com.minicoze.server.workflow.service.engine.TransientNodeFailureException;
 
 import com.minicoze.server.modelmanagement.service.ModelGatewayService;
 import com.minicoze.server.modelmanagement.vo.ModelCredentialsVO;
@@ -145,8 +146,31 @@ public class LlmNodeExecutor implements NodeExecutor {
             throw e;
         } catch (Exception e) {
             log.error("LLM 节点执行失败, traceId: {}", traceId, e);
+            // 传输层抖动（连不上 Python、读超时）与上游 5xx 属于「重试可能成功」，
+            // 交给引擎按节点 maxRetries 决定是否重试；其余异常保持原语义
+            if (isTransient(e)) {
+                throw new TransientNodeFailureException(ErrorCode.INTERNAL_ERROR,
+                        "LLM 节点执行失败: " + e.getMessage());
+            }
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "LLM 节点执行失败: " + e.getMessage());
         }
+    }
+
+    /**
+     * 判断异常是否属于传输层/上游临时故障。
+     *
+     * 只认这两类：连不上或读超时（ResourceAccessException 的常见子类），
+     * 以及 Python 侧回了 5xx（HttpServerErrorException）。4xx 是请求本身有问题，
+     * 重试只会得到同样的结果，还要再烧一次 token。
+     */
+    private boolean isTransient(Exception e) {
+        if (e instanceof org.springframework.web.client.ResourceAccessException) {
+            return true;
+        }
+        if (e instanceof org.springframework.web.client.HttpServerErrorException) {
+            return true;
+        }
+        return e.getCause() instanceof org.springframework.web.client.ResourceAccessException;
     }
 
     @Override

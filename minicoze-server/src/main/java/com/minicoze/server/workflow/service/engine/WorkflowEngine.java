@@ -73,6 +73,28 @@ public class WorkflowEngine {
     private static final int DEFAULT_MAX_ITERATIONS = 20;
     private static final int HARD_MAX_ITERATIONS = 100;
 
+    /**
+     * 单节点重试硬上限。
+     *
+     * 为什么是 2 而不是让用户随便填：一次重试就是一次真实的外部调用
+     * （模型按 token 计费、HTTP 可能重复下单）。配上 agent 那种一跑几十节点的工作流，
+     * 上限开大等于把账单乘上倍数，收益却很小 —— 连挂三次基本是配置或对方服务挂了。
+     */
+    private static final int HARD_MAX_NODE_RETRIES = 2;
+
+    /** 重试前的等待基数，第 n 次重试等 n 倍，避免瞬时抖动的两次请求背靠背打过去 */
+    private static final long RETRY_BACKOFF_MS = 200L;
+
+    /**
+     * 允许节点级重试的类型。
+     *
+     * 只放「调用外部服务、失败常是瞬时故障」的两类：llm 调 Python、http 调第三方。
+     * 插件不在这里：PluginService 内部已经有传输层重试（minicoze.plugin.max-attempts），
+     * 引擎再来一层会让同一个请求发 2×2 次，排障时分不清是谁重试的。
+     */
+    private static final java.util.Set<String> RETRYABLE_TYPES = java.util.Set.of(TYPE_LLM, TYPE_HTTP);
+
+
     private final NodeExecutorFactory executorFactory;
     private final ObjectMapper objectMapper;
     private final WorkflowRunNodeMapper nodeMapper;
@@ -232,7 +254,7 @@ public class WorkflowEngine {
                 String output = isLoop
                         ? executeLoop(graph, currentNode, nextNodeId, context, currentInput, traceId, agentId,
                                 runId, budget, executed)
-                        : executor.execute(currentNode, currentInput, traceId, agentId);
+                        : executeWithRetry(currentNode, executor, currentInput, traceId, agentId, runId, budget, executed);
 
                 // 只截落库的那份；下游 currentInput 与 context 用的仍是完整 output，
                 // 截断不能影响执行语义
@@ -293,6 +315,65 @@ public class WorkflowEngine {
             cancellationRegistry.clear(runId);
             throw new BusinessException(ErrorCode.PARAM_INVALID,
                     "运行已被用户中止，已中断；已完成节点: " + executed);
+        }
+    }
+
+    /**
+     * 执行节点，必要时按节点配置的 maxRetries 重试。
+     *
+     * 只对 TransientNodeFailureException 重试：那是执行器自己声明的「传输层/超时」失败。
+     * 参数错、没配模型、表达式非法这类错误重试一百次也是同样结果，只会多烧钱，
+     * 所以它们在执行器里仍是普通 BusinessException，到这里直接被抛上去。
+     *
+     * 重试之间会重新过一遍预算与中止闸门：否则「用户点了中止」或「整轮已超时」
+     * 之后还要再等 400ms 才停，体验上像是没反应。
+     */
+    private String executeWithRetry(CanvasGraphDTO.Node node, NodeExecutor executor, String input, String traceId,
+                                    String agentId, Long runId, RunBudget budget, Set<String> executed) {
+        int maxRetries = maxRetriesOf(node);
+        int attempt = 0;
+        while (true) {
+            try {
+                return executor.execute(node, input, traceId, agentId);
+            } catch (TransientNodeFailureException e) {
+                if (attempt >= maxRetries) {
+                    throw e;
+                }
+                attempt++;
+                long waitMs = RETRY_BACKOFF_MS * attempt;
+                log.warn("节点执行失败，准备第 {} 次重试 nodeId={} waitMs={} reason={} traceId={}",
+                        attempt, node.getId(), waitMs, e.getMessage(), traceId);
+                sleepBeforeRetry(waitMs);
+                budget.assertNotTimedOut(executed);
+                assertNotCancelled(runId, executed);
+            }
+        }
+    }
+
+    /**
+     * 读节点上的重试次数，钳到 [0, HARD_MAX_NODE_RETRIES]。
+     *
+     * 默认 0（不重试）：老画布没有这个字段，行为必须和以前完全一样；
+     * 想让某个节点更抗抖动，用户自己在节点配置里填数字。
+     */
+    private int maxRetriesOf(CanvasGraphDTO.Node node) {
+        if (node == null || node.getData() == null || !RETRYABLE_TYPES.contains(node.getType())) {
+            return 0;
+        }
+        int configured = node.getData().path("maxRetries").asInt(0);
+        if (configured <= 0) {
+            return 0;
+        }
+        return Math.min(configured, HARD_MAX_NODE_RETRIES);
+    }
+
+    private void sleepBeforeRetry(long waitMs) {
+        try {
+            Thread.sleep(waitMs);
+        } catch (InterruptedException e) {
+            // 恢复中断标记：线程池里的线程被中断后如果不复位，下一次提交的同线程任务会立刻又抛
+            Thread.currentThread().interrupt();
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "节点重试等待被中断");
         }
     }
 
@@ -452,7 +533,10 @@ public class WorkflowEngine {
 
                 long startTime = System.currentTimeMillis();
                 try {
-                    String out = bodyExecutor.execute(bodyNode, iterContextJson, traceId, agentId);
+                    // 循环体同样享受节点级重试：一轮里 LLM 抖一下就整批失败，
+                    // 对批处理场景是最难受的失败模式
+                    String out = executeWithRetry(bodyNode, bodyExecutor, iterContextJson, traceId, agentId,
+                            runId, budget, executed);
                     row.setOutput(JsonTruncator.truncate(objectMapper.valueToTree(out)));
                     row.setStatus("success");
                     row.setDurationMs((int) (System.currentTimeMillis() - startTime));

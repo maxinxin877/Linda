@@ -22,6 +22,7 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.workflow.dto.CanvasGraphDTO;
 import com.minicoze.server.workflow.service.engine.NodeExecutor;
+import com.minicoze.server.workflow.service.engine.TransientNodeFailureException;
 import com.minicoze.server.workflow.support.UrlGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -118,9 +119,13 @@ public class HttpNodeExecutor implements NodeExecutor {
             response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
         } catch (HttpTimeoutException ex) {
             // 含 HttpConnectTimeoutException：连不上与读超时对使用者是同一件事
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "请求超时（" + timeoutMs + "ms）");
+            // 标成瞬时故障：节点配了 maxRetries 时引擎会重试。注意超时不代表对方没收到，
+            // 非幂等请求（POST）重试可能重复下单 —— 所以重试必须由节点显式开启，默认 0
+            throw new TransientNodeFailureException(ErrorCode.PARAM_INVALID, "请求超时（" + timeoutMs + "ms）");
         } catch (IOException ex) {
-            throw new BusinessException(ErrorCode.PARAM_INVALID, "HTTP 请求失败：" + messageOf(ex));
+            // 只覆盖「还没拿到响应」的传输层失败；已经拿到响应后读 body 失败不算，
+            // 重发请求的副作用比读失败本身更糟
+            throw new TransientNodeFailureException(ErrorCode.PARAM_INVALID, "HTTP 请求失败：" + messageOf(ex));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new BusinessException(ErrorCode.PARAM_INVALID, "HTTP 请求被中断");
