@@ -12,9 +12,14 @@ import com.minicoze.server.workflow.entity.WorkflowRunNodeEntity;
 import com.minicoze.server.workflow.mapper.WorkflowRunNodeMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.minicoze.server.security.TraceIdContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+
+import jakarta.annotation.PreDestroy;
 
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
@@ -25,6 +30,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 工作流执行引擎：按拓扑序逐个执行节点，条件分支未命中的子图记为 skipped。
@@ -142,6 +154,20 @@ public class WorkflowEngine {
     private final WorkflowRunCancellationRegistry cancellationRegistry;
 
     /**
+     * 单节点超时用的执行线程池。
+     *
+     * <p>为什么要把节点扔到另一个线程里跑：引擎本身是同步调用执行器，节点内部阻塞时
+     * 本线程没有可中断点，只能等它自己返回。要让「单个节点最多 N 毫秒」真正生效，
+     * 唯一可靠的办法是换个线程跑、本线程 {@code get(timeout)} 掐表。
+     *
+     * <p>超时后能做的只有 {@code cancel(true)}：给执行器一个中断信号。
+     * HttpClient 会响应中断，LLM 的 RestTemplate 调用则不保证立刻返回 ——
+     * 因此「节点已判超时，但底层那次调用可能还跑了一会儿」是这套方案的已知代价，
+     * 它换来的是「整条运行不会被一个慢节点拖死」。
+     */
+    private final ExecutorService nodeWatchdog;
+
+    /**
      * 测试用构造器：HTTP 额度固定 10、中止表独立。生产装配走下面带 {@code @Autowired} 的那个。
      */
     public WorkflowEngine(NodeExecutorFactory executorFactory, ObjectMapper objectMapper,
@@ -173,6 +199,25 @@ public class WorkflowEngine {
         this.maxModelCalls = maxModelCalls;
         this.maxHttpCalls = maxHttpCalls;
         this.cancellationRegistry = cancellationRegistry;
+        this.nodeWatchdog = newWatchdog();
+    }
+
+    /**
+     * 守护线程池：daemon 保证不会拖住 JVM 退出；空闲线程会被回收，
+     * 因为节点超时不是常态，没必要常驻一堆线程。
+     */
+    private static ExecutorService newWatchdog() {
+        AtomicInteger seq = new AtomicInteger(1);
+        return Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "wf-node-" + seq.getAndIncrement());
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    @PreDestroy
+    public void shutdownWatchdog() {
+        nodeWatchdog.shutdownNow();
     }
 
     public JsonNode runWorkflow(CanvasGraphDTO graph, JsonNode initialInput, String traceId, Long runId, String agentId) {
@@ -334,7 +379,7 @@ public class WorkflowEngine {
         int attempt = 0;
         while (true) {
             try {
-                return executor.execute(node, input, traceId, agentId);
+                return executeUnderNodeTimeout(node, executor, input, traceId, agentId);
             } catch (TransientNodeFailureException e) {
                 if (attempt >= maxRetries) {
                     throw e;
@@ -348,6 +393,80 @@ public class WorkflowEngine {
                 assertNotCancelled(runId, executed);
             }
         }
+    }
+
+    /**
+     * 在「单节点超时」下执行一个节点。
+     *
+     * <p>没有配 {@code timeoutMs} 的节点直接同步执行：多开一个线程只为原样转发，
+     * 反而把栈和上下文（traceId 之类依赖 ThreadLocal 的东西）搞复杂了。
+     *
+     * <p>为什么超时要还原成 BusinessException：调用方看到的应当是「这个节点超时了」，
+     * 而不是「有个线程被中断了」。重试与否也由它决定 —— 超时算瞬时故障，值得重试。
+     */
+    private String executeUnderNodeTimeout(CanvasGraphDTO.Node node, NodeExecutor executor, String input,
+                                          String traceId, String agentId) {
+        long timeoutMs = nodeTimeoutOf(node);
+        if (timeoutMs <= 0) {
+            return executor.execute(node, input, traceId, agentId);
+        }
+
+        // 跨线程必须把上下文搬过去：traceId 是 ThreadLocal（日志里会丢），
+        // SecurityContext 影响执行器里的归属校验（插件/知识库会读当前用户）。
+        // 见 TraceIdContext 的类注释：新增第三方线程入口时这两套覆盖不到，必须自己搬。
+        String inheritedTraceId = TraceIdContext.get();
+        SecurityContext inheritedSecurity = SecurityContextHolder.getContext();
+
+        Future<String> future = nodeWatchdog.submit(() -> {
+            SecurityContext previous = SecurityContextHolder.getContext();
+            SecurityContextHolder.setContext(inheritedSecurity);
+            TraceIdContext.bind(inheritedTraceId);
+            try {
+                return executor.execute(node, input, traceId, agentId);
+            } finally {
+                TraceIdContext.clear();
+                SecurityContextHolder.setContext(previous);
+            }
+        });
+        try {
+            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            // 中断交给执行器自己收尾：能响应中断的（HttpClient）会立刻退出，
+            // 不响应的那次调用会自然结束，结果被丢弃
+            future.cancel(true);
+            log.warn("节点执行超时 nodeId={} nodeType={} timeoutMs={} traceId={}",
+                    node.getId(), node.getType(), timeoutMs, traceId);
+            throw new TransientNodeFailureException(ErrorCode.PARAM_INVALID,
+                    "节点执行超时（" + timeoutMs + "ms）");
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "节点执行被中断");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof BusinessException be) {
+                throw be;
+            }
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR,
+                    cause == null ? "节点执行失败" : String.valueOf(cause.getMessage()));
+        }
+    }
+
+    /**
+     * 读节点上的超时（毫秒）。0 表示不设节点级上限，只受整轮超时约束。
+     *
+     * <p>下限 100ms 是防止有人填个 1 把节点必然打死；上限 10 分钟是为了让
+     * 「单节点等着看结果」这类调试参数不至于把整轮预算吃光。
+     */
+    private long nodeTimeoutOf(CanvasGraphDTO.Node node) {
+        if (node == null || node.getData() == null) {
+            return 0;
+        }
+        long configured = node.getData().path("timeoutMs").asLong(0);
+        if (configured <= 0) {
+            return 0;
+        }
+        return Math.min(Math.max(configured, 100L), 600_000L);
     }
 
     /**
