@@ -361,6 +361,7 @@ import {
   SettingOutlined,
   LogoutOutlined,
   KeyOutlined,
+  ExperimentOutlined,
 } from '@ant-design/icons';
 import { App as AntdApp, Avatar, Button, ConfigProvider, Dropdown, Layout, Menu, theme, Breadcrumb } from 'antd';
 import { setModalApi } from '@/utils/confirm';
@@ -489,6 +490,11 @@ function AppLayout() {
         label: <Link to="/app/plugin">插件市场</Link>,
       },
       {
+        key: '/app/eval',
+        icon: <ExperimentOutlined />,
+        label: <Link to="/app/eval">Agent 评测</Link>,
+      },
+      {
         key: '/app/openapi',
         icon: <ApiOutlined />,
         label: <Link to="/app/openapi">开放平台</Link>,
@@ -593,6 +599,31 @@ function AppLayout() {
         { title: <Link to="/app">首页</Link> },
         { title: <Link to="/app/plugin">插件市场</Link> },
         { title: '插件详情' },
+      ];
+    }
+
+    // Agent 评测：列表页两级，子页（数据集详情 / 新建实验 / 实验详情）三级。
+    // 放在 /app/openapi 之前，与其它模块平级。
+    if (pathname === '/app/eval') {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: 'Agent 评测' },
+      ];
+    }
+
+    if (pathname.startsWith('/app/eval/datasets/')) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/eval">Agent 评测</Link> },
+        { title: '评测集详情' },
+      ];
+    }
+
+    if (pathname.startsWith('/app/eval/experiments/')) {
+      return [
+        { title: <Link to="/app">首页</Link> },
+        { title: <Link to="/app/eval">Agent 评测</Link> },
+        { title: pathname.endsWith('/new') ? '新建评测' : '实验详情' },
       ];
     }
 

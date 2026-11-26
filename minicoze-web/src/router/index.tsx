@@ -42,6 +42,11 @@ const PluginPage = lazy(() => import('../pages/Plugin'));
 const PluginDetailPage = lazy(() => import('../pages/PluginDetailPage'));
 const PluginEvalPage = lazy(() => import('../pages/PluginEvalPage'));
 const PluginEvalDetailPage = lazy(() => import('../pages/PluginEvalDetailPage'));
+// Agent 评测（maxinxin 后端 16 接口）
+const EvalManagePage = lazy(() => import('../pages/agentEval/EvalManagePage'));
+const DatasetDetailPage = lazy(() => import('../pages/agentEval/DatasetDetailPage'));
+const ExperimentCreatePage = lazy(() => import('../pages/agentEval/ExperimentCreatePage'));
+const ExperimentDetailPage = lazy(() => import('../pages/agentEval/ExperimentDetailPage'));
 const SdkPage = lazy(() => import('../pages/SdkPage'));
 const SettingPage = lazy(() => import('../pages/SettingPage'));
 const ProfilePage = lazy(() => import('../pages/ProfilePage'));
@@ -146,6 +151,14 @@ const router = createBrowserRouter([
           // 也不会插到 knowledge/:id 这类动态段前面去抢匹配
           { path: 'plugin/eval', element: withSuspense(<PluginEvalPage />) },
           { path: 'plugin/eval/detail', element: withSuspense(<PluginEvalDetailPage />) },
+
+          // Agent 评测：experiments/new 必须排在 experiments/:experimentId 前面，
+          // 否则 "new" 会被当成动态 id 匹配掉。列表页的 tab 走 query 参数。
+          { path: 'eval', element: withSuspense(<EvalManagePage />) },
+          { path: 'eval/datasets/:datasetId', element: withSuspense(<DatasetDetailPage />) },
+          { path: 'eval/experiments/new', element: withSuspense(<ExperimentCreatePage />) },
+          { path: 'eval/experiments/:experimentId', element: withSuspense(<ExperimentDetailPage />) },
+
           { path: 'sdk', element: withSuspense(<SdkPage />) },
           { path: 'traces', element: withSuspense(<TraceListPage />) },
           { path: 'traces/:traceId', element: withSuspense(<TraceDetailPage />) },
