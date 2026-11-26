@@ -85,6 +85,7 @@ class ParserRegistryTest {
                         properties,
                         java.util.List.of(new com.minicoze.server.knowledge.parser.pdf.FastPdfStrategy()),
                         java.util.Optional.empty(),
+                        java.util.Optional.empty(),
                         java.util.Optional.empty());
 
         ParserRegistry registry = new ParserRegistry(java.util.List.of(

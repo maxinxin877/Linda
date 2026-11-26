@@ -25,14 +25,21 @@ class PdfParseServiceTest {
     private final PdfTypeDetector detector = mock(PdfTypeDetector.class);
 
     private PdfParseService service(PdfParserStrategy standard) {
-        return service(standard, Optional.empty(), Optional.empty());
+        return service(standard, Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     private PdfParseService service(PdfParserStrategy standard,
                                     Optional<CloudOcrClient> ocr,
                                     Optional<CloudVlmClient> vlm) {
+        return service(standard, ocr, vlm, Optional.empty());
+    }
+
+    private PdfParseService service(PdfParserStrategy standard,
+                                    Optional<CloudOcrClient> ocr,
+                                    Optional<CloudVlmClient> vlm,
+                                    Optional<MineruClient> mineru) {
         return new PdfParseService(detector, new PdfQualityGate(properties), properties,
-                List.of(new FastPdfStrategy(), standard), ocr, vlm);
+                List.of(new FastPdfStrategy(), standard), ocr, vlm, mineru);
     }
 
     private static PdfProbe probe(int pages) {
@@ -297,6 +304,61 @@ class PdfParseServiceTest {
         assertThat(doc.warnings()).anyMatch(w -> w.contains("总预算已用尽"));
     }
 
+    @Test
+    @DisplayName("文档级低质量页占比超阈值 → 整篇交给 MinerU，块被替换、strategy 记 +MINERU")
+    void mineruReplacesLowQualityDocument() {
+        properties.setEnabledStrategies(List.of("fast"));
+        properties.getMineru().setEnabled(true);
+        properties.getMineru().setLowQualityRatio(0.3);
+        when(detector.probe(any())).thenReturn(new PdfProbe(2,
+                List.of(DocBlock.paragraph("短文本", 1), DocBlock.paragraph("短文本", 2)), 5, 0.9, 0));
+        FakeMineruClient mineru = new FakeMineruClient(true,
+                List.of(DocBlock.heading("MinerU 标题", 1, 1),
+                        DocBlock.paragraph("MinerU 识别出的正文内容", 1),
+                        DocBlock.paragraph("第二页内容", 2)), 2);
+
+        ParsedDocument doc = service(standardDisabled(), Optional.empty(), Optional.empty(),
+                Optional.of(mineru)).parse(new byte[]{1}, ParseConfig.defaults());
+
+        assertThat(mineru.calls).isEqualTo(1);
+        assertThat(doc.strategy()).isEqualTo("FAST+MINERU");
+        assertThat(doc.blocks()).hasSize(3);
+        assertThat(doc.blocks().get(0).type()).isEqualTo(BlockType.HEADING);
+        assertThat(doc.warnings()).anyMatch(w -> w.contains("MinerU 整篇兜底"));
+    }
+
+    @Test
+    @DisplayName("MinerU 未启用时即使低质量也不调用")
+    void mineruNotCalledWhenDisabled() {
+        properties.setEnabledStrategies(List.of("fast"));
+        when(detector.probe(any())).thenReturn(new PdfProbe(1, List.of(), 0, 1, 0));
+        FakeMineruClient mineru = new FakeMineruClient(true,
+                List.of(DocBlock.paragraph("不该被调用", 1)), 1);
+
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> service(standardDisabled(),
+                Optional.empty(), Optional.empty(), Optional.of(mineru))
+                .parse(new byte[]{1}, ParseConfig.defaults())))
+                .isInstanceOf(com.minicoze.server.common.exception.BusinessException.class);
+        assertThat(mineru.calls).isZero();
+    }
+
+    @Test
+    @DisplayName("MinerU 返回空 → 保留原结果并提示回退")
+    void mineruEmptyResultFallsBack() {
+        properties.setEnabledStrategies(List.of("fast"));
+        properties.getMineru().setEnabled(true);
+        when(detector.probe(any())).thenReturn(new PdfProbe(1,
+                List.of(DocBlock.paragraph("原有内容", 1)), 5, 0.9, 0));
+        FakeMineruClient mineru = new FakeMineruClient(true, List.of(), 1);
+
+        ParsedDocument doc = service(standardDisabled(), Optional.empty(), Optional.empty(),
+                Optional.of(mineru)).parse(new byte[]{1}, ParseConfig.defaults());
+
+        assertThat(doc.strategy()).isEqualTo("FAST");
+        assertThat(doc.blocks()).anyMatch(b -> b.text().contains("原有内容"));
+        assertThat(doc.warnings()).anyMatch(w -> w.contains("MinerU 未解析出内容"));
+    }
+
     private static PdfParserStrategy standardDisabled() {
         return fake((p, b) -> new PdfStrategyResult(PdfStrategyKind.STANDARD, List.of(), List.of()),
                 PdfStrategyKind.STANDARD, false);
@@ -352,6 +414,31 @@ class PdfParseServiceTest {
             calls++;
             modelIds.add(modelConfigId);
             return result;
+        }
+    }
+
+    /** 假 MinerU 客户端：记录调用次数，返回预置的整篇块 */
+    private static final class FakeMineruClient implements MineruClient {
+        private final boolean available;
+        private final List<DocBlock> blocks;
+        private final int pages;
+        private int calls;
+
+        FakeMineruClient(boolean available, List<DocBlock> blocks, int pages) {
+            this.available = available;
+            this.blocks = blocks;
+            this.pages = pages;
+        }
+
+        @Override
+        public boolean available() {
+            return available;
+        }
+
+        @Override
+        public MineruResult parse(byte[] pdfBytes) {
+            calls++;
+            return new MineruResult(pages, blocks, List.of());
         }
     }
 }

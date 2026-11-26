@@ -279,6 +279,17 @@ minicoze:
         max-pages-per-doc: 20
         # 单页图片最长边上限（像素）：超过先等比缩小，避免 base64 请求体过大
         max-image-side: ${KNOWLEDGE_PDF_VLM_MAX_IMAGE_SIDE:1600}
+      # 本地 MinerU 整篇兜底：Fast/Standard 之后，低质量页占比过高或完全没有文本层时整篇解析
+      mineru:
+        enabled: ${KNOWLEDGE_PDF_MINERU_ENABLED:false}
+        base-url: ${AI_SERVICE_URL:http://localhost:8000}
+        path: /internal/parse/pdf-mineru
+        tier: ${KNOWLEDGE_PDF_MINERU_TIER:standard}
+        # 低质量页占比达到该值触发（0.3 = 30%）
+        low-quality-ratio: ${KNOWLEDGE_PDF_MINERU_RATIO:0.3}
+        connect-timeout-ms: 5000
+        # 整篇解析可能几十秒到几分钟
+        read-timeout-ms: 600000
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

@@ -60,6 +60,7 @@ class PdfDocumentParserTest {
             List.of(new FastPdfStrategy(),
                     new StandardPdfStrategy(unavailableTableClient, properties)),
             java.util.Optional.empty(),
+            java.util.Optional.empty(),
             java.util.Optional.empty());
 
     private final PdfDocumentParser parser = new PdfDocumentParser(pdfParseService);

@@ -31,6 +31,7 @@ public class PdfParseProperties {
     private final TableService tableService = new TableService();
     private final Ocr ocr = new Ocr();
     private final Vlm vlm = new Vlm();
+    private final Mineru mineru = new Mineru();
 
     public int getMaxPages() {
         return maxPages;
@@ -70,6 +71,10 @@ public class PdfParseProperties {
 
     public Vlm getVlm() {
         return vlm;
+    }
+
+    public Mineru getMineru() {
+        return mineru;
     }
 
     /** 类型探测阈值 */
@@ -331,6 +336,82 @@ public class PdfParseProperties {
 
         public void setDpi(int dpi) {
             this.dpi = dpi;
+        }
+
+        public int getConnectTimeoutMs() {
+            return connectTimeoutMs;
+        }
+
+        public void setConnectTimeoutMs(int connectTimeoutMs) {
+            this.connectTimeoutMs = connectTimeoutMs;
+        }
+
+        public int getReadTimeoutMs() {
+            return readTimeoutMs;
+        }
+
+        public void setReadTimeoutMs(int readTimeoutMs) {
+            this.readTimeoutMs = readTimeoutMs;
+        }
+    }
+
+    /**
+     * MinerU 整篇兜底：Fast/Standard 抽不出内容时，交给本地 MinerU（layout + OCR + 表格 + 公式），
+     * 拿回带页码的结构化块。
+     *
+     * <p>默认关闭：MinerU 慢且吃显存，是否部署由环境决定，打开前确认 minicoze-ai 侧
+     * 已能调通 /internal/parse/pdf-mineru。
+     */
+    public static class Mineru {
+        private boolean enabled = false;
+        private String baseUrl = "http://localhost:8000";
+        private String path = "/internal/parse/pdf-mineru";
+        /** MinerU 档位：flash / basic / standard / advanced */
+        private String tier = "standard";
+        /** 文档级低质量页占比达到该值时触发整篇 MinerU（0.3 = 30%） */
+        private double lowQualityRatio = 0.3D;
+        private int connectTimeoutMs = 5_000;
+        /** 整篇解析超时：几十页论文通常 30s~2min，600s 是保护上限 */
+        private int readTimeoutMs = 600_000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public String getPath() {
+            return path;
+        }
+
+        public void setPath(String path) {
+            this.path = path;
+        }
+
+        public String getTier() {
+            return tier;
+        }
+
+        public void setTier(String tier) {
+            this.tier = tier;
+        }
+
+        public double getLowQualityRatio() {
+            return lowQualityRatio;
+        }
+
+        public void setLowQualityRatio(double lowQualityRatio) {
+            this.lowQualityRatio = lowQualityRatio;
         }
 
         public int getConnectTimeoutMs() {

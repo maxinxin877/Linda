@@ -41,18 +41,21 @@ public class PdfParseService {
     private final Map<PdfStrategyKind, PdfParserStrategy> strategies;
     private final Optional<CloudOcrClient> ocrClient;
     private final Optional<CloudVlmClient> vlmClient;
+    private final Optional<MineruClient> mineruClient;
 
     public PdfParseService(PdfTypeDetector detector,
                            PdfQualityGate qualityGate,
                            PdfParseProperties properties,
                            List<PdfParserStrategy> strategyList,
                            Optional<CloudOcrClient> ocrClient,
-                           Optional<CloudVlmClient> vlmClient) {
+                           Optional<CloudVlmClient> vlmClient,
+                           Optional<MineruClient> mineruClient) {
         this.detector = detector;
         this.qualityGate = qualityGate;
         this.properties = properties;
         this.ocrClient = ocrClient == null ? Optional.empty() : ocrClient;
         this.vlmClient = vlmClient == null ? Optional.empty() : vlmClient;
+        this.mineruClient = mineruClient == null ? Optional.empty() : mineruClient;
         Map<PdfStrategyKind, PdfParserStrategy> map = new EnumMap<>(PdfStrategyKind.class);
         for (PdfParserStrategy strategy : strategyList) {
             map.put(strategy.kind(), strategy);
@@ -79,7 +82,31 @@ public class PdfParseService {
         PdfStrategyKind chosen = route(probe);
         PdfStrategyResult base = run(chosen, probe, bytes, warnings);
 
-        Supplement supplement = supplement(base.blocks(), probe, config, bytes, warnings);
+        // 文档级兜底：Fast/Standard 之后，低质量页占比过高或完全没有文本层 → 整篇交给 MinerU。
+        // MinerU 是「替换」语义（它输出整篇结构化块），不能与常规补扫叠加，否则同页内容重复。
+        List<DocBlock> merged = base.blocks();
+        boolean usedMineru = false;
+        if (shouldUseMineru(merged, probe)) {
+            try {
+                MineruClient.MineruResult result = mineruClient.get().parse(bytes);
+                if (!result.isEmpty()) {
+                    merged = result.blocks();
+                    usedMineru = true;
+                    warnings.add("MinerU 整篇兜底：解析 " + result.pages() + " 页，"
+                            + result.blocks().size() + " 块");
+                    warnings.addAll(result.warnings());
+                } else {
+                    warnings.add("MinerU 未解析出内容，回退常规补扫");
+                }
+            } catch (RuntimeException e) {
+                log.warn("[knowledge] MinerU 兜底失败：{}", e.getMessage());
+                warnings.add("MinerU 失败，回退常规补扫：" + e.getMessage());
+            }
+        }
+
+        Supplement supplement = usedMineru
+                ? new Supplement(merged, false, false)
+                : supplement(merged, probe, config, bytes, warnings);
         List<DocBlock> blocks = supplement.blocks();
 
         if (blocks.isEmpty() && probe.pages() > 0) {
@@ -91,6 +118,7 @@ public class PdfParseService {
         warnings.addAll(0, qualityGate.evaluate(blocks, probe.pages(), probe.imageCoverage()));
 
         String strategy = base.kind().name()
+                + (usedMineru ? "+MINERU" : "")
                 + (supplement.usedOcr() ? "+OCR" : "")
                 + (supplement.usedVlm() ? "+PRECISE" : "");
         int parseMs = (int) (System.currentTimeMillis() - startedAt);
@@ -158,6 +186,45 @@ public class PdfParseService {
             warnings.add(chosen + " 策略失败，已降级为 FAST：" + e.getMessage());
             return strategies.get(PdfStrategyKind.FAST).parse(probe, pdfBytes);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 文档级 MinerU 兜底
+    // ------------------------------------------------------------------
+
+    /**
+     * 触发条件：MinerU 已启用，且「完全没有文本层」或「低质量页占比 ≥ 阈值」。
+     */
+    private boolean shouldUseMineru(List<DocBlock> blocks, PdfProbe probe) {
+        if (!properties.getMineru().isEnabled()) {
+            return false;
+        }
+        if (mineruClient.isEmpty() || !mineruClient.get().available() || probe.pages() <= 0) {
+            return false;
+        }
+        if (probe.textless()) {
+            return true;
+        }
+        double ratio = lowQualityPageRatio(blocks, probe.pages());
+        return ratio >= properties.getMineru().getLowQualityRatio();
+    }
+
+    /** 每页字符数低于扫描阈值的页占比 */
+    private double lowQualityPageRatio(List<DocBlock> blocks, int pages) {
+        Map<Integer, Integer> chars = new HashMap<>();
+        for (DocBlock block : blocks) {
+            if (block.page() != null) {
+                chars.merge(block.page(), block.text().length(), Integer::sum);
+            }
+        }
+        double threshold = properties.getDetect().getScanCharsPerPage();
+        int low = 0;
+        for (int page = 1; page <= pages; page++) {
+            if (chars.getOrDefault(page, 0) < threshold) {
+                low++;
+            }
+        }
+        return pages == 0 ? 0D : (double) low / pages;
     }
 
     // ------------------------------------------------------------------
