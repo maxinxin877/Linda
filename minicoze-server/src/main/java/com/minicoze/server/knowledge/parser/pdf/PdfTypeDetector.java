@@ -11,7 +11,9 @@ import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDResources;
+import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -28,9 +30,27 @@ public class PdfTypeDetector {
     /** 只统计这几类不可打印字符为「乱码」；换行/制表符不算 */
     private static final char REPLACEMENT = '\uFFFD';
 
+    /** 单文档页数上限：超限在逐页抽取之前就拒绝，避免把页数炸弹完整解析一遍 */
+    private final int maxPages;
+
+    /** 测试/非 Spring 场景：使用默认阈值（500 页） */
+    public PdfTypeDetector() {
+        this(new PdfParseProperties());
+    }
+
+    @Autowired
+    public PdfTypeDetector(PdfParseProperties properties) {
+        this.maxPages = properties.getMaxPages();
+    }
+
     public PdfProbe probe(byte[] bytes) {
         try (PDDocument document = Loader.loadPDF(bytes)) {
             int pages = document.getNumberOfPages();
+            // 页数闸门前移：Loader 只读 xref/页树，不抽文本；先拒绝再逐页抽取
+            if (pages > maxPages) {
+                throw new BusinessException(ErrorCode.DOCUMENT_PARSE_FAILED,
+                        "PDF 页数超过上限（" + pages + " > " + maxPages + "）");
+            }
             PDFTextStripper stripper = new PDFTextStripper();
             stripper.setSortByPosition(true);
             stripper.setLineSeparator("\n");
@@ -63,6 +83,10 @@ public class PdfTypeDetector {
             double imageCoverage = pages == 0 ? 0D : (double) imagePages / pages;
             double garbledRatio = chars == 0 ? 0D : (double) garbled / chars;
             return new PdfProbe(pages, blocks, charsPerPage, imageCoverage, garbledRatio);
+        } catch (InvalidPasswordException e) {
+            // 加密 PDF 与「文件损坏」是两种完全不同的处理动作，文案必须分开
+            throw new BusinessException(ErrorCode.DOCUMENT_PARSE_FAILED,
+                    "PDF 已加密，请先解除密码后再上传");
         } catch (IOException e) {
             throw new BusinessException(ErrorCode.DOCUMENT_PARSE_FAILED,
                     "PDF 解析失败：" + e.getMessage());
@@ -84,8 +108,8 @@ public class PdfTypeDetector {
         return false;
     }
 
-    /** 统计替换字符与不可打印控制字符（不含常见空白） */
-    long countGarbled(String text) {
+    /** 统计替换字符与不可打印控制字符（不含常见空白）；质量门复用同一套口径 */
+    static long countGarbled(String text) {
         long count = 0L;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);

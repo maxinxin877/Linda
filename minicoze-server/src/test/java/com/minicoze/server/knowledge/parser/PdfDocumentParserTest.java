@@ -10,6 +10,7 @@ import com.minicoze.server.knowledge.parser.pdf.PdfParseProperties;
 import com.minicoze.server.knowledge.parser.pdf.PdfParseService;
 import com.minicoze.server.knowledge.parser.pdf.PdfQualityGate;
 import com.minicoze.server.knowledge.parser.pdf.PdfTypeDetector;
+import com.minicoze.server.knowledge.parser.pdf.PdfTypeDetector;
 import com.minicoze.server.knowledge.parser.pdf.StandardPdfStrategy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -19,6 +20,8 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -116,6 +119,48 @@ class PdfDocumentParserTest {
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getCode())
                         .isEqualTo(ErrorCode.DOCUMENT_NO_TEXT_LAYER.getCode()));
+    }
+
+    @Test
+    @DisplayName("加密 PDF → 44017，文案提示已加密（不是笼统的“解析失败”）")
+    void encryptedPdfFailsWithClearMessage() throws IOException {
+        byte[] bytes;
+        try (PDDocument document = new PDDocument();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage();
+            document.addPage(page);
+            try (PDPageContentStream stream = new PDPageContentStream(document, page)) {
+                stream.beginText();
+                stream.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                stream.newLineAtOffset(50, 700);
+                stream.showText("Encrypted content");
+                stream.endText();
+            }
+            document.protect(new StandardProtectionPolicy(
+                    "owner-password", "user-password", new AccessPermission()));
+            document.save(out);
+            bytes = out.toByteArray();
+        }
+
+        assertThatThrownBy(() -> parser.parse(bytes, "pdf"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    BusinessException ex = (BusinessException) e;
+                    assertThat(ex.getCode()).isEqualTo(ErrorCode.DOCUMENT_PARSE_FAILED.getCode());
+                    assertThat(ex.getMessage()).contains("加密");
+                });
+    }
+
+    @Test
+    @DisplayName("页数上限在逐页抽取前生效：探测阶段就拒绝，不解析整篇")
+    void detectorRejectsTooManyPagesBeforeExtraction() throws IOException {
+        PdfParseProperties tight = new PdfParseProperties();
+        tight.setMaxPages(1);
+        PdfTypeDetector detector = new PdfTypeDetector(tight);
+
+        assertThatThrownBy(() -> detector.probe(pdf(2, "a", "b")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("页数超过上限");
     }
 
     @Test

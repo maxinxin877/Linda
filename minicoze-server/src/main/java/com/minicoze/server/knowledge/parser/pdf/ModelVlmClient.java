@@ -6,6 +6,8 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.modelmanagement.service.ModelGatewayService;
 import com.minicoze.server.modelmanagement.vo.ModelCredentialsVO;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -189,10 +191,31 @@ public class ModelVlmClient implements CloudVlmClient {
     private byte[] renderPng(PDFRenderer renderer, int page) throws IOException {
         BufferedImage image = renderer.renderImageWithDPI(
                 page - 1, properties.getVlm().getDpi(), ImageType.RGB);
+        int maxSide = properties.getVlm().getMaxImageSide();
+        if (maxSide > 0 && Math.max(image.getWidth(), image.getHeight()) > maxSide) {
+            // 200 DPI 的 A4 整页 base64 可能 1~3MB，部分厂商会 413/400；先等比缩小
+            image = scaleToMaxSide(image, maxSide);
+        }
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             ImageIO.write(image, "png", out);
             return out.toByteArray();
         }
+    }
+
+    private static BufferedImage scaleToMaxSide(BufferedImage source, int maxSide) {
+        double ratio = (double) maxSide / Math.max(source.getWidth(), source.getHeight());
+        int width = Math.max(1, (int) Math.round(source.getWidth() * ratio));
+        int height = Math.max(1, (int) Math.round(source.getHeight() * ratio));
+        BufferedImage scaled = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = scaled.createGraphics();
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            graphics.drawImage(source, 0, 0, width, height, null);
+        } finally {
+            graphics.dispose();
+        }
+        return scaled;
     }
 
     private RestClient restClient() {

@@ -21,8 +21,8 @@ public class PdfParseProperties {
     /** 超限直接判解析失败，避免页数炸弹把索引线程拖死 */
     private int maxPages = 500;
 
-    /** 单策略超时（毫秒）；留出余量给 30 分钟的索引超时兜底 */
-    private long strategyTimeoutMs = 120_000L;
+    /** 云端补扫总预算（毫秒）：OCR+VLM 合计超过就停手，避免撞索引 30 分钟兜底 */
+    private long supplementBudgetMs = 600_000L;
 
     /** 已启用的策略（小写）：fast / standard / ocr / precise。缺省 fast+standard */
     private List<String> enabledStrategies = new ArrayList<>(List.of("fast", "standard"));
@@ -40,12 +40,12 @@ public class PdfParseProperties {
         this.maxPages = maxPages;
     }
 
-    public long getStrategyTimeoutMs() {
-        return strategyTimeoutMs;
+    public long getSupplementBudgetMs() {
+        return supplementBudgetMs;
     }
 
-    public void setStrategyTimeoutMs(long strategyTimeoutMs) {
-        this.strategyTimeoutMs = strategyTimeoutMs;
+    public void setSupplementBudgetMs(long supplementBudgetMs) {
+        this.supplementBudgetMs = supplementBudgetMs;
     }
 
     public List<String> getEnabledStrategies() {
@@ -177,7 +177,6 @@ public class PdfParseProperties {
     /** OCR（阿里云通用文字识别；缺省关闭，需库级许可 + 全局开关同时打开） */
     public static class Ocr {
         private boolean enabled = true;
-        private String engine = "aliyun";
         /** 单文档最多送去 OCR 的页数（成本上限；超出的页保留原文） */
         private int maxPagesPerDoc = 50;
         private String accessKeyId;
@@ -190,6 +189,8 @@ public class PdfParseProperties {
         private int readTimeoutMs = 15_000;
         /** 单页调用之间的最小间隔（毫秒），避免触发厂商 QPS 限流 */
         private long minIntervalMs = 200L;
+        /** OCR 平均置信度低于该值的页，升级给视觉模型兜底（0 = 厂商没返回置信度，不据此升级） */
+        private double minConfidence = 0.6D;
 
         public boolean isEnabled() {
             return enabled;
@@ -199,12 +200,12 @@ public class PdfParseProperties {
             this.enabled = enabled;
         }
 
-        public String getEngine() {
-            return engine;
+        public double getMinConfidence() {
+            return minConfidence;
         }
 
-        public void setEngine(String engine) {
-            this.engine = engine;
+        public void setMinConfidence(double minConfidence) {
+            this.minConfidence = minConfidence;
         }
 
         public int getMaxPagesPerDoc() {
@@ -283,8 +284,9 @@ public class PdfParseProperties {
     /** VLM（视觉模型兜底；全局总闸，库级还需选模型） */
     public static class Vlm {
         private boolean enabled = true;
-        private Long modelConfigId;
         private int maxPagesPerDoc = 20;
+        /** 图片最长边上限（像素）：超过先等比缩小，避免 base64 请求体过大被上游拒绝 */
+        private int maxImageSide = 1600;
         /** 单页输出上限，防止模型返回超长文本把切片撑爆 */
         private int maxTokens = 2_000;
         private int dpi = 200;
@@ -299,20 +301,20 @@ public class PdfParseProperties {
             this.enabled = enabled;
         }
 
-        public Long getModelConfigId() {
-            return modelConfigId;
-        }
-
-        public void setModelConfigId(Long modelConfigId) {
-            this.modelConfigId = modelConfigId;
-        }
-
         public int getMaxPagesPerDoc() {
             return maxPagesPerDoc;
         }
 
         public void setMaxPagesPerDoc(int maxPagesPerDoc) {
             this.maxPagesPerDoc = maxPagesPerDoc;
+        }
+
+        public int getMaxImageSide() {
+            return maxImageSide;
+        }
+
+        public void setMaxImageSide(int maxImageSide) {
+            this.maxImageSide = maxImageSide;
         }
 
         public int getMaxTokens() {

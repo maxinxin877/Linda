@@ -232,11 +232,12 @@ minicoze:
       # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，
       # 生产必须 false —— 打开等于允许 SSRF 打内网与云元数据地址
       allow-private-addresses: ${KNOWLEDGE_FILE_FETCH_ALLOW_PRIVATE_ADDRESSES:false}
-    # PDF 解析策略（二期）：探测 → 按复杂度路由。缺省只开 fast，行为与改造前一致。
-    # 🔴 打开 standard 会调用 minicoze-ai 的表格子服务；ocr/vlm 默认关闭（未实现）。
+    # PDF 解析策略：探测 → 按复杂度路由。缺省 fast+standard；云端 OCR/VLM 由库级开关决定是否真正调用。
+    # 打开 standard 会调用 minicoze-ai 的表格子服务；OCR/VLM 还需要 ACK 凭据与库级许可。
     pdf:
       max-pages: ${KNOWLEDGE_PDF_MAX_PAGES:500}
-      strategy-timeout-ms: ${KNOWLEDGE_PDF_STRATEGY_TIMEOUT_MS:120000}
+      # 云端补扫总预算（OCR+VLM 合计毫秒）；用尽后停在已有结果，避免撞索引 30 分钟兜底
+      supplement-budget-ms: ${KNOWLEDGE_PDF_SUPPLEMENT_BUDGET_MS:600000}
       # 缺省 fast+standard：表格候选页会调 minicoze-ai 的 pdfplumber 子服务；
       # 子服务不可用时自动降级为 fast 并记 warning，不影响入库。
       enabled-strategies: ${KNOWLEDGE_PDF_STRATEGIES:fast,standard}
@@ -256,6 +257,8 @@ minicoze:
         # 全局总闸：库级「云端识别」开关打开后，还必须这里开启且配了 AK 才会真正调用
         enabled: ${KNOWLEDGE_PDF_OCR_ENABLED:true}
         max-pages-per-doc: ${KNOWLEDGE_PDF_OCR_MAX_PAGES:50}
+        # OCR 平均置信度低于该值的页升级给视觉模型（0 = 厂商未返回置信度，不据此升级）
+        min-confidence: ${KNOWLEDGE_PDF_OCR_MIN_CONFIDENCE:0.6}
         # 与 OSS 可复用同一把 AccessKey，前提是该 RAM 身份有 OCR 权限
         access-key-id: ${ALIYUN_OCR_ACCESS_KEY_ID:}
         access-key-secret: ${ALIYUN_OCR_ACCESS_KEY_SECRET:}
@@ -268,8 +271,9 @@ minicoze:
         min-interval-ms: 200
       vlm:
         enabled: ${KNOWLEDGE_PDF_VLM_ENABLED:true}
-        model-config-id: ${KNOWLEDGE_PDF_VLM_MODEL_CONFIG_ID:}
         max-pages-per-doc: 20
+        # 单页图片最长边上限（像素）：超过先等比缩小，避免 base64 请求体过大
+        max-image-side: ${KNOWLEDGE_PDF_VLM_MAX_IMAGE_SIDE:1600}
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

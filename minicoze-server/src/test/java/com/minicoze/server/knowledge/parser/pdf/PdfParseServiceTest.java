@@ -118,11 +118,13 @@ class PdfParseServiceTest {
         ParsedDocument doc = service(standardDisabled(), Optional.of(ocr), Optional.empty())
                 .parse(new byte[]{1}, new ParseConfig(false, false, false, false, false, true, false));
 
-        assertThat(doc.strategy()).isEqualTo("OCR");
+        assertThat(doc.strategy()).isEqualTo("FAST+OCR");
         assertThat(doc.blocks()).hasSize(1);
         assertThat(doc.blocks().get(0).text()).isEqualTo("扫描页内容");
         assertThat(doc.blocks().get(0).page()).isEqualTo(1);
         assertThat(doc.warnings()).anyMatch(w -> w.contains("云端 OCR 补充"));
+        // 质量门在补扫后求值：已经有文本了，就不能再说「未抽取到任何文本层」
+        assertThat(doc.warnings()).noneMatch(w -> w.contains("未抽取到任何文本层"));
         assertThat(ocr.receivedPages).containsExactly(List.of(1));
     }
 
@@ -159,7 +161,7 @@ class PdfParseServiceTest {
     }
 
     @Test
-    @DisplayName("只开 VLM 不开 OCR：不调用视觉模型，并给出提示")
+    @DisplayName("只开 VLM 不开 OCR 且未选模型：不调用视觉模型，提示未选择模型")
     void vlmWithoutOcrIsSkipped() {
         properties.setEnabledStrategies(List.of("fast"));
         when(detector.probe(any())).thenReturn(probe(1));
@@ -169,7 +171,26 @@ class PdfParseServiceTest {
                 .parse(new byte[]{1}, new ParseConfig(false, false, false, false, false, false, true));
 
         assertThat(vlm.calls).isZero();
-        assertThat(doc.warnings()).anyMatch(w -> w.contains("视觉模型兜底跳过"));
+        assertThat(doc.warnings()).anyMatch(w -> w.contains("未选择视觉模型"));
+    }
+
+    @Test
+    @DisplayName("OCR 完全失败时仍尝试 VLM 兜底（不再被 OCR 结果绑死）")
+    void vlmRunsWhenOcrFailed() {
+        properties.setEnabledStrategies(List.of("fast"));
+        when(detector.probe(any())).thenReturn(new PdfProbe(1, List.of(), 0, 1, 0));
+        FakeOcrClient ocr = new FakeOcrClient(true, List.of(), new IllegalStateException("ocr down"));
+        FakeVlmClient vlm = new FakeVlmClient(true,
+                List.of(new CloudVlmClient.VlmPage(1, "vlm 兜底内容")));
+
+        ParsedDocument doc = service(standardDisabled(), Optional.of(ocr), Optional.of(vlm))
+                .parse(new byte[]{1},
+                        new ParseConfig(false, false, false, false, false, true, true, 7L));
+
+        assertThat(vlm.calls).isEqualTo(1);
+        assertThat(doc.strategy()).isEqualTo("FAST+PRECISE");
+        assertThat(doc.blocks()).anyMatch(b -> b.text().contains("vlm 兜底内容"));
+        assertThat(doc.warnings()).anyMatch(w -> w.contains("云端 OCR 失败"));
     }
 
     @Test
@@ -216,8 +237,64 @@ class PdfParseServiceTest {
 
         assertThat(vlm.calls).isEqualTo(1);
         assertThat(vlm.modelIds).containsExactly(42L);
-        assertThat(doc.strategy()).isEqualTo("PRECISE");
         assertThat(doc.blocks()).anyMatch(b -> b.text().contains("vlm 识别内容"));
+        assertThat(doc.strategy()).isEqualTo("FAST+OCR+PRECISE");
+    }
+
+    @Test
+    @DisplayName("OCR 置信度偏低 → 即使字数够了也升级 VLM")
+    void lowConfidenceOcrEscalatesToVlm() {
+        properties.setEnabledStrategies(List.of("fast"));
+        properties.getOcr().setMinConfidence(0.6);
+        when(detector.probe(any())).thenReturn(new PdfProbe(1, List.of(), 0, 1, 0));
+        String enoughText = "这是一段足够长的 OCR 文本，字符数已经超过五十的阈值，本来不该再走视觉模型";
+        FakeOcrClient ocr = new FakeOcrClient(true,
+                List.of(new CloudOcrClient.OcrPage(1, enoughText, 0.3)), null);
+        FakeVlmClient vlm = new FakeVlmClient(true,
+                List.of(new CloudVlmClient.VlmPage(1, "vlm 低置信兜底")));
+
+        ParsedDocument doc = service(standardDisabled(), Optional.of(ocr), Optional.of(vlm))
+                .parse(new byte[]{1},
+                        new ParseConfig(false, false, false, false, false, true, true, 9L));
+
+        assertThat(vlm.calls).isEqualTo(1);
+        assertThat(doc.warnings()).anyMatch(w -> w.contains("OCR 置信度偏低"));
+        assertThat(doc.blocks()).anyMatch(b -> b.text().contains("vlm 低置信兜底"));
+    }
+
+    @Test
+    @DisplayName("补扫去重：稀疏页原有短文本被 OCR 整页覆盖时，原块删除而不是重复")
+    void ocrDedupesSparsePageText() {
+        properties.setEnabledStrategies(List.of("fast"));
+        when(detector.probe(any())).thenReturn(new PdfProbe(1,
+                List.of(DocBlock.paragraph("短文本内容", 1)), 5, 0, 0));
+        FakeOcrClient ocr = new FakeOcrClient(true,
+                List.of(new CloudOcrClient.OcrPage(1, "短文本内容 加上 OCR 识别出的更多内容", 0.9)), null);
+
+        ParsedDocument doc = service(standardDisabled(), Optional.of(ocr), Optional.empty())
+                .parse(new byte[]{1}, new ParseConfig(false, false, false, false, false, true, false));
+
+        assertThat(doc.blocks()).hasSize(1);
+        assertThat(doc.blocks().get(0).text()).contains("OCR 识别出的更多内容");
+        assertThat(doc.warnings()).anyMatch(w -> w.contains("已移除 1 个与补扫内容重复的文本块"));
+    }
+
+    @Test
+    @DisplayName("补扫总预算为 0 → 不调用 OCR，给出预算用尽提示")
+    void exhaustedBudgetSkipsOcr() {
+        properties.setEnabledStrategies(List.of("fast"));
+        properties.setSupplementBudgetMs(0L);
+        // 第 1 页有正文（保证不触发 44018），第 2 页无文本本应走 OCR
+        when(detector.probe(any())).thenReturn(new PdfProbe(2,
+                List.of(DocBlock.paragraph("第一页正文足够长，超过阈值，不需要补扫", 1)), 60, 0.5, 0));
+        FakeOcrClient ocr = new FakeOcrClient(true,
+                List.of(new CloudOcrClient.OcrPage(2, "不该被调用", 0.9)), null);
+
+        ParsedDocument doc = service(standardDisabled(), Optional.of(ocr), Optional.empty())
+                .parse(new byte[]{1}, new ParseConfig(false, false, false, false, false, true, false));
+
+        assertThat(ocr.receivedPages).isEmpty();
+        assertThat(doc.warnings()).anyMatch(w -> w.contains("总预算已用尽"));
     }
 
     private static PdfParserStrategy standardDisabled() {

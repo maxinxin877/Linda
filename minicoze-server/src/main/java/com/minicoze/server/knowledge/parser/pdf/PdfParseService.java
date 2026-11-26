@@ -2,6 +2,7 @@ package com.minicoze.server.knowledge.parser.pdf;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.parser.BlockType;
 import com.minicoze.server.knowledge.parser.DocBlock;
 import com.minicoze.server.knowledge.parser.ParseConfig;
 import com.minicoze.server.knowledge.parser.ParsedDocument;
@@ -74,7 +75,7 @@ public class PdfParseService {
                     "PDF 页数超过上限（" + probe.pages() + " > " + properties.getMaxPages() + "）");
         }
 
-        List<String> warnings = new ArrayList<>(qualityGate.evaluate(probe));
+        List<String> warnings = new ArrayList<>();
         PdfStrategyKind chosen = route(probe);
         PdfStrategyResult base = run(chosen, probe, bytes, warnings);
 
@@ -85,10 +86,13 @@ public class PdfParseService {
             throw new BusinessException(ErrorCode.DOCUMENT_NO_TEXT_LAYER,
                     "PDF 无可提取文本（疑似扫描件，云端识别未启用或未识别出内容；开启后可重新解析）");
         }
+        // 质量门必须按「补扫合并后的块」求值：OCR 补上文本后再说「未抽取到文本层」就自相矛盾。
+        // 放在最前面，保证质量结论先于补扫过程日志，读 warnings 时先看到“结果如何”。
+        warnings.addAll(0, qualityGate.evaluate(blocks, probe.pages(), probe.imageCoverage()));
 
-        String strategy = supplement.usedVlm() ? PdfStrategyKind.PRECISE.name()
-                : supplement.usedOcr() ? PdfStrategyKind.OCR.name()
-                : base.kind().name();
+        String strategy = base.kind().name()
+                + (supplement.usedOcr() ? "+OCR" : "")
+                + (supplement.usedVlm() ? "+PRECISE" : "");
         int parseMs = (int) (System.currentTimeMillis() - startedAt);
         log.info("[knowledge] PDF 解析完成 strategy={} base={} pages={} charsPerPage={} parseMs={} warnings={}",
                 strategy, base.kind(), probe.pages(), Math.round(probe.charsPerPage()), parseMs, warnings.size());
@@ -172,13 +176,18 @@ public class PdfParseService {
         }
 
         double threshold = properties.getDetect().getScanCharsPerPage();
+        long startedAt = System.currentTimeMillis();
+        long budget = Math.max(0L, properties.getSupplementBudgetMs());
         List<DocBlock> current = base;
         boolean usedOcr = false;
         boolean usedVlm = false;
+        List<Integer> lowConfidencePages = new ArrayList<>();
 
         if (ocrAllowed) {
             if (ocrClient.isEmpty() || !ocrClient.get().available()) {
                 warnings.add("已允许云端识别，但 OCR 客户端未配置，跳过");
+            } else if (System.currentTimeMillis() - startedAt >= budget) {
+                warnings.add("云端补扫总预算已用尽（" + budget + "ms），跳过 OCR");
             } else {
                 List<Integer> pages = pagesBelow(current, probe.pages(), threshold,
                         properties.getOcr().getMaxPagesPerDoc());
@@ -187,9 +196,16 @@ public class PdfParseService {
                         List<CloudOcrClient.OcrPage> recognized = ocrClient.get().recognize(pdfBytes, pages);
                         List<DocBlock> blocks = ocrBlocks(recognized);
                         if (!blocks.isEmpty()) {
-                            current = mergeByPage(current, blocks, probe.pages());
+                            // 稀疏页原本已有少量文字，OCR 会整页重出：先去重再追加，避免同一内容进两次切片
+                            current = mergeByPageDedup(current, blocks, probe.pages(), threshold, warnings);
                             usedOcr = true;
                             warnings.add("云端 OCR 补充识别 " + pages.size() + " 页");
+                            lowConfidencePages = lowConfidencePages(recognized);
+                            if (!lowConfidencePages.isEmpty()) {
+                                warnings.add("OCR 置信度偏低 " + lowConfidencePages.size()
+                                        + " 页（<" + properties.getOcr().getMinConfidence()
+                                        + "），交给视觉模型兜底");
+                            }
                         } else {
                             warnings.add("云端 OCR 未识别出内容（" + pages.size() + " 页）");
                         }
@@ -203,16 +219,26 @@ public class PdfParseService {
 
         if (vlmAllowed) {
             Long vlmModelId = config.vlmModelConfigId();
-            if (!usedOcr) {
-                warnings.add("未启用云端 OCR 或 OCR 未产出内容，视觉模型兜底跳过");
-            } else if (vlmModelId == null || vlmModelId <= 0) {
+            if (vlmModelId == null || vlmModelId <= 0) {
                 // 只认库级选择：没选模型就不启用，不猜、不回落全局默认
                 warnings.add("已开启视觉模型兜底但未选择视觉模型，跳过");
             } else if (vlmClient.isEmpty() || !vlmClient.get().available()) {
                 warnings.add("已允许视觉模型兜底，但客户端未配置，跳过");
+            } else if (System.currentTimeMillis() - startedAt >= budget) {
+                warnings.add("云端补扫总预算已用尽（" + budget + "ms），跳过视觉模型");
             } else {
-                List<Integer> pages = pagesBelow(current, probe.pages(), threshold,
-                        properties.getVlm().getMaxPagesPerDoc());
+                // 不再要求「OCR 成功过」：OCR 完全失败时恰好是最需要兜底的场景，
+                // 只要该页合并后仍低于阈值就交给 VLM；OCR 低置信页即使字数够也一起升级。
+                int cap = Math.max(1, properties.getVlm().getMaxPagesPerDoc());
+                List<Integer> pages = new ArrayList<>(pagesBelow(current, probe.pages(), threshold, cap));
+                for (Integer page : lowConfidencePages) {
+                    if (!pages.contains(page)) {
+                        pages.add(page);
+                    }
+                }
+                if (pages.size() > cap) {
+                    pages = new ArrayList<>(pages.subList(0, cap));
+                }
                 if (!pages.isEmpty()) {
                     try {
                         List<CloudVlmClient.VlmPage> described =
@@ -235,9 +261,26 @@ public class PdfParseService {
         return new Supplement(current, usedOcr, usedVlm);
     }
 
+    /** OCR 平均置信度低于阈值的页（0 表示厂商未返回置信度，不参与判断） */
+    private List<Integer> lowConfidencePages(List<CloudOcrClient.OcrPage> recognized) {
+        double min = properties.getOcr().getMinConfidence();
+        if (min <= 0D) {
+            return List.of();
+        }
+        return recognized.stream()
+                .filter(page -> page.confidence() > 0D && page.confidence() < min)
+                .map(CloudOcrClient.OcrPage::page)
+                .distinct()
+                .toList();
+    }
+
     /** 每页有效字符数（按块文本累加）低于阈值的页，按上限截断 */
     private static List<Integer> pagesBelow(List<DocBlock> blocks, int pages,
                                             double threshold, int cap) {
+        if (cap <= 0) {
+            // 0 表示该档关闭（未配置时不至于被 Math.max(1) 悄悄放行 1 页）
+            return List.of();
+        }
         Map<Integer, Integer> chars = new HashMap<>();
         for (DocBlock block : blocks) {
             if (block.page() != null) {
@@ -245,12 +288,74 @@ public class PdfParseService {
             }
         }
         List<Integer> result = new ArrayList<>();
-        for (int page = 1; page <= pages && result.size() < Math.max(1, cap); page++) {
+        for (int page = 1; page <= pages && result.size() < cap; page++) {
             if (chars.getOrDefault(page, 0) < threshold) {
                 result.add(page);
             }
         }
         return result;
+    }
+
+    /**
+     * 补扫结果合并（带去重）：稀疏页原本已有少量文字，OCR 会整页重出。
+     *
+     * <p>只在该页「原有字符数 &lt; 阈值」且「原块文本被补扫文本包含」时删除原块——
+     * 这种块一定是同一段内容的低质量版本。混有正文的块不满足包含关系，会保留。
+     */
+    private static List<DocBlock> mergeByPageDedup(List<DocBlock> base, List<DocBlock> supplement,
+                                                   int pages, double threshold, List<String> warnings) {
+        Map<Integer, Long> baseChars = new HashMap<>();
+        for (DocBlock block : base) {
+            if (block.page() != null) {
+                baseChars.merge(block.page(), (long) block.text().length(), Long::sum);
+            }
+        }
+        Map<Integer, String> supplementText = new HashMap<>();
+        for (DocBlock block : supplement) {
+            if (block.page() != null) {
+                supplementText.merge(block.page(), normalize(block.text()), (left, right) -> left + "\n" + right);
+            }
+        }
+
+        Map<Integer, List<DocBlock>> baseByPage = new TreeMap<>();
+        Map<Integer, List<DocBlock>> addByPage = new TreeMap<>();
+        List<DocBlock> result = new ArrayList<>();
+        int removed = 0;
+        for (DocBlock block : base) {
+            if (block.page() == null) {
+                result.add(block);
+                continue;
+            }
+            String pageText = supplementText.get(block.page());
+            String normalized = normalize(block.text());
+            boolean duplicated = pageText != null
+                    && block.type() == BlockType.PARAGRAPH
+                    && baseChars.getOrDefault(block.page(), 0L) < (long) threshold
+                    && normalized.length() >= 4
+                    && pageText.contains(normalized);
+            if (duplicated) {
+                removed++;
+                continue;
+            }
+            baseByPage.computeIfAbsent(block.page(), key -> new ArrayList<>()).add(block);
+        }
+        for (DocBlock block : supplement) {
+            if (block.page() != null) {
+                addByPage.computeIfAbsent(block.page(), key -> new ArrayList<>()).add(block);
+            }
+        }
+        for (int page = 1; page <= pages; page++) {
+            result.addAll(baseByPage.getOrDefault(page, List.of()));
+            result.addAll(addByPage.getOrDefault(page, List.of()));
+        }
+        if (removed > 0) {
+            warnings.add("已移除 " + removed + " 个与补扫内容重复的文本块");
+        }
+        return result;
+    }
+
+    private static String normalize(String text) {
+        return text == null ? "" : text.replaceAll("\\s+", " ").trim();
     }
 
     private static List<DocBlock> ocrBlocks(List<CloudOcrClient.OcrPage> pages) {
