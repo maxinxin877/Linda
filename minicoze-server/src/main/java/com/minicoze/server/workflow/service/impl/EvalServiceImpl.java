@@ -7,6 +7,7 @@ import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.config.WorkflowExecutorConfig;
 import com.minicoze.server.plugin.service.PluginService;
+import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.ToolInvokeVO;
 import com.minicoze.server.security.CurrentUserHolder;
 import com.minicoze.server.security.TraceIdContext;
@@ -158,12 +159,23 @@ public class EvalServiceImpl implements EvalService {
         Long pluginId = parseId(request.pluginId(), "pluginId");
         // 借插件详情的归属校验：不是自己的插件会在这里被挡掉，
         // 否则等于给「给别人的插件跑一批用例」开了口子，还会往对方流水里写记录
-        pluginService.getPluginDetail(String.valueOf(pluginId));
+        PluginDetailVO detail = pluginService.getPluginDetail(String.valueOf(pluginId));
+
+        // 工具只存裸 code：plugin_tool.code 自 V1.5.8 起不带插件前缀。
+        // 传进来的是画布/模型那种完整名时剥掉前缀，否则整批用例都会报「工具不存在」。
+        String toolCode = bareToolCode(request.toolCode());
+        boolean exists = detail.tools() != null && detail.tools().stream()
+                .anyMatch(tool -> toolCode.equals(tool.code()));
+        if (!exists) {
+            // 建的时候就挡掉：否则要跑到第一批用例才发现工具名配错了
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "该插件下没有工具: " + request.toolCode());
+        }
 
         EvalDatasetEntity entity = new EvalDatasetEntity();
         entity.setTargetType(TARGET_PLUGIN);
         entity.setTargetId(pluginId);
-        entity.setToolCode(request.toolCode().trim());
+        entity.setToolCode(toolCode);
         entity.setName(request.name().trim());
         entity.setDescription(request.description());
         entity.setCreatedBy(userId);
@@ -912,8 +924,14 @@ public class EvalServiceImpl implements EvalService {
         Integer durationMs;
         String error;
         try {
-            ToolInvokeVO vo = pluginService.invokeTool(String.valueOf(pluginId), toolCode,
-                    evalCase.getInput(), traceId, toolCallId, null);
+            ToolInvokeVO vo = pluginService.invokeTool(String.valueOf(pluginId),
+                    // 历史数据集里可能存着 pluginCode__toolCode 的完整名，
+                    // 执行前再剥一次，避免旧数据整批报「工具不存在」
+                    bareToolCode(toolCode),
+                    evalCase.getInput(), traceId, toolCallId, null,
+                    // 来源标成 eval：评测批次会周期性重复调用工具，
+                    // 不区分会把评测流量算进线上成功率
+                    "eval");
             status = Boolean.TRUE.equals(vo.success()) ? STATUS_SUCCESS : STATUS_FAILED;
             output = objectMapper.valueToTree(vo.data());
             durationMs = vo.durationMs();
@@ -1029,6 +1047,24 @@ public class EvalServiceImpl implements EvalService {
                 run.getHaltedReason(),
                 run.getStartedAt(),
                 run.getEndedAt());
+    }
+
+    /**
+     * 把「完整工具名」剥成裸 tool.code。
+     *
+     * <p>为什么要剥：plugin_tool.code 自 V1.5.8 起不再带插件前缀，
+     * 但画布与模型侧传的是 {@code pluginCode__toolCode} 形态。
+     * 不剥的话 Java 会拿完整名去查 plugin_tool，整批用例都报「工具不存在」。
+     * 只取最后一个双下划线之后的部分：插件 code 自身不含下划线（约定），
+     * 而工具 code 里含下划线是允许的（如 get_weather）。
+     */
+    private String bareToolCode(String rawToolCode) {
+        if (rawToolCode == null) {
+            return null;
+        }
+        String trimmed = rawToolCode.trim();
+        int sep = trimmed.lastIndexOf("__");
+        return sep >= 0 && sep < trimmed.length() - 2 ? trimmed.substring(sep + 2) : trimmed;
     }
 
     /**

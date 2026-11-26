@@ -47,6 +47,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
@@ -274,7 +275,7 @@ public class PluginServiceImpl implements PluginService {
         String toolCallId = "tc_test_" + System.currentTimeMillis();
 
         ToolInvokeVO vo = invokeTool(pluginId, tool.getCode(), request.getArgs(),
-                traceId, toolCallId, null);
+                traceId, toolCallId, null, "manual");
 
         Map<String, Object> result = new HashMap<>();
         result.put("toolCallId", vo.toolCallId());
@@ -290,6 +291,13 @@ public class PluginServiceImpl implements PluginService {
     @Override
     public ToolInvokeVO invokeTool(String pluginId, String toolCode, JsonNode args,
                                    String traceId, String toolCallId, String agentId) {
+        return invokeTool(pluginId, toolCode, args, traceId, toolCallId, agentId, null);
+    }
+
+    @Override
+    public ToolInvokeVO invokeTool(String pluginId, String toolCode, JsonNode args,
+                                   String traceId, String toolCallId, String agentId,
+                                   String callerSource) {
         Long agentIdVal = null;
         if (agentId != null && !agentId.isBlank()) {
             try {
@@ -312,6 +320,9 @@ public class PluginServiceImpl implements PluginService {
         assertAgentOwnedByCurrentUser(agentIdVal);
 
         long startTime = System.currentTimeMillis();
+        // 重试次数由监听器累加：重试过的调用耗时天然偏高，不记次数就分不清
+        // 「工具本身慢」和「第一次连不上、第二次才成功」
+        AtomicInteger retries = new AtomicInteger();
         PluginInvocationEntity invocation = new PluginInvocationEntity();
         invocation.setPluginId(pluginIdVal);
         invocation.setAgentId(agentIdVal);
@@ -319,6 +330,11 @@ public class PluginServiceImpl implements PluginService {
         invocation.setToolCallId(toolCallId);
         invocation.setToolCode(toolCode);
         invocation.setStatus("running");
+        invocation.setCallerSource(normalizeCallerSource(callerSource, agentIdVal));
+        // 旁路归因，取不到就留空：调度线程与内部服务通道没有用户身份，
+        // 不能因为「没有登录用户」把一次正常调用判失败
+        invocation.setCallerUserId(CurrentUserHolder.currentUserIdOrNull());
+        invocation.setRetryCount(0);
         // 入参可能是整段上游输出（HTTP 节点、大 JSON），落库前压到 100KB；
         // 超限时换成截断标记对象，流水详情仍能判断「这份参数不全」
         invocation.setArgsSummary(JsonTruncator.truncate(args));
@@ -361,9 +377,11 @@ public class PluginServiceImpl implements PluginService {
                     () -> restTemplate.postForObject(invokeUrl, entity, Map.class),
                     pluginMaxAttempts,
                     pluginRetryBackoffMs,
-                    (attempt, attempts, cause, sleepMs) -> log.warn(
-                            "插件调用将重试 toolCode={} attempt={}/{} backoffMs={} reason={}",
-                            toolCode, attempt, attempts, sleepMs, cause.toString()));
+                    (attempt, attempts, cause, sleepMs) -> {
+                        retries.incrementAndGet();
+                        log.warn("插件调用将重试 toolCode={} attempt={}/{} backoffMs={} reason={}",
+                                toolCode, attempt, attempts, sleepMs, cause.toString());
+                    });
 
             long duration = System.currentTimeMillis() - startTime;
 
@@ -386,6 +404,7 @@ public class PluginServiceImpl implements PluginService {
                 invocation.setErrorSummary(safeSubstring(error, 1000));
             }
             invocation.setFinishedAt(LocalDateTime.now());
+            invocation.setRetryCount(retries.get());
             invocationMapper.updateById(invocation);
 
             if (vo == null) {
@@ -399,6 +418,7 @@ public class PluginServiceImpl implements PluginService {
             // 🔴 安全截断
             invocation.setErrorSummary(safeSubstring(e.getMessage(), 1000));
             invocation.setFinishedAt(LocalDateTime.now());
+            invocation.setRetryCount(retries.get());
             invocationMapper.updateById(invocation);
             throw e;
         } catch (Exception e) {
@@ -410,9 +430,23 @@ public class PluginServiceImpl implements PluginService {
             // 🔴 安全截断
             invocation.setErrorSummary(safeSubstring(reason, 1000));
             invocation.setFinishedAt(LocalDateTime.now());
+            invocation.setRetryCount(retries.get());
             invocationMapper.updateById(invocation);
             return new ToolInvokeVO(toolCallId, false, null, "Java调Python失败(" + reason + ")", 0);
         }
+    }
+
+    /**
+     * 归一化调用来源。
+     *
+     * <p>入口没传时按「有没有 agentId」兜底成 agent，其余记 unknown 而不是猜前缀：
+     * 猜错会让统计口径悄悄偏移，宁可显示 unknown 让人一眼看出「这个入口还没声明来源」。
+     */
+    private String normalizeCallerSource(String callerSource, Long agentId) {
+        if (callerSource != null && !callerSource.isBlank()) {
+            return callerSource.trim().toLowerCase();
+        }
+        return agentId == null ? "unknown" : "agent";
     }
 
     // ==================== 工具 code 解析 ====================

@@ -40,6 +40,24 @@ public interface PluginService {
     ToolInvokeVO invokeTool(String pluginId, String toolCode, JsonNode args,
                             String traceId, String toolCallId, String agentId);
 
+    /**
+     * 带调用来源的执行入口。
+     *
+     * <p>为什么不让实现内部自己推断：同一个方法被 Agent 对话、工作流节点、评测批次、
+     * 插件测试按钮四个入口调用，靠 agentId 是否为空、toolCallId 前缀来猜，
+     * 一旦有人改了前缀规则，历史统计口径就悄悄变了。入口自己声明来源最可靠。
+     *
+     * <p>做成 default 是为了不打断已有实现与测试里的匿名实现：
+     * 不传来源时退回老行为（来源记为 unknown）。
+     *
+     * @param callerSource agent / workflow / eval / manual / api，未知传 null
+     */
+    default ToolInvokeVO invokeTool(String pluginId, String toolCode, JsonNode args,
+                                    String traceId, String toolCallId, String agentId,
+                                    String callerSource) {
+        return invokeTool(pluginId, toolCode, args, traceId, toolCallId, agentId);
+    }
+
     // ==================== 工具code 解析 ====================
     Long getPluginIdByCode(String pluginCode);
 

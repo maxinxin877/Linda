@@ -66,7 +66,10 @@ public class PluginInvocationQueryServiceImpl implements PluginInvocationQuerySe
                     e.getErrorSummary(),
                     e.getDurationMs(),
                     LocalTimeUtils.format(e.getStartedAt()),
-                    LocalTimeUtils.format(e.getFinishedAt())));
+                    LocalTimeUtils.format(e.getFinishedAt()),
+                    e.getCallerSource(),
+                    e.getCallerUserId(),
+                    e.getRetryCount()));
         }
         return result;
     }

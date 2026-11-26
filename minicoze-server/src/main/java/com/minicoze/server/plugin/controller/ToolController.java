@@ -43,7 +43,9 @@ public class ToolController {
                 requestBody.getArgs(),
                 traceId,
                 toolCallId,
-                requestBody.getAgentId()
+                requestBody.getAgentId(),
+                // HTTP 直调入口：调用方是别的服务或脚本，不是 Agent 运行时
+                "api"
         ));
     }
 }

@@ -41,5 +41,12 @@ public record PluginInvocationVO(
 
         @Schema(description = "开始时间，ISO-8601 带 +08:00", example = "2026-11-06T20:27:38+08:00") String startedAt,
 
-        @Schema(description = "结束时间，同上；未结束时为 null") String finishedAt) {
+        @Schema(description = "结束时间，同上；未结束时为 null") String finishedAt,
+
+        @Schema(description = "调用来源：agent / workflow / eval / manual / api / unknown",
+                example = "workflow") String callerSource,
+
+        @Schema(description = "发起调用的登录用户；内部服务或调度线程为 null") Long callerUserId,
+
+        @Schema(description = "传输层重试次数，0 表示第一次就成功", example = "0") Integer retryCount) {
 }

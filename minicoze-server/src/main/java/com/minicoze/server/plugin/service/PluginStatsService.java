@@ -40,6 +40,23 @@ public interface PluginStatsService {
     Map<String, Object> listInvocations(String pluginId, String toolCode, String status,
                                         String from, String to, int page, int pageSize);
 
+    /**
+     * 同 {@link #listInvocations}，多一个来源过滤。
+     *
+     * <p>为什么需要：看板要能回答「这波失败是评测批次打出来的，还是线上 Agent 打出来的」。
+     * 不区分来源时一次「失败率上升」会被评测流量污染，判断不了要不要回滚。
+     *
+     * <p>用 default 实现是为了不打断已有实现与测试里的匿名实现：
+     * 不传来源等同不过滤。
+     *
+     * @param callerSource agent / workflow / eval / manual / api，空表示不过滤
+     */
+    default Map<String, Object> listInvocations(String pluginId, String toolCode, String status,
+                                                String callerSource, String from, String to,
+                                                int page, int pageSize) {
+        return listInvocations(pluginId, toolCode, status, from, to, page, pageSize);
+    }
+
     /** 单条流水的展示形态（明细与链路钻取共用同一套字段） */
     PluginInvocationVO toVO(com.minicoze.server.plugin.entity.PluginInvocationEntity entity);
 }

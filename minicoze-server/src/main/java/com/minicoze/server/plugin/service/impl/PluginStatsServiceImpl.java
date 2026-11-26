@@ -132,6 +132,13 @@ public class PluginStatsServiceImpl implements PluginStatsService {
     @Override
     public Map<String, Object> listInvocations(String pluginId, String toolCode, String status,
                                                String from, String to, int page, int pageSize) {
+        return listInvocations(pluginId, toolCode, status, null, from, to, page, pageSize);
+    }
+
+    @Override
+    public Map<String, Object> listInvocations(String pluginId, String toolCode, String status,
+                                               String callerSource, String from, String to,
+                                               int page, int pageSize) {
         Long id = (pluginId == null || pluginId.isBlank()) ? null : parseId(pluginId, "pluginId");
         LocalDateTime fromTime = parseTime(from, "from");
         LocalDateTime toTime = parseTime(to, "to");
@@ -147,6 +154,9 @@ public class PluginStatsServiceImpl implements PluginStatsService {
         }
         if (status != null && !status.isBlank()) {
             wrapper.eq(PluginInvocationEntity::getStatus, status.trim());
+        }
+        if (callerSource != null && !callerSource.isBlank()) {
+            wrapper.eq(PluginInvocationEntity::getCallerSource, callerSource.trim().toLowerCase());
         }
         if (fromTime != null) {
             wrapper.ge(PluginInvocationEntity::getStartedAt, fromTime);
@@ -193,7 +203,10 @@ public class PluginStatsServiceImpl implements PluginStatsService {
                 entity.getErrorSummary(),
                 entity.getDurationMs(),
                 LocalTimeUtils.format(entity.getStartedAt()),
-                LocalTimeUtils.format(entity.getFinishedAt()));
+                LocalTimeUtils.format(entity.getFinishedAt()),
+                entity.getCallerSource(),
+                entity.getCallerUserId(),
+                entity.getRetryCount());
     }
 
     private void applyTimeWindow(QueryWrapper<PluginInvocationEntity> wrapper,

@@ -42,6 +42,27 @@ public final class CurrentUserHolder {
         }
     }
 
+    /**
+     * 当前登录用户 id；没有登录身份时返回 null。
+     *
+     * <p>与 {@link #requireUserId()} 的分工：那个方法用于「必须有主」的业务入口，
+     * 这个方法用于只做归因的旁路记录（插件调用流水里的 caller_user_id）——
+     * 调度线程、内部服务通道也要能写流水，不能因为没有登录身份就让整条调用失败。
+     *
+     * <p>principal 不是数字（内部服务通道固定用服务名）时同样返回 null，不抛异常。
+     */
+    public static Long currentUserIdOrNull() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            return null;
+        }
+        try {
+            return Long.valueOf(auth.getName());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
 /**
      * 当前用户名；未登录返回 null。仅用于日志，不要用于业务判断。
      *

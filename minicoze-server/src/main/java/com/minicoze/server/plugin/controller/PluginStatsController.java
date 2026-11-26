@@ -59,11 +59,12 @@ public class PluginStatsController {
             @RequestParam(value = "pluginId", required = false) String pluginId,
             @RequestParam(value = "toolCode", required = false) String toolCode,
             @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "callerSource", required = false) String callerSource,
             @RequestParam(value = "from", required = false) String from,
             @RequestParam(value = "to", required = false) String to,
             @RequestParam(value = "page", defaultValue = "1") int page,
             @RequestParam(value = "pageSize", defaultValue = "20") int pageSize) {
-        return Result.success(
-                pluginStatsService.listInvocations(pluginId, toolCode, status, from, to, page, pageSize));
+        return Result.success(pluginStatsService.listInvocations(
+                pluginId, toolCode, status, callerSource, from, to, page, pageSize));
     }
 }
