@@ -55,7 +55,6 @@ import {
 import { ConfirmDelete } from '../utils/confirm';
 import ChatAttachmentPicker, { MAX_CHAT_ATTACHMENTS } from '../components/chat/ChatAttachmentPicker';
 import type { ChatAttachmentRef } from '../types/api';
-import { errorHintFor } from '../utils/errorHints';
 import { errorTextOf } from '../utils/errorType';
 import { message } from '../utils/message';
 import { readReasoningExpanded } from '../utils/theme';

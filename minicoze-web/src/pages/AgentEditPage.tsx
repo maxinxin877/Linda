@@ -745,16 +745,13 @@ export default function AgentEditPage() {
                 <div className="model-config-divider" />
                 <section className="model-config-section">
                   <h3><span className="model-config-bar" />输出与上下文</h3>
-                  <Row gutter={12} className="model-output-grid">
-                    <Col span={12}><Form.Item name="maxTokens" label={<span>最大 Token <Tooltip title="输出长度上限"><QuestionCircleOutlined /></Tooltip></span>} extra="输出长度上限"><InputNumber min={1} style={{ width: '100%' }} /></Form.Item></Col>
-                    <Col span={12}><Form.Item name="historyTurns" label={<span>历史轮数 <Tooltip title="多轮对话上下文"><QuestionCircleOutlined /></Tooltip></span>} extra="多轮对话上下文"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item></Col>
-                  </Row>
-                  <Row gutter={12} className="model-output-grid">
+                  <Row gutter={[16, 16]} className="model-output-grid">
+                    <Col span={12}><Form.Item name="maxTokens" label={<span>最大 Token <Tooltip title="单次回复允许输出的最大 Token 数，必须为正整数。"><QuestionCircleOutlined /></Tooltip></span>}><InputNumber min={1} style={{ width: '100%' }} /></Form.Item></Col>
+                    <Col span={12}><Form.Item name="historyTurns" label={<span>历史轮数 <Tooltip title="运行时保留的历史对话轮数；未单独配置时使用项目默认值 10。"><QuestionCircleOutlined /></Tooltip></span>}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item></Col>
                     <Col span={12}>
                       <Form.Item
                         name="toolCallLimit"
-                        label={<span>工具调用轮数上限 <Tooltip title="每多一轮工具调用约增加 2~4 秒耗时与 3000 输入 Token；轮数越多回答可能更完整，但耗时与费用也越高"><QuestionCircleOutlined /></Tooltip></span>}
-                        extra="留空使用默认值 3；范围 1~10"
+                        label={<span>工具调用轮数上限 <Tooltip title="单次 Agent 运行允许的工具调用轮数上限，有效范围为 1～10；留空时使用默认值 3。"><QuestionCircleOutlined /></Tooltip></span>}
                       >
                         <InputNumber min={1} max={10} style={{ width: '100%' }} />
                       </Form.Item>
@@ -764,9 +761,10 @@ export default function AgentEditPage() {
                 <div className="model-config-divider" />
                 <section className="model-config-section">
                   <h3><span className="model-config-bar" />视觉理解</h3>
-                  <Form.Item label="视觉模型" extra="Agent 读图时使用；不选择则不支持图片理解">
+                  <Form.Item className="vision-model-field" label={<span className="vision-model-label"><EyeOutlined />视觉模型 <Tooltip title="配置 Agent 的图片理解模型。未选择时不启用图片理解能力。"><QuestionCircleOutlined /></Tooltip></span>}>
                     <Form.Item name="visionConfigId" noStyle>
                       <Select
+                        className="vision-model-select"
                         allowClear={{ clearIcon: <CloseOutlined /> }}
                         placeholder="不选则不支持读图"
                         optionLabelProp="title"
