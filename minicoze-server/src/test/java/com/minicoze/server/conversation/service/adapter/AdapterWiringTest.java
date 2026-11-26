@@ -115,6 +115,33 @@ class AdapterWiringTest {
             }
 
             @Override
+            public PluginDetailVO updatePlugin(String pluginId,
+                    com.minicoze.server.plugin.dto.UpdatePluginRequestDTO request) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PluginDetailVO updatePluginStatus(String pluginId, String status) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PluginDetailVO updateTool(String pluginId, String toolId,
+                    com.minicoze.server.plugin.dto.UpdatePluginToolRequestDTO request) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public PluginDetailVO updateToolStatus(String pluginId, String toolId, String status) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void deleteTool(String pluginId, String toolId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public List<PluginVO> listPlugins(String keyword) {
                 throw new UnsupportedOperationException();
             }

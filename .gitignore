@@ -110,6 +110,8 @@ docs/32-*.md
 docs/33-*.md
 docs/34-*.md
 docs/35-*.md
+docs/69-*.md
+docs/70-*.md
 
 # 可视化 brainstorming 伴侣（本地临时产物）
 .superpowers/

@@ -27,6 +27,7 @@ import com.minicoze.server.agent.entity.AgentEntity;
 import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.modelmanagement.service.ApiKeyCryptoService;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
 import com.minicoze.server.plugin.entity.PluginEntity;
 import com.minicoze.server.plugin.entity.PluginInvocationEntity;
@@ -61,12 +62,15 @@ class PluginAuthorizationTest {
     @Mock
     private AgentMapper agentMapper;
 
+    @Mock
+    private ApiKeyCryptoService apiKeyCryptoService;
+
     private PluginServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper, agentMapper,
-                new ObjectMapper());
+                new ObjectMapper(), apiKeyCryptoService);
         // 默认无登录态：多数用例只关心「没有用户身份时不误伤」
         SecurityContextHolder.clearContext();
     }

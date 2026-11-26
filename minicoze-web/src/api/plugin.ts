@@ -7,8 +7,11 @@ import { http, type RequestConfig } from '../utils/request';
 import type {
   PluginListData,
   PluginDetailVO,
+  PluginStatus,
   CreatePluginRequest,
   CreatePluginToolRequest,
+  UpdatePluginRequest,
+  UpdatePluginToolRequest,
   ToolArgs,
   ToolResult
 } from '../types/plugin';
@@ -47,6 +50,55 @@ export function createPluginTool(
   data: CreatePluginToolRequest
 ): Promise<PluginDetailVO> {
   return http.post<PluginDetailVO>(`/plugins/${pluginId}/tools`, data);
+}
+
+/**
+ * 修改插件：PUT /plugins/{id}
+ *
+ * 全量覆盖语义，description / icon 传 null 就是清空。code 不在请求体里，
+ * 后端也不接受 —— 它参与工具全名拼接，改了已绑定的 Agent 会全部失效。
+ */
+export function updatePlugin(id: string, data: UpdatePluginRequest): Promise<PluginDetailVO> {
+  return http.put<PluginDetailVO>(`/plugins/${id}`, data);
+}
+
+/**
+ * 启用 / 停用插件：PATCH /plugins/{id}/status
+ *
+ * 停用后 GET /plugins/{id} 与列表都查不到它（后端把 disabled 当不存在），
+ * 所以这里返回的详情是后端手工组装的，前端可以直接用返回值刷新页面，
+ * 但下一次进详情页就会 404 —— 这是预期行为。
+ */
+export function updatePluginStatus(id: string, status: PluginStatus): Promise<PluginDetailVO> {
+  return http.patch<PluginDetailVO>(`/plugins/${id}/status`, { status });
+}
+
+/** 删除插件：DELETE /plugins/{id}，软删并连带软删其下工具 */
+export function deletePlugin(id: string): Promise<void> {
+  return http.delete<void>(`/plugins/${id}`);
+}
+
+/** 修改工具：PUT /plugins/{id}/tools/{toolId}，code 与 type 不可改 */
+export function updatePluginTool(
+  pluginId: string,
+  toolId: string,
+  data: UpdatePluginToolRequest
+): Promise<PluginDetailVO> {
+  return http.put<PluginDetailVO>(`/plugins/${pluginId}/tools/${toolId}`, data);
+}
+
+/** 启用 / 停用工具：PATCH /plugins/{id}/tools/{toolId}/status */
+export function updatePluginToolStatus(
+  pluginId: string,
+  toolId: string,
+  status: PluginStatus
+): Promise<PluginDetailVO> {
+  return http.patch<PluginDetailVO>(`/plugins/${pluginId}/tools/${toolId}/status`, { status });
+}
+
+/** 删除工具：DELETE /plugins/{id}/tools/{toolId}，软删；内置工具不可删 */
+export function deletePluginTool(pluginId: string, toolId: string): Promise<void> {
+  return http.delete<void>(`/plugins/${pluginId}/tools/${toolId}`);
 }
 
 /**
