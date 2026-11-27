@@ -26,6 +26,8 @@ const KnowledgePage = lazy(() => import('../pages/KnowledgePage'));
 const KnowledgeDetailPage = lazy(() => import('../pages/KnowledgeDetailPage'));
 const ChunkManagePage = lazy(() => import('../pages/ChunkManagePage'));
 const KnowledgeTestPage = lazy(() => import('../pages/KnowledgeTestPage'));
+const KnowledgeEvalPage = lazy(() => import('../pages/KnowledgeEvalPage'));
+const KnowledgeQaPage = lazy(() => import('../pages/KnowledgeQaPage'));
 const FileListPage = lazy(() => import('../pages/FileListPage'));
 
 // Workflow 页面
@@ -130,6 +132,8 @@ const router = createBrowserRouter([
           { path: 'knowledge/files', element: <Navigate to="/app/files" replace /> },
           { path: 'files', element: withSuspense(<FileListPage />) },
           { path: 'knowledge/test/:id', element: withSuspense(<KnowledgeTestPage />) },
+          { path: 'knowledge/:id/eval', element: withSuspense(<KnowledgeEvalPage />) },
+          { path: 'knowledge/:id/faq', element: withSuspense(<KnowledgeQaPage />) },
           { path: 'knowledge/documents/:docId/chunks', element: withSuspense(<ChunkManagePage />) },
           { path: 'knowledge/:id', element: withSuspense(<KnowledgeDetailPage />) },
 
