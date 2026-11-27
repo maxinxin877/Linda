@@ -55,6 +55,7 @@ import {
 import { ConfirmDelete } from '../utils/confirm';
 import ChatAttachmentPicker, { MAX_CHAT_ATTACHMENTS } from '../components/chat/ChatAttachmentPicker';
 import type { ChatAttachmentRef } from '../types/api';
+import { errorHintFor } from '../utils/errorHints';
 import { errorTextOf } from '../utils/errorType';
 import { message } from '../utils/message';
 import { readReasoningExpanded } from '../utils/theme';
@@ -587,7 +588,10 @@ const ChatMarkdown = memo(function ChatMarkdown({ content }: { content: string }
   其余消息保持原引用，所以历史气泡会被整棵跳过。
 */
 const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMessage }) {
+  const navigate = useNavigate();
   const streaming = item.status === 'streaming';
+  // 失败码决定要不要给「去模型管理」这类入口；没有码就只显示文案
+  const errorHint = item.status === 'error' ? errorHintFor(item.errorCode) : undefined;
   // 每次渲染读一次即可：这是「初始是否展开」的偏好，用户点了 summary 之后
   // 由浏览器的 details 原生状态接管，不需要这里再同步
   const reasoningExpandedDefault = readReasoningExpanded();
@@ -665,6 +669,23 @@ const AssistantOutput = memo(function AssistantOutput({ item }: { item: ChatMess
           {item.errorMessage}
         </Tag>
       )}
+      {/*
+        可操作错误给一个直达入口。
+        模型欠费（50202）、Key 配错（50203）这两类，光说「额度不足」用户
+        还是不知道去哪改 —— 直接把模型管理页递到手上。
+        其余错误码刻意不给入口：跳过去也解决不了，反而像在甩锅。
+      */}
+      {item.status === 'error' &&
+        errorHint?.kind === 'actionable' &&
+        errorHint.actionTo && (
+          <button
+            type="button"
+            className="chat-error-action"
+            onClick={() => navigate(errorHint.actionTo as string)}
+          >
+            {errorHint.actionLabel}
+          </button>
+        )}
       {/* 输出被 max_tokens 截断。推理模型会把思考也算进预算，截断时正文可能
           一个字都没有——不给提示的话用户只看到一个空气泡，会以为页面坏了。 */}
       {item.status === 'completed' && item.stats?.truncated && (
@@ -1578,7 +1599,11 @@ export default function ChatPage() {
         updateAssistant(sessionId, assistantMessageId, (message) => ({
           ...message,
           status: 'error',
-          errorMessage: requestError.message
+          errorMessage: requestError.message,
+          // 码要一起留下：渲染时据此决定是否给「去模型管理」这类动作入口。
+          // 只留文案的话，前端无从判断该不该给跳转 —— 50202 和 50000 的
+          // 处理方式完全不同，前者用户自己能解决，后者只能等排查。
+          errorCode: requestError.code
         }));
         finishRequest(sessionId);
       }
