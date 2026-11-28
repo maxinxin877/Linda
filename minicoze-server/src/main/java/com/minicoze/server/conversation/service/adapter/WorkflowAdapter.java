@@ -86,10 +86,8 @@ public class WorkflowAdapter implements WorkflowPort {
                     code,
                     name,
                     description,
-                    // 这里刻意接 toParameters 而不是直接写 EMPTY_PARAMETERS：
-                    //    核心 C 目前不返回 inputSchema，raw.get 得 null → 走空 schema 分支，
-                    //    行为与写死 EMPTY_PARAMETERS 完全一致；但等核心 C 补上该字段
-                    //    （Q3/Q-D）时，这里无需再改代码即可自动生效。
+                    // 接 toParameters 而不是写死 EMPTY_PARAMETERS：核心 C 现在会返回
+                    // inputSchema，模型据此才知道工作流要什么入参，否则只能盲猜。
                     toParameters(resolveInputSchema(raw))));
         }
 
@@ -101,15 +99,15 @@ public class WorkflowAdapter implements WorkflowPort {
     /**
      * 从批量查询结果里取工作流入参 schema。
      *
-     * 核心 C 当前**不返回**该字段（`workflow` 表无 `input_schema` 列，见 Q3/Q-D），
-     * 所以这里恒为 null → 调用方走空 schema。写法上兼容两种可能的键名
-     * （`inputSchema` / `parameters`），以及未来可能改成直接给 Map 或 JSON 串的形态，
-     * 这样核心 C 落地时本类无需再改。
+     * 核心 C 的 `getWorkflowsByIds` 现在**会返回** `inputSchema`
+     * （优先取最新发布快照，没有再取草稿派生值），所以 Q3 已关闭。
+     * 兼容读两个键名（`inputSchema` / `parameters`）与多种承载形态是防御性写法：
+     * 对方换键名时不至于立刻退化成空 schema。
      */
     private Object resolveInputSchema(Map<String, Object> raw) {
         Object schema = raw.get("inputSchema");
         if (schema == null) {
-            // 兼容对方将来沿用 parameters 这个键名
+            // 兼容对方沿用 parameters 这个键名
             schema = raw.get("parameters");
         }
         return schema;
@@ -118,9 +116,9 @@ public class WorkflowAdapter implements WorkflowPort {
     /**
      * 把 parameters 规整成 {@code Map<String,Object>}。
      *
-     * 当前恒为空 schema（核心 C 未返回 inputSchema，Q3 未关闭），但保留完整解析逻辑：
-     * 核心 C 补上后，只要它能出现在 {@code resolveInputSchema} 的两个键名之一，
-     * 这里就自动生效，不用重写转换。
+     * 只在 schema 缺失/不可解析时退回空 schema。注意「空 schema」有实际代价：
+     * 模型看不到工作流需要什么入参，只能盲猜，容易反复调错。
+     * 所以这里解析失败要打 warn，而不是静默吞掉。
      */
     private Map<String, Object> toParameters(Object raw) {
         if (raw == null) {

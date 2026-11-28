@@ -63,6 +63,35 @@ class AdapterTest {
             }
 
             @Override
+            public com.minicoze.server.plugin.vo.PluginDetailVO updatePlugin(String pluginId,
+                    com.minicoze.server.plugin.dto.UpdatePluginRequestDTO request) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public com.minicoze.server.plugin.vo.PluginDetailVO updatePluginStatus(String pluginId,
+                    String status) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public com.minicoze.server.plugin.vo.PluginDetailVO updateTool(String pluginId, String toolId,
+                    com.minicoze.server.plugin.dto.UpdatePluginToolRequestDTO request) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public com.minicoze.server.plugin.vo.PluginDetailVO updateToolStatus(String pluginId,
+                    String toolId, String status) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void deleteTool(String pluginId, String toolId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public List<com.minicoze.server.plugin.vo.PluginVO> listPlugins(String keyword) {
                 throw new UnsupportedOperationException();
             }

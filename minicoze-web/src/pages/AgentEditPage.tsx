@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  App,
   Button,
   Card,
   Col,
@@ -13,10 +14,11 @@ import {
   Select,
   Slider,
   Space,
+  Switch,
   Tag,
   Typography
 } from 'antd';
-import { ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, DownOutlined, EyeInvisibleOutlined, EyeOutlined, HddOutlined, PartitionOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
+import { ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, DownOutlined, EditOutlined, ExpandOutlined, EyeInvisibleOutlined, EyeOutlined, HddOutlined, PartitionOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { streamChat } from '../api/chat';
 import { message } from '@/utils/message';
@@ -48,6 +50,17 @@ import {
   type WorkflowOption
 } from '../api/agents';
 
+type EditableResourceBinding = {
+  enabled: boolean;
+  configJson?: Record<string, unknown> | null;
+};
+type ExistingResourceBinding = {
+  pluginId?: string;
+  resourceId?: string;
+  enabled?: boolean;
+  configJson?: Record<string, unknown> | null;
+};
+
 export default function AgentEditPage() {
   const { agentId = '' } = useParams();
   const navigate = useNavigate();
@@ -58,12 +71,23 @@ export default function AgentEditPage() {
   const [resourceType, setResourceType] = useState<'plugins' | 'workflows'>();
   const [resourceOptions, setResourceOptions] = useState<Array<PluginOption | WorkflowOption>>([]);
   const [selectedResources, setSelectedResources] = useState<string[]>([]);
+  const [initialResources, setInitialResources] = useState<string[]>([]);
+  const [resourceBindingSettings, setResourceBindingSettings] = useState<Record<string, EditableResourceBinding>>({});
+  const [initialResourceBindingSettings, setInitialResourceBindingSettings] = useState<Record<string, EditableResourceBinding>>({});
+  const [resourceLoading, setResourceLoading] = useState(false);
+  const [resourceBindingsLoading, setResourceBindingsLoading] = useState(false);
+  const [resourceLoadError, setResourceLoadError] = useState(false);
+  const [resourceInitialLoadFailed, setResourceInitialLoadFailed] = useState(false);
   const [resourceSaving, setResourceSaving] = useState(false);
+  const resourceRequestId = useRef(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(true);
   const [modeSelectOpen, setModeSelectOpen] = useState(false);
+  const [expandedTextField, setExpandedTextField] = useState<'systemPrompt' | 'welcomeMessage' | null>(null);
+  const [expandedTextDrafts, setExpandedTextDrafts] = useState({ systemPrompt: '', welcomeMessage: '' });
+  const { modal } = App.useApp();
   const [previewText, setPreviewText] = useState('');
   const [previewMessages, setPreviewMessages] = useState<PreviewMessage[]>([]);
   const [previewConversationId, setPreviewConversationId] = useState<string>();
@@ -82,6 +106,33 @@ export default function AgentEditPage() {
   const formAgentName = Form.useWatch('name', form);
   const systemPrompt = Form.useWatch('systemPrompt', form);
   const welcomeMessage = Form.useWatch('welcomeMessage', form);
+  const expandedTextLabel = expandedTextField === 'systemPrompt' ? 'System Prompt' : '欢迎语';
+  const expandedTextValue = expandedTextField ? expandedTextDrafts[expandedTextField] : '';
+  const openExpandedText = (field: 'systemPrompt' | 'welcomeMessage') => {
+    setExpandedTextDrafts((current) => ({ ...current, [field]: form.getFieldValue(field) ?? '' }));
+    setExpandedTextField(field);
+  };
+  const closeExpandedText = (discard = false) => {
+    if (!expandedTextField) return;
+    const original = form.getFieldValue(expandedTextField) ?? '';
+    if (!discard && expandedTextDrafts[expandedTextField] !== original) {
+      modal.confirm({
+        title: '放弃本次修改？',
+        content: '当前编辑内容尚未应用到配置，关闭后将丢失本次修改。',
+        okText: '放弃修改',
+        cancelText: '继续编辑',
+        centered: true,
+        onOk: () => setExpandedTextField(null)
+      });
+      return;
+    }
+    setExpandedTextField(null);
+  };
+  const applyExpandedText = () => {
+    if (!expandedTextField) return;
+    form.setFieldsValue({ [expandedTextField]: expandedTextDrafts[expandedTextField] });
+    setExpandedTextField(null);
+  };
   /** 拉取各类资源绑定的展示名称（知识库/插件/工作流） */
   const loadResourceNames = useCallback(async () => {
     const [p, k, w] = await Promise.all([
@@ -223,28 +274,143 @@ export default function AgentEditPage() {
   };
   /** 打开插件/工作流绑定弹窗。知识库绑定走独立的 KnowledgeBindingDrawer（带召回调参） */
   const openResources = async (type: 'plugins' | 'workflows') => {
-    const bindings = await getBindings(agentId, type);
-    setSelectedResources(bindings.map((item: any) => String(type === 'plugins' ? item.pluginId : item.resourceId)));
-    const options = type === 'plugins'
-      ? (await getPlugins()).list ?? []
-      : (await getWorkflows()).list ?? [];
-    setResourceOptions(options);
+    const requestId = ++resourceRequestId.current;
     setResourceType(type);
+    setResourceLoading(true);
+    setResourceBindingsLoading(true);
+    setResourceLoadError(false);
+    setResourceInitialLoadFailed(false);
+    setResourceOptions([]);
+    setSelectedResources([]);
+    setInitialResources([]);
+    setResourceBindingSettings({});
+    setInitialResourceBindingSettings({});
+    try {
+      const [bindings, options] = await Promise.all([
+        getBindings(agentId, type),
+        type === 'plugins' ? getPlugins().then((result) => result.list ?? []) : getWorkflows().then((result) => result.list ?? [])
+      ]);
+      if (resourceRequestId.current !== requestId) return;
+      const selectedBindings = (bindings as ExistingResourceBinding[]).map((item) => ({
+        id: String(type === 'plugins' ? item.pluginId : item.resourceId),
+        settings: { enabled: item.enabled !== false, configJson: item.configJson }
+      }));
+      const selected = selectedBindings.map((item) => item.id);
+      const settings = Object.fromEntries(selectedBindings.map((item) => [item.id, item.settings]));
+      setSelectedResources(selected);
+      setInitialResources(selected);
+      setResourceBindingSettings(settings);
+      setInitialResourceBindingSettings(settings);
+      setResourceOptions(options);
+    } catch {
+      if (resourceRequestId.current !== requestId) return;
+      setResourceOptions([]);
+      setSelectedResources([]);
+      setInitialResources([]);
+      setResourceBindingSettings({});
+      setInitialResourceBindingSettings({});
+      setResourceLoadError(true);
+      setResourceInitialLoadFailed(true);
+    } finally {
+      if (resourceRequestId.current === requestId) {
+        setResourceLoading(false);
+        setResourceBindingsLoading(false);
+      }
+    }
+  };
+  const refreshResources = async () => {
+    if (!resourceType) return;
+    const type = resourceType;
+    const requestId = ++resourceRequestId.current;
+    setResourceLoading(true);
+    setResourceLoadError(false);
+    try {
+      const options = type === 'plugins'
+        ? (await getPlugins()).list ?? []
+        : (await getWorkflows()).list ?? [];
+      if (resourceRequestId.current !== requestId) return;
+      setResourceOptions(options);
+    } catch {
+      if (resourceRequestId.current !== requestId) return;
+      setResourceLoadError(true);
+    } finally {
+      if (resourceRequestId.current === requestId) setResourceLoading(false);
+    }
+  };
+  const openResourceManagement = () => {
+    window.open(resourceType === 'plugins' ? '/app/plugin' : '/app/workflow', '_blank', 'noopener,noreferrer');
+  };
+  const resourceId = (item: PluginOption | WorkflowOption) =>
+    'id' in item ? String(item.id) : String(item.workflowId);
+  const resourceLabel = resourceType === 'plugins' ? '插件' : '工作流';
+  const hasResourceSettingsChanged = selectedResources.some((id) => {
+    const current = resourceBindingSettings[id] ?? { enabled: true };
+    const initial = initialResourceBindingSettings[id] ?? { enabled: true };
+    return current.enabled !== initial.enabled
+      || JSON.stringify(current.configJson ?? null) !== JSON.stringify(initial.configJson ?? null);
+  });
+  const resourceDirty = selectedResources.length !== initialResources.length
+    || selectedResources.some((id, index) => id !== initialResources[index])
+    || hasResourceSettingsChanged;
+  const allResourcesBound = resourceOptions.length > 0
+    && resourceOptions.every((item) => selectedResources.includes(resourceId(item)));
+  const availableResourceOptions = resourceOptions.filter((item) => !selectedResources.includes(resourceId(item)));
+  const selectedResourceCount = selectedResources.length;
+  const selectedResourceName = (id: string) => {
+    const resource = resourceOptions.find((item) => resourceId(item) === id);
+    return resource?.name ?? id;
+  };
+  const selectedResourceCode = (id: string) => {
+    const resource = resourceOptions.find((item) => resourceId(item) === id);
+    return resource?.code ?? '资源信息暂不可用';
+  };
+  const updateSelectedResources = (ids: string[]) => {
+    setSelectedResources(ids);
+    setResourceBindingSettings((current) => {
+      const next = { ...current };
+      ids.forEach((id) => {
+        if (!next[id]) next[id] = { enabled: true };
+      });
+      return next;
+    });
+  };
+  const updateResourceEnabled = (id: string, enabled: boolean) => {
+    setResourceBindingSettings((current) => ({ ...current, [id]: { ...current[id], enabled } }));
+  };
+  const closeResources = () => {
+    resourceRequestId.current += 1;
+    setResourceType(undefined);
+    setResourceLoading(false);
+    setResourceBindingsLoading(false);
+    setResourceOptions([]);
+    setResourceLoadError(false);
+    setResourceInitialLoadFailed(false);
   };
   const saveResources = async () => {
     if (!resourceType) return;
     setResourceSaving(true);
     try {
       if (resourceType === 'plugins') {
-        await savePluginBindings(agentId, selectedResources.map((pluginId, sortOrder) => ({ pluginId, enabled: true, sortOrder })));
+        await savePluginBindings(agentId, selectedResources.map((pluginId, sortOrder) => ({
+          pluginId,
+          enabled: resourceBindingSettings[pluginId]?.enabled !== false,
+          sortOrder,
+          configJson: resourceBindingSettings[pluginId]?.configJson
+        })));
       } else {
-        await saveWorkflowBindings(agentId, selectedResources.map((workflowId) => ({ workflowId, enabled: true })));
+        await saveWorkflowBindings(agentId, selectedResources.map((workflowId) => ({
+          workflowId,
+          enabled: resourceBindingSettings[workflowId]?.enabled !== false,
+          configJson: resourceBindingSettings[workflowId]?.configJson
+        })));
       }
       const selectedNames = resourceOptions
         .filter((item) => selectedResources.includes('id' in item ? String(item.id) : String(item.workflowId)))
         .map((item) => item.name);
       setResourceNames((current) => ({ ...current, [resourceType]: selectedNames }));
-      setResourceType(undefined);
+      setInitialResources(selectedResources);
+      setInitialResourceBindingSettings(resourceBindingSettings);
+      closeResources();
       message.success('资源绑定已保存');
     } catch {
       message.error('资源绑定保存失败，请检查资源状态后重试');
@@ -527,11 +693,19 @@ export default function AgentEditPage() {
                 </section>
                 <section className="basic-settings-group basic-settings-dialogue">
                   <div className="basic-settings-group-heading"><span className="model-config-bar" /><span><strong>对话设定</strong><small>定义 Agent 的行为和交互方式</small></span></div>
-                  <Form.Item name="systemPrompt" label="System Prompt">
-                    <Input.TextArea rows={8} placeholder="定义 Agent 的角色、语气和行为边界" />
+                  <Form.Item name="systemPrompt" label={<div className="agent-long-text-label"><span>System Prompt</span>
+                    <Tooltip title="展开编辑">
+                      <Button type="text" className="agent-long-text-expand" icon={<ExpandOutlined />} aria-label="展开编辑 System Prompt" onClick={() => openExpandedText('systemPrompt')}>展开编辑</Button>
+                    </Tooltip>
+                  </div>}>
+                    <Input.TextArea className="agent-long-text-field agent-long-text-field--prompt" rows={7} placeholder="定义 Agent 的角色、语气和行为边界" />
                   </Form.Item>
-                  <Form.Item name="welcomeMessage" label="欢迎语">
-                    <Input.TextArea autoSize={{ minRows: 3, maxRows: 7 }} />
+                  <Form.Item name="welcomeMessage" label={<div className="agent-long-text-label"><span>欢迎语</span>
+                    <Tooltip title="展开编辑">
+                      <Button type="text" className="agent-long-text-expand" icon={<ExpandOutlined />} aria-label="展开编辑欢迎语" onClick={() => openExpandedText('welcomeMessage')}>展开编辑</Button>
+                    </Tooltip>
+                  </div>}>
+                    <Input.TextArea className="agent-long-text-field agent-long-text-field--welcome" rows={6} />
                   </Form.Item>
                 </section>
               </Card>
@@ -571,16 +745,13 @@ export default function AgentEditPage() {
                 <div className="model-config-divider" />
                 <section className="model-config-section">
                   <h3><span className="model-config-bar" />输出与上下文</h3>
-                  <Row gutter={12} className="model-output-grid">
-                    <Col span={12}><Form.Item name="maxTokens" label={<span>最大 Token <Tooltip title="输出长度上限"><QuestionCircleOutlined /></Tooltip></span>} extra="输出长度上限"><InputNumber min={1} style={{ width: '100%' }} /></Form.Item></Col>
-                    <Col span={12}><Form.Item name="historyTurns" label={<span>历史轮数 <Tooltip title="多轮对话上下文"><QuestionCircleOutlined /></Tooltip></span>} extra="多轮对话上下文"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item></Col>
-                  </Row>
-                  <Row gutter={12} className="model-output-grid">
+                  <Row gutter={[16, 16]} className="model-output-grid">
+                    <Col span={12}><Form.Item name="maxTokens" label={<span>最大 Token <Tooltip title="单次回复允许输出的最大 Token 数，必须为正整数。"><QuestionCircleOutlined /></Tooltip></span>}><InputNumber min={1} style={{ width: '100%' }} /></Form.Item></Col>
+                    <Col span={12}><Form.Item name="historyTurns" label={<span>历史轮数 <Tooltip title="运行时保留的历史对话轮数；未单独配置时使用项目默认值 10。"><QuestionCircleOutlined /></Tooltip></span>}><InputNumber min={0} style={{ width: '100%' }} /></Form.Item></Col>
                     <Col span={12}>
                       <Form.Item
                         name="toolCallLimit"
-                        label={<span>工具调用轮数上限 <Tooltip title="每多一轮工具调用约增加 2~4 秒耗时与 3000 输入 Token；轮数越多回答可能更完整，但耗时与费用也越高"><QuestionCircleOutlined /></Tooltip></span>}
-                        extra="留空使用默认值 3；范围 1~10"
+                        label={<span>工具调用轮数上限 <Tooltip title="单次 Agent 运行允许的工具调用轮数上限，有效范围为 1～10；留空时使用默认值 3。"><QuestionCircleOutlined /></Tooltip></span>}
                       >
                         <InputNumber min={1} max={10} style={{ width: '100%' }} />
                       </Form.Item>
@@ -590,9 +761,10 @@ export default function AgentEditPage() {
                 <div className="model-config-divider" />
                 <section className="model-config-section">
                   <h3><span className="model-config-bar" />视觉理解</h3>
-                  <Form.Item label="视觉模型" extra="Agent 读图时使用；不选择则不支持图片理解">
+                  <Form.Item className="vision-model-field" label={<span className="vision-model-label"><EyeOutlined />视觉模型 <Tooltip title="配置 Agent 的图片理解模型。未选择时不启用图片理解能力。"><QuestionCircleOutlined /></Tooltip></span>}>
                     <Form.Item name="visionConfigId" noStyle>
                       <Select
+                        className="vision-model-select"
                         allowClear={{ clearIcon: <CloseOutlined /> }}
                         placeholder="不选则不支持读图"
                         optionLabelProp="title"
@@ -685,15 +857,49 @@ export default function AgentEditPage() {
         />
       </Space>
       <Modal
+        className="agent-long-text-modal"
+        title={<div className="agent-long-text-editor__header"><span className="agent-long-text-editor__icon"><EditOutlined /></span><div><strong>编辑 {expandedTextLabel}</strong><span>{expandedTextField === 'systemPrompt' ? '定义 Agent 的身份、行为和规则' : '设置 Agent 首次对话时的欢迎内容'}</span></div></div>}
+        open={expandedTextField !== null}
+        onCancel={() => closeExpandedText()}
+        maskClosable
+        closable
+        footer={(
+          <div className="agent-long-text-editor__footer">
+            <span>应用后，修改将同步至配置表单。最终请点击页面底部的保存配置。</span>
+            <Space>
+              <Button onClick={() => closeExpandedText(true)}>取消</Button>
+              <Button type="primary" onClick={applyExpandedText}>应用到配置</Button>
+            </Space>
+          </div>
+        )}
+        centered
+        width={1000}
+        destroyOnClose={false}
+        styles={{ body: { padding: 0 }, header: { margin: 0, padding: 0, borderBottom: 0 }, footer: { margin: 0, padding: '16px 24px 20px', borderTop: 0 } }}
+      >
+        {expandedTextField && (
+          <div className="agent-long-text-editor">
+            <Input.TextArea
+              className="agent-long-text-editor__input"
+              autoFocus
+              autoSize={{ minRows: 8, maxRows: 18 }}
+              value={expandedTextValue}
+              onChange={(event) => setExpandedTextDrafts((current) => ({ ...current, [expandedTextField]: event.target.value }))}
+              aria-label={`编辑${expandedTextLabel}`}
+            />
+          </div>
+        )}
+      </Modal>
+      <Modal
         className={resourceType ? 'plugin-binding-modal' : undefined}
         title={resourceType ? (
           <div className="plugin-binding-modal-title">
             <span className="plugin-binding-modal-icon">{resourceType === 'plugins' ? <ApiOutlined /> : <PartitionOutlined />}</span>
-            <span><strong>{resourceType === 'plugins' ? '插件绑定' : '工作流绑定'}</strong><small>{resourceType === 'plugins' ? '管理当前 Agent 可调用的插件' : '管理当前 Agent 可调用的工作流'}</small></span>
+            <span><strong>{resourceType === 'plugins' ? '插件绑定' : '工作流绑定'}</strong><small>{resourceBindingsLoading ? '正在加载绑定…' : `已绑定 ${initialResources.length} 个${resourceLabel}`}</small></span>
           </div>
         ) : '绑定工作流'}
         open={Boolean(resourceType)}
-        onCancel={() => setResourceType(undefined)}
+        onCancel={closeResources}
         onOk={undefined}
         okText="保存绑定"
         cancelText="取消"
@@ -702,10 +908,10 @@ export default function AgentEditPage() {
         styles={resourceType ? { body: { padding: 0 } } : undefined}
         footer={resourceType ? (
           <div className="plugin-binding-modal-footer">
-            <Typography.Text type="secondary">已选择 {selectedResources.length} 个{resourceType === 'plugins' ? '插件' : '工作流'}，保存后生效</Typography.Text>
+            {resourceDirty && <Typography.Text type="secondary">有未保存的修改</Typography.Text>}
             <Space>
-              <Button onClick={() => setResourceType(undefined)}>取消</Button>
-              <Button type="primary" loading={resourceSaving} onClick={() => void saveResources()}>保存绑定</Button>
+              <Button onClick={closeResources}>取消</Button>
+              <Button type="primary" loading={resourceSaving} disabled={!resourceDirty} onClick={() => void saveResources()}>保存绑定</Button>
             </Space>
           </div>
         ) : undefined}
@@ -713,42 +919,86 @@ export default function AgentEditPage() {
         {resourceType ? (
           <div className="plugin-binding-modal-content">
             <section className="plugin-binding-section">
-              <div className="plugin-binding-section-title"><strong>选择{resourceType === 'plugins' ? '插件' : '工作流'}</strong><small>选择需要授权给当前 Agent 使用的{resourceType === 'plugins' ? '插件' : '工作流'}。</small></div>
-              <Select
-                className="plugin-binding-select"
-                mode="multiple"
-                showSearch
-                value={selectedResources}
-                onChange={setSelectedResources}
-                options={resourceOptions.map((item) => ({
-                  value: resourceType === 'plugins' ? String((item as PluginOption).id) : String((item as WorkflowOption).workflowId),
-                  label: `${item.name} · ${item.code}`
-                }))}
-                placeholder={resourceType === 'plugins' ? '搜索并选择可用插件' : '搜索并选择可用工作流'}
-                optionFilterProp="label"
-                maxTagCount="responsive"
-              />
+              <div className="plugin-binding-section-title"><strong>添加{resourceLabel}</strong></div>
+              {resourceLoading ? (
+                <div className="plugin-binding-state">正在加载{resourceLabel}…</div>
+              ) : resourceLoadError ? (
+                <div className="plugin-binding-state plugin-binding-state-error">
+                  <span>{resourceLabel}列表加载失败</span>
+                  <Button type="link" icon={<ReloadOutlined />} disabled={resourceLoading || resourceSaving} onClick={() => void (resourceInitialLoadFailed ? openResources(resourceType) : refreshResources())}>重试</Button>
+                </div>
+              ) : resourceOptions.length === 0 ? (
+                <div className="plugin-binding-state">
+                  <span>暂无可用{resourceLabel}</span>
+                  <div className="plugin-binding-state-actions">
+                    <Button type="link" icon={<PlusOutlined />} disabled={resourceSaving} onClick={openResourceManagement}>新建{resourceLabel}</Button>
+                    <Button type="link" icon={<ReloadOutlined />} disabled={resourceLoading || resourceSaving} onClick={() => void refreshResources()}>刷新</Button>
+                  </div>
+                </div>
+              ) : allResourcesBound ? (
+                <div className="plugin-binding-state">
+                  <span>所有可用{resourceLabel}均已绑定</span>
+                  <div className="plugin-binding-state-actions">
+                    <Button type="link" icon={<PlusOutlined />} disabled={resourceSaving} onClick={openResourceManagement}>新建{resourceLabel}</Button>
+                    <Button type="link" icon={<ReloadOutlined />} disabled={resourceLoading || resourceSaving} onClick={() => void refreshResources()}>刷新</Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="plugin-binding-select-row">
+                  <Select
+                    className="plugin-binding-select"
+                    mode="multiple"
+                    showSearch
+                    value={selectedResources}
+                    onChange={updateSelectedResources}
+                    disabled={resourceSaving}
+                    options={availableResourceOptions.map((item) => ({
+                      value: resourceId(item),
+                      label: `${item.name} · ${item.code}`,
+                      title: `${item.name} · ${item.code}`
+                    }))}
+                    placeholder={`搜索并选择${resourceLabel}`}
+                    optionFilterProp="label"
+                    maxTagCount={0}
+                    maxTagPlaceholder={() => `${selectedResourceCount} 个已选择`}
+                  />
+                  <Button type="text" icon={<PlusOutlined />} disabled={resourceSaving} onClick={openResourceManagement}>新建{resourceLabel}</Button>
+                  <Button type="text" icon={<ReloadOutlined />} loading={resourceLoading} disabled={resourceSaving} onClick={() => void refreshResources()} aria-label={`刷新${resourceLabel}`} />
+                </div>
+              )}
             </section>
             <section className="plugin-binding-section plugin-binding-selected-section">
-              <div className="plugin-binding-list-heading"><strong>已选择{resourceType === 'plugins' ? '插件' : '工作流'}</strong><span>{selectedResources.length} 个</span></div>
-              {selectedResources.length > 0 ? (
+              <div className="plugin-binding-list-heading"><strong>已选择{resourceLabel}</strong><span>{selectedResourceCount} 个</span></div>
+              {resourceBindingsLoading ? (
+                <div className="plugin-binding-empty">正在加载已绑定{resourceLabel}…</div>
+              ) : selectedResources.length > 0 ? (
                 <div className="plugin-binding-list">
-                  {selectedResources.map((pluginId) => {
-                    const resource = resourceOptions.find((item) => (resourceType === 'plugins' ? String((item as PluginOption).id) : String((item as WorkflowOption).workflowId)) === pluginId);
+                  {selectedResources.map((selectedId) => {
                     return (
-                      <div className="plugin-binding-item" key={pluginId}>
+                      <div className="plugin-binding-item" key={selectedId}>
                         <span className="plugin-binding-item-icon">{resourceType === 'plugins' ? <ApiOutlined /> : <PartitionOutlined />}</span>
                         <span className="plugin-binding-item-main">
-                          <Typography.Text className="plugin-binding-item-name" ellipsis>{resource?.name ?? pluginId}</Typography.Text>
-                          <span className="plugin-binding-item-code">{resource?.code ?? '当前资源'}</span>
+                          <Tooltip title={selectedResourceName(selectedId)}>
+                            <Typography.Text className="plugin-binding-item-name" ellipsis>{selectedResourceName(selectedId)}</Typography.Text>
+                          </Tooltip>
+                          <span className="plugin-binding-item-code">{selectedResourceCode(selectedId)}</span>
                         </span>
-                        <Tag className="plugin-binding-status">已选择</Tag>
-                        <Button type="text" danger className="plugin-binding-remove" icon={<DeleteOutlined />} onClick={() => setSelectedResources((current) => current.filter((id) => id !== pluginId))}>移除</Button>
+                        <Tooltip title={resourceBindingSettings[selectedId]?.enabled === false ? '已停用' : '已启用'}>
+                          <Switch
+                            size="small"
+                            disabled={resourceSaving}
+                            checked={resourceBindingSettings[selectedId]?.enabled !== false}
+                            aria-label={`${selectedResourceName(selectedId)}${resourceBindingSettings[selectedId]?.enabled === false ? '已停用' : '已启用'}`}
+                            onChange={(enabled) => updateResourceEnabled(selectedId, enabled)}
+                          />
+                        </Tooltip>
+                        {initialResources.includes(selectedId) ? null : <Tag className="plugin-binding-status">待保存</Tag>}
+                        <Button type="text" className="plugin-binding-remove" icon={<DeleteOutlined />} disabled={resourceSaving} onClick={() => setSelectedResources((current) => current.filter((id) => id !== selectedId))}>移除</Button>
                       </div>
                     );
                   })}
                 </div>
-              ) : <div className="plugin-binding-empty">{resourceType === 'plugins' ? <ApiOutlined /> : <PartitionOutlined />}<span>暂未选择{resourceType === 'plugins' ? '插件' : '工作流'}</span><small>从上方选择后，资源会显示在这里。</small></div>}
+              ) : <div className="plugin-binding-empty">{resourceType === 'plugins' ? <ApiOutlined /> : <PartitionOutlined />}<span>暂未选择{resourceLabel}</span></div>}
             </section>
           </div>
         ) : null}

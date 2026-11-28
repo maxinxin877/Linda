@@ -12,7 +12,7 @@ import {
   Divider,
   Collapse,
 } from 'antd';
-import { DatabaseOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DatabaseOutlined, DeleteOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { message } from '@/utils/message';
 import { ConfirmDelete } from '@/utils/confirm';
 import EmptyState from '@/components/status/EmptyState';
@@ -245,7 +245,7 @@ function KnowledgeBindingDrawer({
         >
           <div>
             <Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
-              召回条数
+              召回条数 <Tooltip title="每次检索最多返回的知识片段数量。留空时使用知识库默认值。"><QuestionCircleOutlined /></Tooltip>
             </Text>
             <InputNumber
               size="small"
@@ -263,7 +263,7 @@ function KnowledgeBindingDrawer({
           </div>
           <div>
             <Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
-              相似度阈值
+              相似度阈值 <Tooltip title="用于筛选检索结果的相似度阈值。留空时使用知识库默认值。"><QuestionCircleOutlined /></Tooltip>
             </Text>
             <InputNumber
               size="small"
@@ -282,18 +282,13 @@ function KnowledgeBindingDrawer({
             />
           </div>
           <div style={{ flex: 1, minWidth: 160 }}>
-            <Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
-              说明
-            </Text>
             <Text
               type="secondary"
               style={{ fontSize: 12, display: 'block', marginTop: 8 }}
             >
               {meta.missing
                 ? '该知识库已被删除，不会参与召回；移除这条绑定即可清理。'
-                : `本知识库默认：召回 ${meta.kbTopK} 条 / 阈值 ${meta.kbMinScore}${
-                    meta.kbHasCustom ? '（自定义）' : '（继承全局）'
-                  }。这里的设置优先于库级默认，留空则用库级值`}
+                : `默认值：召回 ${meta.kbTopK} 条 / 阈值 ${meta.kbMinScore}${meta.kbHasCustom ? '（自定义）' : ''}`}
             </Text>
           </div>
         </div>
@@ -304,7 +299,7 @@ function KnowledgeBindingDrawer({
   return (
     <Modal
       className="knowledge-binding-modal"
-      title={<div className="knowledge-binding-modal-title"><span className="knowledge-binding-modal-icon"><DatabaseOutlined /></span><span><strong>知识库绑定</strong><small>管理当前 Agent 关联的知识库及检索参数</small></span></div>}
+      title={<div className="knowledge-binding-modal-title"><span className="knowledge-binding-modal-icon"><DatabaseOutlined /></span><span><strong>知识库绑定</strong><small>已绑定 {bindings.length} 个知识库</small></span></div>}
       width={860}
       centered
       maskClosable={false}
@@ -313,7 +308,7 @@ function KnowledgeBindingDrawer({
       onClose={onClose}
       destroyOnClose
       onCancel={onClose}
-      footer={<div className="knowledge-binding-modal-footer"><Text type="secondary">已选择 {bindings.length} 个知识库，保存后生效</Text><Space><Button onClick={onClose}>取消</Button><Button type="primary" loading={saving} onClick={() => void handleSave()}>保存</Button></Space></div>}
+      footer={<div className="knowledge-binding-modal-footer"><Space><Button onClick={onClose}>取消</Button><Button type="primary" loading={saving} onClick={() => void handleSave()}>保存</Button></Space></div>}
     >
       <div className="knowledge-binding-modal-content">
       {loading ? (
@@ -324,9 +319,6 @@ function KnowledgeBindingDrawer({
         <>
           <div className="knowledge-binding-add">
             <Text strong>添加知识库</Text>
-            <Text type="secondary" style={{ fontSize: 13, display: 'block' }}>
-              选择要绑定到该 Agent 的知识库，并为每个库单独配置召回参数
-            </Text>
             <div className="knowledge-binding-add-actions">
               {allKbs.length === 0 ? (
                 <EmptyState
@@ -347,15 +339,17 @@ function KnowledgeBindingDrawer({
               ) : availableOptions.length === 0 ? (
                 <div className="knowledge-binding-all-bound">
                   <Text type="secondary">所有可用知识库均已绑定</Text>
-                  <Button type="link" icon={<ReloadOutlined />} onClick={() => void load()}>
-                    刷新知识库列表
-                  </Button>
+                  <Space size={4}>
+                    <Button type="link" icon={<ReloadOutlined />} onClick={() => void load()}>刷新</Button>
+                    <Button type="link" icon={<PlusOutlined />} onClick={openKnowledgeManagement}>新建知识库</Button>
+                  </Space>
                 </div>
               ) : (
                 <Space.Compact className="knowledge-binding-add-row">
                   <Select showSearch placeholder="请选择要绑定的知识库" options={availableOptions} onChange={addBinding} value={null} optionFilterProp="label" />
                   <Button type="primary" disabled={availableOptions.length === 0}>添加</Button>
                   <Button aria-label="刷新知识库列表" icon={<ReloadOutlined />} onClick={() => void load()} />
+                  <Button aria-label="新建知识库" icon={<PlusOutlined />} onClick={openKnowledgeManagement} />
                 </Space.Compact>
               )}
             </div>

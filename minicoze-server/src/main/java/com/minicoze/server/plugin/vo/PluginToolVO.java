@@ -30,6 +30,19 @@ public record PluginToolVO(
         @Schema(description = "输出参数")
         JsonNode outputSchema,
 
+        @Schema(description = "工具类型：builtin / http")
+        String type,
+
+        /**
+         * HTTP 配置，header 的 value 已掩码。
+         *
+         * 出参里绝不能带明文密钥：这个接口是任何登录用户都能打的读接口，
+         * 带明文等于把用户自己填的 API Key 广播出去。只回显字段名和"已配置"，
+         * 前端用来展示与提示，不用于编辑回填。
+         */
+        @Schema(description = "HTTP 请求配置（headers 的值已掩码）")
+        JsonNode httpConfig,
+
         @Schema(description = "状态")
         String status
 ) {}
