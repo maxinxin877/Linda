@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   App,
   Button,
@@ -86,6 +86,12 @@ export default function AgentEditPage() {
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(true);
+  const [workspaceRatio, setWorkspaceRatio] = useState(() => {
+    const stored = Number(window.localStorage.getItem('lingda-agent-workspace-ratio'));
+    return Number.isFinite(stored) && stored >= 45 && stored <= 70 ? stored : 52;
+  });
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const [workspaceResizing, setWorkspaceResizing] = useState(false);
   const [modeSelectOpen, setModeSelectOpen] = useState(false);
   const [expandedTextField, setExpandedTextField] = useState<'systemPrompt' | 'welcomeMessage' | null>(null);
   const [expandedTextDrafts, setExpandedTextDrafts] = useState({ systemPrompt: '', welcomeMessage: '' });
@@ -134,6 +140,47 @@ export default function AgentEditPage() {
     if (!expandedTextField) return;
     form.setFieldsValue({ [expandedTextField]: expandedTextDrafts[expandedTextField] });
     setExpandedTextField(null);
+  };
+  const updateWorkspaceRatio = (clientX: number) => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const rect = workspace.getBoundingClientRect();
+    const available = rect.width - 8;
+    const minLeft = 420;
+    const minRight = 380;
+    const minRatio = Math.max(45, (minLeft / available) * 100);
+    const maxRatio = Math.min(70, ((available - minRight) / available) * 100);
+    const next = Math.min(maxRatio, Math.max(minRatio, ((clientX - rect.left) / available) * 100));
+    setWorkspaceRatio(next);
+    window.localStorage.setItem('lingda-agent-workspace-ratio', String(next));
+  };
+  const startWorkspaceResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!previewOpen) return;
+    event.preventDefault();
+    setWorkspaceResizing(true);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    document.body.classList.add('agent-workspace-resizing');
+    const handlePointerMove = (moveEvent: PointerEvent) => updateWorkspaceRatio(moveEvent.clientX);
+    const stopResize = () => {
+      setWorkspaceResizing(false);
+      document.body.classList.remove('agent-workspace-resizing');
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', stopResize);
+      window.removeEventListener('pointercancel', stopResize);
+    };
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopResize);
+    window.addEventListener('pointercancel', stopResize);
+  };
+  const resetWorkspaceRatio = () => {
+    setWorkspaceRatio(52);
+    window.localStorage.setItem('lingda-agent-workspace-ratio', '52');
+  };
+  const adjustWorkspaceRatio = (delta: number) => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const rect = workspace.getBoundingClientRect();
+    updateWorkspaceRatio(rect.left + (rect.width - 8) * ((workspaceRatio + delta) / 100));
   };
   /** 拉取各类资源绑定的展示名称（知识库/插件/工作流） */
   const loadResourceNames = useCallback(async () => {
@@ -700,7 +747,12 @@ export default function AgentEditPage() {
           onFinish={save}
           onValuesChange={() => setHasUnsavedChanges(true)}
         >
-          <Row className={`agent-edit-workspace${previewOpen ? '' : ' agent-edit-workspace-full'}`} gutter={0}>
+          <Row
+            ref={workspaceRef}
+            className={`agent-edit-workspace${previewOpen ? '' : ' agent-edit-workspace-full'}`}
+            gutter={0}
+            style={previewOpen ? { gridTemplateColumns: `minmax(420px, ${workspaceRatio}fr) 8px minmax(380px, ${100 - workspaceRatio}fr)` } : undefined}
+          >
             <Col className="agent-config-column" xs={24} lg={15}>
               <Card className="agent-basic-card" title={<div className="model-config-heading"><span className="model-config-icon"><SettingOutlined /></span><span><strong>基础设置</strong><small>定义 Agent 的身份、角色与对话方式</small></span></div>}>
                 <section className="basic-settings-group">
@@ -830,6 +882,27 @@ export default function AgentEditPage() {
                 </div>
               </section>
             </Col>
+            {previewOpen && (
+              <button
+                type="button"
+                className={`agent-workspace-resizer${workspaceResizing ? ' is-dragging' : ''}`}
+                role="separator"
+                aria-label="调整配置区与预览区宽度"
+                aria-orientation="vertical"
+                aria-valuemin={45}
+                aria-valuemax={70}
+                aria-valuenow={Math.round(workspaceRatio)}
+                tabIndex={0}
+                onPointerDown={startWorkspaceResize}
+                onDoubleClick={resetWorkspaceRatio}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowLeft') { event.preventDefault(); adjustWorkspaceRatio(-2); }
+                  if (event.key === 'ArrowRight') { event.preventDefault(); adjustWorkspaceRatio(2); }
+                  if (event.key === 'Home') { event.preventDefault(); setWorkspaceRatio(45); window.localStorage.setItem('lingda-agent-workspace-ratio', '45'); }
+                  if (event.key === 'End') { event.preventDefault(); setWorkspaceRatio(70); window.localStorage.setItem('lingda-agent-workspace-ratio', '70'); }
+                }}
+              ><span aria-hidden="true" /></button>
+            )}
             {previewOpen && (
               <Col className="agent-preview-column" xs={24} lg={9}>
                 <AgentPreviewPanel
