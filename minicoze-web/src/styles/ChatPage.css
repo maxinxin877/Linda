@@ -748,6 +748,8 @@ html[data-theme='dark'] .chat-page {
    ======================================== */
 
 .chat-main {
+  /* 脉络导航按绝对定位挂在主区域左侧，不参与 flex 布局 */
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -756,6 +758,68 @@ html[data-theme='dark'] .chat-page {
   min-height: 0;
 
   background: var(--surface-page);
+}
+
+/* ========================================
+   对话脉络导航（左侧极窄横条列）
+   ======================================== */
+
+.chat-turn-nav {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  transform: translateY(-50%);
+}
+
+.chat-turn-nav__item {
+  width: 28px;
+  height: var(--chat-turn-nav-item-height, 4px);
+  min-height: var(--chat-turn-nav-item-height, 4px);
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: var(--line-strong);
+  opacity: 0.55;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    opacity 150ms ease;
+}
+
+.chat-turn-nav__item:hover {
+  background: var(--chat-primary);
+  opacity: 0.7;
+}
+
+.chat-turn-nav__item.is-active {
+  height: calc(var(--chat-turn-nav-item-height, 4px) + 2px);
+  min-height: calc(var(--chat-turn-nav-item-height, 4px) + 2px);
+  background: var(--chat-primary);
+  opacity: 1;
+}
+
+/* 窄屏收窄横条，右侧消息内边距同步回收，避免正文被挤 */
+@media (max-width: 1200px) {
+  .chat-turn-nav {
+    left: 4px;
+  }
+
+  .chat-turn-nav__item {
+    width: 20px;
+  }
+
+  .chat-messages {
+    padding-inline: 32px;
+  }
+}
+
+@media (max-width: 900px) {
+  .chat-turn-nav {
+    display: none;
+  }
 }
 
 /*
@@ -986,7 +1050,8 @@ html[data-theme='dark'] .chat-page {
   flex: 1;
   min-height: 0;
   margin-inline: auto;
-  padding: 28px 32px 20px;
+  /* 左侧多留 12px 给脉络导航（8 + 28），右侧同步补齐保持正文居中 */
+  padding: 28px 44px 20px;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
