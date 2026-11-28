@@ -681,6 +681,7 @@ public class AgentServiceImpl implements AgentService {
         if (agent.getPublishedVersionId() != null && !hasUnpublishedChanges(agent)) {
             throw new BusinessException(ErrorCode.AGENT_NO_PUBLISHABLE_CHANGES);
         }
+        validatePublishableBindings(userId, agentId);
         if (draft.getSystemPrompt() == null || draft.getSystemPrompt().isBlank()) throw new BusinessException(ErrorCode.PARAM_INVALID, "systemPrompt 不能为空");
         if (draft.getModelConfigId() == null) throw new BusinessException(ErrorCode.PARAM_INVALID, "modelConfigId 不能为空");
         ModelConfigVO model = requireActiveModel(draft.getModelConfigId(), userId);
@@ -727,6 +728,34 @@ public class AgentServiceImpl implements AgentService {
         if (agentMapper.publish(userId, agentId, published.getId(), request.revision()) != 1) throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT);
         return new PublishAgentVO(agentId.toString(), published.getId().toString(), versionNo,
                 "PUBLISHED", cn(publishedAt), Long.toString(request.revision() + 1));
+    }
+
+    private void validatePublishableBindings(Long userId, Long agentId) {
+        for (AgentKbBindingEntity binding : kbBindingMapper.selectAllActive(agentId)) {
+            if (!Boolean.TRUE.equals(binding.getEnabled())) continue;
+            KnowledgeBaseEntity kb = knowledgeBaseMapper.selectById(binding.getKnowledgeBaseId());
+            if (kb == null || !userId.equals(kb.getCreatedBy())
+                    || !"ACTIVE".equalsIgnoreCase(kb.getStatus()) || kb.getDeletedAt() != null) {
+                throw new BusinessException(ErrorCode.PUBLISH_BLOCKED_BY_KB,
+                        "发布被阻断：启用中的知识库不可用");
+            }
+        }
+        for (AgentPluginBindingEntity binding : agentPluginBindingMapper.selectAllActiveByAgentId(agentId)) {
+            if (!Boolean.TRUE.equals(binding.getEnabled())) continue;
+            PluginEntity plugin = pluginMapper.selectById(binding.getPluginId());
+            if (plugin == null || !"active".equalsIgnoreCase(plugin.getStatus()) || plugin.getDeletedAt() != null) {
+                throw new BusinessException(ErrorCode.PUBLISH_BLOCKED_BY_PLUGIN,
+                        "发布被阻断：启用中的插件不可用");
+            }
+        }
+        for (AgentWorkflowBindingEntity binding : workflowBindingMapper.selectAllActive(agentId)) {
+            if (!Boolean.TRUE.equals(binding.getEnabled())) continue;
+            WorkflowEntity workflow = workflowMapper.selectById(binding.getWorkflowId());
+            if (workflow == null || !"active".equalsIgnoreCase(workflow.getStatus()) || workflow.getDeletedAt() != null) {
+                throw new BusinessException(ErrorCode.PUBLISH_BLOCKED_BY_WORKFLOW,
+                        "发布被阻断：启用中的工作流不可用");
+            }
+        }
     }
 
     /** 在发布事务内固化三类绑定；正式运行只读取这些行，不回查当前草稿绑定。 */
