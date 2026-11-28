@@ -48,6 +48,10 @@ public interface WorkflowService {
      * @return 运行结果
      */
     Map<String, Object> runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId);
+    default Map<String, Object> runWorkflow(String workflowId, Integer versionNo, JsonNode inputParams,
+            String traceId, String toolCallId, String agentId) {
+        return runWorkflow(workflowId, inputParams, traceId, toolCallId, agentId);
+    }
 
     /**
      * 异步运行工作流：立即返回 runId，执行交给工作流专用线程池。

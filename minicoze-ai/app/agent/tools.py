@@ -284,6 +284,7 @@ class ToolExecutor:
                 #    传过去也落不了库。「哪个 Agent 跑的」靠 trace_id 反查 agent_trace。
                 data = await client.run(
                     workflow_id=workflow_id,
+                    version_no=getattr(tool_specs[tool_name], "workflow_version_no", None),
                     tool_call_id=tool_call_id,
                     input_params=arguments,
                     message_id=self._tool_message_id(),

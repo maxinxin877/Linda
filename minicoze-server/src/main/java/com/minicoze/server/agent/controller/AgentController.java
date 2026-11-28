@@ -28,6 +28,7 @@ import com.minicoze.server.agent.vo.SaveDraftVO;
 import com.minicoze.server.agent.vo.ResourceBindingVO;
 import com.minicoze.server.agent.vo.PluginBindingVO;
 import com.minicoze.server.agent.vo.PublishAgentVO;
+import com.minicoze.server.agent.vo.AgentRevisionVO;
 import com.minicoze.server.agent.vo.AgentConfigurationVO;
 import java.util.List;
 import com.minicoze.server.common.ErrorCode;
@@ -102,10 +103,9 @@ public class AgentController {
     @Operation(summary = "全量保存 Agent 知识库绑定",
             description = "items 为该 Agent 完整的绑定列表，覆盖旧列表；空数组表示清空全部绑定。绑定按 agentId 生效，不分草稿/发布版本")
     @PutMapping("/{agentId}/knowledge-bases")
-    public Result<Void> saveKnowledgeBindings(@PathVariable String agentId,
+    public Result<AgentRevisionVO> saveKnowledgeBindings(@PathVariable String agentId,
                                               @RequestBody @Valid SaveKnowledgeBindingsRequestDTO request) {
-        agentService.saveKnowledgeBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request);
-        return Result.success(null);
+        return Result.success(agentService.saveKnowledgeBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request));
     }
 
     @GetMapping("/{agentId}/knowledge-bases")
@@ -114,9 +114,8 @@ public class AgentController {
     }
 
     @DeleteMapping("/{agentId}/knowledge-bases/{kbId}")
-    public Result<Void> deleteKnowledgeBinding(@PathVariable String agentId, @PathVariable String kbId) {
-        agentService.deleteKnowledgeBinding(CurrentUserHolder.requireUserId(), parseId(agentId), parseId(kbId));
-        return Result.success(null);
+    public Result<AgentRevisionVO> deleteKnowledgeBinding(@PathVariable String agentId, @PathVariable String kbId) {
+        return Result.success(agentService.deleteKnowledgeBinding(CurrentUserHolder.requireUserId(), parseId(agentId), parseId(kbId)));
     }
 
     @GetMapping("/{agentId}/workflows")
@@ -125,17 +124,15 @@ public class AgentController {
     }
 
     @PutMapping("/{agentId}/workflows")
-    public Result<Void> saveWorkflowBindings(
+    public Result<AgentRevisionVO> saveWorkflowBindings(
             @PathVariable String agentId,
             @RequestBody @Valid SaveWorkflowBindingsRequestDTO request) {
-        agentService.saveWorkflowBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request);
-        return Result.success(null);
+        return Result.success(agentService.saveWorkflowBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request));
     }
 
     @DeleteMapping("/{agentId}/workflows/{bindId}")
-    public Result<Void> deleteWorkflowBinding(@PathVariable String agentId, @PathVariable String bindId) {
-        agentService.deleteWorkflowBinding(CurrentUserHolder.requireUserId(), parseId(agentId), parseId(bindId));
-        return Result.success(null);
+    public Result<AgentRevisionVO> deleteWorkflowBinding(@PathVariable String agentId, @PathVariable String bindId) {
+        return Result.success(agentService.deleteWorkflowBinding(CurrentUserHolder.requireUserId(), parseId(agentId), parseId(bindId)));
     }
 
     @GetMapping("/{agentId}/plugins")
@@ -144,19 +141,17 @@ public class AgentController {
                 agentService.getPluginBindings(CurrentUserHolder.requireUserId(), parseId(agentId)));
     }
     @PutMapping("/{agentId}/plugins")
-    public Result<Void> savePluginBindings(
+    public Result<AgentRevisionVO> savePluginBindings(
             @PathVariable String agentId,
             @RequestBody @Valid SavePluginBindingsRequestDTO request) {
-        agentService.savePluginBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request);
-        return Result.success(null);
+        return Result.success(agentService.savePluginBindings(CurrentUserHolder.requireUserId(), parseId(agentId), request));
     }
     @DeleteMapping("/{agentId}/plugins/{pluginId}")
-    public Result<Void> deletePluginBinding(
+    public Result<AgentRevisionVO> deletePluginBinding(
             @PathVariable String agentId,
             @PathVariable String pluginId) {
-        agentService.deletePluginBinding(
-                CurrentUserHolder.requireUserId(), parseId(agentId), parseId(pluginId));
-        return Result.success(null);
+        return Result.success(agentService.deletePluginBinding(
+                CurrentUserHolder.requireUserId(), parseId(agentId), parseId(pluginId)));
     }
 
     @PostMapping("/{agentId}/publish")

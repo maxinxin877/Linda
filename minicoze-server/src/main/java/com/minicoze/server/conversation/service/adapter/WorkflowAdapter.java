@@ -90,7 +90,9 @@ public class WorkflowAdapter implements WorkflowPort {
                     //    核心 C 目前不返回 inputSchema，raw.get 得 null → 走空 schema 分支，
                     //    行为与写死 EMPTY_PARAMETERS 完全一致；但等核心 C 补上该字段
                     //    （Q3/Q-D）时，这里无需再改代码即可自动生效。
-                    toParameters(resolveInputSchema(raw))));
+                    toParameters(resolveInputSchema(raw)),
+                    toInteger(raw.get("versionNo"))));
+
         }
 
         log.info("[workflow-adapter] 工作流元数据 workflowIds={} 查到={} 下发={}",
@@ -186,5 +188,12 @@ public class WorkflowAdapter implements WorkflowPort {
         }
         String s = v.toString().trim();
         return s.isEmpty() ? null : s;
+    }
+
+    private static Integer toInteger(Object v) {
+        if (v instanceof Number n) return n.intValue();
+        if (v == null || v.toString().isBlank()) return null;
+        try { return Integer.valueOf(v.toString().trim()); }
+        catch (NumberFormatException ex) { return null; }
     }
 }

@@ -81,6 +81,8 @@ export default function AgentEditPage() {
   const [resourceSaving, setResourceSaving] = useState(false);
   const resourceRequestId = useRef(0);
   const [loading, setLoading] = useState(true);
+  const [publicationStateLoaded, setPublicationStateLoaded] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(true);
@@ -175,6 +177,8 @@ export default function AgentEditPage() {
       .then(([a, d, modelPage]) => {
         // 草稿接口返回的是同一份 Agent revision；以它作为表单保存的版本基准。
         setAgent({ ...a, revision: d.revision });
+        setPublicationStateLoaded(true);
+        setHasUnsavedChanges(false);
         // 已有草稿（含模型与提示词）才允许直接预览
         setPreviewReady(Boolean(d && (d.modelConfigId !== undefined || d.systemPrompt !== undefined)));
         setModels(modelPage.items ?? modelPage.list ?? []);
@@ -262,10 +266,11 @@ export default function AgentEditPage() {
         toolCallLimit: values.toolCallLimit
       });
       setAgent(result.agent);
+      setHasUnsavedChanges(false);
       form.setFieldValue('visionConfigId', result.draft.visionConfigId ?? null);
       setPreviewReady(true);
       if (showMessage) {
-        message.success(result.agent.revision === agent.revision ? '配置未发生变化' : '配置已保存');
+        message.success(result.agent.revision === agent.revision ? '当前基础配置未发生变化' : '配置已保存');
       }
       return result;
     } finally {
@@ -390,19 +395,23 @@ export default function AgentEditPage() {
     if (!resourceType) return;
     setResourceSaving(true);
     try {
+      let savedRevision: string | undefined;
+      let bindingSaveResult: { revision: string; changed: boolean; hasUnpublishedChanges: boolean };
       if (resourceType === 'plugins') {
-        await savePluginBindings(agentId, selectedResources.map((pluginId, sortOrder) => ({
+        bindingSaveResult = await savePluginBindings(agentId, selectedResources.map((pluginId, sortOrder) => ({
           pluginId,
           enabled: resourceBindingSettings[pluginId]?.enabled !== false,
           sortOrder,
           configJson: resourceBindingSettings[pluginId]?.configJson
         })));
+        savedRevision = bindingSaveResult.revision;
       } else {
-        await saveWorkflowBindings(agentId, selectedResources.map((workflowId) => ({
+        bindingSaveResult = await saveWorkflowBindings(agentId, selectedResources.map((workflowId) => ({
           workflowId,
           enabled: resourceBindingSettings[workflowId]?.enabled !== false,
           configJson: resourceBindingSettings[workflowId]?.configJson
         })));
+        savedRevision = bindingSaveResult.revision;
       }
       const selectedNames = resourceOptions
         .filter((item) => selectedResources.includes('id' in item ? String(item.id) : String(item.workflowId)))
@@ -410,8 +419,15 @@ export default function AgentEditPage() {
       setResourceNames((current) => ({ ...current, [resourceType]: selectedNames }));
       setInitialResources(selectedResources);
       setInitialResourceBindingSettings(resourceBindingSettings);
+      if (savedRevision) {
+        setAgent((current) => current ? {
+          ...current,
+          revision: savedRevision,
+          hasUnpublishedChanges: bindingSaveResult.hasUnpublishedChanges
+        } : current);
+      }
       closeResources();
-      message.success('资源绑定已保存');
+      message.success(bindingSaveResult.changed === false ? '当前绑定未发生变化' : '绑定已保存到草稿，发布后生效');
     } catch {
       message.error('资源绑定保存失败，请检查资源状态后重试');
     } finally {
@@ -428,11 +444,8 @@ export default function AgentEditPage() {
       if (saved?.agent.revision !== revisionBeforeSave) {
         message.success('配置已保存');
       }
-      // revision 只表示草稿保存是否产生了新变更，不能判断草稿是否已经发布。
-      // 已保存但未发布的草稿可能没有新的 revision，仍然必须允许发布。
       const savedAgent = saved?.agent;
-      const hasUnpublishedDraft = savedAgent?.currentDraftId !== savedAgent?.publishedVersionId;
-      if (savedAgent?.publishedVersionId && !hasUnpublishedDraft) {
+      if (savedAgent?.publishedVersionId && savedAgent.hasUnpublishedChanges === false) {
         message.info('当前没有可发布的更新');
         return;
       }
@@ -444,10 +457,12 @@ export default function AgentEditPage() {
               ...current,
               status: 'PUBLISHED',
               publishedVersionId: result.versionId,
-              revision: result.revision
+              revision: result.revision,
+              hasUnpublishedChanges: false
             }
           : current
       );
+      setHasUnsavedChanges(false);
       message.success('Agent 已发布');
     } finally {
       setPublishing(false);
@@ -678,7 +693,13 @@ export default function AgentEditPage() {
             </Button>
           </div>
         </div>
-        <Form className="agent-edit-form" form={form} layout="vertical" onFinish={save}>
+        <Form
+          className="agent-edit-form"
+          form={form}
+          layout="vertical"
+          onFinish={save}
+          onValuesChange={() => setHasUnsavedChanges(true)}
+        >
           <Row className={`agent-edit-workspace${previewOpen ? '' : ' agent-edit-workspace-full'}`} gutter={0}>
             <Col className="agent-config-column" xs={24} lg={15}>
               <Card className="agent-basic-card" title={<div className="model-config-heading"><span className="model-config-icon"><SettingOutlined /></span><span><strong>基础设置</strong><small>定义 Agent 的身份、角色与对话方式</small></span></div>}>
@@ -832,6 +853,13 @@ export default function AgentEditPage() {
           <div className="agent-edit-actions">
             <Button onClick={() => navigate('/app/agents')}>取消</Button>
             <Space>
+              {hasUnsavedChanges || resourceDirty ? (
+                <Tag color="gold">未保存修改</Tag>
+              ) : (
+                publicationStateLoaded && agent?.publishedVersionId && agent.hasUnpublishedChanges && (
+                  <Tag color="orange">待发布修改</Tag>
+                )
+              )}
               <Button type="primary" htmlType="submit" loading={saving}>
                 保存配置
               </Button>
@@ -851,7 +879,12 @@ export default function AgentEditPage() {
           agentId={agentId}
           open={bindingOpen}
           onClose={() => setBindingOpen(false)}
-          onSaved={() => {
+          onSaved={(_, revision) => {
+            if (revision) setAgent((current) => current ? {
+              ...current,
+              revision,
+              hasUnpublishedChanges: true
+            } : current);
             void loadResourceNames().catch(() => message.error('资源名称刷新失败，请刷新后重试'));
           }}
         />

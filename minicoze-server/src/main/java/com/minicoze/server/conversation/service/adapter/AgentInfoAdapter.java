@@ -60,6 +60,18 @@ public class AgentInfoAdapter implements AgentInfoProvider {
                 config.kbs(),
                 config.plugins(),
                 config.toolCallLimit(),
+                config.bindingSnapshots().stream().map(binding -> {
+                    java.util.Map<String, Object> value = new java.util.LinkedHashMap<>();
+                    value.put("resourceType", binding.resourceType());
+                    value.put("resourceId", binding.resourceId());
+                    value.put("resourceVersion", binding.resourceVersion());
+                    value.put("enabled", binding.enabled());
+                    value.put("sortOrder", binding.sortOrder());
+                    value.put("topK", binding.topK());
+                    value.put("scoreThreshold", binding.scoreThreshold());
+                    value.put("configJson", binding.configJson());
+                    return value;
+                }).toList(),
                 // 视觉模型配置：直接透传字符串 id，由 AgentInfo 内部按需解析。
                 // 不在适配器里 parseLong：解析失败时要能降级成「未配置」，
                 // 让视觉能力单独失效，而不是让整轮对话起不来。

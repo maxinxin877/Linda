@@ -11,6 +11,7 @@ public class RunWorkflowRequestDTO {
     @Schema(description = "工作流 ID", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotBlank(message = "workflowId 不能为空")
     private String workflowId;
+    private Integer versionNo;
 
     @Schema(description = "Agent ID")
     private String agentId;
@@ -28,6 +29,8 @@ public class RunWorkflowRequestDTO {
     // ===== getter / setter =====
     public String getWorkflowId() { return workflowId; }
     public void setWorkflowId(String workflowId) { this.workflowId = workflowId; }
+    public Integer getVersionNo() { return versionNo; }
+    public void setVersionNo(Integer versionNo) { this.versionNo = versionNo; }
     public String getAgentId() { return agentId; }
     public void setAgentId(String agentId) { this.agentId = agentId; }
     public String getToolCallId() { return toolCallId; }
