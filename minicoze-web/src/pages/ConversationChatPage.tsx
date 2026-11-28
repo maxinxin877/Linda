@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode
@@ -42,6 +43,9 @@ import ArchivedConversationsModal from '../components/ArchivedConversationsModal
 import RecycleBinDrawer from '../components/RecycleBinDrawer';
 import ConversationHistory from '../components/ConversationHistory';
 import { CodeBlock } from '../components/chat/CodeBlock';
+import ConversationTurnNav, {
+  getQuestionPreview
+} from '../components/chat/ConversationTurnNav';
 import {
   DEFAULT_MOCK_AGENT_ID,
   MOCK_AGENTS,
@@ -931,6 +935,7 @@ export default function ChatPage() {
   const [recycleBinOpen, setRecycleBinOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [toolboxOpen, setToolboxOpen] = useState(false);
+  const [activeTurnIndex, setActiveTurnIndex] = useState(0);
   const [agents, setAgents] = useState<AgentItem[]>(() =>
     USE_MOCK_CHAT ? [...MOCK_AGENTS] : []
   );
@@ -947,6 +952,7 @@ export default function ChatPage() {
   const scrollToBottomRef = useRef(false);
   const preserveScrollRef = useRef<{ height: number; top: number } | null>(null);
   const isNearBottomRef = useRef(true);
+  const turnNavRafRef = useRef<number | null>(null);
   const historyRequestRef = useRef(0);
   const historyListRequestRef = useRef(0);
   const initialAgentsRequestedRef = useRef(false);
@@ -1001,6 +1007,25 @@ export default function ChatPage() {
       ? messagePage.summaryUntilSeq
       : null;
 
+  /*
+   * 脉络导航只关心「有哪些用户消息」，与 AI 流式内容无关。
+   * 用结构签名当依赖：token 更新只改 content，不会重建导航；
+   * 用户消息内容本身不会变，所以预览文本不会读到旧值。
+   */
+  const messageStructureKey = messages
+    .map((message) => `${message.id}:${message.role}`)
+    .join('|');
+  const turnNavItems = useMemo(
+    () =>
+      messages
+        .filter((message) => message.role === 'user')
+        .map((message) => ({ id: message.id, preview: getQuestionPreview(message.content) })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messageStructureKey]
+  );
+  const safeTurnNavIndex =
+    turnNavItems.length === 0 ? 0 : Math.min(activeTurnIndex, turnNavItems.length - 1);
+
   useLayoutEffect(() => {
     const container = messagesContainerRef.current;
     if (!container) return;
@@ -1018,6 +1043,66 @@ export default function ChatPage() {
       container.scrollTop = container.scrollHeight;
     }
   }, [activeSessionId, currentMessages]);
+
+  /* 只读查询：按 DOM 顺序取用户消息锚点，最后一个顶到容器上沿 24px 内的就是当前轮 */
+  const syncActiveTurnFromScroll = (container: HTMLDivElement): void => {
+    const anchors = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-message-id]')
+    );
+    if (anchors.length === 0) return;
+
+    const containerTop = container.getBoundingClientRect().top;
+    let nextIndex = 0;
+    for (let index = 0; index < anchors.length; index += 1) {
+      if (anchors[index].getBoundingClientRect().top - containerTop > 24) break;
+      nextIndex = index;
+    }
+    // 贴底时最后一轮的回答可能把锚点顶出上沿之外，直接按“到底即最后一轮”处理
+    const atBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight < 8;
+    setActiveTurnIndex(atBottom ? anchors.length - 1 : nextIndex);
+  };
+
+  const scrollToUserMessage = (messageId: string): void => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    const target = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-message-id]')
+    ).find((element) => element.dataset.messageId === messageId);
+    if (!target) return;
+
+    // 跳转期间关掉「贴底跟随」，否则流式更新会立刻把视图拽回底部
+    isNearBottomRef.current = false;
+    scrollToBottomRef.current = false;
+
+    const top =
+      target.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop -
+      12;
+    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    setActiveTurnIndex(0);
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    const container = messagesContainerRef.current;
+    if (container) syncActiveTurnFromScroll(container);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turnNavItems]);
+
+  useEffect(
+    () => () => {
+      if (turnNavRafRef.current !== null) {
+        cancelAnimationFrame(turnNavRafRef.current);
+        turnNavRafRef.current = null;
+      }
+    },
+    []
+  );
 
   const loadAgents = useCallback(async (): Promise<void> => {
     if (USE_MOCK_CHAT) {
@@ -1711,6 +1796,12 @@ export default function ChatPage() {
       />
 
       <main className="chat-main">
+        <ConversationTurnNav
+          items={turnNavItems}
+          activeIndex={safeTurnNavIndex}
+          onSelect={scrollToUserMessage}
+        />
+
         <div className="chat-topbar">
           <div className="chat-topbar__left">
             {historyCollapsed && (
@@ -1869,6 +1960,12 @@ export default function ChatPage() {
             const container = event.currentTarget;
             isNearBottomRef.current =
               container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+
+            if (turnNavRafRef.current !== null) return;
+            turnNavRafRef.current = requestAnimationFrame(() => {
+              turnNavRafRef.current = null;
+              syncActiveTurnFromScroll(container);
+            });
           }}
         >
           {loadingConversationId ? (
@@ -1969,7 +2066,10 @@ export default function ChatPage() {
                       {summaryUntilSeq !== null && item.seq === summaryUntilSeq && (
                         <CompressionDivider turns={Math.ceil(item.seq / 2)} />
                       )}
-                      <List.Item className={`chat-message chat-message--${item.role}`}>
+                      <List.Item
+                        className={`chat-message chat-message--${item.role}`}
+                        data-message-id={item.role === 'user' ? item.id : undefined}
+                      >
                         <div className="chat-message__body">
                           <div
                             className="chat-message__role"
