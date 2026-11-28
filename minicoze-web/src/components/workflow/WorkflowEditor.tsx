@@ -193,7 +193,8 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
   );
   const [selectedNode, setSelectedNode] = useState<WorkflowNodeType | null>(null);
   const [edges, setEdges, onEdgesChange] = useEdgesState<WorkflowEdge>(workflow.definition.edges);
-  const workflowDescription = workflow.description;
+  // 描述上限 500：历史数据超长的部分在打开时即截断，保存不会写回超限内容
+  const workflowDescription = (workflow.description ?? '').slice(0, 500);
   const workflowStatus = workflow.status ?? 'draft';
   const [savedSnapshot, setSavedSnapshot] = useState(() =>
     createSnapshot(workflow.name, workflow.description, workflowStatus, workflow.definition)
