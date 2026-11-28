@@ -36,6 +36,7 @@ const nodeLabels: Record<WorkflowNodeType, string> = {
   condition: "条件判断",
   http: "HTTP",
   assign: "变量赋值",
+  loop: "循环",
   end: "结束",
 };
 
@@ -268,7 +269,7 @@ export default function WorkflowList({
                       {stats.length > 0 && (
                         <Space size={[6, 6]} wrap>
                           {stats.map((stat) => (
-                            <Tag key={stat.type} color="magenta">
+                            <Tag key={stat.type} color="blue">
                               {nodeLabels[stat.type] ?? stat.type} ×{stat.count}
                             </Tag>
                           ))}

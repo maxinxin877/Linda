@@ -562,6 +562,22 @@ function AppLayout() {
       ];
     }
 
+    /*
+     * 运行记录挂在全局布局里，面包屑给出「工作流画布」这一层：
+     * workflowId 来自 URL 上下文，没有上下文时画布项不可点，避免猜路径。
+     * 运行详情已并入画布，这里不再有 /workflow-runs/:runId 分支。
+     */
+    if (pathname === '/app/workflow-runs') {
+      const workflowId = new URLSearchParams(location.search).get('workflowId');
+      return [
+        { title: <Link to="/app/workflow">工作流</Link> },
+        workflowId
+          ? { title: <Link to={`/app/workflow/${workflowId}`}>工作流画布</Link> }
+          : { title: '工作流画布' },
+        { title: '运行记录' },
+      ];
+    }
+
     if (pathname === '/app/plugin') {
       return [
         { title: <Link to="/app">首页</Link> },

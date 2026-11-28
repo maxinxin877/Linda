@@ -11,6 +11,8 @@ export type WorkflowRunNodeResult = {
   nodeId: string;
   nodeType?: string;
   seq?: number;
+  /** 循环体每轮记录：1 起；主流程节点为 undefined */
+  iteration?: number;
   from: string[];
   status?: string;
   durationMs?: number;
@@ -48,6 +50,35 @@ export type WorkflowRunResultView = {
   nodes: WorkflowRunNodeResult[];
   report: WorkflowRunReport;
 };
+
+export function getRunOutcome(
+  summary: WorkflowRunResultView,
+): "running" | "success" | "failed" {
+  const status = summary.report.status?.toLowerCase();
+  /*
+   * 先看 status：运行中快照也带 success=false（后端只有 success 状态才置 true），
+   * 按 success 优先判断会把运行中的工作流误标成失败。
+   */
+  if (status === "failed" || status === "error") return "failed";
+  if (
+    status === "pending" ||
+    status === "queued" ||
+    status === "running" ||
+    status === "processing" ||
+    status === "cancelling"
+  ) {
+    return "running";
+  }
+  if (status === "success" || status === "succeeded" || status === "completed") {
+    return "success";
+  }
+  if (summary.success === false) return "failed";
+  if (summary.success === true) return "success";
+  if (summary.primaryOutput !== undefined && summary.primaryOutput !== null) {
+    return "success";
+  }
+  return "running";
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -132,17 +163,23 @@ function readNodeResults(value: unknown): WorkflowRunNodeResult[] {
     const output = findField(item, ["output", "outputs", "result"]);
     const error = findField(item, ["error", "errorMessage"]);
     const seq = findField(item, ["seq"]);
+    const iteration = findField(item, ["iteration"]);
     const from = findField(item, ["from"]);
     const duration = findField(item, ["durationMs", "elapsedMs"]);
     const startedAt = findField(item, ["startedAt"]);
     const endedAt = findField(item, ["endedAt"]);
-    const id = nodeId === undefined ? `node-${index + 1}` : String(nodeId.value);
+    const rawId = nodeId === undefined ? `node-${index + 1}` : String(nodeId.value);
+    const iterationValue =
+      iteration === undefined ? undefined : readNumber(iteration.value);
+    const id =
+      iterationValue === undefined ? rawId : `${rawId}#${iterationValue}`;
 
     return {
       id,
       nodeId: id,
       nodeType: nodeType === undefined ? undefined : String(nodeType.value),
       seq: seq === undefined ? undefined : readNumber(seq.value),
+      iteration: iterationValue,
       from: Array.isArray(from?.value)
         ? from.value.filter((source): source is string => typeof source === "string")
         : [],

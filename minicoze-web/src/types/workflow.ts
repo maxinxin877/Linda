@@ -8,6 +8,7 @@ export type WorkflowNodeType =
   | "condition"
   | "http"
   | "assign"
+  | "loop"
   | "end";
 
 export type WorkflowInputField = {
@@ -80,7 +81,7 @@ export type EndNodeData = PinnableNodeData & {
 
 export type KnowledgeNodeData = {
   label?: string;
-  kbId?: number;
+  kbId?: string;
   query: string;
   topK?: number;
   minScore?: number;
@@ -97,6 +98,53 @@ export type ConditionNodeData = {
   right: string;
 };
 
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export type HttpHeaderPair = {
+  name: string;
+  value: string;
+};
+
+/** 与后端 HttpNodeExecutor 的 data 契约一致：url/method/headers/body/timeoutMs/allowNon2xx */
+export type HttpNodeData = {
+  label?: string;
+  url: string;
+  method: HttpMethod;
+  headers: HttpHeaderPair[];
+  body: string;
+  timeoutMs: number;
+  allowNon2xx: boolean;
+};
+
+export type AssignmentPair = {
+  name: string;
+  value: string;
+};
+
+/** 与后端 AssignNodeExecutor 的 data 契约一致：值一律按字符串处理 */
+export type AssignNodeData = {
+  label?: string;
+  assignments: AssignmentPair[];
+};
+
+export type LoopMode = "array" | "count";
+
+/**
+ * 循环节点：循环体是画布 nodes 里的普通节点，用 bodyNode 记 id（后端契约）。
+ * items 是变量引用或 JSON 数组文本；count 只在次数模式下有效。
+ */
+export type LoopNodeData = {
+  label?: string;
+  mode: LoopMode;
+  items: string;
+  count: number;
+  bodyNode?: string;
+  /** 循环体内引用当前项的变量名，后端默认 item */
+  itemVar?: string;
+  maxIterations?: number;
+  onItemError?: "fail" | "continue";
+};
+
 /** 尚未开放配置契约的节点仅保留原始数据。 */
 export type PlaceholderNodeData = {
   label?: string;
@@ -109,8 +157,9 @@ export type WorkflowPluginNode = Node<PluginNodeData, "plugin">;
 export type WorkflowEndNode = Node<EndNodeData, "end">;
 export type WorkflowKnowledgeNode = Node<KnowledgeNodeData, "knowledge">;
 export type WorkflowConditionNode = Node<ConditionNodeData, "condition">;
-export type WorkflowHttpNode = Node<PlaceholderNodeData, "http">;
-export type WorkflowAssignNode = Node<PlaceholderNodeData, "assign">;
+export type WorkflowHttpNode = Node<HttpNodeData, "http">;
+export type WorkflowAssignNode = Node<AssignNodeData, "assign">;
+export type WorkflowLoopNode = Node<LoopNodeData, "loop">;
 
 export type WorkflowNode =
   | WorkflowStartNode
@@ -120,6 +169,7 @@ export type WorkflowNode =
   | WorkflowConditionNode
   | WorkflowHttpNode
   | WorkflowAssignNode
+  | WorkflowLoopNode
   | WorkflowEndNode;
 
 export type WorkflowNodeData = WorkflowNode["data"];

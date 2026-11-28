@@ -32,7 +32,6 @@ const FileListPage = lazy(() => import('../pages/FileListPage'));
 const WorkflowListPage = lazy(() => import('../pages/WorkflowListPage'));
 const WorkflowEditorPage = lazy(() => import('../pages/WorkflowEditorPage'));
 const WorkflowRunListPage = lazy(() => import('../pages/WorkflowRunListPage'));
-const WorkflowRunDetailPage = lazy(() => import('../pages/WorkflowRunDetailPage'));
 
 // 链路追踪：列表 + 详情（对话 / 插件 / 知识库 / 工作流）
 const TraceListPage = lazy(() => import('../pages/TraceListPage'));
@@ -103,10 +102,6 @@ const router = createBrowserRouter([
       {
         path: 'workflow/:workflowId',
         element: withSuspense(<WorkflowEditorPage />),
-      },
-      {
-        path: 'workflow-runs/:runId',
-        element: withSuspense(<WorkflowRunDetailPage />),
       },
       {
         element: withSuspense(<AppLayout />),

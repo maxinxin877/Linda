@@ -19,10 +19,14 @@ import {
   StopOutlined,
 } from "@ant-design/icons";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Dropdown } from "antd";
 import type {
+  AssignNodeData,
   ConditionNodeData,
   EndNodeData,
+  HttpNodeData,
   KnowledgeNodeData,
+  LoopNodeData,
   LlmNodeData,
   PluginNodeData,
   StartNodeData,
@@ -39,9 +43,25 @@ export type WorkflowNodeRunState = {
   errorMessage?: unknown;
 };
 
-export const WorkflowNodeActionsContext = createContext<
-  ((nodeId: string) => void) | null
->(null);
+export type WorkflowNodeActions = {
+  onDelete: (nodeId: string) => void;
+  onSelectNode: (nodeId: string) => void;
+  onCreateLoopBody: (loopId: string, type: WorkflowNodeKind) => void;
+  onRemoveLoopBody: (loopId: string) => void;
+};
+
+export const WorkflowNodeActionsContext = createContext<WorkflowNodeActions | null>(
+  null
+);
+
+/** Loop 循环体卡片可以绑定的节点类型（与后端契约一致） */
+const LOOP_BODY_TYPES: Array<{ type: WorkflowNodeKind; label: string }> = [
+  { type: "llm", label: "大模型" },
+  { type: "knowledge", label: "知识库" },
+  { type: "plugin", label: "插件" },
+  { type: "http", label: "HTTP 请求" },
+  { type: "assign", label: "变量赋值" },
+];
 
 const nodeTitles: Record<WorkflowNodeKind, string> = {
   start: "开始",
@@ -51,6 +71,7 @@ const nodeTitles: Record<WorkflowNodeKind, string> = {
   condition: "条件判断",
   http: "HTTP 请求",
   assign: "变量赋值",
+  loop: "循环节点",
   end: "结束",
 };
 
@@ -145,7 +166,54 @@ function getNodeSummary(
     };
   }
 
+  if (type === "loop") {
+    const loopData = data as LoopNodeData;
+    return {
+      inputs: [],
+      outputs: [],
+      detail:
+        loopData.mode === "count"
+          ? `循环 ${loopData.count ?? 0} 次`
+          : `遍历 ${loopData.items || "数组"}`,
+    };
+  }
+
   return { inputs: [], outputs: [] };
+}
+
+/** 只取 URL 的 host 部分做摘要；非法地址原样截断展示，不抛错 */
+function hostOf(url?: string): string {
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return url.length > 24 ? `${url.slice(0, 24)}…` : url;
+  }
+}
+
+/** 循环体卡片的配置摘要：取该类型节点现有的 detail/输出名，不额外定义字段 */
+function bodySummaryText(body: {
+  type: WorkflowNodeKind;
+  data: WorkflowNodeData;
+}): string {
+  // 只影响循环体卡片内部摘要，不改主画布上 HTTP / Assign 节点的既有展示
+  if (body.type === "http") {
+    const httpData = body.data as HttpNodeData;
+    const detail = `${httpData.method ?? "GET"} ${hostOf(httpData.url)}`.trim();
+    return detail || "HTTP 请求";
+  }
+  if (body.type === "assign") {
+    const count = (body.data as AssignNodeData).assignments?.length ?? 0;
+    return count > 0 ? `${count} 个变量` : "变量赋值";
+  }
+  const summary = getNodeSummary(body.type, body.data);
+  return (
+    summary.detail ||
+    summary.outputs.join(" / ") ||
+    summary.inputs.join(" / ") ||
+    nodeTitles[body.type] ||
+    body.type
+  );
 }
 
 export default function WorkflowNode({
@@ -156,7 +224,24 @@ export default function WorkflowNode({
   const runState =
     (data as WorkflowNodeData & { __workflowRuntime?: WorkflowNodeRunState })
       .__workflowRuntime ?? { status: "idle" };
-  const onDelete = useContext(WorkflowNodeActionsContext);
+  const actions = useContext(WorkflowNodeActionsContext);
+  const loopBody = (
+    data as WorkflowNodeData & {
+      __loopBody?: {
+        id: string;
+        type: WorkflowNodeKind;
+        data: WorkflowNodeData;
+        runtime?: WorkflowNodeRunState;
+      } | null;
+      __loopBodyId?: string;
+    }
+  ).__loopBody;
+  const loopBodyId =
+    (data as WorkflowNodeData & { __loopBodyId?: string }).__loopBodyId ?? "";
+  const loopBodySupported =
+    loopBody !== null &&
+    loopBody !== undefined &&
+    LOOP_BODY_TYPES.some((item) => item.type === loopBody.type);
   /*
    * 预置的开始/结束节点（data.pinned）只允许拖动、不允许删除：
    * 它们承担整条链路唯一的输入起点/输出终点，删掉就没有可运行的骨架了。
@@ -234,7 +319,7 @@ export default function WorkflowNode({
         </div>
 
         <div className="workflow-node__actions">
-          {onDelete && !pinned && (
+          {actions && !pinned && (
             <button
               type="button"
               className="workflow-node__delete nodrag nopan"
@@ -244,7 +329,7 @@ export default function WorkflowNode({
               onMouseDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
-                onDelete(id);
+                actions.onDelete(id);
               }}
             >
               <MinusOutlined />
@@ -281,6 +366,90 @@ export default function WorkflowNode({
           <span>{formatDuration(runState.durationMs)}</span>
         )}
       </div>
+
+      {type === "loop" && (
+        <div className="workflow-loop-body nodrag nopan">
+          <span className="workflow-loop-body__label">循环体</span>
+
+          {loopBody && loopBodySupported ? (
+            <button
+              type="button"
+              className={`workflow-loop-body__card workflow-loop-body__card--${
+                loopBody.runtime?.status ?? "idle"
+              }`}
+              title="点击配置循环体节点"
+              onPointerDown={(event) => event.stopPropagation()}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                actions?.onSelectNode(loopBody.id);
+              }}
+            >
+              <span className="workflow-loop-body__icon" aria-hidden="true">
+                {getNodeIcon(loopBody.type, loopBody.data)}
+              </span>
+              <span className="workflow-loop-body__text">
+                <strong>
+                  {loopBody.data.label ?? nodeTitles[loopBody.type] ?? loopBody.type}
+                </strong>
+                <small>{bodySummaryText(loopBody)}</small>
+              </span>
+              <span className="workflow-loop-body__state">
+                {statusLabels[loopBody.runtime?.status ?? "idle"]}
+              </span>
+            </button>
+          ) : (
+            <div className="workflow-loop-body__empty">
+              <span>
+                {loopBody
+                  ? `不支持的循环体类型：${loopBody.type}`
+                  : loopBodyId
+                    ? `循环体节点不存在：${loopBodyId}`
+                    : "尚未设置循环体"}
+              </span>
+            </div>
+          )}
+
+          <div className="workflow-loop-body__actions">
+            <Dropdown
+              trigger={["click"]}
+              menu={{
+                items: LOOP_BODY_TYPES.map((item) => ({
+                  key: item.type,
+                  label: item.label
+                })),
+                onClick: ({ key }) =>
+                  actions?.onCreateLoopBody(id, key as WorkflowNodeKind)
+              }}
+            >
+              <button
+                type="button"
+                className="workflow-loop-body__action"
+                onPointerDown={(event) => event.stopPropagation()}
+                onMouseDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                {loopBody ? "更换循环体" : "+ 添加循环体节点"}
+              </button>
+            </Dropdown>
+
+            {loopBody && (
+              <button
+                type="button"
+                className="workflow-loop-body__action workflow-loop-body__action--danger"
+                onPointerDown={(event) => event.stopPropagation()}
+                onMouseDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  actions?.onRemoveLoopBody(id);
+                }}
+              >
+                移除
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {(summary.inputs.length > 0 || summary.outputs.length > 0) && (
         <div className="workflow-node__io">
