@@ -2218,15 +2218,30 @@ html[data-theme='dark'] .chat-composer__controls:focus-within {
 }
 
 .agent-picker__content strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
   color: var(--text-primary);
   font-size: 14px;
   font-weight: 600;
+  /* 连续数字/英文/无空格长串也必须换行，不能撑破卡片 */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .agent-picker__content span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
   color: #475569;
   font-size: 12px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .agent-picker__check {

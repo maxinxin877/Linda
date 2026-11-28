@@ -28,6 +28,9 @@ type WorkflowListProps = {
 
 const { Paragraph, Title } = Typography;
 
+/** 工作流描述的最大长度：输入、粘贴、历史数据统一截断到 500 */
+const WORKFLOW_DESCRIPTION_MAX = 500;
+
 const nodeLabels: Record<WorkflowNodeType, string> = {
   start: "开始",
   llm: "大模型",
@@ -144,7 +147,7 @@ export default function WorkflowList({
       const workflow = await createWorkflow({
         name: normalizedName,
         code: generateWorkflowCode(),
-        description: description.trim(),
+        description: description.trim().slice(0, WORKFLOW_DESCRIPTION_MAX),
         definition: createDefaultWorkflowDefinition(),
       });
 
@@ -319,6 +322,7 @@ export default function WorkflowList({
           <Input.TextArea
             id="workflow-description"
             value={description}
+            maxLength={WORKFLOW_DESCRIPTION_MAX}
             onChange={(event) => setDescription(event.target.value)}
             placeholder="可选"
             autoSize={{ minRows: 3, maxRows: 6 }}
