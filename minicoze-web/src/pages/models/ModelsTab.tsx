@@ -176,7 +176,7 @@ export default function ModelsTab({ providers }: Props) {
   const remove = (record: ModelConfig) => {
     confirmDelete({
       title: '确认删除模型？',
-      content: `「${record.name}」删除后不可恢复；软删后名称仍被占用，不能复用。`,
+      content: `「${record.name}」删除后不可恢复；删除后该名称可以重新使用（被 Agent 引用时无法删除）。`,
       onOk: async () => {
         await modelApi.deleteModel(record.id);
         void load();
