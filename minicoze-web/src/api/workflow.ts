@@ -318,9 +318,186 @@ export async function runWorkflow(
 
 export async function getWorkflowRunDetail(
   runId: string,
+  signal?: AbortSignal,
 ): Promise<WorkflowRunResponse> {
   const response = await requestEnvelope<unknown>(
     `/workflow-runs/${encodeURIComponent(runId)}`,
+    { signal },
   );
   return { data: response.data, traceId: response.traceId };
+}
+
+export type WorkflowRunStatusFilter = "running" | "success" | "failed";
+
+export type WorkflowRunListItem = {
+  runId: string;
+  workflowId: string;
+  workflowName: string;
+  status: string;
+  durationMs: number | null;
+  totalTokens: number | null;
+  errorMessage: string | null;
+  traceId: string | null;
+  startedAt: string;
+  endedAt: string | null;
+};
+
+export type WorkflowRunPage = {
+  total: number;
+  page: number;
+  pagesize: number;
+  list: WorkflowRunListItem[];
+};
+
+function readIdString(value: unknown, field: string): string {
+  // 雪花 ID 只能是字符串；后端若回数字也只做 String()，绝不转 number
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return String(value);
+  throw new Error(`运行记录缺少字符串字段 ${field}`);
+}
+
+function readNullableNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function readNullableString(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+export async function listWorkflowRuns(params: {
+  workflowId?: string;
+  status?: WorkflowRunStatusFilter;
+  page?: number;
+  pagesize?: number;
+  signal?: AbortSignal;
+}): Promise<WorkflowRunPage> {
+  const query = new URLSearchParams();
+  if (params.workflowId) query.set("workflowId", params.workflowId);
+  if (params.status) query.set("status", params.status);
+  if (params.page) query.set("page", String(params.page));
+  if (params.pagesize) query.set("pageSize", String(Math.min(100, params.pagesize)));
+
+  const suffix = query.toString();
+  const data = await request<unknown>(
+    `/workflow-runs${suffix ? `?${suffix}` : ""}`,
+    { signal: params.signal },
+  );
+
+  if (!isRecord(data) || !Array.isArray(data.list)) {
+    throw new Error("运行记录接口必须返回 data.list 数组");
+  }
+
+  return {
+    total: readNullableNumber(data.total) ?? data.list.length,
+    page: readNullableNumber(data.page) ?? params.page ?? 1,
+    pagesize: readNullableNumber(data.pageSize) ?? params.pagesize ?? 20,
+    list: data.list.map((item): WorkflowRunListItem => {
+      if (!isRecord(item)) {
+        throw new Error("运行记录条目必须是对象");
+      }
+      return {
+        runId: readIdString(item.runId, "runId"),
+        workflowId: readIdString(item.workflowId, "workflowId"),
+        workflowName: typeof item.workflowName === "string" ? item.workflowName : "",
+        status: typeof item.status === "string" ? item.status : "",
+        durationMs: readNullableNumber(item.durationMs),
+        totalTokens: readNullableNumber(item.totalTokens),
+        errorMessage: readNullableString(item.errorMessage),
+        traceId: readNullableString(item.traceId),
+        startedAt: typeof item.startedAt === "string" ? item.startedAt : "",
+        endedAt: readNullableString(item.endedAt),
+      };
+    }),
+  };
+}
+
+export type WorkflowRunCancelResult = {
+  runId: string;
+  status: string;
+  message: string;
+};
+
+export async function cancelWorkflowRun(
+  runId: string,
+): Promise<WorkflowRunCancelResult> {
+  const data = await request<unknown>(
+    `/workflow-runs/${encodeURIComponent(runId)}/cancel`,
+    { method: "POST" },
+  );
+
+  if (!isRecord(data)) {
+    throw new Error("中止运行接口响应格式不正确");
+  }
+
+  return {
+    runId: readIdString(data.runId, "runId"),
+    status: typeof data.status === "string" ? data.status : "",
+    message: typeof data.message === "string" ? data.message : "",
+  };
+}
+
+/** 发布版本（对应后端 WorkflowVersionVO） */
+export type WorkflowVersionItem = {
+  versionId: string;
+  versionNo: number;
+  publishNote: string | null;
+  publishedBy: string | null;
+  publishedAt: string | null;
+  nodeCount: number;
+};
+
+export type WorkflowVersionList = {
+  total: number;
+  list: WorkflowVersionItem[];
+};
+
+function normalizeVersionItem(value: unknown): WorkflowVersionItem {
+  if (!isRecord(value)) {
+    throw new Error("版本记录条目必须是对象");
+  }
+  return {
+    versionId: readIdString(value.versionId, "versionId"),
+    versionNo: readNullableNumber(value.versionNo) ?? 0,
+    publishNote: readNullableString(value.publishNote),
+    publishedBy: readNullableString(value.publishedBy),
+    publishedAt: readNullableString(value.publishedAt),
+    nodeCount: readNullableNumber(value.nodeCount) ?? 0,
+  };
+}
+
+export async function publishWorkflow(
+  workflowId: string,
+  payload: { definition?: unknown; note?: string },
+): Promise<WorkflowVersionItem> {
+  const data = await request<unknown>(
+    `/workflows/${encodeURIComponent(workflowId)}/publish`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        definition: payload.definition ?? null,
+        note: payload.note ?? null,
+      }),
+    },
+  );
+  return normalizeVersionItem(data);
+}
+
+export async function listWorkflowVersions(
+  workflowId: string,
+): Promise<WorkflowVersionList> {
+  const data = await request<unknown>(
+    `/workflows/${encodeURIComponent(workflowId)}/versions`,
+  );
+  if (!isRecord(data) || !Array.isArray(data.list)) {
+    throw new Error("版本列表接口必须返回 data.list 数组");
+  }
+  return {
+    total: readNullableNumber(data.total) ?? data.list.length,
+    list: data.list.map(normalizeVersionItem),
+  };
 }

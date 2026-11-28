@@ -103,13 +103,13 @@ background: #1e88e5;
 }
 
 .workflow-card.ant-card:hover {
-border-color: #1e88e5;
-  box-shadow: 0 8px 24px rgba(237, 154, 198, 0.16);
+  border-color: var(--accent);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 16%, transparent);
   transform: translateY(-1px);
 }
 
 .workflow-card:focus-visible {
-  outline: 3px solid rgba(237, 154, 198, 0.28);
+  outline: 3px solid color-mix(in srgb, var(--accent) 28%, transparent);
   outline-offset: 2px;
 }
 
@@ -132,7 +132,7 @@ border-color: #1e88e5;
   height: 40px;
   border-radius: 12px;
 background: #e3f2fd;
-  color: #c35c8a;
+  color: #5266c9;
   font-size: 20px;
 }
 

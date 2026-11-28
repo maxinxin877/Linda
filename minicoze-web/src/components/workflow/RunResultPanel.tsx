@@ -1,16 +1,16 @@
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
-import { NodeIndexOutlined } from "@ant-design/icons";
-import { Button } from "antd";
 import { Lexer, type Token, type Tokens } from "marked";
 import type { WorkflowRunResultState } from "../../types/workflow";
-import { summarizeWorkflowRunResult } from "../../utils/workflowRunResult";
+import {
+  normalizeWorkflowNodeStatus,
+  summarizeWorkflowRunResult,
+  type WorkflowRunNodeResult,
+} from "../../utils/workflowRunResult";
 import { CodeBlock } from "../chat/CodeBlock";
 
 type RunResultPanelProps = {
   result: WorkflowRunResultState;
   onClose: () => void;
-  detailMode?: boolean;
 };
 
 function safeHref(href: string | undefined): string | undefined {
@@ -293,18 +293,60 @@ function formatMetric(value?: number): string {
   return value === undefined ? "暂无数据" : value.toLocaleString("zh-CN");
 }
 
+/** 单条节点记录卡片：主流程与循环体每轮共用同一套展示 */
+function NodeResultCard({
+  node,
+  heading,
+}: {
+  node: WorkflowRunNodeResult;
+  heading?: string;
+}) {
+  return (
+    <article>
+      <header>
+        <strong>{heading ?? node.nodeId}</strong>
+        {heading && <span>{node.nodeId}</span>}
+        <span>{node.nodeType || "未知节点"}</span>
+        <span>{statusText(node.status)}</span>
+      </header>
+      <div>
+        <h4>输入</h4>
+        {node.hasInput ? (
+          <StructuredOutput value={node.input} />
+        ) : (
+          <span className="workflow-run-output__muted">暂无数据</span>
+        )}
+      </div>
+      <div>
+        <h4>输出</h4>
+        {node.hasOutput ? (
+          <StructuredOutput value={node.output} />
+        ) : (
+          <span className="workflow-run-output__muted">暂无数据</span>
+        )}
+      </div>
+      <footer>
+        <span>耗时 {formatDuration(node.durationMs)}</span>
+        <span>
+          错误 {node.error === undefined || node.error === null ? "暂无数据" : String(node.error)}
+        </span>
+      </footer>
+    </article>
+  );
+}
+
 function statusText(status: string | undefined): string {
   switch (status?.toLowerCase()) {
     case "pending":
       return "等待执行";
     case "running":
-      return "运行中";
+      return "工作流运行中";
     case "success":
     case "succeeded":
-      return "运行成功";
+      return "工作流运行成功";
     case "failed":
     case "error":
-      return "运行失败";
+      return "执行失败";
     case "skipped":
       return "未执行";
     default:
@@ -315,12 +357,9 @@ function statusText(status: string | undefined): string {
 export default function RunResultPanel({
   result,
   onClose,
-  detailMode = false,
 }: RunResultPanelProps) {
-  const navigate = useNavigate();
   const data = "data" in result ? result.data : undefined;
   const summary = data === undefined ? null : summarizeWorkflowRunResult(data);
-  const runId = summary?.runId;
   const report = summary?.report;
   const displayedStatus = report?.status ?? (
     result.status === "running"
@@ -330,9 +369,25 @@ export default function RunResultPanel({
         : "failed"
   );
 
+  /*
+   * 循环体节点同一个 nodeId 会有多轮记录（后端按 iteration 1..N 落行），
+   * 这里按 nodeId 分组、组内按 iteration 升序展示；主流程节点保持平铺。
+   */
+  const plainNodes: WorkflowRunNodeResult[] = [];
+  const loopGroups = new Map<string, WorkflowRunNodeResult[]>();
+  (summary?.nodes ?? []).forEach((node) => {
+    if (node.iteration === undefined) {
+      plainNodes.push(node);
+      return;
+    }
+    const group = loopGroups.get(node.nodeId) ?? [];
+    group.push(node);
+    loopGroups.set(node.nodeId, group);
+  });
+
   return (
     <aside
-      className={`workflow-run-result-panel${detailMode ? " workflow-run-result-panel--detail" : ""}`}
+      className="workflow-run-result-panel"
       aria-live="polite"
     >
       <div className="workflow-run-result-panel__header">
@@ -345,24 +400,11 @@ export default function RunResultPanel({
           </span>
         </div>
         <div className="workflow-run-result-panel__actions">
-          {!detailMode && (
-            <Button
-              size="small"
-              icon={<NodeIndexOutlined />}
-              disabled={!runId}
-              title={runId ? "查看本次工作流运行详情" : "本次运行未返回 runId"}
-              onClick={() => runId && navigate(`/app/workflow-runs/${runId}`)}
-            >
-              查看运行详情
-            </Button>
-          )}
-          {!detailMode && (
-            <button type="button" aria-label="关闭运行结果" onClick={onClose}>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m7 7 10 10M17 7 7 17" />
-              </svg>
-            </button>
-          )}
+          <button type="button" aria-label="关闭运行结果" onClick={onClose}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m7 7 10 10M17 7 7 17" />
+            </svg>
+          </button>
         </div>
       </div>
 
@@ -437,33 +479,35 @@ export default function RunResultPanel({
                 {summary.nodes.length === 0 ? (
                   <p className="workflow-run-output__muted">暂无数据</p>
                 ) : (
-                  summary.nodes.map((node) => (
-                    <article key={`${node.id}-${node.seq ?? ""}`}>
-                      <header>
-                        <strong>{node.nodeId}</strong>
-                        <span>{node.nodeType || "未知节点"}</span>
-                        <span>{statusText(node.status)}</span>
-                      </header>
-                      <div>
-                        <h4>输入</h4>
-                        {node.hasInput
-                          ? <StructuredOutput value={node.input} />
-                          : <span className="workflow-run-output__muted">暂无数据</span>}
-                      </div>
-                      <div>
-                        <h4>输出</h4>
-                        {node.hasOutput
-                          ? <StructuredOutput value={node.output} />
-                          : <span className="workflow-run-output__muted">暂无数据</span>}
-                      </div>
-                      <footer>
-                        <span>耗时 {formatDuration(node.durationMs)}</span>
-                        <span>
-                          错误 {node.error === undefined || node.error === null ? "暂无数据" : String(node.error)}
-                        </span>
-                      </footer>
-                    </article>
-                  ))
+                  <>
+                    {plainNodes.map((node) => (
+                      <NodeResultCard key={`${node.id}-${node.seq ?? ""}`} node={node} />
+                    ))}
+
+                    {[...loopGroups.entries()].map(([nodeId, rows]) => {
+                      const ordered = [...rows].sort(
+                        (left, right) => (left.iteration ?? 0) - (right.iteration ?? 0)
+                      );
+                      const failed = ordered.filter(
+                        (row) => normalizeWorkflowNodeStatus(row.status) === "failed"
+                      ).length;
+                      return (
+                        <section className="workflow-run-loop-group" key={nodeId}>
+                          <h4>
+                            循环体节点 {nodeId} · 共 {ordered.length} 轮
+                            {failed > 0 ? ` · 失败 ${failed} 轮` : ""}
+                          </h4>
+                          {ordered.map((row) => (
+                            <NodeResultCard
+                              key={`${nodeId}-${row.iteration}`}
+                              node={row}
+                              heading={`第 ${row.iteration} 轮`}
+                            />
+                          ))}
+                        </section>
+                      );
+                    })}
+                  </>
                 )}
               </div>
             </details>

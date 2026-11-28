@@ -296,9 +296,98 @@ function normalizeNodeData(
       };
     }
 
-    case "http":
-    case "assign":
-      return { ...value };
+    case "http": {
+      const method =
+        readOptionalString(value.method, "method", `${context}.data`) ?? "GET";
+      if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+        throw new Error(`${context}.data.method 不支持 "${method}"`);
+      }
+      const rawHeaders = Array.isArray(value.headers) ? value.headers : [];
+      const timeout =
+        typeof value.timeoutMs === "number" && Number.isFinite(value.timeoutMs)
+          ? value.timeoutMs
+          : 20000;
+      return {
+        ...value,
+        url: readOptionalString(value.url, "url", `${context}.data`) ?? "",
+        method: method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+        headers: rawHeaders.map((item, index) => {
+          const record = isRecord(item) ? item : {};
+          return {
+            name:
+              readOptionalString(
+                record.name,
+                `headers[${index}].name`,
+                `${context}.data`,
+              ) ?? "",
+            value:
+              readOptionalString(
+                record.value,
+                `headers[${index}].value`,
+                `${context}.data`,
+              ) ?? "",
+          };
+        }),
+        body: readOptionalString(value.body, "body", `${context}.data`) ?? "",
+        timeoutMs: timeout,
+        allowNon2xx: value.allowNon2xx === true,
+      };
+    }
+
+    case "assign": {
+      const rawAssignments = Array.isArray(value.assignments)
+        ? value.assignments
+        : [];
+      return {
+        ...value,
+        assignments: rawAssignments.map((item, index) => {
+          const record = isRecord(item) ? item : {};
+          return {
+            name:
+              readOptionalString(
+                record.name,
+                `assignments[${index}].name`,
+                `${context}.data`,
+              ) ?? "",
+            value:
+              readOptionalString(
+                record.value,
+                `assignments[${index}].value`,
+                `${context}.data`,
+              ) ?? "",
+          };
+        }),
+      };
+    }
+
+    case "loop": {
+      const mode =
+        readOptionalString(value.mode, "mode", `${context}.data`) ?? "array";
+      if (mode !== "array" && mode !== "count") {
+        throw new Error(`${context}.data.mode 不支持 "${mode}"`);
+      }
+      const count =
+        typeof value.count === "number" && Number.isFinite(value.count)
+          ? value.count
+          : 3;
+      return {
+        ...value,
+        mode: mode as "array" | "count",
+        items: readOptionalString(value.items, "items", `${context}.data`) ?? "",
+        count,
+        bodyNode:
+          readOptionalString(value.bodyNode, "bodyNode", `${context}.data`) ?? undefined,
+        ...(value.itemVar === undefined
+          ? {}
+          : { itemVar: readOptionalString(value.itemVar, "itemVar", `${context}.data`) }),
+        ...(typeof value.maxIterations === "number"
+          ? { maxIterations: value.maxIterations }
+          : {}),
+        ...(value.onItemError === "continue" || value.onItemError === "fail"
+          ? { onItemError: value.onItemError }
+          : {}),
+      };
+    }
   }
 }
 
@@ -311,7 +400,8 @@ function isWorkflowNodeType(value: string): value is WorkflowNodeType {
     value === "knowledge" ||
     value === "condition" ||
     value === "http" ||
-    value === "assign"
+    value === "assign" ||
+    value === "loop"
   );
 }
 

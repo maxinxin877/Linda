@@ -14,9 +14,11 @@ import {
   PlusOutlined,
   RobotOutlined,
   SearchOutlined,
-  SaveOutlined
+  SaveOutlined,
+  SendOutlined,
+  SyncOutlined
 } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Input, Modal, theme } from 'antd';
 import {
   ReactFlow,
@@ -27,20 +29,35 @@ import {
   addEdge,
   useNodesState,
   useEdgesState,
+  type Edge,
   type Connection,
   type NodeTypes
 } from '@xyflow/react';
 import { serializeWorkflowDefinition } from '../../utils/workflowSerializer';
-import { WorkflowApiError } from '../../api/workflow';
+import { message } from '../../utils/message';
+import {
+  cancelWorkflowRun,
+  getWorkflowRunDetail,
+  listWorkflowVersions,
+  publishWorkflow,
+  type WorkflowVersionItem,
+  type WorkflowVersionList,
+  WorkflowApiError
+} from '../../api/workflow';
 import ErrorToast from '../status/ErrorToast';
 import NodeConfigPanel from './NodeConfigPanel';
 import RunParametersDialog from './RunParametersDialog';
 import RunResultPanel from './RunResultPanel';
+import {
+  WorkflowPublishModal,
+  WorkflowVersionsDrawer
+} from './WorkflowPublishModal';
 import WorkflowNode, {
   WorkflowNodeActionsContext,
   type WorkflowNodeRunState,
 } from './WorkflowNode';
 import type {
+  LoopNodeData,
   RunWorkflowPayload,
   WorkflowEdge,
   WorkflowNode as WorkflowNodeType,
@@ -53,6 +70,7 @@ import type {
   WorkflowUpdatePayload
 } from '../../types/workflow';
 import {
+  getRunOutcome,
   normalizeWorkflowNodeStatus,
   summarizeWorkflowRunResult,
 } from '../../utils/workflowRunResult';
@@ -67,6 +85,7 @@ const nodeTitles: Record<WorkflowNodeKind, string> = {
   condition: '条件判断',
   http: 'HTTP 请求',
   assign: '变量赋值',
+  loop: '循环节点',
   end: '结束'
 };
 
@@ -78,9 +97,79 @@ const nodeTypes: NodeTypes = {
   condition: WorkflowNode,
   http: WorkflowNode,
   assign: WorkflowNode,
+  loop: WorkflowNode,
   end: WorkflowNode,
   default: WorkflowNode
 };
+
+/** 各节点类型的默认 data：新建节点与新建循环体共用同一份初始化逻辑 */
+function createDefaultNodeData(type: WorkflowNodeKind): WorkflowNodeData {
+  switch (type) {
+    case 'start':
+      return { inputs: [] };
+    case 'llm':
+      return {
+        model: '',
+        systemPrompt: '',
+        userPrompt: '',
+        outputs: [{ name: 'output', type: 'string' }]
+      };
+    case 'knowledge':
+      return {
+        kbId: undefined,
+        query: '',
+        topK: 5,
+        minScore: 0.5,
+        inputs: [],
+        outputs: [{ name: 'output', type: 'string' }]
+      };
+    case 'plugin':
+      return {
+        toolName: '',
+        inputs: [],
+        outputs: [{ name: 'output', type: 'object' }]
+      };
+    case 'condition':
+      return { left: '', op: 'notEmpty', right: '' };
+    case 'http':
+      return {
+        label: 'HTTP 请求',
+        url: '',
+        method: 'GET',
+        headers: [],
+        body: '',
+        timeoutMs: 20000,
+        allowNon2xx: false
+      };
+    case 'assign':
+      return { label: '变量赋值', assignments: [] };
+    case 'loop':
+      return {
+        label: '循环节点',
+        mode: 'array',
+        items: '',
+        count: 3,
+        itemVar: 'item',
+        maxIterations: 20,
+        onItemError: 'fail'
+      };
+    case 'end':
+      return { outputs: [{ name: 'result', value: '' }] };
+  }
+  return {} as WorkflowNodeData;
+}
+
+/** 所有被 Loop 绑定的循环体节点 id：展示时隐藏，保存时剔除它们的主流程边 */
+function collectLoopBodyIds(nodes: WorkflowNodeType[]): Set<string> {
+  const ids = new Set<string>();
+  nodes.forEach((node) => {
+    if (node.type === 'loop') {
+      const bodyId = (node.data as LoopNodeData).bodyNode;
+      if (bodyId) ids.add(bodyId);
+    }
+  });
+  return ids;
+}
 
 type NodeLibraryCategory = 'all' | 'basic' | 'ai' | 'logic' | 'tool' | 'data';
 
@@ -99,16 +188,17 @@ const NODE_LIBRARY_ITEMS: Array<{
   description: string;
   category: Exclude<NodeLibraryCategory, 'all'>;
   enabled: boolean;
-  icon: 'start' | 'llm' | 'knowledge' | 'condition' | 'http' | 'plugin' | 'assign' | 'end';
+  icon: 'start' | 'llm' | 'knowledge' | 'condition' | 'http' | 'plugin' | 'assign' | 'loop' | 'end';
 }> = [
   { type: 'start', name: '开始', description: '定义工作流输入参数', category: 'basic', enabled: true, icon: 'start' },
   { type: 'end', name: '结束', description: '组装并输出最终结果', category: 'basic', enabled: true, icon: 'end' },
   { type: 'llm', name: '大模型', description: '调用已配置的大模型生成回答', category: 'ai', enabled: true, icon: 'llm' },
   { type: 'knowledge', name: '知识库检索', description: '从已绑定知识库检索相关内容', category: 'ai', enabled: true, icon: 'knowledge' },
   { type: 'condition', name: '条件判断', description: '按比较结果进入“是”或“否”分支', category: 'logic', enabled: true, icon: 'condition' },
-  { type: 'http', name: 'HTTP 请求', description: '调用外部 HTTP 接口（暂未开放）', category: 'tool', enabled: false, icon: 'http' },
+  { type: 'http', name: 'HTTP 请求', description: '调用外部 HTTP 接口（仅支持 https）', category: 'tool', enabled: true, icon: 'http' },
   { type: 'plugin', name: '插件调用', description: '调用已安装插件中的工具', category: 'tool', enabled: true, icon: 'plugin' },
-  { type: 'assign', name: '变量赋值', description: '写入工作流变量（暂未开放）', category: 'data', enabled: false, icon: 'assign' }
+  { type: 'assign', name: '变量赋值', description: '写入工作流变量，供下游节点引用', category: 'data', enabled: true, icon: 'assign' },
+  { type: 'loop', name: '循环', description: '按数组逐项执行循环体节点（Loop）', category: 'logic', enabled: true, icon: 'loop' }
 ];
 
 function nodeLibraryIcon(icon: (typeof NODE_LIBRARY_ITEMS)[number]['icon']) {
@@ -119,6 +209,7 @@ function nodeLibraryIcon(icon: (typeof NODE_LIBRARY_ITEMS)[number]['icon']) {
   if (icon === 'http') return <ApiOutlined />;
   if (icon === 'plugin') return <AppstoreOutlined />;
   if (icon === 'assign') return <EditOutlined />;
+  if (icon === 'loop') return <SyncOutlined />;
   return <FlagOutlined />;
 }
 
@@ -156,26 +247,6 @@ function createSnapshot(
   });
 }
 
-function getRunOutcome(summary: ReturnType<typeof summarizeWorkflowRunResult>) {
-  const status = summary.report.status?.toLowerCase();
-  if (
-    summary.success === false ||
-    status === 'failed' ||
-    status === 'error'
-  ) {
-    return 'failed' as const;
-  }
-  if (
-    summary.success === true ||
-    status === 'success' ||
-    status === 'succeeded' ||
-    summary.primaryOutput !== undefined
-  ) {
-    return 'success' as const;
-  }
-  return 'running' as const;
-}
-
 function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowEditorProps) {
   const { token } = theme.useToken();
   const navigate = useNavigate();
@@ -194,7 +265,11 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
   const [selectedNode, setSelectedNode] = useState<WorkflowNodeType | null>(null);
   const [edges, setEdges, onEdgesChange] = useEdgesState<WorkflowEdge>(workflow.definition.edges);
   const workflowDescription = workflow.description;
-  const workflowStatus = workflow.status ?? 'draft';
+  /*
+   * 发布成功后后端会把工作流置为 active；这里同步本地状态，
+   * 否则用户发布后再保存草稿会把 status 写回 draft，Agent 就看不到新版本了。
+   */
+  const [workflowStatus, setWorkflowStatus] = useState(workflow.status ?? 'draft');
   const [savedSnapshot, setSavedSnapshot] = useState(() =>
     createSnapshot(workflow.name, workflow.description, workflowStatus, workflow.definition)
   );
@@ -206,10 +281,32 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
   const [runDialogInputs, setRunDialogInputs] = useState<WorkflowInputField[] | null>(null);
   const [runResult, setRunResult] = useState<WorkflowRunResultState | null>(null);
   const [runResultOpen, setRunResultOpen] = useState(false);
+  const [cancelLoading, setCancelLoading] = useState(false);
+  const [cancelRequested, setCancelRequested] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishLoading, setPublishLoading] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [publishResult, setPublishResult] = useState<WorkflowVersionItem | null>(null);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versionsError, setVersionsError] = useState<string | null>(null);
+  const [versionsData, setVersionsData] = useState<WorkflowVersionList | null>(null);
   const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [searchParams] = useSearchParams();
+  /* 运行记录列表点进来时带 ?runId=xxx：详情直接开在画布上 */
+  const initialRunId = searchParams.get('runId') ?? '';
+  const [viewRunId, setViewRunId] = useState(initialRunId);
   const runAbortRef = useRef<AbortController | null>(null);
   const runSequenceRef = useRef(0);
-  const currentDefinition = serializeWorkflowDefinition(nodes, edges);
+  const loopBodyIds = collectLoopBodyIds(nodes);
+  /*
+   * 循环体节点不能出现在主流程边里：即使历史数据残留了指向它的边，
+   * 保存 / 快照对比也只带过滤后的 edges；状态里的原始 edges 不动。
+   */
+  const persistableEdges = edges.filter(
+    (edge) => !loopBodyIds.has(edge.source) && !loopBodyIds.has(edge.target)
+  );
+  const currentDefinition = serializeWorkflowDefinition(nodes, persistableEdges);
   const currentSnapshot = createSnapshot(
     workflowName,
     workflowDescription,
@@ -246,18 +343,57 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
       status: 'failed'
     };
   }
-  const renderNodes = nodes.map((node) => ({
-    ...node,
-    // 预置端点只允许拖动，不允许删除：deletable 是 React Flow 原生字段，
-    // 置 false 后 Backspace/Delete 选中删除也会被拦下（拖拽不受影响）。
-    ...(isPinnedNode(node) ? { deletable: false } : {}),
-    data: {
-      ...node.data,
-      __workflowRuntime: nodeRunStates[node.id]
-    }
-  })) as WorkflowNodeType[];
+  /*
+   * 循环体节点仍保存在完整 nodes 里，只是不在主画布渲染：
+   * 这里单独产出展示层数据，保存 / 运行 / 序列化仍然使用完整 nodes。
+   */
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  // 面板始终读最新 nodes：创建/更换/移除循环体后 bodyNode 立刻反映到表单
+  const panelNode = selectedNode
+    ? nodes.find((node) => node.id === selectedNode.id) ?? selectedNode
+    : null;
 
-  const renderEdges = edges.map((edge) => {
+  const renderNodes = nodes
+    .filter((node) => !loopBodyIds.has(node.id))
+    .map((node) => {
+      const base = {
+        ...node,
+        // 预置端点只允许拖动，不允许删除：deletable 是 React Flow 原生字段，
+        // 置 false 后 Backspace/Delete 选中删除也会被拦下（拖拽不受影响）。
+        ...(isPinnedNode(node) ? { deletable: false } : {}),
+        data: {
+          ...node.data,
+          __workflowRuntime: nodeRunStates[node.id]
+        }
+      };
+
+      if (node.type === 'loop') {
+        const bodyId = (node.data as LoopNodeData).bodyNode;
+        const body = bodyId ? nodesById.get(bodyId) : undefined;
+        return {
+          ...base,
+          data: {
+            ...base.data,
+            __loopBodyId: bodyId ?? '',
+            // 只用于渲染的只读快照，不参与保存
+            __loopBody: body
+              ? {
+                  id: body.id,
+                  type: body.type,
+                  data: body.data,
+                  runtime: nodeRunStates[body.id]
+                }
+              : null
+          }
+        } as unknown as WorkflowNodeType;
+      }
+
+      return base as WorkflowNodeType;
+    });
+
+  const renderEdges = edges
+    .filter((edge) => !loopBodyIds.has(edge.source) && !loopBodyIds.has(edge.target))
+    .map((edge) => {
     const targetNode = runSummary?.nodes.find(
       (node) =>
         node.nodeId === edge.target &&
@@ -274,7 +410,7 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
           className: [edge.className, 'workflow-edge--running'].filter(Boolean).join(' ')
         }
       : edge;
-  });
+    });
 
   const editorStyle = {
     '--workflow-primary': token.colorPrimary,
@@ -344,11 +480,35 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
         : currentNode
     );
   };
+  /** 循环体节点不能参与主流程连线：连线入口统一用这个判断拦 */
+  const isLoopBodyNodeId = useCallback(
+    (nodeId: string) =>
+      nodes.some(
+        (node) =>
+          node.type === 'loop' && (node.data as LoopNodeData).bodyNode === nodeId
+      ),
+    [nodes]
+  );
+
   const onConnect = useCallback(
     (connection: Connection) => {
+      if (
+        (connection.source && isLoopBodyNodeId(connection.source)) ||
+        (connection.target && isLoopBodyNodeId(connection.target))
+      ) {
+        message.warning('循环体节点不能连接主流程连线。');
+        return;
+      }
       setEdges((currentEdges) => addEdge(connection, currentEdges));
     },
-    [setEdges]
+    [isLoopBodyNodeId, setEdges]
+  );
+
+  const isValidConnection = useCallback(
+    (connection: Edge | Connection) =>
+      !(connection.source && isLoopBodyNodeId(connection.source)) &&
+      !(connection.target && isLoopBodyNodeId(connection.target)),
+    [isLoopBodyNodeId]
   );
 
   const deleteNode = useCallback(
@@ -358,15 +518,157 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
         return;
       }
 
-      setNodes((currentNodes) => currentNodes.filter((node) => node.id !== nodeId));
+      const target = nodes.find((node) => node.id === nodeId);
+      const bodyId =
+        target?.type === 'loop' ? (target.data as LoopNodeData).bodyNode : undefined;
+      const removed = new Set<string>([nodeId, ...(bodyId ? [bodyId] : [])]);
+
+      setNodes((currentNodes) =>
+        currentNodes
+          .filter((node) => !removed.has(node.id))
+          .map((node) =>
+            node.type === 'loop' &&
+            removed.has((node.data as LoopNodeData).bodyNode ?? '')
+              ? { ...node, data: { ...node.data, bodyNode: undefined } }
+              : node
+          ) as WorkflowNodeType[]
+      );
       setEdges((currentEdges) =>
-        currentEdges.filter((edge) => edge.source !== nodeId && edge.target !== nodeId)
+        currentEdges.filter(
+          (edge) => !removed.has(edge.source) && !removed.has(edge.target)
+        )
       );
       setSelectedNode((currentNode) =>
-        currentNode?.id === nodeId ? null : currentNode
+        currentNode && removed.has(currentNode.id) ? null : currentNode
       );
     },
     [nodes, setEdges, setNodes]
+  );
+
+  const selectNodeById = useCallback(
+    (nodeId: string) => {
+      const target = nodes.find((node) => node.id === nodeId);
+      if (target) setSelectedNode(target);
+    },
+    [nodes]
+  );
+
+  /** 创建或替换循环体：始终生成新普通节点，旧循环体节点删除，避免孤立节点 */
+  const upsertLoopBody = useCallback(
+    (loopId: string, type: WorkflowNodeKind) => {
+      const loop = nodes.find((node) => node.id === loopId);
+      if (!loop || loop.type !== 'loop') return;
+
+      const oldBodyId = (loop.data as LoopNodeData).bodyNode;
+      const bodyId = `node-${Date.now()}`;
+      const bodyNode = {
+        id: bodyId,
+        type,
+        position: { x: loop.position.x + 24, y: loop.position.y + 150 },
+        data: createDefaultNodeData(type)
+      } as WorkflowNodeType;
+
+      setNodes((currentNodes) => [
+        ...currentNodes
+          .filter((node) => node.id !== oldBodyId && node.id !== bodyId)
+          .map((node) =>
+            node.id === loopId
+              ? { ...node, data: { ...node.data, bodyNode: bodyId } }
+              : node
+          ),
+        bodyNode
+      ] as WorkflowNodeType[]);
+      setEdges((currentEdges) =>
+        currentEdges.filter(
+          (edge) =>
+            edge.source !== oldBodyId &&
+            edge.target !== oldBodyId &&
+            edge.source !== bodyId &&
+            edge.target !== bodyId
+        )
+      );
+      setSelectedNode(bodyNode);
+    },
+    [nodes, setEdges, setNodes]
+  );
+
+  const removeLoopBody = useCallback(
+    (loopId: string) => {
+      const loop = nodes.find((node) => node.id === loopId);
+      const bodyId =
+        loop?.type === 'loop' ? (loop.data as LoopNodeData).bodyNode : undefined;
+      if (!bodyId) return;
+
+      setNodes((currentNodes) =>
+        currentNodes
+          .filter((node) => node.id !== bodyId)
+          .map((node) =>
+            node.id === loopId
+              ? { ...node, data: { ...node.data, bodyNode: undefined } }
+              : node
+          ) as WorkflowNodeType[]
+      );
+      setEdges((currentEdges) =>
+        currentEdges.filter(
+          (edge) => edge.source !== bodyId && edge.target !== bodyId
+        )
+      );
+      setSelectedNode((currentNode) =>
+        currentNode?.id === bodyId ? null : currentNode
+      );
+    },
+    [nodes, setEdges, setNodes]
+  );
+
+  /*
+   * React Flow 的 Backspace/Delete 删除走 onNodesChange：删除 Loop 时把它的
+   * 循环体节点一起带走，避免留下 bodyNode 指向不存在节点的孤立数据。
+   */
+  const handleNodesChange = useCallback(
+    (changes: Parameters<typeof onNodesChange>[0]) => {
+      const removedIds = changes
+        .filter((change) => change.type === 'remove')
+        .map((change) => change.id);
+
+      if (removedIds.length === 0) {
+        onNodesChange(changes);
+        return;
+      }
+
+      const extraBodyIds = new Set<string>();
+      removedIds.forEach((id) => {
+        const node = nodes.find((item) => item.id === id);
+        if (node?.type === 'loop') {
+          const bodyId = (node.data as LoopNodeData).bodyNode;
+          if (bodyId) extraBodyIds.add(bodyId);
+        }
+      });
+      const allRemoved = new Set<string>([...removedIds, ...extraBodyIds]);
+
+      onNodesChange(changes);
+      if (extraBodyIds.size > 0) {
+        onNodesChange(
+          [...extraBodyIds].map((id) => ({
+            id,
+            type: 'remove' as const
+          })) as Parameters<typeof onNodesChange>[0]
+        );
+      }
+      setEdges((currentEdges) =>
+        currentEdges.filter(
+          (edge) => !allRemoved.has(edge.source) && !allRemoved.has(edge.target)
+        )
+      );
+      setNodes((currentNodes) =>
+        currentNodes.map((node) =>
+          node.type === 'loop' &&
+          allRemoved.has((node.data as LoopNodeData).bodyNode ?? '')
+            ? { ...node, data: { ...node.data, bodyNode: undefined } }
+            : node
+        ) as WorkflowNodeType[]
+      );
+    },
+    [nodes, onNodesChange, setEdges, setNodes]
   );
 
   const handleSave = async (): Promise<boolean> => {
@@ -409,6 +711,69 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
       return false;
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const loadVersions = useCallback(async (): Promise<void> => {
+    setVersionsLoading(true);
+    setVersionsError(null);
+    try {
+      setVersionsData(await listWorkflowVersions(workflow.workflowId));
+    } catch (error) {
+      setVersionsError(
+        error instanceof Error ? error.message : '版本记录加载失败'
+      );
+    } finally {
+      setVersionsLoading(false);
+    }
+  }, [workflow.workflowId]);
+
+  const openVersions = (): void => {
+    setVersionsOpen(true);
+    void loadVersions();
+  };
+
+  const openPublish = (): void => {
+    setPublishResult(null);
+    setPublishError(null);
+    setPublishOpen(true);
+  };
+
+  /*
+   * 发布前先把草稿存成后端库里的最新版本：发布接口 definition 传 null 表示
+   * 「发布已保存的草稿」，所以保存失败必须中止，不能把旧内容发上线。
+   */
+  const handlePublish = async (note: string): Promise<void> => {
+    if (publishLoading) return;
+
+    setPublishLoading(true);
+    setPublishError(null);
+    try {
+      if (isDirty) {
+        const saved = await handleSave();
+        if (!saved) {
+          setPublishError('保存草稿失败，已中止发布');
+          return;
+        }
+      }
+
+      const version = await publishWorkflow(workflow.workflowId, {
+        definition: null,
+        note: note.trim() || undefined
+      });
+      setPublishResult(version);
+      // 发布即上线：本地状态与后端保持一致，后续保存不会再写回 draft
+      setWorkflowStatus('active');
+      setSavedSnapshot(
+        createSnapshot(workflowName, workflowDescription, 'active', currentDefinition)
+      );
+      message.success(`已发布 v${version.versionNo}`);
+      if (versionsOpen) void loadVersions();
+    } catch (error) {
+      // DUPLICATE_SUBMIT 等后端错误原样展示，不自动重试
+      setPublishError(error instanceof Error ? error.message : '发布失败');
+    } finally {
+      setPublishLoading(false);
     }
   };
 
@@ -470,6 +835,10 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
     }
 
     setIsRunning(true);
+    setCancelRequested(false);
+    setCancelLoading(false);
+    // 自己发起运行后停止回放列表点进来的旧运行，避免轮询把面板覆盖回旧结果
+    setViewRunId('');
     setActionError('');
     setActionMessage('');
     setRunDialogInputs(null);
@@ -571,6 +940,100 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
     }
   };
 
+  /*
+   * 运行记录列表点进来时带 ?runId=xxx：详情直接开在画布上。
+   * 跑着的运行继续按 1s 轮询，直到状态不再变化；中止后也靠它刷新到 failed。
+   */
+  useEffect(() => {
+    if (!viewRunId) return;
+
+    const controller = new AbortController();
+    let active = true;
+    let opened = false;
+    let timer = 0;
+
+    const applySnapshot = (snapshot: WorkflowRunResponse): string => {
+      const summary = summarizeWorkflowRunResult(snapshot.data);
+      const outcome = getRunOutcome(summary);
+      if (outcome === 'failed') {
+        setRunResult({
+          status: 'error',
+          error: summary.errorMessage || '工作流执行失败',
+          data: snapshot.data,
+          traceId: snapshot.traceId
+        });
+      } else if (outcome === 'success') {
+        setRunResult({
+          status: 'success',
+          data: snapshot.data,
+          traceId: snapshot.traceId
+        });
+      } else {
+        setRunResult({
+          status: 'running',
+          data: snapshot.data,
+          traceId: snapshot.traceId
+        });
+      }
+      if (!opened) {
+        opened = true;
+        setRunResultOpen(true);
+      }
+      return summary.report.status?.toLowerCase() ?? '';
+    };
+
+    const poll = async (): Promise<void> => {
+      while (active) {
+        try {
+          const snapshot = await getWorkflowRunDetail(viewRunId, controller.signal);
+          if (!active) return;
+          const status = applySnapshot(snapshot);
+          if (status !== 'running' && status !== 'pending' && status !== 'cancelling') {
+            return;
+          }
+        } catch {
+          // 记录不存在或网络失败时保持画布可用，不打断编辑
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          timer = window.setTimeout(resolve, 1000);
+        });
+      }
+    };
+
+    setCancelRequested(false);
+    void poll();
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [viewRunId]);
+
+  const activeRunId =
+    runResult && 'data' in runResult
+      ? summarizeWorkflowRunResult(runResult.data).runId ?? ''
+      : '';
+
+  const handleCancelRun = async (): Promise<void> => {
+    if (!activeRunId || cancelLoading || cancelRequested) return;
+
+    setCancelLoading(true);
+    setActionError('');
+    try {
+      const response = await cancelWorkflowRun(activeRunId);
+      setCancelRequested(true);
+      setActionMessage(
+        response.message || '已提交中止请求，运行会在当前节点结束后停止'
+      );
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : '中止运行失败');
+    } finally {
+      setCancelLoading(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (isDeleting || isSaving || isRunning) {
       return;
@@ -594,65 +1057,6 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
   // 添加节点
   const addNode = (type: WorkflowNodeKind) => {
     const id = `node-${Date.now()}`;
-
-    const nodeConfig: Record<WorkflowNodeKind, WorkflowNodeData> = {
-      start: {
-        inputs: []
-      },
-      llm: {
-        model: '',
-        systemPrompt: '',
-        userPrompt: '',
-        outputs: [
-          {
-            name: 'output',
-            type: 'string'
-          }
-        ]
-      },
-      knowledge: {
-        kbId: undefined,
-        query: '',
-        topK: 5,
-        minScore: 0.5,
-        inputs: [],
-        outputs: [
-          {
-            name: 'output',
-            type: 'string'
-          }
-        ]
-      },
-      plugin: {
-        toolName: '',
-        inputs: [],
-        outputs: [
-          {
-            name: 'output',
-            type: 'object'
-          }
-        ]
-      },
-      condition: {
-        left: '',
-        op: 'notEmpty',
-        right: ''
-      },
-      http: {
-        label: 'HTTP 请求'
-      },
-      assign: {
-        label: '变量赋值'
-      },
-      end: {
-        outputs: [
-          {
-            name: 'result',
-            value: ''
-          }
-        ]
-      }
-    };
     const newNode = {
       id,
       type,
@@ -660,7 +1064,7 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
         x: 150 + Math.random() * 300,
         y: 280 + Math.random() * 150
       },
-      data: nodeConfig[type]
+      data: createDefaultNodeData(type)
     } as WorkflowNodeType;
 
     setNodes((currentNodes) => [...currentNodes, newNode]);
@@ -720,13 +1124,27 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
                 return;
               }
               if (!isSaving && !isRunning) {
-                navigate('/app/workflow-runs');
+                navigate(`/app/workflow-runs?workflowId=${encodeURIComponent(workflow.workflowId)}`);
               }
             }}
             disabled={isSaving || isRunning || isDeleting}
           >
             运行记录
           </Button>
+          {runResult && (
+            <Button onClick={() => setRunResultOpen(true)}>运行详情</Button>
+          )}
+          {runResult?.status === 'running' && activeRunId && (
+            <Button
+              type="primary"
+              danger
+              loading={cancelLoading}
+              disabled={cancelRequested}
+              onClick={() => void handleCancelRun()}
+            >
+              {cancelRequested ? '正在中止' : '中止运行'}
+            </Button>
+          )}
           <Button
             type="primary"
             onClick={handleOpenRunDialog}
@@ -735,6 +1153,16 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
             disabled={isRunning || isSaving || isDeleting}
           >
             {isRunning ? '运行中' : '运行'}
+          </Button>
+          <Button
+            icon={<SendOutlined />}
+            onClick={openPublish}
+            disabled={isSaving || isRunning || isDeleting}
+          >
+            发布
+          </Button>
+          <Button onClick={openVersions} disabled={isSaving || isDeleting}>
+            版本记录
           </Button>
           <Button
             onClick={handleSave}
@@ -766,13 +1194,21 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
 
       {/* 主画布 */}
       <main className="workflow-canvas">
-        <WorkflowNodeActionsContext.Provider value={deleteNode}>
+        <WorkflowNodeActionsContext.Provider
+          value={{
+            onDelete: deleteNode,
+            onSelectNode: selectNodeById,
+            onCreateLoopBody: upsertLoopBody,
+            onRemoveLoopBody: removeLoopBody
+          }}
+        >
           <ReactFlow
             nodes={renderNodes}
             edges={renderEdges}
-            onNodesChange={onNodesChange}
+            onNodesChange={handleNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            isValidConnection={isValidConnection}
             onNodeClick={(_, node) => {
               setSelectedNode(node as WorkflowNodeType);
             }}
@@ -793,16 +1229,27 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
           </ReactFlow>
         </WorkflowNodeActionsContext.Provider>
 
-        {selectedNode && (
+        {panelNode && (
           <NodeConfigPanel
-            node={selectedNode}
+            node={panelNode}
             title={
-              selectedNode.data.label ??
-              nodeTitles[selectedNode.type] ??
-              selectedNode.type
+              panelNode.data.label ??
+              nodeTitles[panelNode.type] ??
+              panelNode.type
             }
             onUpdate={updateNodeData}
             onClose={() => setSelectedNode(null)}
+            onSelectNode={selectNodeById}
+            onCreateLoopBody={upsertLoopBody}
+            onRemoveLoopBody={removeLoopBody}
+            loopBodyNode={
+              panelNode.type === 'loop'
+                ? nodes.find(
+                    (node) =>
+                      node.id === (panelNode.data as LoopNodeData).bodyNode
+                  ) ?? null
+                : undefined
+            }
           />
         )}
 
@@ -947,6 +1394,29 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
       {runResultOpen && runResult && (
         <RunResultPanel result={runResult} onClose={() => setRunResultOpen(false)} />
       )}
+
+      <WorkflowPublishModal
+        open={publishOpen}
+        workflowName={workflowName}
+        loading={publishLoading}
+        error={publishError}
+        result={publishResult}
+        onCancel={() => setPublishOpen(false)}
+        onConfirm={(note) => void handlePublish(note)}
+        onShowVersions={() => {
+          setPublishOpen(false);
+          openVersions();
+        }}
+      />
+
+      <WorkflowVersionsDrawer
+        open={versionsOpen}
+        loading={versionsLoading}
+        error={versionsError}
+        data={versionsData}
+        onClose={() => setVersionsOpen(false)}
+        onRetry={() => void loadVersions()}
+      />
     </div>
   );
 }
