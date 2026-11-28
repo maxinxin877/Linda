@@ -49,7 +49,10 @@ public interface ModelConfigMapper extends BaseMapper<ModelConfigEntity> {
     long countAliveByProvider(@Param("providerCode") String providerCode);
 
     /**
-     * 重名检查：**包含软删记录**（uk 不带 WHERE）。
+     * 重名检查：**只比未删除的行**（与 V2.9.3 的部分唯一索引同口径）。
+     *
+     * 软删后的名字可以复用。这里若改成包含软删记录，接口会先抛 44006，
+     * 而列表页按 deleted_at IS NULL 过滤、看不到那条记录，用户无法自查。
      *
      * @param excludeId 更新时排除自身；新增传 0
      */

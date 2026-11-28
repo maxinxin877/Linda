@@ -94,7 +94,7 @@ public class ModelConfigController {
     }
 
     @Operation(summary = "删除模型配置（软删除）",
-            description = "软删后名称仍占用唯一约束，不可复用；被 Agent 引用 44009")
+            description = "软删后名称立即可复用（V2.9.3 部分唯一索引）；同名的存活模型仍唯一；被 Agent 引用 44009")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         modelConfigService.delete(id, CurrentUserHolder.requireUserId());
