@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Typography, Button, Table, Tag, Space, Select, Progress, Tooltip,
-  theme, Modal, Row, Col, Input, Checkbox,
+  theme, Modal, Row, Col, Input, Checkbox, Drawer, 
 } from 'antd';
 import {
   ArrowLeftOutlined,
@@ -30,10 +30,14 @@ import {
   classifyUnavailableKb,
   businessCode,
   reindexKnowledgeBase,
+  getKnowledgeBaseIndexHealth,
+  getKnowledgeBaseRetrieveTraces,
   type ReindexResult,
   type UnavailableKind,
+  type IndexHealthResult,
+  type RetrieveTraceItem,
 } from '@/api/knowledge';
-import FileUploader from '@/components/FileUploader';
+import FileUploader, {type UploadedFileInfo} from '@/components/FileUploader';
 import ChunkConfigForm, {
   CHUNK_CONFIG_DEFAULTS,
   chunkConfigForRequest,
@@ -75,6 +79,8 @@ interface KbInfo {
   effectiveHybridAlpha?: number | null;
   /** 库级单文档命中上限；null = 继承全局默认（默认 2）；0 = 该库显式关闭限额 */
   maxHitsPerDocument?: number | null;
+  /** 邻窗扩展数量：0 = 关闭，1 = 前后各扩展 1 条，2 = 前后各扩展 2 条 */
+  expandNeighbors?: number | null;
   iconType?: string | null;
   iconValue?: string | null;
   effectiveTopK?: number | null;
@@ -240,6 +246,22 @@ function KnowledgeDetailPage() {
   const [enabling, setEnabling] = useState(false);
   const [kbInfo, setKbInfo] = useState<KbInfo | null>(null);
   const [kbStats, setKbStats] = useState<KbStats | null>(null);
+  // 索引健康检查
+  const [indexHealth, setIndexHealth] = useState<IndexHealthResult | null>(null);
+  const [indexHealthLoading, setIndexHealthLoading] = useState(false);
+  const [indexHealthError, setIndexHealthError] = useState(false);
+  const [indexHealthRefresh, setIndexHealthRefresh] = useState(0);
+  const [indexHealthDrawerOpen, setIndexHealthDrawerOpen] = useState(false);
+  const [indexHealthPage, setIndexHealthPage] = useState(1);
+  // 检索记录
+  const [retrieveTraceDrawerOpen, setRetrieveTraceDrawerOpen] = useState(false);
+  const [retrieveTraces, setRetrieveTraces] = useState<RetrieveTraceItem[]>([]);
+  const [retrieveTraceLoading, setRetrieveTraceLoading] = useState(false);
+  const [retrieveTraceError, setRetrieveTraceError] = useState(false);
+  const [retrieveTracePage, setRetrieveTracePage] = useState(1);
+  const [retrieveTraceTotal, setRetrieveTraceTotal] = useState(0);
+  const retrieveTraceRequestRef = useRef(0);
+
   const [modelInfo, setModelInfo] = useState<EmbeddingModelInfo | null>(null);
   const [modelReadFailed, setModelReadFailed] = useState(false);
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -262,6 +284,7 @@ function KnowledgeDetailPage() {
     scoreThreshold: null,
     hybridAlpha: null,
     maxHitsPerDocument: null,
+    expandNeighbors: 0,
   });
   const [retrieveSaving, setRetrieveSaving] = useState(false);
 
@@ -295,6 +318,20 @@ function KnowledgeDetailPage() {
   const [pollRefresh, setPollRefresh] = useState(0);
   const [expandedRowKeys, setExpandedRowKeys] = useState<React.Key[]>([]);
   const [selectedDocIds, setSelectedDocIds] = useState<React.Key[]>([]);
+
+  // 上传完成、等待填写元数据的文件
+  const [pendingUpload, setPendingUpload] =useState<UploadedFileInfo | null>(null);
+
+// 元数据编辑行
+  const [metadataRows, setMetadataRows] = useState<
+    Array<{
+      key: string;
+      value: string;
+      type: 'string' | 'number' | 'boolean';
+    }>
+  >([{ key: '', value: '', type: 'string' }]);
+
+  const [registeringDocument, setRegisteringDocument] = useState(false);
 
   const fetchData = useCallback(async () => {
     if (!id) return;
@@ -398,6 +435,207 @@ function KnowledgeDetailPage() {
 
     setLoading(false);
   }, [id, docPage, docPageSize, statusFilter, keywordQuery]);
+
+  // 索引健康检查：独立请求，避免健康检查失败影响知识库详情和文档列表
+  useEffect(() => {
+    if (!id || kbUnavailable) {
+      setIndexHealth(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchIndexHealth = async () => {
+      setIndexHealthLoading(true);
+      setIndexHealthError(false);
+
+      try {
+        const result = await getKnowledgeBaseIndexHealth(
+          id,
+          { page:indexHealthPage, pageSize: 20 },
+          { silent: true }
+        );
+
+        if (!cancelled) {
+          setIndexHealth(result);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error('索引健康检查失败', error);
+          setIndexHealth(null);
+          setIndexHealthError(true);
+        }
+      } finally {
+        if (!cancelled) {
+          setIndexHealthLoading(false);
+        }
+      }
+    };
+
+    void fetchIndexHealth();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id, kbUnavailable, indexHealthRefresh, indexHealthPage]);
+
+  // 检索记录刷新序号
+  const [retrieveTraceRefresh, setRetrieveTraceRefresh] = useState(0);
+
+  // 检索记录：仅在抽屉打开时请求，翻页时重新请求
+  useEffect(() => {
+    if (!id || !retrieveTraceDrawerOpen) return;
+
+    const requestId = ++retrieveTraceRequestRef.current;
+
+    const fetchRetrieveTraces = async () => {
+      setRetrieveTraceLoading(true);
+      setRetrieveTraceError(false);
+
+      try {
+        const result = await getKnowledgeBaseRetrieveTraces(
+          id,
+          {
+            page: retrieveTracePage,
+            pageSize: 20,
+          },
+          { silent: true }
+        );
+
+        if (requestId !== retrieveTraceRequestRef.current) return;
+
+        setRetrieveTraces(result.list ?? []);
+        setRetrieveTraceTotal(result.total ?? 0);
+      } catch (error) {
+        if (requestId !== retrieveTraceRequestRef.current) return;
+
+        console.error('检索记录加载失败', error);
+        setRetrieveTraces([]);
+        setRetrieveTraceTotal(0);
+        setRetrieveTraceError(true);
+      } finally {
+        if (requestId === retrieveTraceRequestRef.current) {
+          setRetrieveTraceLoading(false);
+        }
+      }
+    };
+
+    void fetchRetrieveTraces();
+
+    return () => {
+      if (requestId === retrieveTraceRequestRef.current) {
+        retrieveTraceRequestRef.current += 1;
+      }
+    };
+  }, [
+    id,
+    retrieveTraceDrawerOpen,
+    retrieveTracePage,
+    retrieveTraceRefresh,
+  ]);
+
+  const submitDocumentRegistration = async () => {
+    if (!id || !pendingUpload) return;
+
+    const metadata: Record<string, string | number | boolean> = {};
+
+    for (const row of metadataRows) {
+      const key = row.key.trim();
+
+      // 空行不提交
+      if (!key) continue;
+
+      if (Object.prototype.hasOwnProperty.call(metadata, key)) {
+        message.error(`元数据键「${key}」重复，请修改`);
+        return;
+      }
+
+      if (row.type === 'number') {
+        const value = Number(row.value);
+
+        if (row.value.trim() === '' || !Number.isFinite(value)) {
+          message.error(`「${key}」的值必须是有效数字`);
+          return;
+        }
+
+        metadata[key] = value;
+      } else if (row.type === 'boolean') {
+        if (row.value !== 'true' && row.value !== 'false') {
+          message.error(`「${key}」的值必须是 true 或 false`);
+          return;
+        }
+
+        metadata[key] = row.value === 'true';
+      } else {
+        metadata[key] = row.value;
+      }
+    }
+
+    setRegisteringDocument(true);
+
+    try {
+      const res = await http.post<{
+        docId?: string;
+        doc?: { docId: string };
+      }>(
+        `/knowledge-bases/${id}/documents`,
+        {
+          fileId: pendingUpload.fileId,
+          fileName: pendingUpload.fileName,
+          fileUrl: pendingUpload.fileUrl,
+          metadata,
+        },
+        { silent: true }
+      );
+
+      message.success('文档已登记，正在后台索引');
+
+      const docId = res?.docId ?? res?.doc?.docId;
+
+      setPendingUpload(null);
+      setMetadataRows([{ key: '', value: '', type: 'string' }]);
+
+      if (docId) {
+        window.setTimeout(() => void fetchData(), 800);
+      } else {
+        void fetchData();
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 44005) {
+        const dupDocId =
+          (error.data as { docId?: string } | undefined)?.docId ??
+          (error.data as { doc?: { docId?: string } } | undefined)?.doc?.docId;
+
+        message.info(
+          dupDocId
+            ? '该文档已在此知识库中，未重复添加'
+            : '该文档已在此知识库中，无需重复上传'
+        );
+
+        setPendingUpload(null);
+        setMetadataRows([{ key: '', value: '', type: 'string' }]);
+
+        void fetchData();
+
+        if (dupDocId) {
+          setExpandedRowKeys((prev) =>
+            prev.includes(dupDocId) ? prev : [...prev, dupDocId]
+          );
+        }
+
+        return;
+      }
+
+      if (error instanceof ApiError) {
+        message.error(error.message);
+      } else {
+        console.error('文档登记失败', error);
+        message.error('文档登记失败，请重试');
+      }
+    } finally {
+      setRegisteringDocument(false);
+    }
+  };
 
   /**
    * 重新启用被停用的库。
@@ -668,6 +906,7 @@ function KnowledgeDetailPage() {
       scoreThreshold: kbInfo.defaultScoreThreshold ?? null,
       hybridAlpha: kbInfo.hybridAlpha ?? null,
       maxHitsPerDocument: kbInfo.maxHitsPerDocument ?? null,
+      expandNeighbors: kbInfo.expandNeighbors ?? 0,
     });
     setRetrieveConfigOpen(true);
   }, [kbInfo]);
@@ -682,6 +921,7 @@ function KnowledgeDetailPage() {
         scoreThreshold: retrieveDraft.scoreThreshold,
         hybridAlpha: retrieveDraft.hybridAlpha,
         maxHitsPerDocument: retrieveDraft.maxHitsPerDocument,
+        expandNeighbors: retrieveDraft.expandNeighbors ?? 0,
       });
       message.success('检索配置已保存');
       setRetrieveConfigOpen(false);
@@ -708,6 +948,7 @@ function KnowledgeDetailPage() {
         scoreThreshold: null,
         hybridAlpha: null,
         maxHitsPerDocument: null,
+        expandNeighbors: 0,
       });
       message.success('已恢复全局默认');
       setRetrieveConfigOpen(false);
@@ -1184,6 +1425,25 @@ function KnowledgeDetailPage() {
       color: modelDisabled ? token.colorError : token.colorPrimary,
       danger: modelDisabled,
     },
+    {
+      label: '索引健康',
+      value: indexHealthLoading
+        ? '检查中'
+        : indexHealth
+          ? `${indexHealth.summary.issueDocuments} 个问题`
+          : indexHealthError
+            ? '检查失败'
+            : '-',
+      hint: indexHealth
+        ? `失败 ${indexHealth.summary.failedDocuments} 篇 · 缺失向量 ${indexHealth.summary.missingVectors}`
+        : indexHealthError
+          ? '暂时无法获取索引健康信息'
+          : '检查文档、切片与向量状态',
+      icon: <DatabaseOutlined />,
+      color: indexHealth?.summary.issueDocuments
+        ? token.colorWarning
+        : token.colorSuccess,
+    },
   ];
 
   const cardStyle: React.CSSProperties = {
@@ -1371,7 +1631,16 @@ function KnowledgeDetailPage() {
                         {s.icon}
                       </span>
                       <Text type="secondary" style={{ fontSize: 13 }}>
-                        {s.label}
+                        {s.label === '索引健康' && (
+                          <Button
+                            type="link"
+                            size="small"
+                            style={{ padding: 0, marginTop: 4 }}
+                            onClick={() => setIndexHealthDrawerOpen(true)}
+                          >
+                            查看详情
+                          </Button>
+                        )}
                       </Text>
                     </div>
                     <div
@@ -1446,7 +1715,20 @@ function KnowledgeDetailPage() {
                   </Text>
                 </div>
               </div>
-              <Button onClick={openRetrieveConfig}>编辑配置</Button>
+              <Space wrap>
+                <Button
+                  onClick={() => {
+                    setRetrieveTracePage(1);
+                    setRetrieveTraceDrawerOpen(true);
+                  }}
+                >
+                  检索记录
+                </Button>
+
+                <Button onClick={openRetrieveConfig}>
+                  编辑配置
+                </Button>
+              </Space>
             </div>
 
             <Row gutter={[12, 10]} style={{ marginTop: 16 }}>
@@ -1708,56 +1990,20 @@ function KnowledgeDetailPage() {
                 >
                   检索测试
                 </Button>
+                <Button onClick={() => navigate(`/app/knowledge/${id}/eval`)}>
+                  检索评测
+                </Button>
+                <Button onClick={() => navigate(`/app/knowledge/${id}/faq`)}>
+                  FAQ 管理
+                </Button>
                 <FileUploader
                   type="file"
                   buttonText="上传文档"
                   silentSuccess
-                  onSuccess={async (fileInfo) => {
-                    try {
-                      const res = await http.post<{
-                        docId?: string;
-                        doc?: { docId: string };
-                      }>(
-                        `/knowledge-bases/${id}/documents`,
-                        {
-                          fileId: fileInfo.fileId,
-                          fileName: fileInfo.fileName,
-                          fileUrl: fileInfo.fileUrl,
-                        },
-                        { silent: true }
-                      );
-                      message.success('文档已登记，正在后台索引');
-                      const docId = res?.docId ?? res?.doc?.docId;
-                      if (docId) {
-                        window.setTimeout(() => void fetchData(), 800);
-                      }
-                    } catch (error) {
-                      if (error instanceof ApiError && error.code === 44005) {
-                        const dupDocId =
-                          (error.data as { docId?: string } | undefined)?.docId ??
-                          (error.data as { doc?: { docId?: string } } | undefined)?.doc?.docId;
-                        message.info(
-                          dupDocId
-                            ? '该文档已在此知识库中，未重复添加'
-                            : '该文档已在此知识库中，无需重复上传'
-                        );
-                        void fetchData();
-                        if (dupDocId) {
-                          setExpandedRowKeys((prev) =>
-                            prev.includes(dupDocId) ? prev : [...prev, dupDocId]
-                          );
-                        }
-                        return;
-                      }
-                      if (error instanceof ApiError) {
-                        message.error(error.message);
-                      } else {
-                        console.error('文档登记失败', error);
-                        message.error('上传失败，请重试');
-                      }
-                    }
-                    void fetchData();
-                  }}
+                  onSuccess={(fileInfo) => {
+                  setPendingUpload(fileInfo);
+                  setMetadataRows([{ key: '', value: '', type: 'string' }]);
+                }}
                 />
               </Space>
             </div>
@@ -1965,6 +2211,596 @@ function KnowledgeDetailPage() {
         </>
       )}
 
+      
+      {/* 检索记录抽屉 */}
+      <Drawer
+        title="检索记录"
+        open={retrieveTraceDrawerOpen}
+        onClose={() => setRetrieveTraceDrawerOpen(false)}
+        width={900}
+        extra={
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={retrieveTraceLoading}
+            onClick={() => setRetrieveTraceRefresh((n) => n + 1)}
+          >
+            刷新
+          </Button>
+        }
+      >
+        {retrieveTraceLoading && retrieveTraces.length === 0 ? (
+          <LoadingState />
+        ) : retrieveTraceError ? (
+          <ErrorState
+            type="network"
+            onRetry={() => setRetrieveTraceRefresh((n) => n + 1)}
+          />
+        ) : (
+          <Table
+            rowKey="id"
+            size="small"
+            dataSource={retrieveTraces}
+            loading={retrieveTraceLoading}
+            scroll={{ x: 1100 }}
+            pagination={{
+              current: retrieveTracePage,
+              pageSize: 20,
+              total: retrieveTraceTotal,
+              showSizeChanger: false,
+              showTotal: (total) => `共 ${total} 条检索记录`,
+              onChange: (page) => setRetrieveTracePage(page),
+            }}
+            expandable={{
+              expandedRowRender: (record) => (
+                <div style={{ padding: '8px 12px' }}>
+                  <div style={{ marginBottom: 8 }}>
+                    <Text strong>命中切片 ID</Text>
+                    <Text type="secondary" style={{ marginLeft: 8 }}>
+                      共 {record.hitChunkIds?.length ?? 0} 个
+                    </Text>
+                  </div>
+
+                  {record.hitChunkIds?.length ? (
+                    <Space wrap size={[6, 6]}>
+                      {record.hitChunkIds.map((chunkId) => (
+                        <Tag key={chunkId}>{chunkId}</Tag>
+                      ))}
+                    </Space>
+                  ) : (
+                    <Text type="secondary">本次没有命中切片</Text>
+                  )}
+                </div>
+              ),
+              rowExpandable: (record) =>
+                (record.hitChunkIds?.length ?? 0) > 0,
+            }}
+            columns={[
+              {
+                title: '时间',
+                dataIndex: 'createdAt',
+                key: 'createdAt',
+                width: 165,
+                render: (value: string) =>
+                  value ? new Date(value).toLocaleString() : '-',
+              },
+              {
+                title: '查询文本',
+                dataIndex: 'queryText',
+                key: 'queryText',
+                width: 220,
+                ellipsis: true,
+              },
+              {
+                title: 'topK',
+                dataIndex: 'topK',
+                key: 'topK',
+                width: 65,
+                align: 'center',
+              },
+              {
+                title: '阈值',
+                dataIndex: 'minScore',
+                key: 'minScore',
+                width: 75,
+                render: (value: number | null) =>
+                  value == null ? '-' : value.toFixed(3),
+              },
+              {
+                title: '命中数',
+                dataIndex: 'returnedCount',
+                key: 'returnedCount',
+                width: 75,
+                align: 'center',
+              },
+              {
+                title: '最高分',
+                dataIndex: 'top1Score',
+                key: 'top1Score',
+                width: 80,
+                render: (value: number | null) =>
+                  value == null ? '-' : value.toFixed(4),
+              },
+              {
+                title: '耗时',
+                dataIndex: 'latencyMs',
+                key: 'latencyMs',
+                width: 80,
+                render: (value: number) => `${value} ms`,
+              },
+              {
+                title: '混合权重',
+                dataIndex: 'hybridAlpha',
+                key: 'hybridAlpha',
+                width: 90,
+                render: (value: number | null | undefined) =>
+                  value == null ? '纯向量' : value.toFixed(2),
+              },
+              {
+                title: '重排',
+                dataIndex: 'rerankApplied',
+                key: 'rerankApplied',
+                width: 100,
+                render: (value: boolean | undefined, record) => (
+                  <Space size={4}>
+                    <Tag color={value ? 'success' : 'default'}>
+                      {value ? '已重排' : '未重排'}
+                    </Tag>
+                    {value && record.rerankMs != null && (
+                      <Text type="secondary">
+                        {record.rerankMs} ms
+                      </Text>
+                    )}
+                  </Space>
+                ),
+              },
+            ]}
+            locale={{
+              emptyText: '暂无检索记录',
+            }}
+          />
+        )}
+      </Drawer>
+
+
+      {/* 索引健康详情抽屉：只读展示检查结果和重建建议 */}
+      <Drawer
+        title="索引健康检查"
+        open={indexHealthDrawerOpen}
+        onClose={() => setIndexHealthDrawerOpen(false)}
+        width={760}
+        extra={
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={indexHealthLoading}
+            onClick={() => setIndexHealthRefresh((n) => n + 1)}
+          >
+            刷新检查
+          </Button>
+        }
+      >
+        {indexHealthLoading && !indexHealth ? (
+          <LoadingState />
+        ) : indexHealthError && !indexHealth ? (
+          <ErrorState
+            type="network"
+            onRetry={() => setIndexHealthRefresh((n) => n + 1)}
+          />
+        ) : indexHealth ? (
+          <div>
+            {/* 知识库基本状态 */}
+            <div style={{ marginBottom: 20 }}>
+              <Space wrap>
+                <Tag color={indexHealth.kbStatus === 'ACTIVE' ? 'success' : 'default'}>
+                  {indexHealth.kbStatus}
+                </Tag>
+                <Tag color="blue">
+                  向量维度：{indexHealth.embeddingDim ?? '未知'}
+                </Tag>
+                <Text type="secondary">
+                  知识库 ID：{indexHealth.kbId}
+                </Text>
+              </Space>
+
+              {indexHealth.libraryIssues.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <Text type="warning">知识库级问题：</Text>
+                  <Space wrap style={{ marginTop: 6 }}>
+                    {indexHealth.libraryIssues.map((issue) => (
+                      <Tag color="warning" key={issue}>
+                        {issue}
+                      </Tag>
+                    ))}
+                  </Space>
+                </div>
+              )}
+            </div>
+
+            {/* 健康汇总 */}
+            <Title level={5}>健康情况汇总</Title>
+
+            <Row gutter={[12, 12]} style={{ marginBottom: 24 }}>
+              {[
+                { label: '文档总数', value: indexHealth.summary.totalDocuments },
+                { label: '健康文档', value: indexHealth.summary.healthyDocuments },
+                { label: '处理中', value: indexHealth.summary.processingDocuments },
+                { label: '失败文档', value: indexHealth.summary.failedDocuments },
+                { label: '问题文档', value: indexHealth.summary.issueDocuments },
+                { label: '总切片数', value: indexHealth.summary.totalChunks },
+                { label: '缺失向量', value: indexHealth.summary.missingVectors },
+                { label: '维度不匹配', value: indexHealth.summary.mismatchedVectors },
+                { label: '空就绪文档', value: indexHealth.summary.emptyReadyDocuments },
+                { label: '切片数不一致', value: indexHealth.summary.countMismatchDocuments },
+                { label: '需全量重建', value: indexHealth.summary.fullVectorRebuildDocuments },
+              ].map((item) => (
+                <Col xs={12} sm={8} key={item.label}>
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: 8,
+                      background: token.colorFillQuaternary,
+                    }}
+                  >
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      {item.label}
+                    </Text>
+                    <div style={{ fontSize: 22, fontWeight: 600, marginTop: 4 }}>
+                      {item.value}
+                    </div>
+                  </div>
+                </Col>
+              ))}
+            </Row>
+
+            {/* 重建建议预览 */}
+            <Title level={5}>重建建议</Title>
+
+            <div
+              style={{
+                padding: 16,
+                border: `1px solid ${token.colorBorderSecondary}`,
+                borderRadius: 10,
+                marginBottom: 24,
+              }}
+            >
+              <Row gutter={[12, 12]}>
+                <Col xs={12} sm={6}>
+                  <Text type="secondary">建议增量补齐</Text>
+                  <div style={{ fontSize: 20, fontWeight: 600 }}>
+                    {indexHealth.repairPreview.incrementalVectorDocuments}
+                  </div>
+                </Col>
+                <Col xs={12} sm={6}>
+                  <Text type="secondary">暂不可重建</Text>
+                  <div style={{ fontSize: 20, fontWeight: 600 }}>
+                    {indexHealth.repairPreview.blockedVectorDocuments}
+                  </div>
+                </Col>
+                <Col xs={12} sm={6}>
+                  <Text type="secondary">建议全量重建</Text>
+                  <div style={{ fontSize: 20, fontWeight: 600 }}>
+                    {indexHealth.repairPreview.fullVectorRebuildDocuments}
+                  </div>
+                </Col>
+                <Col xs={12} sm={6}>
+                  <Text type="secondary">建议重新解析</Text>
+                  <div style={{ fontSize: 20, fontWeight: 600 }}>
+                    {indexHealth.repairPreview.reparseDocuments}
+                  </div>
+                </Col>
+              </Row>
+
+              {indexHealth.repairPreview.notes.length > 0 && (
+                <div style={{ marginTop: 16 }}>
+                  <Text strong>建议说明</Text>
+                  <ul style={{ paddingLeft: 20, marginTop: 8 }}>
+                    {indexHealth.repairPreview.notes.map((note, index) => (
+                      <li key={`${index}-${note}`} style={{ marginBottom: 6 }}>
+                        <Text type="secondary">{note}</Text>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {indexHealth.repairPreview.requiresOverwriteConfirmation && (
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: 12,
+                    background: token.colorWarningBg,
+                    borderRadius: 8,
+                  }}
+                >
+                  <Text type="warning">
+                    部分建议操作可能覆盖现有切片。进入重建设置后，仍需你明确确认覆盖，系统不会自动执行。
+                  </Text>
+                </div>
+              )}
+
+              <Space wrap style={{ marginTop: 16 }}>
+                {(
+                  indexHealth.repairPreview.incrementalVectorDocuments > 0 ||
+                  indexHealth.repairPreview.fullVectorRebuildDocuments > 0
+                ) && (
+                  <Button
+                    type="primary"
+                    disabled={reindexRunning}
+                    onClick={() => {
+                      setReindexMode('vectors');
+                      setReindexForce(
+                        indexHealth.repairPreview.fullVectorRebuildDocuments > 0
+                      );
+                      setReindexChunkConfig(
+                        kbInfo?.chunkConfig ?? CHUNK_CONFIG_DEFAULTS
+                      );
+                      setReindexConfirmOverwrite(false);
+                      setReindexError(null);
+                      setIndexHealthDrawerOpen(false);
+                    }}
+                  >
+                    打开向量重建设置
+                  </Button>
+                )}
+
+                {indexHealth.repairPreview.reparseDocuments > 0 && (
+                  <Button
+                    disabled={reindexRunning}
+                    onClick={() => {
+                      setReindexMode('rechunk');
+                      setReindexForce(false);
+                      setReindexChunkConfig(
+                        kbInfo?.chunkConfig ?? CHUNK_CONFIG_DEFAULTS
+                      );
+                      setReindexConfirmOverwrite(false);
+                      setReindexError(null);
+                      setIndexHealthDrawerOpen(false);
+                    }}
+                  >
+                    打开重新解析设置
+                  </Button>
+                )}
+              </Space>
+            </div>
+
+            {/* 问题文档列表 */}
+            <Title level={5}>问题文档</Title>
+
+            <Table
+              rowKey="documentId"
+              size="small"
+              dataSource={indexHealth.issuePage.list}
+              scroll={{ x: 900 }}
+              pagination={{
+                current: indexHealth.issuePage.page,
+                pageSize: indexHealth.issuePage.pageSize,
+                total: indexHealth.issuePage.total,
+                showSizeChanger: false,
+                onChange: (page) => setIndexHealthPage(page),
+                showTotal: (total) => `共 ${total} 篇问题文档`,
+              }}
+              columns={[
+                {
+                  title: '文档名称',
+                  dataIndex: 'documentName',
+                  key: 'documentName',
+                  width: 180,
+                  ellipsis: true,
+                },
+                {
+                  title: '状态',
+                  dataIndex: 'status',
+                  key: 'status',
+                  width: 100,
+                  render: (status: string) => {
+                    const config = DOC_STATUS[status] ?? { label: status };
+                    return (
+                      <Tag color={config.color}>
+                        {config.label}
+                      </Tag>
+                    );
+                  },
+                },
+                {
+                  title: '切片数',
+                  key: 'chunks',
+                  width: 110,
+                  render: (_, record) =>
+                    `${record.storedChunkCount} / ${record.actualChunkCount}`,
+                },
+                {
+                  title: '缺失向量',
+                  dataIndex: 'missingVectors',
+                  key: 'missingVectors',
+                  width: 90,
+                },
+                {
+                  title: '维度不匹配',
+                  dataIndex: 'mismatchedVectors',
+                  key: 'mismatchedVectors',
+                  width: 100,
+                },
+                {
+                  title: '异常向量',
+                  dataIndex: 'malformedVectors',
+                  key: 'malformedVectors',
+                  width: 90,
+                },
+                {
+                  title: '问题类型',
+                  dataIndex: 'issueCodes',
+                  key: 'issueCodes',
+                  width: 180,
+                  render: (codes: string[]) => (
+                    <Space wrap size={[4, 4]}>
+                      {codes.map((code) => (
+                        <Tag key={code} color="warning">
+                          {code}
+                        </Tag>
+                      ))}
+                    </Space>
+                  ),
+                },
+                {
+                  title: '处理建议',
+                  dataIndex: 'suggestions',
+                  key: 'suggestions',
+                  width: 220,
+                  render: (suggestions: string[]) => (
+                    <div>
+                      {suggestions.map((suggestion, index) => (
+                        <div key={`${index}-${suggestion}`}>
+                          <Text type="secondary">{suggestion}</Text>
+                        </div>
+                      ))}
+                    </div>
+                  ),
+                },
+              ]}
+              locale={{ emptyText: '当前没有发现问题文档' }}
+            />
+          </div>
+        ) : (
+          <EmptyState description="暂无索引健康数据" />
+        )}
+      </Drawer>
+
+      {/* 文档元数据填写弹窗 */}
+      <Modal
+        title="填写文档元数据"
+        open={!!pendingUpload}
+        onCancel={() => {
+          if (registeringDocument) return;
+          setPendingUpload(null);
+          setMetadataRows([{ key: '', value: '', type: 'string' }]);
+        }}
+        onOk={() => void submitDocumentRegistration()}
+        confirmLoading={registeringDocument}
+        okText="确认登记"
+        cancelText="取消"
+        destroyOnClose
+        width={680}
+      >
+        <div style={{ marginBottom: 16 }}>
+          <Typography.Text type="secondary">
+            为文档添加可选的键值元数据。后续检索时可以使用这些条件过滤文档。
+            不填写也可以直接确认登记。
+          </Typography.Text>
+        </div>
+
+        <div style={{ marginBottom: 12 }}>
+          <Typography.Text strong>文件：</Typography.Text>
+          <Typography.Text>{pendingUpload?.fileName}</Typography.Text>
+        </div>
+
+        {metadataRows.map((row, index) => (
+          <Row key={index} gutter={8} align="middle" style={{ marginBottom: 10 }}>
+            <Col span={7}>
+              <Input
+                placeholder="键，例如：部门"
+                value={row.key}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setMetadataRows((prev) =>
+                    prev.map((item, i) =>
+                      i === index ? { ...item, key: value } : item
+                    )
+                  );
+                }}
+              />
+            </Col>
+
+            <Col span={6}>
+              <Select
+                style={{ width: '100%' }}
+                value={row.type}
+                options={[
+                  { label: '字符串', value: 'string' },
+                  { label: '数字', value: 'number' },
+                  { label: '布尔值', value: 'boolean' },
+                ]}
+                onChange={(value) => {
+                  setMetadataRows((prev) =>
+                    prev.map((item, i) =>
+                      i === index
+                        ? {
+                            ...item,
+                            type: value,
+                            value: value === 'boolean' ? 'true' : '',
+                          }
+                        : item
+                    )
+                  );
+                }}
+              />
+            </Col>
+
+            <Col span={8}>
+              {row.type === 'boolean' ? (
+                <Select
+                  style={{ width: '100%' }}
+                  value={row.value}
+                  options={[
+                    { label: 'true', value: 'true' },
+                    { label: 'false', value: 'false' },
+                  ]}
+                  onChange={(value) => {
+                    setMetadataRows((prev) =>
+                      prev.map((item, i) =>
+                        i === index ? { ...item, value } : item
+                      )
+                    );
+                  }}
+                />
+              ) : (
+                <Input
+                  placeholder="值"
+                  value={row.value}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setMetadataRows((prev) =>
+                      prev.map((item, i) =>
+                        i === index ? { ...item, value } : item
+                      )
+                    );
+                  }}
+                />
+              )}
+            </Col>
+
+            <Col span={3}>
+              <Button
+                danger
+                disabled={metadataRows.length === 1}
+                onClick={() => {
+                  setMetadataRows((prev) =>
+                    prev.filter((_, i) => i !== index)
+                  );
+                }}
+              >
+                删除
+              </Button>
+            </Col>
+          </Row>
+        ))}
+
+        <Button
+          type="dashed"
+          block
+          onClick={() => {
+            setMetadataRows((prev) => [
+              ...prev,
+              { key: '', value: '', type: 'string' },
+            ]);
+          }}
+        >
+          + 添加一组元数据
+        </Button>
+      </Modal>
+
+
+
       {/* 检索配置编辑弹窗 */}
       <Modal
         title="编辑检索配置"
@@ -2011,6 +2847,7 @@ function KnowledgeDetailPage() {
               onChange={setRetrieveDraft}
               globalDefaults={{ topK: 5, minScore: 0.35, maxHitsPerDocument: 2 }}
               showMaxHits
+              showExpandNeighbors
             />
           </div>
           <div
