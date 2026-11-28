@@ -5,6 +5,9 @@ import { http } from '@/utils/request';
 import type { ChunkConfigPayload } from '@/components/knowledge/ChunkConfigForm';
 import type { ParseConfigValue } from '@/components/knowledge/ParseConfigForm';
 
+/** 文档级元数据；值允许字符串、数字、布尔、数组或对象。 */
+export type DocumentMetadata = Record<string, unknown>;
+
 /** 与后端 DocImpactVO 对齐 */
 export interface DocumentImpact {
   documentId: string;

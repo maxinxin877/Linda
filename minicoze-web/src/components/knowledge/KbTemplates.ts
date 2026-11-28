@@ -20,6 +20,8 @@ export interface KbTemplate {
    * 长文档类模板收紧 —— 防止一篇长文把召回位全占掉。
    */
   maxHitsPerDocument: number;
+  /** 邻窗扩展半径：0 关闭，1/2 分别扩展前后 1/2 条。 */
+  expandNeighbors: number;
 }
 
 /**
@@ -49,6 +51,7 @@ export const KB_TEMPLATES: KbTemplate[] = [
     scoreThreshold: 0.35,
     hybridAlpha: 0,
     maxHitsPerDocument: 2,
+    expandNeighbors: 0,
   },
   {
     key: 'techdoc',
@@ -66,6 +69,7 @@ export const KB_TEMPLATES: KbTemplate[] = [
     scoreThreshold: 0.35,
     hybridAlpha: 0.2,
     maxHitsPerDocument: 2,
+    expandNeighbors: 0,
   },
   {
     key: 'faq',
@@ -83,6 +87,7 @@ export const KB_TEMPLATES: KbTemplate[] = [
     scoreThreshold: 0.3,
     hybridAlpha: 0.3,
     maxHitsPerDocument: 4,
+    expandNeighbors: 1,
   },
   {
     key: 'meeting',
@@ -100,6 +105,7 @@ export const KB_TEMPLATES: KbTemplate[] = [
     scoreThreshold: 0.3,
     hybridAlpha: 0,
     maxHitsPerDocument: 3,
+    expandNeighbors: 1,
   },
   {
     key: 'contract',
@@ -117,6 +123,7 @@ export const KB_TEMPLATES: KbTemplate[] = [
     scoreThreshold: 0.4,
     hybridAlpha: 0,
     maxHitsPerDocument: 2,
+    expandNeighbors: 0,
   },
 ];
 
