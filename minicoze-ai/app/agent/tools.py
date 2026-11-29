@@ -284,6 +284,7 @@ class ToolExecutor:
                 #    空值→草稿）。不传虽然不报错，但「发布」这个动作对 Agent 完全无效。
                 data = await client.run(
                     workflow_id=workflow_id,
+                    version_no=getattr(tool_specs[tool_name], "workflow_version_no", None),
                     tool_call_id=tool_call_id,
                     input_params=arguments,
                     message_id=self._tool_message_id(),

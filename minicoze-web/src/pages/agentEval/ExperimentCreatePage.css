@@ -1,0 +1,47 @@
+.agent-eval-create-page {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 0 16px 32px;
+}
+
+.agent-eval-create-card {
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.agent-eval-create-form {
+  width: 100%;
+}
+
+.agent-eval-published-box {
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  border: 1px solid #dce6f2;
+  border-radius: 8px;
+  background: #f7fbff;
+}
+
+.agent-eval-create-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #edf2f7;
+}
+
+@media (max-width: 640px) {
+  .agent-eval-create-page {
+    padding-inline: 8px;
+  }
+
+  .agent-eval-create-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .agent-eval-create-footer .ant-space {
+    justify-content: flex-end;
+  }
+}

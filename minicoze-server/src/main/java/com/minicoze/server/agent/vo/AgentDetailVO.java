@@ -19,6 +19,7 @@ public record AgentDetailVO(
         @Schema(description = "当前已发布版本 ID", example = "1900000000000000103")
         String publishedVersionId,
         String revision,
+        boolean hasUnpublishedChanges,
         String createdBy,
         @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ssXXX")
         OffsetDateTime createdAt,

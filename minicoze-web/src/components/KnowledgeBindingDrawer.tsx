@@ -45,7 +45,7 @@ export interface KnowledgeBindingDrawerProps {
   open: boolean;
   onClose: () => void;
   /** 保存成功后回调，让外层刷新「已绑定 N 个」 */
-  onSaved?: (count: number) => void;
+  onSaved?: (count: number, revision?: string) => void;
 }
 
 /**
@@ -91,7 +91,8 @@ function KnowledgeBindingDrawer({
             bindId: b.bindId,
             knowledgeBaseId: b.resourceId,
             enabled: b.enabled !== false,
-            topK: b.topK ?? kb?.effectiveTopK ?? 5,
+            // 保留后端真实值：null 表示继承知识库默认值，展示层再使用 effectiveTopK。
+            topK: b.topK ?? undefined,
             scoreThreshold:
               b.scoreThreshold === null || b.scoreThreshold === undefined
                 ? undefined
@@ -181,7 +182,7 @@ function KnowledgeBindingDrawer({
             {
               knowledgeBaseId: kbId,
               enabled: true,
-              topK: 5,
+              topK: undefined,
               scoreThreshold: undefined,
             },
           ]
@@ -210,7 +211,7 @@ function KnowledgeBindingDrawer({
     const items: KnowledgeBindingItem[] = bindings.map((b) => ({
       knowledgeBaseId: b.knowledgeBaseId,
       enabled: b.enabled !== false,
-      topK: b.topK ?? 5,
+      ...(b.topK != null ? { topK: b.topK } : {}),
       // scoreThreshold 允许不传（后端是包装类型，可空）
       ...(b.scoreThreshold !== undefined
         ? { scoreThreshold: b.scoreThreshold }
@@ -219,9 +220,9 @@ function KnowledgeBindingDrawer({
 
     try {
       setSaving(true);
-      await saveKnowledgeBindings(agentId, items);
-      message.success('保存成功');
-      onSaved?.(items.length);
+      const result = await saveKnowledgeBindings(agentId, items);
+      message.success(result.changed === false ? '当前绑定未发生变化' : '绑定已保存到草稿，发布后生效');
+      onSaved?.(items.length, result.revision);
       onClose();
     } catch (error) {
       // 业务错误码已由 request 拦截器统一提示
@@ -252,14 +253,24 @@ function KnowledgeBindingDrawer({
               min={1}
               max={TOPK_MAX}
               disabled={meta.missing}
-              value={b.topK ?? meta.kbTopK}
+              value={b.topK}
+              placeholder={`默认 ${meta.kbTopK}`}
               onChange={(v) =>
                 updateBinding(b.knowledgeBaseId, {
-                  topK: typeof v === 'number' ? v : meta.kbTopK,
+                  topK: typeof v === 'number' ? v : undefined,
                 })
               }
               style={{ width: 120, marginTop: 4 }}
             />
+            <Button
+              type="link"
+              size="small"
+              disabled={meta.missing || b.topK == null}
+              onClick={() => updateBinding(b.knowledgeBaseId, { topK: undefined })}
+              style={{ padding: 0, marginLeft: 8 }}
+            >
+              清空
+            </Button>
           </div>
           <div>
             <Text type="secondary" style={{ fontSize: 12, display: 'block' }}>

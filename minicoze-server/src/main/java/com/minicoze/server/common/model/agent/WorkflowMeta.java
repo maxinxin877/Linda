@@ -22,5 +22,11 @@ public record WorkflowMeta(
         String code,
         String name,
         String description,
-        Map<String, Object> parameters) {
+        Map<String, Object> parameters,
+        Integer versionNo) {
+
+    public WorkflowMeta(Long id, String code, String name, String description,
+                         Map<String, Object> parameters) {
+        this(id, code, name, description, parameters, null);
+    }
 }

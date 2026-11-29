@@ -615,6 +615,48 @@ body {
   min-height: 0;
   align-items: stretch;
 }
+.agent-workspace-resizer {
+  position: relative;
+  z-index: 2;
+  width: 8px;
+  min-width: 8px;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: col-resize;
+  transition: background-color 160ms ease;
+}
+.agent-workspace-resizer::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: #dce6f2;
+  content: '';
+  transition: background-color 160ms ease, width 160ms ease, left 160ms ease;
+}
+.agent-workspace-resizer:hover,
+.agent-workspace-resizer:hover { background: #f4f8fc; }
+.agent-workspace-resizer:hover::before,
+.agent-workspace-resizer:focus-visible::before {
+  left: 2px;
+  width: 3px;
+  background: #91c5ff;
+}
+.agent-workspace-resizer.is-dragging { background: #eff6ff; }
+.agent-workspace-resizer.is-dragging::before {
+  left: 2px;
+  width: 4px;
+  background: #2389f5;
+}
+.agent-workspace-resizer:focus-visible { outline: 2px solid #91c5ff; outline-offset: -2px; }
+.agent-workspace-resizing,
+.agent-workspace-resizing * { cursor: col-resize !important; user-select: none !important; }
 .agent-edit-workspace-full {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -1125,6 +1167,7 @@ body {
   .agent-edit-workspace > .agent-config-column,
   .agent-edit-workspace > .agent-preview-column { overflow: visible; }
   .agent-edit-workspace > .agent-preview-column { min-height: 520px; }
+  .agent-workspace-resizer { display: none; }
   .agent-edit form > .ant-row > .ant-col + .ant-col { border-left: 0; border-top: 1px solid #f0f0f3; }
   .agent-edit form > .ant-row > .ant-col { padding-block: 16px !important; }
 }

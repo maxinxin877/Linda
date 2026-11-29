@@ -24,4 +24,8 @@ public interface AgentInfoProvider {
      *         40400 Agent 不存在 / 40903 Agent 尚未发布（发布版本为空时必须抛，不能带 null 继续跑）
      */
     AgentInfo find(Long agentId, boolean isPreview);
+
+    default AgentInfo find(Long agentId, boolean isPreview, Long publishedVersionId) {
+        return find(agentId, isPreview);
+    }
 }

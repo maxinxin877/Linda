@@ -81,6 +81,7 @@ public enum ErrorCode {
 
     /** Agent 尚未发布，不能正式运行：请求正式配置但 {@code published_version_id} 为空 */
     AGENT_NOT_PUBLISHED(40903, "Agent 尚未发布，不能正式运行", 409),
+    AGENT_NO_PUBLISHABLE_CHANGES(40904, "当前没有可发布的更新", 409),
 
     // ===== 429xx 限流 =====
 

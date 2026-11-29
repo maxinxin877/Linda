@@ -19,6 +19,8 @@ public record ExperimentVO(
         String datasetId,
         String datasetName,
         String agentId,
+        String publishedVersionId,
+        String caseId,
         String agentName,
         List<String> evaluatorIds,
         String status,

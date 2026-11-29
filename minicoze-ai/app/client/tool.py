@@ -370,7 +370,7 @@ class WorkflowClient(_BaseToolClient):
     client_name = "workflow"
 
     async def run(self, *, workflow_id: int, tool_call_id: str,
-                  input_params: Dict[str, Any],
+                  input_params: Dict[str, Any], version_no: Optional[int] = None,
                   message_id: Optional[int] = None,
                   agent_id: Optional[int] = None) -> Dict[str, Any]:
         """运行一个工作流。
@@ -399,6 +399,8 @@ class WorkflowClient(_BaseToolClient):
             "toolCallId": tool_call_id,
             "inputParams": input_params or {},
         }
+        if version_no is not None:
+            payload["versionNo"] = int(version_no)
         # messageId 可空：文档标注为「否」，仅用于历史回放定位
         if message_id:
             payload["messageId"] = int(message_id)

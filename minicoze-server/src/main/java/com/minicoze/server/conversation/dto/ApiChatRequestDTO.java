@@ -28,10 +28,18 @@ public record ApiChatRequestDTO(
                 example = "1900000000000002001")
         Long agentId,
 
+        @Schema(description = "评测内部使用的固定已发布版本；普通 SDK 调用不传")
+        Long publishedVersionId,
+
         @NotEmpty(message = "messages 不能为空")
         @Valid
         @Schema(description = "完整消息列表，最后一条 user 视为本轮输入；"
                 + "其中的 system 会被抽出合并进 systemPrompt，不会原样透传",
                 requiredMode = Schema.RequiredMode.REQUIRED)
         List<ApiChatMessageDTO> messages) {
+
+    /** 兼容普通对话旧调用点；固定版本只由评测内部链路显式传入。 */
+    public ApiChatRequestDTO(Long agentId, List<ApiChatMessageDTO> messages) {
+        this(agentId, null, messages);
+    }
 }

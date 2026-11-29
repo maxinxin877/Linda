@@ -100,7 +100,7 @@ public class ApiChatServiceImpl implements ApiChatService {
         // 硬编码 false：外部只能跑正式发布版，草稿是半成品不能暴露给客户
         AgentInfo agentInfo = infoProvider == null
                 ? null
-                : infoProvider.find(agentId, false);
+                : infoProvider.find(agentId, false, req.publishedVersionId());
 
         checkOwnership(agentInfo, userId, agentId);
 

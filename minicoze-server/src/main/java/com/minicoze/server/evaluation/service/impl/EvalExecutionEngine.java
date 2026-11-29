@@ -152,7 +152,7 @@ public class EvalExecutionEngine {
             return;
         }
 
-        List<EvalDatasetItem> items = loadItems(experiment.getDatasetId());
+        List<EvalDatasetItem> items = loadItems(experiment);
         if (items.isEmpty()) {
             experimentMapper.finish(experimentId, EXP_FAILED, 0, 0, null, "评测集没有条目");
             return;
@@ -220,9 +220,11 @@ public class EvalExecutionEngine {
         long startedAt = System.currentTimeMillis();
         Answer answer;
         try {
-            answer = callAgent(experiment.getUserId(), experiment.getAgentId(), item.getInput());
+            answer = callAgent(experiment.getUserId(), experiment.getAgentId(),
+                    experiment.getPublishedVersionId(), item.getInput());
             row.setActualOutput(ParseSupport.truncate(answer.content(), 20000));
             row.setTokens(answer.totalTokens());
+            row.setTraceId(answer.traceId());
             row.setStatus(ITEM_SCORED);
         } catch (Exception ex) {
             row.setStatus(ITEM_FAILED);
@@ -318,13 +320,16 @@ public class EvalExecutionEngine {
      * <p>必须带超时 {@code block(Duration)}：上游静默断连时 Flux 可能一直不结束，
      * 线程会被长期占住，池只有 10 个线程，几条就能把整个评测堵死。
      */
-    private Answer callAgent(Long userId, Long agentId, String input) {
+    private Answer callAgent(Long userId, Long agentId, Long publishedVersionId, String input) {
         RunRequestDTO request = new RunRequestDTO(
                 List.of(new com.minicoze.server.openapi.dto.MessageDTO("user", input)),
                 false, null, null);
 
+        if (publishedVersionId == null) {
+            throw new IllegalStateException("评测实验缺少固定发布版本");
+        }
         List<AgentSseFrame> frames = agentRunService
-                .stream(userId, String.valueOf(agentId), request)
+                .stream(userId, String.valueOf(agentId), request, publishedVersionId)
                 .collectList()
                 .block(Duration.ofSeconds(itemTimeoutSeconds));
 
@@ -336,6 +341,7 @@ public class EvalExecutionEngine {
         Integer totalTokens = null;
         Boolean sawDone = false;
         String errorMessage = null;
+        String traceId = null;
 
         for (AgentSseFrame frame : frames) {
             JsonNode node;
@@ -347,6 +353,7 @@ public class EvalExecutionEngine {
             }
             switch (frame.event()) {
                 case "token" -> content.append(node.path("delta").asText(""));
+                case "start" -> traceId = node.path("traceId").asText(null);
                 case "done" -> {
                     // asInt() 返回基本类型，不能再判 null；0 视为「上游没报 token」而非真的 0
                     int value = node.path("totalTokens").asInt(0);
@@ -371,15 +378,15 @@ public class EvalExecutionEngine {
         if (content.length() == 0) {
             throw new IllegalStateException("智能体返回内容为空");
         }
-        return new Answer(content.toString(), totalTokens);
+        return new Answer(content.toString(), totalTokens, traceId);
     }
 
-    private List<EvalDatasetItem> loadItems(Long datasetId) {
-        return datasetItemMapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<EvalDatasetItem>()
-                        .eq(EvalDatasetItem::getDatasetId, datasetId)
-                        .isNull(EvalDatasetItem::getDeletedAt)
-                        .orderByAsc(EvalDatasetItem::getId));
+    private List<EvalDatasetItem> loadItems(EvalExperiment experiment) {
+        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<EvalDatasetItem>()
+                .eq(EvalDatasetItem::getDatasetId, experiment.getDatasetId())
+                .isNull(EvalDatasetItem::getDeletedAt);
+        if (experiment.getCaseId() != null) wrapper.eq(EvalDatasetItem::getId, experiment.getCaseId());
+        return datasetItemMapper.selectList(wrapper.orderByAsc(EvalDatasetItem::getId));
     }
 
     /**
@@ -448,7 +455,7 @@ public class EvalExecutionEngine {
     }
 
     /** 一次智能体调用的结果 */
-    private record Answer(String content, Integer totalTokens) {
+    private record Answer(String content, Integer totalTokens, String traceId) {
     }
 }
 

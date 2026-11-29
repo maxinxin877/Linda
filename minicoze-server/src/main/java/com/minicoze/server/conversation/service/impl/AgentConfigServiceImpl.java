@@ -149,7 +149,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 // 推理模型的思考 token 也占 max_tokens，4096 长推理时易被截断，故 8192 兜底
                 info.maxTokens() != null ? info.maxTokens() : 8192,
                 info.modelProvider(),
-                buildExtra(bundle),
+                buildExtra(info, bundle),
                 // 协议必须透传给 Python：决定端点、鉴权头与流式帧解析。
                 // 丢掉它 anthropic 模型会被按 OpenAI 调，报 404/401 却看不出根因
                 conn == null ? null : conn.protocol());
@@ -345,6 +345,7 @@ public class AgentConfigServiceImpl implements AgentConfigService {
         }
         try {
             workflows = workflowFuture.get(remainingMs(deadline), TimeUnit.MILLISECONDS);
+            workflows = applyWorkflowSnapshotVersions(info, workflows);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             degraded.add("workflows");
@@ -374,6 +375,40 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                 TraceIdContext.get());
 
         return new AgentMetaBundle(pluginTools, workflows, bases, List.copyOf(degraded));
+    }
+
+    /** 发布运行必须使用 Agent 快照中的工作流版本，不能被工作流后来发布的新版本覆盖。 */
+    private List<WorkflowMeta> applyWorkflowSnapshotVersions(AgentInfo info, List<WorkflowMeta> workflows) {
+        if (info.bindingSnapshots() == null || info.bindingSnapshots().isEmpty() || workflows.isEmpty()) {
+            return workflows;
+        }
+        Map<Long, Integer> versions = new LinkedHashMap<>();
+        for (Map<String, Object> snapshot : info.bindingSnapshots()) {
+            if (!"WORKFLOW".equals(snapshot.get("resourceType"))) continue;
+            Long workflowId = toLong(snapshot.get("resourceId"));
+            Integer versionNo = toInteger(snapshot.get("resourceVersion"));
+            if (workflowId != null && versionNo != null) versions.put(workflowId, versionNo);
+        }
+        if (versions.isEmpty()) return workflows;
+        return workflows.stream().map(workflow -> {
+            Integer versionNo = versions.get(workflow.id());
+            return versionNo == null ? workflow : new WorkflowMeta(workflow.id(), workflow.code(),
+                    workflow.name(), workflow.description(), workflow.parameters(), versionNo);
+        }).toList();
+    }
+
+    private Long toLong(Object value) {
+        if (value instanceof Number number) return number.longValue();
+        if (value == null || value.toString().isBlank()) return null;
+        try { return Long.valueOf(value.toString()); }
+        catch (NumberFormatException ignored) { return null; }
+    }
+
+    private Integer toInteger(Object value) {
+        if (value instanceof Number number) return number.intValue();
+        if (value == null || value.toString().isBlank()) return null;
+        try { return Integer.valueOf(value.toString()); }
+        catch (NumberFormatException ignored) { return null; }
     }
 
     /**
@@ -441,7 +476,8 @@ public class AgentConfigServiceImpl implements AgentConfigService {
                             ? EMPTY_PARAMETERS : w.parameters(),
                     w.id(),   // refId 必填：Python 靠它定位工作流
                     // 工作流不是插件，pluginCode 留空
-                    null));
+                    null,
+                    w.versionNo()));
         }
 
         log.info("[agent-config] 工具装配完成 plugins={} workflows={} total={}",
@@ -455,8 +491,11 @@ public class AgentConfigServiceImpl implements AgentConfigService {
      * knowledgeEnabled 决定 Python 是否暴露知识库检索工具——不暴露是因为寒暄也去检索
      * 等于每次都花钱的向量库调用。kbInfos 把「有哪些库」写进工具描述，否则模型只能盲猜 query。
      */
-    private Map<String, Object> buildExtra(AgentMetaBundle bundle) {
+    private Map<String, Object> buildExtra(AgentInfo info, AgentMetaBundle bundle) {
         Map<String, Object> extra = new LinkedHashMap<>();
+        if (info.bindingSnapshots() != null && !info.bindingSnapshots().isEmpty()) {
+            extra.put("bindingSnapshots", info.bindingSnapshots());
+        }
 
         // 降级必须可观测：三路任一失败/超时只打 WARN 的话，用户感知是
         //    「Agent 忽然不查知识库了」，而 agent_trace 里没有任何字段记录这件事，

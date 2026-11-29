@@ -123,6 +123,7 @@ public class WorkflowController {
 
         Map<String, Object> data = workflowService.runWorkflow(
                 request.getWorkflowId(),
+                request.getVersionNo(),
                 request.getInputParams(),
                 traceId,
                 request.getToolCallId(),

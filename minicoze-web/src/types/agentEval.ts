@@ -191,6 +191,9 @@ export interface StartExperimentRequest {
   datasetId: string;
   /** 必须属于当前用户且已发布 */
   agentId: string;
+  /** 固定本次评测使用的已发布版本 */
+  publishedVersionId?: string;
+  caseId?: string;
   evaluatorIds: string[];
   /** 缺省后端取「{评测集名}」 */
   name?: string;
@@ -208,6 +211,8 @@ export interface ExperimentVO {
   datasetId: string;
   datasetName: string;
   agentId: string;
+  publishedVersionId: string | null;
+  caseId: string | null;
   agentName: string;
   /** 列表里只有 id，没有评估器名字 */
   evaluatorIds: string[];
@@ -250,6 +255,7 @@ export interface ExperimentItemVO {
   status: ItemStatus;
   durationMs: number | null;
   tokens: number | null;
+  traceId: string | null;
   /** status=failed 时才有值；后端写死 "50000"（不是响应信封的 code） */
   errorCode: string | null;
   errorMessage: string | null;

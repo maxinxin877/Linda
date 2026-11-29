@@ -108,6 +108,10 @@ public record AgentRuntimeContext(
      *              其它没跑迁移的环境或历史数据，精确剥离是兜底。
      */
     public record AgentTool(String name, String description, Map<String, Object> parameters,
-                             Long refId, String pluginCode) {
+                             Long refId, String pluginCode, Integer workflowVersionNo) {
+        public AgentTool(String name, String description, Map<String, Object> parameters,
+                         Long refId, String pluginCode) {
+            this(name, description, parameters, refId, pluginCode, null);
+        }
     }
 }
