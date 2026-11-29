@@ -18,7 +18,7 @@ import {
   Tag,
   Typography
 } from 'antd';
-import { ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, DownOutlined, EditOutlined, ExpandOutlined, EyeInvisibleOutlined, EyeOutlined, HddOutlined, PartitionOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
+import { ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CloseOutlined, DatabaseOutlined, DeleteOutlined, DownOutlined, EditOutlined, ExpandOutlined, ExperimentOutlined, EyeInvisibleOutlined, EyeOutlined, HddOutlined, PartitionOutlined, PlusOutlined, QuestionCircleOutlined, ReloadOutlined, RobotOutlined, SettingOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import { streamChat } from '../api/chat';
 import { message } from '@/utils/message';
@@ -722,6 +722,15 @@ export default function AgentEditPage() {
             </div>
           </div>
           <div className="agent-edit-toolbar-actions">
+            {agent?.status === 'PUBLISHED' && agent.publishedVersionId && (
+              <Button
+                className="agent-eval-entry"
+                icon={<ExperimentOutlined />}
+                onClick={() => window.open(`/app/eval/experiments/new?agentId=${encodeURIComponent(agent.id)}&publishedVersionId=${encodeURIComponent(agent.publishedVersionId as string)}`, '_blank', 'noopener,noreferrer')}
+              >
+                发起评测
+              </Button>
+            )}
             <Select
               className="agent-build-mode-select"
               value="single"

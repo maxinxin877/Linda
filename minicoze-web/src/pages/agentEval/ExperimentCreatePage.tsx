@@ -1,12 +1,12 @@
 // minicoze-web/src/pages/agentEval/ExperimentCreatePage.tsx
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Alert, Button, Card, Form, Input, Select, Space, Spin, Typography } from 'antd';
-import { ArrowLeftOutlined } from '@ant-design/icons';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Alert, Button, Card, Form, Input, Select, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { ArrowLeftOutlined, CopyOutlined } from '@ant-design/icons';
 import { getPublishedAgents } from '../../api/agents';
 import type { AgentItem } from '../../api/agents';
-import { listDatasets, listEvaluators, startExperiment } from '../../api/agentEval';
-import type { DatasetVO, EvaluatorVO, StartExperimentRequest } from '../../types/agentEval';
+import { getDataset, listDatasets, listEvaluators, startExperiment } from '../../api/agentEval';
+import type { DatasetItemVO, DatasetVO, EvaluatorVO, StartExperimentRequest } from '../../types/agentEval';
 import { ErrorState } from '../../components/status';
 import { errorTextOf } from '../../utils/errorType';
 import { showSuccess } from '../../utils/message';
@@ -18,7 +18,10 @@ interface FormValues {
   datasetId: string;
   agentId: string;
   evaluatorIds: string[];
+  caseId?: string;
 }
+
+const shortenId = (value: string) => value.length > 18 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
 
 /**
  * 发起一次评测实验：评测集 + 已发布智能体 + 至少一个评估器。
@@ -30,15 +33,26 @@ interface FormValues {
  */
 export default function ExperimentCreatePage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const presetAgentId = searchParams.get('agentId') ?? '';
+  const presetPublishedVersionId = searchParams.get('publishedVersionId') ?? '';
   const [form] = Form.useForm<FormValues>();
 
   const [datasets, setDatasets] = useState<DatasetVO[]>([]);
   const [agents, setAgents] = useState<AgentItem[]>([]);
   const [evaluators, setEvaluators] = useState<EvaluatorVO[]>([]);
+  const [caseItems, setCaseItems] = useState<DatasetItemVO[]>([]);
+  const [caseLoading, setCaseLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [runScope, setRunScope] = useState<'all' | 'single'>('all');
+  const selectedDatasetId = Form.useWatch('datasetId', form);
+  const selectedEvaluatorIds = Form.useWatch('evaluatorIds', form) ?? [];
+
+  const presetAgent = agents.find((item) => item.id === presetAgentId);
+  const selectedDataset = datasets.find((item) => item.id === selectedDatasetId);
 
   useEffect(() => {
     let ignore = false;
@@ -52,6 +66,7 @@ export default function ExperimentCreatePage() {
         setDatasets((datasetData.list ?? []).filter((item) => item.itemCount > 0));
         setAgents(agentData.items ?? []);
         setEvaluators(evaluatorData.list ?? []);
+        if (presetAgentId) form.setFieldValue('agentId', presetAgentId);
       })
       .catch((error: unknown) => {
         if (!ignore) setLoadError(error);
@@ -72,6 +87,10 @@ export default function ExperimentCreatePage() {
       const body: StartExperimentRequest = {
         datasetId: values.datasetId,
         agentId: values.agentId,
+        ...(values.agentId === presetAgentId && presetPublishedVersionId
+          ? { publishedVersionId: presetPublishedVersionId }
+          : {}),
+        ...(runScope === 'single' && values.caseId ? { caseId: values.caseId } : {}),
         evaluatorIds: values.evaluatorIds,
         ...(values.name?.trim() ? { name: values.name.trim() } : {})
       };
@@ -98,12 +117,22 @@ export default function ExperimentCreatePage() {
     );
   } else {
     content = (
-      <Form form={form} layout="vertical" style={{ maxWidth: 640 }}>
+      <Form
+        form={form}
+        layout="vertical"
+        className="agent-eval-create-form"
+        onValuesChange={(changed) => {
+          if (changed.datasetId !== undefined) {
+            setCaseItems([]);
+            form.setFieldValue('caseId', undefined);
+          }
+        }}
+      >
         <Form.Item
           label="实验名称"
           name="name"
           rules={[{ max: 128, message: '名称不能超过 128 字符' }]}
-          extra="留空则用评测集名称"
+          extra="留空则使用评测集名称"
         >
           <Input placeholder="例如：退货助手 v3 回归" maxLength={128} showCount />
         </Form.Item>
@@ -123,20 +152,54 @@ export default function ExperimentCreatePage() {
           />
         </Form.Item>
 
-        <Form.Item
-          label="评测对象（智能体）"
-          name="agentId"
-          rules={[{ required: true, message: '请选择智能体' }]}
-          extra="只列出已发布的智能体"
-        >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            placeholder="选择要评测的智能体"
-            options={agents.map((item) => ({ value: item.id, label: item.name }))}
-            notFoundContent="没有已发布的智能体，先去发布一个"
-          />
+        {presetAgentId && presetPublishedVersionId && (
+          <div className="agent-eval-published-box">
+            <Space direction="vertical" size={4}>
+              <Space size={8}><Tag color="blue">已发布 Agent</Tag><Text strong>{presetAgent?.name ?? '当前 Agent'}</Text></Space>
+              <Text type="secondary">版本 {shortenId(presetPublishedVersionId)}</Text>
+              <Space size={4}>
+                <Tooltip title={presetPublishedVersionId}><Button type="link" size="small" icon={<CopyOutlined />} onClick={() => void navigator.clipboard?.writeText(presetPublishedVersionId)}>复制版本 ID</Button></Tooltip>
+                <Text type="secondary" style={{ fontSize: 12 }}>目标已锁定，草稿修改不会影响本次评测</Text>
+              </Space>
+            </Space>
+          </div>
+        )}
+
+        {!presetAgentId && (
+          <Form.Item label="评测对象（智能体）" name="agentId" rules={[{ required: true, message: '请选择智能体' }]}>
+            <Select
+              showSearch
+              optionFilterProp="label"
+              placeholder="选择要评测的智能体"
+              options={agents.map((item) => ({ value: item.id, label: item.name }))}
+              notFoundContent="没有已发布的智能体，先去发布一个"
+            />
+          </Form.Item>
+        )}
+        {presetAgentId && <Form.Item name="agentId" hidden rules={[{ required: true, message: '请选择智能体' }]} />}
+
+        <Form.Item label="运行范围" required>
+          <Select value={runScope} onChange={(value: 'all' | 'single') => { setRunScope(value); if (value === 'all') form.setFieldValue('caseId', undefined); }} options={[{ value: 'all', label: `全部用例（${selectedDataset?.itemCount ?? 0} 条）` }, { value: 'single', label: '指定单条用例' }]} />
         </Form.Item>
+
+        {runScope === 'single' && (
+          <Form.Item label="选择用例" name="caseId" rules={[{ required: true, message: '请选择一条用例' }]}>
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              loading={caseLoading}
+              placeholder="选择一条用例"
+              options={caseItems.map((item, index) => ({ value: item.id, label: `${index + 1}. ${item.input.slice(0, 80)}` }))}
+              onDropdownVisibleChange={(open) => {
+                const datasetId = form.getFieldValue('datasetId') as string | undefined;
+                if (!open || !datasetId || caseItems.length > 0) return;
+                setCaseLoading(true);
+                void getDataset(datasetId, { itemPage: 1, itemPageSize: 200 }, { silent: true }).then((detail) => setCaseItems(detail.items ?? [])).finally(() => setCaseLoading(false));
+              }}
+            />
+          </Form.Item>
+        )}
 
         <Form.Item
           label="评估器"
@@ -160,18 +223,21 @@ export default function ExperimentCreatePage() {
           <Alert type="error" showIcon message="操作失败" description={failure} style={{ marginBottom: 16 }} />
         )}
 
-        <Space>
+        <div className="agent-eval-create-footer">
+          <Text type="secondary">运行摘要：{runScope === 'single' ? 1 : (selectedDataset?.itemCount ?? 0)} 条用例 · {selectedEvaluatorIds.length} 个评估器</Text>
+          <Space>
+          <Button onClick={() => navigate('/app/eval')}>取消</Button>
           <Button type="primary" loading={submitting} onClick={submit}>
             开始评测
           </Button>
-          <Button onClick={() => navigate('/app/eval')}>取消</Button>
-        </Space>
+          </Space>
+        </div>
       </Form>
     );
   }
 
   return (
-    <div>
+    <div className="agent-eval-create-page">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
         <Button size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate('/app/eval')}>
           返回
@@ -180,10 +246,7 @@ export default function ExperimentCreatePage() {
           新建评测
         </Title>
       </div>
-      <Card>
-        <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 16 }}>
-          一次评测 = 一批数据 × 一个已发布智能体 × 一组评估器。提交后异步执行，可在详情页看进度。
-        </Text>
+      <Card className="agent-eval-create-card">
         {content}
       </Card>
     </div>

@@ -28,6 +28,8 @@ public class EvalExperiment {
     private Long userId;
     private Long datasetId;
     private Long agentId;
+    private Long publishedVersionId;
+    private Long caseId;
     private String name;
     /** queued / running / succeeded / failed / partial */
     private String status;
@@ -63,6 +65,10 @@ public class EvalExperiment {
     public void setDatasetId(Long datasetId) { this.datasetId = datasetId; }
     public Long getAgentId() { return agentId; }
     public void setAgentId(Long agentId) { this.agentId = agentId; }
+    public Long getPublishedVersionId() { return publishedVersionId; }
+    public void setPublishedVersionId(Long publishedVersionId) { this.publishedVersionId = publishedVersionId; }
+    public Long getCaseId() { return caseId; }
+    public void setCaseId(Long caseId) { this.caseId = caseId; }
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
     public String getStatus() { return status; }

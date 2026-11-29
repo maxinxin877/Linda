@@ -40,7 +40,16 @@ public class AgentInfoAdapter implements AgentInfoProvider {
 
     @Override
     public AgentInfo find(Long agentId, boolean isPreview) {
-        AgentRuntimeConfigVO config = agentService.getRuntimeConfig(agentId, isPreview);
+        return map(agentService.getRuntimeConfig(agentId, isPreview));
+    }
+
+    @Override
+    public AgentInfo find(Long agentId, boolean isPreview, Long publishedVersionId) {
+        if (publishedVersionId == null) return find(agentId, isPreview);
+        return map(agentService.getRuntimeConfig(agentId, isPreview, publishedVersionId));
+    }
+
+    private AgentInfo map(AgentRuntimeConfigVO config) {
         if (config == null) {
             return null;
         }

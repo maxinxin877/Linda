@@ -560,12 +560,25 @@ public class AgentServiceImpl implements AgentService {
 
     @Override
     public AgentRuntimeConfigVO getRuntimeConfig(Long agentId, boolean isPreview) {
+        return getRuntimeConfig(agentId, isPreview, null);
+    }
+
+    @Override
+    public AgentRuntimeConfigVO getRuntimeConfig(Long agentId, boolean isPreview,
+                                                 Long publishedVersionId) {
         AgentEntity agent = agentMapper.selectActiveById(agentId);
         if (agent == null) throw new BusinessException(ErrorCode.NOT_FOUND);
-        Long versionId = isPreview ? agent.getCurrentDraftId() : agent.getPublishedVersionId();
+        if (isPreview && publishedVersionId != null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "预览模式不能指定发布版本");
+        }
+        Long versionId = isPreview ? agent.getCurrentDraftId()
+                : (publishedVersionId == null ? agent.getPublishedVersionId() : publishedVersionId);
         if (versionId == null) throw new BusinessException(ErrorCode.AGENT_NOT_PUBLISHED);
         AgentVersionEntity version = agentVersionMapper.selectByVersionId(agentId, versionId);
         if (version == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        if (!isPreview && !"PUBLISHED".equals(version.getVersionType())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "指定版本不是已发布版本");
+        }
         List<Long> plugins;
         List<Long> kbs;
         List<Long> workflows;

@@ -51,5 +51,9 @@ public interface AgentService extends AgentResourceBindingQueryService {
     AgentRevisionVO savePluginBindings(Long userId, Long agentId, SavePluginBindingsRequestDTO request);
     AgentRevisionVO deletePluginBinding(Long userId, Long agentId, Long pluginId);
     AgentRuntimeConfigVO getRuntimeConfig(Long agentId, boolean isPreview);
+    default AgentRuntimeConfigVO getRuntimeConfig(Long agentId, boolean isPreview,
+                                                   Long publishedVersionId) {
+        return getRuntimeConfig(agentId, isPreview);
+    }
     PublishAgentVO publish(Long userId, Long agentId, PublishAgentRequestDTO request);
 }
