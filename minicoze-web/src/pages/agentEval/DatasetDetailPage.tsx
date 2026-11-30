@@ -205,7 +205,7 @@ export default function DatasetDetailPage() {
         onAdded={() => {
           setAddOpen(false);
           setPage(1);
-          void load();
+          setReloadKey((key) => key + 1);
         }}
       />
     </div>

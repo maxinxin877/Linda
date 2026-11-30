@@ -155,7 +155,7 @@ export default function DatasetListPane() {
               action={
                 keyword
                   ? <Button onClick={() => { setSearchText(''); setKeyword(''); }}>清除关键词</Button>
-                  : <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>新建评测集</Button>
+                  : <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); setCreateOpen(true); }}>新建评测集</Button>
               }
             />
           )

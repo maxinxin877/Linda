@@ -19,7 +19,6 @@ import type { ColumnsType } from 'antd/es/table';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
 import { getExperimentReport } from '../../api/agentEval';
 import type {
-  ExperimentDetailVO,
   ExperimentItemVO,
   ExperimentReportVO,
   ExperimentScoreVO
@@ -214,7 +213,7 @@ export default function ExperimentDetailPage() {
         </Space>
         {data && (
           <Text type="secondary" style={{ fontSize: 12 }}>
-            {data.datasetName} · {data.agentName} · 创建于 {formatDateTime(data.createdAt)}
+            {data.datasetName} · {data.agentName}
           </Text>
         )}
       </Space>

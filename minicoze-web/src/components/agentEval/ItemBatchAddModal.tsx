@@ -5,6 +5,7 @@ import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { createDatasetItems } from '../../api/agentEval';
 import type { DatasetItemInput, DatasetItemVO } from '../../types/agentEval';
 import { errorTextOf } from '../../utils/errorType';
+import { showWarning } from '../../utils/message';
 
 const { Text } = Typography;
 
@@ -49,8 +50,8 @@ function ItemBatchAddModal({ open, datasetId, onClose, onAdded }: ItemBatchAddMo
 
     setFailure(null);
     setSubmitting(true);
+    const created: DatasetItemVO[] = [];
     try {
-      const created: DatasetItemVO[] = [];
       for (const group of chunk(rows, MAX_PER_REQUEST)) {
         const batch = await createDatasetItems(datasetId, { items: group });
         created.push(...batch);
@@ -58,7 +59,14 @@ function ItemBatchAddModal({ open, datasetId, onClose, onAdded }: ItemBatchAddMo
       form.resetFields();
       onAdded(created);
     } catch (error: unknown) {
-      setFailure(errorTextOf(error, '新增条目失败'));
+      if (created.length > 0) {
+        // 前面的批次已入库：先关弹窗刷新列表让数据可见，再提示剩余批次失败，不能装作全没发生
+        form.resetFields();
+        onAdded(created);
+        showWarning(`已添加 ${created.length} 条，其余批次失败：${errorTextOf(error, '新增条目失败')}`);
+      } else {
+        setFailure(errorTextOf(error, '新增条目失败'));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -133,6 +141,7 @@ function ItemBatchAddModal({ open, datasetId, onClose, onAdded }: ItemBatchAddMo
                       key={`remark-${field.key}`}
                       name={[field.name, 'remark']}
                       label="备注"
+                      rules={[{ max: 500, message: '备注不能超过 500 字符' }]}
                       style={{ marginBottom: token.marginXS, minWidth: 0 }}
                     >
                       <Input placeholder="可留空" style={{ width: '100%' }} />
