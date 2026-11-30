@@ -1,7 +1,7 @@
 import { http } from '@/utils/request';
 
 export interface KnowledgeEvalSet {
-  setId: string;
+  evalSetId: string;
   kbId: string;
   name: string;
   description: string | null;
@@ -12,7 +12,7 @@ export interface KnowledgeEvalSet {
 
 export interface KnowledgeEvalCase {
   caseId: string;
-  setId: string;
+  evalSetId: string;
   question: string;
   expectedDocumentIds: string[];
   expectedChunkIds: string[];
