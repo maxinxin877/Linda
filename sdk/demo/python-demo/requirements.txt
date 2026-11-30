@@ -1,0 +1,6 @@
+requests>=2.31
+
+# SDK 本身从仓库内安装（可编辑安装，改 SDK 不用重装）：
+#   pip install -e ../../python/minicoze-sdk-python
+#
+# 放这里会因相对路径基准不同而失败，所以单独一条命令写进 README。

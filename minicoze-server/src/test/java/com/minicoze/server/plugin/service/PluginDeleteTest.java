@@ -30,6 +30,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.modelmanagement.service.ApiKeyCryptoService;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
 import com.minicoze.server.plugin.entity.PluginEntity;
 import com.minicoze.server.plugin.entity.PluginToolEntity;
@@ -66,6 +67,9 @@ class PluginDeleteTest {
     @Mock
     private AgentMapper agentMapper;
 
+    @Mock
+    private ApiKeyCryptoService apiKeyCryptoService;
+
     private PluginServiceImpl service;
 
     /**
@@ -90,7 +94,8 @@ class PluginDeleteTest {
     @BeforeEach
     void setUp() {
         service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper, agentMapper,
-                new ObjectMapper(), new PluginRateLimiter(true, 60, 60000));
+                new ObjectMapper(), new PluginRateLimiter(true, 60, 60000),
+                apiKeyCryptoService);
     }
 
     private PluginEntity plugin(long id, String code, String type, String status, LocalDateTime deletedAt) {

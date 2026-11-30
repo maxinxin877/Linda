@@ -29,6 +29,7 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minicoze.server.modelmanagement.service.ApiKeyCryptoService;
 import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.plugin.entity.PluginInvocationEntity;
 import com.minicoze.server.plugin.entity.PluginToolEntity;
@@ -52,6 +53,9 @@ class PluginInvocationCallerTest {
     private static final long PLUGIN_ID = 2000000000000000005L;
 
     @Mock
+    private ApiKeyCryptoService apiKeyCryptoService;
+
+    @Mock
     private PluginMapper pluginMapper;
 
     @Mock
@@ -70,7 +74,8 @@ class PluginInvocationCallerTest {
     @BeforeEach
     void setUp() throws Exception {
         service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper, agentMapper,
-                objectMapper, new PluginRateLimiter(true, 60, 60000));
+                objectMapper, new PluginRateLimiter(true, 60, 60000),
+                apiKeyCryptoService);
         // 单测不走 Spring 注入，@Value 字段是 0（等于不重试），这里按生产默认值补上
         setField("pluginMaxAttempts", 2);
         setField("pluginRetryBackoffMs", 1L);

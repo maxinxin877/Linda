@@ -3,6 +3,7 @@ package com.minicoze.server.plugin.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minicoze.server.agent.mapper.AgentMapper;
+import com.minicoze.server.modelmanagement.service.ApiKeyCryptoService;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
@@ -61,6 +62,9 @@ class PluginContractRegressionTest {
     private static final String TOOL_CODE = "calculator";
 
     @Mock
+    private ApiKeyCryptoService apiKeyCryptoService;
+
+    @Mock
     private PluginMapper pluginMapper;
     @Mock
     private PluginToolMapper toolMapper;
@@ -76,7 +80,8 @@ class PluginContractRegressionTest {
     @BeforeEach
     void setUp() throws Exception {
         service = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper, agentMapper,
-                objectMapper, new PluginRateLimiter(true, 60, 60_000));
+                objectMapper, new PluginRateLimiter(true, 60, 60_000),
+                apiKeyCryptoService);
         setField("pluginMaxAttempts", 2);
         setField("pluginRetryBackoffMs", 1L);
         setField("aiBaseUrl", "http://ai-service:8000");
@@ -417,7 +422,8 @@ class PluginContractRegressionTest {
     @DisplayName("超过按插件限流上限时抛 42900，且被拒的调用不写流水")
     void rejectsWhenRateLimited() throws Exception {
         PluginServiceImpl limited = new PluginServiceImpl(pluginMapper, toolMapper, invocationMapper,
-                agentMapper, objectMapper, new PluginRateLimiter(true, 1, 60_000));
+                agentMapper, objectMapper, new PluginRateLimiter(true, 1, 60_000),
+                apiKeyCryptoService);
         try {
             Field attempts = PluginServiceImpl.class.getDeclaredField("pluginMaxAttempts");
             attempts.setAccessible(true);

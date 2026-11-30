@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.minicoze.server.plugin.dto.CreatePluginRequestDTO;
 import com.minicoze.server.plugin.dto.CreatePluginToolRequestDTO;
 import com.minicoze.server.plugin.dto.TestToolRequestDTO;
+import com.minicoze.server.plugin.dto.UpdatePluginRequestDTO;
+import com.minicoze.server.plugin.dto.UpdatePluginToolRequestDTO;
 import com.minicoze.server.plugin.vo.PluginDetailVO;
 import com.minicoze.server.plugin.vo.PluginVO;
 import com.minicoze.server.plugin.vo.ToolInvokeVO;
@@ -33,6 +35,39 @@ public interface PluginService {
      * 已删除或不存在的插件一律按「不存在」处理。
      */
     void deletePlugin(String pluginId);
+
+    /**
+     * 修改插件基础信息（名称 / 描述 / 图标）。
+     *
+     * code 不在可改范围内：它是工具全名的前缀，改了会让所有已绑定的 Agent
+     * 拼出一个执行侧不存在的工具名。
+     */
+    PluginDetailVO updatePlugin(String pluginId, UpdatePluginRequestDTO request);
+
+    /** 启用 / 停用插件。停用后不出现在列表里，也不能再被调用 */
+    PluginDetailVO updatePluginStatus(String pluginId, String status);
+
+    // ==================== 工具管理 ====================
+
+    /**
+     * 修改工具。
+     *
+     * 可改 name / description / parameters / outputSchema / httpConfig；
+     * code 与 type 不可改，理由见 DTO 注释。
+     */
+    PluginDetailVO updateTool(String pluginId, String toolId, UpdatePluginToolRequestDTO request);
+
+    /** 启用 / 停用工具。停用后模型看不到它，解析也查不到 */
+    PluginDetailVO updateToolStatus(String pluginId, String toolId, String status);
+
+    /**
+     * 软删除工具。
+     *
+     * 内置工具不可删：它们是平台已承诺的能力，删掉等于砍功能。
+     * 自建工具删除后，引用它的评测数据集与工作流节点会在下次执行时报
+     * 「未知工具」，属于用户自己删的后果，不在这里拦截。
+     */
+    void deleteTool(String pluginId, String toolId);
 
     // ==================== 工具执行 ====================
     Map<String, Object> testTool(String pluginId, String toolId, TestToolRequestDTO request);

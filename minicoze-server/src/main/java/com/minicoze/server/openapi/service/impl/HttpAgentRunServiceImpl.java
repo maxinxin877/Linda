@@ -67,6 +67,12 @@ public class HttpAgentRunServiceImpl implements AgentRunService {
 
     @Override
     public Flux<AgentSseFrame> stream(Long userId, String agentId, RunRequestDTO request) {
+        return stream(userId, agentId, request, null);
+    }
+
+    @Override
+    public Flux<AgentSseFrame> stream(Long userId, String agentId, RunRequestDTO request,
+                                      Long publishedVersionId) {
         // 上游 traceId：每次新生成，绝不复用对外那个
         String upstreamTraceId = TraceIdContext.newTraceId();
         AtomicBoolean sawDone = new AtomicBoolean(false);
@@ -79,7 +85,7 @@ public class HttpAgentRunServiceImpl implements AgentRunService {
                 .header("X-Service-Token", serviceToken)
                 .header("X-User-Id", String.valueOf(userId))
                 .header("X-Trace-Id", upstreamTraceId)
-                .bodyValue(buildBody(agentId, request))
+                .bodyValue(buildBody(agentId, request, publishedVersionId))
                 .retrieve()
                 // Spring 自带 SSE 解码，能把 "event:start" 和 "data:{...}" 拆好
                 //必须指定泛型<String>:裸ServerSentEvent.class 会把data反序列为linkedhashmap
@@ -124,9 +130,10 @@ public class HttpAgentRunServiceImpl implements AgentRunService {
     /**
      * 组装请求体：只有 agentId + messages，E 不接收 isPreview / stream
      */
-    private String buildBody(String agentId, RunRequestDTO request) {
+    private String buildBody(String agentId, RunRequestDTO request, Long publishedVersionId) {
         ObjectNode body = objectMapper.createObjectNode();
         body.put("agentId", Long.parseLong(agentId));
+        if (publishedVersionId != null) body.put("publishedVersionId", publishedVersionId);
         ArrayNode messages = body.putArray("messages");
         for (MessageDTO m : request.messages()) {
             messages.addObject().put("role", m.role()).put("content", m.content());

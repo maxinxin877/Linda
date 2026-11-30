@@ -352,19 +352,27 @@ class WorkflowClient(_BaseToolClient):
     """工作流运行客户端（核心 C）。
 
     接口：``POST /api/workflows/run``，
-    body ``{workflowId, toolCallId, messageId, inputParams}``。
+    body ``{workflowId, toolCallId, messageId, inputParams, agentId}``。
 
-    🔴 **不传 ``agentId``**：核心 C 的 ``workflow_run`` 表**没有 ``agent_id`` 列**
-    （V1.2 DDL 实查确认），传过去只会被 Jackson 静默丢弃，属于无效字段。
-    「哪个 Agent 跑了这个工作流」由 ``trace_id`` 反查核心 E 的 ``agent_trace``
-    得到，不走这条链路。少一个字段就少一处"以为生效其实没生效"的误解。
+    agentId 必须发，而且它**不是审计字段** —— 核心 C 用它选执行版本：
+    有值跑最新发布快照（``workflow_version``），空值跑草稿。
+
+    早先这里刻意不发，理由是「``workflow_run`` 表没有 ``agent_id`` 列，
+    传了会被 Jackson 静默丢弃」。那个理由只对了一半：表确实没这列，
+    但字段本身是给执行引擎用的（``WorkflowServiceImpl.resolveGraphForRun``），
+    不落库。漏发它的真实后果是「发布对 Agent 完全无效」：
+    用户改了草稿没发布，线上 Agent 立刻跟着变，且没有任何版本可回溯。
+
+    「哪个 Agent 跑的」这件事仍然由 ``trace_id`` 反查核心 E 的 ``agent_trace``
+    得到；agentId 在这里只承担选择版本这一个职责。
     """
 
     client_name = "workflow"
 
     async def run(self, *, workflow_id: int, tool_call_id: str,
-                  input_params: Dict[str, Any],
-                  message_id: Optional[int] = None) -> Dict[str, Any]:
+                  input_params: Dict[str, Any], version_no: Optional[int] = None,
+                  message_id: Optional[int] = None,
+                  agent_id: Optional[int] = None) -> Dict[str, Any]:
         """运行一个工作流。
 
         Args:
@@ -373,6 +381,8 @@ class WorkflowClient(_BaseToolClient):
             tool_call_id: 配对 tool_call/tool_result 的调用 ID
             input_params: 工作流输入参数
             message_id:   关联的 user 消息 ID（本轮提问，可选，用于历史回放定位）
+            agent_id:     调用方 Agent id（可选）。有值才走发布快照，
+                           空值核心 C 会跑草稿并打一条降级 warn
 
         Returns:
             ``data`` 内容，形状 ``{runId, success, result}``。
@@ -389,11 +399,18 @@ class WorkflowClient(_BaseToolClient):
             "toolCallId": tool_call_id,
             "inputParams": input_params or {},
         }
+        if version_no is not None:
+            payload["versionNo"] = int(version_no)
         # messageId 可空：文档标注为「否」，仅用于历史回放定位
         if message_id:
             payload["messageId"] = int(message_id)
+        # 🔴 agentId 用字符串承载：核心 C 的 RunWorkflowRequestDTO.agentId 是 String，
+        #    只会判空（isBlank）不做数值解析。发 int 也能过 Jackson，但与 DTO 声明不符，
+        #    一旦对面改成严格类型就是一处静默失效。
+        if agent_id:
+            payload["agentId"] = str(agent_id)
 
-        logger.info("[workflow] 运行工作流 workflowId=%s toolCallId=%s argKeys=%s",
-                    workflow_id, tool_call_id, list((input_params or {}).keys()))
+        logger.info("[workflow] 运行工作流 workflowId=%s toolCallId=%s agentId=%s argKeys=%s",
+                    workflow_id, tool_call_id, agent_id, list((input_params or {}).keys()))
 
         return await self._post(url, payload, what="工作流运行")

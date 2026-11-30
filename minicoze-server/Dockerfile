@@ -5,7 +5,7 @@ WORKDIR /build
 # 宿主无 Maven 也能构建：使用工程自带的 mvnw（Linux 下 ./mvnw）
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
-RUN chmod +x mvnw && ./mvnw -B -q -DskipTests dependency:go-offline
+RUN chmod +x mvnw && ./mvnw -B -q -DskipTests org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline
 
 COPY src/ src/
 RUN ./mvnw -B -q -DskipTests package

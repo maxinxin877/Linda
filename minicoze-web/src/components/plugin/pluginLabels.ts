@@ -1,10 +1,18 @@
 // minicoze-web/src/components/plugin/pluginLabels.ts
-import type { JsonSchema, PluginStatus, PluginType } from '../../types/plugin';
+import type { JsonSchema, PluginStatus, PluginType, ToolType } from '../../types/plugin';
 
 /** 列表卡片、详情页、新建弹窗共用一份，避免同一枚举在不同页面显示成不同中文 */
 export const TYPE_LABEL: Record<PluginType, string> = {
   builtin: '内置',
-  http: 'HTTP'
+  http: 'HTTP',
+  // V1.6.10 之后用户自建的插件 type 是 custom；漏了这个键会让详情页渲染成「undefined插件」
+  custom: '自定义'
+};
+
+/** plugin_tool.type 的中文，和插件类型不是一回事：插件的 http 表示"这个容器装 HTTP 工具"，工具的 http 表示"按配置发请求" */
+export const TOOL_TYPE_LABEL: Record<ToolType, { text: string; color: string }> = {
+  builtin: { text: '内置实现', color: 'blue' },
+  http: { text: 'HTTP', color: 'green' }
 };
 
 export const STATUS_LABEL: Record<PluginStatus, { text: string; color: string }> = {

@@ -264,10 +264,12 @@ function WorkflowEditor({ workflow, onBack, onSave, onRun, onDelete }: WorkflowE
   );
   const [selectedNode, setSelectedNode] = useState<WorkflowNodeType | null>(null);
   const [edges, setEdges, onEdgesChange] = useEdgesState<WorkflowEdge>(workflow.definition.edges);
-  const workflowDescription = workflow.description;
+  // 描述上限 500：历史数据超长的部分在打开时即截断，保存不会写回超限内容
+  const workflowDescription = (workflow.description ?? '').slice(0, 500);
   /*
    * 发布成功后后端会把工作流置为 active；这里同步本地状态，
    * 否则用户发布后再保存草稿会把 status 写回 draft，Agent 就看不到新版本了。
+   * 注意不能用 workflow.status 直接派生：它只在组件重挂载时更新。
    */
   const [workflowStatus, setWorkflowStatus] = useState(workflow.status ?? 'draft');
   const [savedSnapshot, setSavedSnapshot] = useState(() =>

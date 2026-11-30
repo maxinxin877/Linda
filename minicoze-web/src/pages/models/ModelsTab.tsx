@@ -55,7 +55,8 @@ const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
   { value: 'chat', label: MODEL_TYPE_LABEL.chat },
   { value: 'embedding', label: MODEL_TYPE_LABEL.embedding },
   { value: 'vision', label: MODEL_TYPE_LABEL.vision },
-  { value: 'video', label: MODEL_TYPE_LABEL.video }
+  { value: 'video', label: MODEL_TYPE_LABEL.video },
+  { value: 'rerank', label: MODEL_TYPE_LABEL.rerank }
 ];
 
 /**
@@ -175,7 +176,7 @@ export default function ModelsTab({ providers }: Props) {
   const remove = (record: ModelConfig) => {
     confirmDelete({
       title: '确认删除模型？',
-      content: `「${record.name}」删除后不可恢复；软删后名称仍被占用，不能复用。`,
+      content: `「${record.name}」删除后不可恢复；删除后该名称可以重新使用（被 Agent 引用时无法删除）。`,
       onOk: async () => {
         await modelApi.deleteModel(record.id);
         void load();
@@ -231,7 +232,7 @@ export default function ModelsTab({ providers }: Props) {
 
   /** 视频生成没有同步探活端点：按钮禁用并说明原因，而不是让用户点出一个"上游 404" */
   const probeButton = (record: ModelConfig) => {
-    const unsupported = record.modelType === 'video';
+    const unsupported = record.modelType === 'video' || record.modelType === 'rerank';
     const button = (
       <Button
         type="link"

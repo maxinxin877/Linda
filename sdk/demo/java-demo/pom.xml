@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.minicoze.demo</groupId>
+    <artifactId>minicoze-demo-java</artifactId>
+    <version>0.2.0</version>
+    <packaging>jar</packaging>
+    <name>minicoze-demo-java</name>
+    <description>MiniCoze Java SDK 示例工程（同步 + 流式 + 错误处理）</description>
+
+    <properties>
+        <maven.compiler.release>17</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <!--
+          仓库内使用：先到 sdk/java/minicoze-sdk-java 执行
+              mvn install -DskipTests
+          把 0.2.0-SNAPSHOT 装进本地仓库，这里才能解析到。
+        -->
+        <dependency>
+            <groupId>com.minicoze</groupId>
+            <artifactId>minicoze-sdk-java</artifactId>
+            <version>0.2.0-SNAPSHOT</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.1.0</version>
+                <configuration>
+                    <mainClass>demo.Main</mainClass>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

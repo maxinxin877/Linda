@@ -29,6 +29,7 @@ import com.minicoze.server.agent.entity.AgentPluginBindingEntity;
 import com.minicoze.server.agent.entity.AgentKbBindingEntity;
 import com.minicoze.server.agent.entity.AgentWorkflowBindingEntity;
 import com.minicoze.server.agent.mapper.AgentConfigSnapshotMapper;
+import com.minicoze.server.agent.mapper.AgentVersionBindingSnapshotMapper;
 import com.minicoze.server.agent.mapper.AgentKbBindingMapper;
 import com.minicoze.server.agent.mapper.AgentMapper;
 import com.minicoze.server.agent.mapper.AgentPluginBindingMapper;
@@ -55,6 +56,7 @@ class AgentVisionConfigTest {
     private AgentMapper agentMapper;
     private AgentVersionMapper versionMapper;
     private AgentConfigSnapshotMapper snapshotMapper;
+    private AgentVersionBindingSnapshotMapper bindingSnapshotMapper;
     private ModelConfigService modelConfigService;
     private AgentPluginBindingMapper pluginBindingMapper;
     private AgentKbBindingMapper kbBindingMapper;
@@ -67,6 +69,7 @@ class AgentVisionConfigTest {
         agentMapper = mock(AgentMapper.class);
         versionMapper = mock(AgentVersionMapper.class);
         snapshotMapper = mock(AgentConfigSnapshotMapper.class);
+        bindingSnapshotMapper = mock(AgentVersionBindingSnapshotMapper.class);
         modelConfigService = mock(ModelConfigService.class);
         pluginBindingMapper = mock(AgentPluginBindingMapper.class);
         kbBindingMapper = mock(AgentKbBindingMapper.class);
@@ -74,8 +77,10 @@ class AgentVisionConfigTest {
         ObjectProvider<AgentConversationCleaner> cleanerProvider = mock(ObjectProvider.class);
         service = new AgentServiceImpl(agentMapper, versionMapper,
                 pluginBindingMapper, kbBindingMapper, workflowBindingMapper, Runnable::run, modelConfigService,
-                snapshotMapper, mock(KnowledgeBaseMapper.class), mock(PluginMapper.class),
-                mock(WorkflowMapper.class), cleanerProvider);
+                snapshotMapper, bindingSnapshotMapper, mock(KnowledgeBaseMapper.class),
+                mock(PluginMapper.class), mock(WorkflowMapper.class),
+                mock(com.minicoze.server.workflow.mapper.WorkflowVersionMapper.class),
+                cleanerProvider);
     }
 
     @Test
@@ -166,6 +171,15 @@ class AgentVisionConfigTest {
         AgentEntity agent = agent(1L);
         agent.setPublishedVersionId(DRAFT_ID);
         AgentVersionEntity published = version(DRAFT_ID);
+        // 非预览链路只接受已发布版本（核心 A 二期新增的校验），
+        // 这里桩的是「已发布版本」，类型必须跟着改，否则报「指定版本不是已发布版本」
+        published.setVersionType("PUBLISHED");
+        // 非预览链路要求该版本有完整绑定快照（V2.0.3 起），否则直接报错
+        var completeSnapshot = new com.minicoze.server.agent.entity.AgentConfigSnapshotEntity();
+        completeSnapshot.setBindingSnapshotComplete(true);
+        when(snapshotMapper.selectByAgentVersionId(DRAFT_ID)).thenReturn(completeSnapshot);
+        when(bindingSnapshotMapper.selectByVersion(AGENT_ID, DRAFT_ID))
+                .thenReturn(List.of());
         published.setVisionConfigId(VISION_MODEL_ID);
         when(agentMapper.selectActiveById(AGENT_ID)).thenReturn(agent);
         when(versionMapper.selectByVersionId(eq(AGENT_ID), eq(DRAFT_ID))).thenReturn(published);

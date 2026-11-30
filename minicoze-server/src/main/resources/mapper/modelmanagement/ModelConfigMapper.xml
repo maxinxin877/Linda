@@ -98,13 +98,19 @@
           AND deleted_at IS NULL
     </select>
 
-    <!-- 重名检查：故意不带 deleted_at，uk_model_config_name 对软删记录同样生效 -->
+    <!--
+      重名检查：只跟未删除的行比。
+      口径必须与 V2.9.3 的部分唯一索引 uk_model_config_name_active 一致（都带 WHERE deleted_at IS NULL）。
+      这里若漏了 deleted_at IS NULL，应用层会先抛 44006，而列表页过滤软删行、看不到那条记录，
+      用户看到「名称已存在」却无从自查 —— 这正是 V2.9.3 修掉的那个坑。
+    -->
     <select id="countNameConflict" resultType="java.lang.Long">
         SELECT COUNT(1)
         FROM model_config
         WHERE created_by = #{createdBy}
           AND name = #{name}
           AND id != #{excludeId}
+          AND deleted_at IS NULL
     </select>
 
     <!-- 按快照反查：供核心 A 处理历史 agent_version（M2 未定前）。可能多条，取最早创建的一条 -->

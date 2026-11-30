@@ -24,7 +24,7 @@ public record ModelCredentialsVO(
         @Schema(description = "实际调用模型标识，直接用作上游请求体的 model 字段", example = "deepseek-chat")
         String modelName,
 
-        @Schema(description = "模型类型：chat / embedding / vision / video，供调用方防绕过校验；"
+        @Schema(description = "模型类型：chat / embedding / vision / video / rerank，供调用方防绕过校验；"
                 + "历史数据可能为 null，按「未知」处理", example = "chat")
         String modelType,
 

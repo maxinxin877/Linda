@@ -35,6 +35,7 @@ import RetrievalConfigPanel, {
 import { KB_TEMPLATES } from '@/components/knowledge/KbTemplates';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 
 const { Title, Text } = Typography;
 
@@ -96,6 +97,7 @@ function formatDateTime(iso?: string | null): string {
 }
 
 function KnowledgePage() {
+  const navigate = useNavigate();
   // 主题令牌：规范 7.3「颜色通过 ConfigProvider 主题配置控制，业务代码不写死颜色值」
   const { token } = theme.useToken();
 
@@ -121,7 +123,7 @@ function KnowledgePage() {
   const listRequestRef = useRef(0);
 
   // 筛选与排序（服务端过滤/排序，见 spec §2）
-  // ⚠️ 不能在前端过滤 status：后端先分页，前端筛的只是页内结果，跨页匹配项会丢。
+  // 不能在前端过滤 status：后端先分页，前端筛的只是页内结果，跨页匹配项会丢。
   const [statusFilter, setStatusFilter] = useState<KnowledgeStatusFilter | ''>('');
   const [sortKey, setSortKey] = useState<KnowledgeSort>('created_at');
 
@@ -139,6 +141,7 @@ function KnowledgePage() {
     scoreThreshold: null,
     hybridAlpha: null,
     maxHitsPerDocument: null,
+    expandNeighbors: 0,
   });
   // ---------- 场景模板与高级配置（仅新建时） ----------
   /** 选中的模板 key；undefined = 未选模板 */
@@ -172,7 +175,8 @@ function KnowledgePage() {
       tpl.topK !== retrievalDraft.topK ||
       tpl.scoreThreshold !== retrievalDraft.scoreThreshold ||
       tpl.hybridAlpha !== retrievalDraft.hybridAlpha ||
-      tpl.maxHitsPerDocument !== retrievalDraft.maxHitsPerDocument
+      tpl.maxHitsPerDocument !== retrievalDraft.maxHitsPerDocument ||
+      tpl.expandNeighbors !== (retrievalDraft.expandNeighbors ?? 0)
     );
   }, [
     templateKey,
@@ -420,7 +424,12 @@ function KnowledgePage() {
       iconValue: '📘',
     });
     // 检索参数：null = 继承全局默认
-    setRetrievalDraft({ topK: null, scoreThreshold: null, hybridAlpha: null, maxHitsPerDocument: null });
+    setRetrievalDraft({ 
+      topK: null, 
+      scoreThreshold: null, 
+      hybridAlpha: null, 
+      maxHitsPerDocument: null,  
+      expandNeighbors: 0, });
     // 模板与高级配置：每次开弹窗都回到「没选模板 + 默认档」
     setTemplateKey(undefined);
     setChunkConfigDraft(CHUNK_CONFIG_DEFAULTS);
@@ -432,7 +441,7 @@ function KnowledgePage() {
   /**
    * 选模板：一次性填切分/解析/检索三组值。
    *
-   * ⚠️ 模板只是**预填**：用户改过的值会在重新点模板时被覆盖（这是预期的
+   *  模板只是**预填**：用户改过的值会在重新点模板时被覆盖（这是预期的
    * 「重新套用模板」语义），所以模板选择器在用户改过配置后显示「已自定义」。
    */
   const applyTemplate = (key: string) => {
@@ -446,6 +455,7 @@ function KnowledgePage() {
       scoreThreshold: tpl.scoreThreshold,
       hybridAlpha: tpl.hybridAlpha,
       maxHitsPerDocument: tpl.maxHitsPerDocument,
+      expandNeighbors: tpl.expandNeighbors,
     });
     setAdvancedOpen(true);
   };
@@ -454,13 +464,14 @@ function KnowledgePage() {
     setEditing(item);
     setModalOpen(true);
     // 编辑态：库级参数为空 = 继承全局；有值 = 库级自定义
-    // ⚠️ 用**库级值**而不是生效值填草稿：继承就是继承，不能因为开了一次弹窗
+    // 用**库级值**而不是生效值填草稿：继承就是继承，不能因为开了一次弹窗
     // 就把「继承全局」变成「写死一个具体值」。
     setRetrievalDraft({
       topK: item.defaultTopK ?? null,
       scoreThreshold: item.defaultScoreThreshold ?? null,
       hybridAlpha: item.hybridAlpha ?? null,
       maxHitsPerDocument: item.maxHitsPerDocument ?? null,
+      expandNeighbors: item.expandNeighbors ?? 0,
     });
     form.setFieldsValue({
       name: item.name,
@@ -502,6 +513,7 @@ function KnowledgePage() {
           scoreThreshold: retrievalDraft.scoreThreshold,
           hybridAlpha: retrievalDraft.hybridAlpha,
           maxHitsPerDocument: retrievalDraft.maxHitsPerDocument,
+          expandNeighbors: retrievalDraft.expandNeighbors ?? 0,
         });
         message.success('保存成功');
         closeModal();
@@ -528,6 +540,7 @@ function KnowledgePage() {
         ...(retrievalDraft.maxHitsPerDocument !== null
           ? { maxHitsPerDocument: retrievalDraft.maxHitsPerDocument }
           : {}),
+          expandNeighbors: retrievalDraft.expandNeighbors ?? 0,
         // 切分配置：'inherit' 是前端专属档位，不能发给后端；
         // default / markdown 档只发 strategy（多带参数后端直接 40000）
         ...(() => {
@@ -563,7 +576,7 @@ function KnowledgePage() {
    * 停用只改 status，库内文档/切片/向量保留；运行时检索要求 kb.status=ACTIVE，
    * 停用后该库不再被召回，重新启用即恢复。
    *
-   * ⚠️ 停用后 GET /knowledge-bases/{id} 返回 44001（库“不可读”），
+   * 停用后 GET /knowledge-bases/{id} 返回 44001（库“不可读”），
    * 所以停用后不能直接跳详情页，要提示用户去列表里重新启用。
    */
   const handleToggleStatus = async (item: KnowledgeBaseItem) => {
@@ -631,7 +644,7 @@ function KnowledgePage() {
               setStatusFilter(value);
             }}
             style={{ width: 120 }}
-            // ⚠️ 必须用 options prop，不能用 <Select.Option>：
+            // 必须用 options prop，不能用 <Select.Option>：
             // antd 5.21.6 + rc-select 14.15.2 下 Option 的 label 会被当原始值处理。
             options={[
               { value: '', label: '全部状态' },
@@ -666,8 +679,8 @@ function KnowledgePage() {
             style={{ width: 240 }}
           />
           <Button
+            style={{height:'32px'}}
             type="primary"
-            size="large"
             icon={<PlusOutlined />}
             aria-label="新建知识库"
             onClick={openCreateModal}
@@ -707,7 +720,19 @@ function KnowledgePage() {
                     data-kb-id={item.kbId}
                     style={{ height: '100%' }}
                   >
-                    <HoverCard bodyStyle={{ padding: 0, justifyContent: 'flex-start' }}>
+                    <HoverCard 
+                      bodyStyle={{ padding: 0, justifyContent: 'flex-start' }}
+                      style={{ cursor: 'pointer' }}
+                        onClick={(event) => {
+                          // 点击操作菜单时，不跳转详情页
+                          if ((event.target as HTMLElement).closest('button, a, [role="menu"], .ant-dropdown')) 
+                          {
+                            return;
+                          }
+
+                          navigate(`/app/knowledge/${item.kbId}`);
+                        }}                            
+                    >
                       <div
                         style={{
                           display: 'flex',
@@ -728,22 +753,20 @@ function KnowledgePage() {
                           />
                           <div style={{ flex: 1, minWidth: 0 }}>
                             {/* 名称用真实 <Link>：它与操作菜单是两个独立的交互入口。 */}
-                            <Link
-                              to={`/app/knowledge/${item.kbId}`}
-                              style={{ fontSize: 16, fontWeight: 500, color: token.colorText }}
+                           <span
                               title={item.name}
+                              style={{
+                                display: 'block',
+                                fontSize: 16,
+                                fontWeight: 500,
+                                color: token.colorText,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
                             >
-                              <span
-                                style={{
-                                  display: 'block',
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {item.name}
-                              </span>
-                            </Link>
+                              {item.name}
+                          </span>
                           </div>
                           <span>
                             <Dropdown
@@ -774,11 +797,12 @@ function KnowledgePage() {
                                 },
                               }}
                             >
-                              <Button
+                             <Button
                                 type="text"
                                 size="small"
                                 icon={<MoreOutlined />}
                                 aria-label="更多操作"
+                                onClick={(event) => event.stopPropagation()}
                               />
                             </Dropdown>
                           </span>
@@ -1034,7 +1058,7 @@ function KnowledgePage() {
                 placeholder="请选择向量模型"
                 loading={modelsLoading}
                 notFoundContent="暂无可用向量模型"
-                // ⚠️ 必须用 options prop，不能用 <Select.Option>：
+                // 必须用 options prop，不能用 <Select.Option>：
                 // antd 5.21.6 + rc-select 14.15.2 下，Option 的 label 会被当原始值处理，
                 // 选中后框里显示的是雪花 ID（2118736767792418818）而不是模型名。
                 options={embeddingModels.map((m) => ({
@@ -1189,6 +1213,7 @@ function KnowledgePage() {
             }}
             inheritText={`继承全局默认（召回 ${GLOBAL_DEFAULT_TOP_K} 条 / 阈值 ${GLOBAL_DEFAULT_MIN_SCORE}）`}
             showMaxHits
+            showExpandNeighbors
           />
           <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
             优先级：请求参数 &gt; Agent 绑定时的设置 &gt; 本库配置 &gt; 全局默认

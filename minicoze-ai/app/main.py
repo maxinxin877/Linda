@@ -29,6 +29,9 @@ from app.routes.chat_routes import router as chat_router
 # 2. 导入组长写的总系统路由（里面包含了健康检查，以及可能已经挂载好的 /ai 前缀）
 from app.system.router import router as system_router
 
+# PDF 表格识别子服务（Java 的 Standard 解析策略调用）
+from app.parsing.router import router as parsing_router
+
 logger = logging.getLogger("minicoze-ai")
 
 
@@ -80,3 +83,5 @@ install(app)
 app.include_router(system_router)
 app.include_router(agent_router.router)
 app.include_router(chat_router, prefix="/ai")
+# PDF 表格识别（/internal/parse/pdf-tables）：Java 的 Standard 策略按需调用，浏览器不直接访问
+app.include_router(parsing_router)

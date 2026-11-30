@@ -5,8 +5,15 @@ MiniCoze 开放平台 Python SDK：同步调用 + 流式调用，内置指数退
 ## 安装
 
 ```bash
+# 可编辑安装：把 SDK 装进当前环境，任意目录都能 import
+pip install -e .
+
+# 只装依赖、不装 SDK（旧写法，不推荐）
 pip install -r requirements.txt
 ```
+
+> `pip install -e .` 依赖同目录的 `pyproject.toml`。没有它时 pip 会报
+> "does not appear to be a Python project"，只能 `cd` 进来靠当前目录隐式 import。
 
 ## 快速上手
 

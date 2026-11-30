@@ -383,7 +383,7 @@ const AppFirstPage = () => {
         }
 
         .lingda-primary-btn {
-          height: 50px;
+          height: 40px;
           padding: 0 30px;
           border-radius: 26px;
           border: none;
@@ -706,7 +706,7 @@ const AppFirstPage = () => {
 
       <Header className="lingda-header" style={{ padding: '0 40px' }}>
         <Link to="/">
-          <LingDaLogo style={{ height: 60, display: 'block' }} />
+          <LingDaLogo style={{ height: 40, display: 'block' }} />
         </Link>
 
         <nav className="lingda-nav">

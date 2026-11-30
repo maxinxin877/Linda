@@ -52,6 +52,7 @@ public class ModelProbeServiceImpl implements ModelProbeService {
 
     private static final String TYPE_EMBEDDING = "embedding";
     private static final String TYPE_VIDEO = "video";
+    private static final String TYPE_RERANK = "rerank";
     /** 服务商协议：anthropic = Anthropic Messages，其余一律按 OpenAI 兼容处理 */
     private static final String PROTOCOL_ANTHROPIC = "anthropic";
     /** Anthropic 要求显式版本头，2023-06-01 是当前稳定版本 */
@@ -130,6 +131,14 @@ public class ModelProbeServiceImpl implements ModelProbeService {
         if (TYPE_VIDEO.equals(config.getModelType())) {
             return build(config, provider, false, REASON_UNSUPPORTED,
                     "视频生成走异步任务接口，暂不支持一键探活", 0L, null);
+        }
+
+        // 重排模型走 {baseUrl}/rerank（Jina / Cohere / 硅基流动等 OpenAI 兼容约定），
+        // 各厂商请求字段不一致（top_n / top_k），没有统一的同步探活口径。
+        // 先给「不支持」结论，避免把 rerank 模型 ID 打到 /chat/completions 上白烧一次配额。
+        if (TYPE_RERANK.equals(config.getModelType())) {
+            return build(config, provider, false, REASON_UNSUPPORTED,
+                    "重排模型入口为 /rerank，各厂商字段不一致，暂不支持一键探活", 0L, null);
         }
 
         // Anthropic 协议没有 embeddings 接口（向量化得走 Voyage 之类），

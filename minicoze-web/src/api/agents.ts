@@ -9,6 +9,7 @@ export interface AgentItem {
   revision: string;
   currentDraftId?: string | null;
   publishedVersionId?: string | null;
+  hasUnpublishedChanges?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -80,8 +81,13 @@ export const getPlugins = () => http.get<{ list: PluginOption[] }>('/plugins', {
 export const getWorkflows = () => http.get<{ list: WorkflowOption[] }>('/workflows');
 export const getKnowledgeBases = () => http.get<{ list: KnowledgeBaseOption[] }>('/knowledge-bases', { params: { page: 1, pageSize: 100 } });
 
-export const savePluginBindings = (id: string, items: Array<{ pluginId: string; enabled: boolean; sortOrder: number }>) => http.put<void>(`/agents/${id}/plugins`, { items });
-export const saveWorkflowBindings = (id: string, items: Array<{ workflowId: string; enabled: boolean }>) => http.put<void>(`/agents/${id}/workflows`, { items });
+export interface AgentRevisionResponse {
+  revision: string;
+  changed: boolean;
+  hasUnpublishedChanges: boolean;
+}
+export const savePluginBindings = (id: string, items: Array<{ pluginId: string; enabled: boolean; sortOrder: number; configJson?: Record<string, unknown> | null }>) => http.put<AgentRevisionResponse>(`/agents/${id}/plugins`, { items });
+export const saveWorkflowBindings = (id: string, items: Array<{ workflowId: string; enabled: boolean; configJson?: Record<string, unknown> | null }>) => http.put<AgentRevisionResponse>(`/agents/${id}/workflows`, { items });
 
 // ---------- 知识库绑定（带召回调参）----------
 
@@ -115,7 +121,7 @@ export const getKnowledgeBindings = (id: string) =>
 
 /** 全量保存：传空数组即清空全部绑定 */
 export const saveKnowledgeBindings = (id: string, items: KnowledgeBindingItem[]) =>
-  http.put<void>(`/agents/${id}/knowledge-bases`, { items });
+  http.put<AgentRevisionResponse>(`/agents/${id}/knowledge-bases`, { items });
 
 export const deleteKnowledgeBinding = (id: string, kbId: string) =>
   http.delete<void>(`/agents/${id}/knowledge-bases/${kbId}`);
@@ -136,7 +142,7 @@ export interface ModelConfigPage {
 export const getModelConfigs = () =>
   http.get<ModelConfigPage>('/models', { params: { page: 1, pageSize: 100, onlyAvailable: true } });
 export const publishAgent = (id: string, revision: string) =>
-  http.post<{ agentId: string; versionId: string; versionNo: number; status: string }>(
+  http.post<{ agentId: string; versionId: string; versionNo: number; status: string; revision: string }>(
     `/agents/${id}/publish`,
     { revision }
   );

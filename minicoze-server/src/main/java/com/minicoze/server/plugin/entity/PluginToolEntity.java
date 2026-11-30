@@ -1,5 +1,6 @@
 package com.minicoze.server.plugin.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -22,8 +23,33 @@ public class PluginToolEntity {
     @TableField(typeHandler = JsonNodeTypeHandler.class)
     private JsonNode parameters;
 
-    @TableField(typeHandler = JsonNodeTypeHandler.class)
+    /**
+     * 输出参数。
+     *
+     * updateStrategy = ALWAYS 是为了让编辑接口能清空这一列：默认 NOT_NULL 策略
+     * 会跳过 null 字段，用户删掉输出声明后旧 schema 会一直留在库里，
+     * 表现为"保存成功了但没变"。
+     */
+    @TableField(typeHandler = JsonNodeTypeHandler.class, updateStrategy = FieldStrategy.ALWAYS)
     private JsonNode outputSchema;
+
+    /**
+     * 工具类型：builtin / http。
+     *
+     * 不能用 httpConfig 是否为空来判断类型：内置工具的配置恒为 null，
+     * 而"HTTP 工具还没填配置"也是 null，两者会被混成同一状态。
+     */
+    private String type;
+
+    /**
+     * HTTP 工具的请求配置，仅 type=http 时有值。
+     *
+     * 落库前 headers 里的 value 已加密（见 PluginServiceImpl.encryptHttpConfig），
+     * 明文只允许出现在发往 Python 执行器的那一次请求里。直接把本字段下发给
+     * 下游会把密文当 API Key 用，必须走 decrypt 那一层。
+     */
+    @TableField(typeHandler = JsonNodeTypeHandler.class)
+    private JsonNode httpConfig;
 
     private String status;
     private LocalDateTime createdAt;
@@ -51,6 +77,12 @@ public class PluginToolEntity {
 
     public JsonNode getOutputSchema() { return outputSchema; }
     public void setOutputSchema(JsonNode outputSchema) { this.outputSchema = outputSchema; }
+
+    public String getType() { return type; }
+    public void setType(String type) { this.type = type; }
+
+    public JsonNode getHttpConfig() { return httpConfig; }
+    public void setHttpConfig(JsonNode httpConfig) { this.httpConfig = httpConfig; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }

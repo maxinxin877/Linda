@@ -748,6 +748,8 @@ html[data-theme='dark'] .chat-page {
    ======================================== */
 
 .chat-main {
+  /* 脉络导航按绝对定位挂在主区域左侧，不参与 flex 布局 */
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -756,6 +758,68 @@ html[data-theme='dark'] .chat-page {
   min-height: 0;
 
   background: var(--surface-page);
+}
+
+/* ========================================
+   对话脉络导航（左侧极窄横条列）
+   ======================================== */
+
+.chat-turn-nav {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  transform: translateY(-50%);
+}
+
+.chat-turn-nav__item {
+  width: 28px;
+  height: var(--chat-turn-nav-item-height, 4px);
+  min-height: var(--chat-turn-nav-item-height, 4px);
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: var(--line-strong);
+  opacity: 0.55;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    opacity 150ms ease;
+}
+
+.chat-turn-nav__item:hover {
+  background: var(--chat-primary);
+  opacity: 0.7;
+}
+
+.chat-turn-nav__item.is-active {
+  height: calc(var(--chat-turn-nav-item-height, 4px) + 2px);
+  min-height: calc(var(--chat-turn-nav-item-height, 4px) + 2px);
+  background: var(--chat-primary);
+  opacity: 1;
+}
+
+/* 窄屏收窄横条，右侧消息内边距同步回收，避免正文被挤 */
+@media (max-width: 1200px) {
+  .chat-turn-nav {
+    left: 4px;
+  }
+
+  .chat-turn-nav__item {
+    width: 20px;
+  }
+
+  .chat-messages {
+    padding-inline: 32px;
+  }
+}
+
+@media (max-width: 900px) {
+  .chat-turn-nav {
+    display: none;
+  }
 }
 
 /*
@@ -986,7 +1050,8 @@ html[data-theme='dark'] .chat-page {
   flex: 1;
   min-height: 0;
   margin-inline: auto;
-  padding: 28px 32px 20px;
+  /* 左侧多留 12px 给脉络导航（8 + 28），右侧同步补齐保持正文居中 */
+  padding: 28px 44px 20px;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
@@ -2153,15 +2218,30 @@ html[data-theme='dark'] .chat-composer__controls:focus-within {
 }
 
 .agent-picker__content strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
   color: var(--text-primary);
   font-size: 14px;
   font-weight: 600;
+  /* 连续数字/英文/无空格长串也必须换行，不能撑破卡片 */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .agent-picker__content span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
   color: #475569;
   font-size: 12px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .agent-picker__check {
@@ -2336,4 +2416,32 @@ html[data-chat-font='comfortable'] .chat-page {
   line-height: 1.5;
   color: var(--chat-text-secondary);
   white-space: nowrap;
+}
+
+/* 失败气泡下的动作入口（去模型管理充值/检查 Key）。
+   用原生 button 而不是 antd Button：这里跟在 Tag 后面，
+   Button 自带的外边距与行高会把 Tag 挤到单独一行。
+   只给「用户自己能解决」的错误码用（50202 欠费 / 50203 Key 错），
+   普通失败不出现 —— 跳过去也解决不了，反而像在甩锅。 */
+.chat-error-action {
+  margin-left: 8px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--chat-primary);
+  font-size: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.chat-error-action:hover {
+  color: var(--chat-primary-hover);
+}
+
+.chat-error-action:focus-visible {
+  outline: 2px solid var(--chat-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
 }

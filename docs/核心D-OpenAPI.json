@@ -2,7 +2,7 @@
   "openapi": "3.0.1",
   "info": {
     "title": "miniCoze 后端接口文档",
-    "description": "核心 D 开放平台接口：API Key 管理（列表/创建/详情/改名改配额/撤销/轮换）与 Agent 调用（/run 同步聚合、/stream 流式 SSE）。\n\n鉴权分两个域：/v1/agents/** 与 /v1/usage 使用 Authorization: Bearer sk-xxxxxxxx（明文只在创建或轮换时返回一次）；/v1/api-keys/** 与 /auth/** 使用网页登录态（httpOnly Cookie），供控制台管理密钥，不接受 API Key。\n\n错误码约定：所有响应都先判 body.code，0 为成功。HTTP 状态码分两个口径。对外开放面（/v1/agents/**、/v1/usage）用真实语义：参数错误 400 + 40000、鉴权失败 401 + 40100/40101、资源不存在 404 + 40400、限流 429 + 42900（附 Retry-After）、上游故障 502 + 50201、上游超时 504 + 50401。管理面（/v1/api-keys/**、/auth/**）沿用项目内部约定：4xxxx 业务码返回 HTTP 200，靠 body.code 区分，客户端必须以 body.code 判断成败。\n\n调用地址：推荐 POST /v1/agents/run 与 POST /v1/agents/stream，智能体由 API Key 的授权范围决定，地址不再拼接 agentId；带 agentId 的旧地址仍兼容。\\n\\n注意：ErrorCode 枚举里的 httpStatus 是「管理面默认值」，对外开放面的参数错误由 GlobalExceptionHandler.paramErrorStatus() 按域改判为 400，所以同一个 40000 在对外域是 HTTP 400、在管理面是 HTTP 200。",
+    "description": "核心 D 开放平台接口：API Key 管理（列表/创建/详情/改名改配额/撤销/轮换）与 Agent 调用（/run 同步聚合、/stream 流式 SSE）。\n\n鉴权分两个域：/v1/agents/** 与 /v1/usage 使用 Authorization: Bearer sk-xxxxxxxx（明文只在创建或轮换时返回一次）；/v1/api-keys/** 与 /auth/** 使用网页登录态（httpOnly Cookie），供控制台管理密钥，不接受 API Key。\n\n错误码约定：所有响应都先判 body.code，0 为成功。HTTP 状态码分两个口径。对外开放面（/v1/agents/**、/v1/usage）用真实语义：参数错误 400 + 40000、鉴权失败 401 + 40100/40101、资源不存在 404 + 40400、限流 429 + 42900（附 Retry-After）、上游故障 502 + 50201、上游超时 504 + 50401。管理面（/v1/api-keys/**、/auth/**）沿用项目内部约定：4xxxx 业务码返回 HTTP 200，靠 body.code 区分，客户端必须以 body.code 判断成败。\n\n调用地址：推荐 POST /v1/agents/run 与 POST /v1/agents/stream，智能体由 API Key 的授权范围决定，地址不再拼接 agentId；带 agentId 的旧地址仍兼容。\\n\\n注意：ErrorCode 枚举里的 httpStatus 是「管理面默认值」，对外开放面的参数错误由 GlobalExceptionHandler.paramErrorStatus() 按域改判为 400，所以同一个 40000 在对外域是 HTTP 400、在管理面是 HTTP 200。\n\n测评管理（/v1/eval/**）走 JWT 域（Cookie），不是 API Key 域：它是控制台功能，不是对外调用行为。参数校验失败返回 HTTP 200 + code 40000，与 /v1/agents/** 的 HTTP 400 口径不同。",
     "contact": {
       "name": "minicoze"
     },
@@ -874,6 +874,1240 @@
           }
         ]
       }
+    },
+    "/v1/eval/datasets": {
+      "post": {
+        "tags": [
+          "评测集"
+        ],
+        "summary": "创建评测集",
+        "operationId": "createEvalDataset",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "创建成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EvalDatasetVO"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "评测集"
+        ],
+        "summary": "评测集列表",
+        "operationId": "listEvalDatasets",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按名称模糊"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前用户的评测集",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "list": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/EvalDatasetVO"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "总条数"
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "当前页，从 1 起"
+                        },
+                        "pageSize": {
+                          "type": "integer"
+                        },
+                        "hasMore": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      }
+    },
+    "/v1/eval/datasets/{datasetId}": {
+      "get": {
+        "tags": [
+          "评测集"
+        ],
+        "summary": "评测集详情",
+        "operationId": "getEvalDataset",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "datasetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "itemPage",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            },
+            "description": "条目页码；条目超过 200 条时靠它翻页"
+          },
+          {
+            "name": "itemPageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "含条目",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EvalDatasetDetailVO"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "评测集"
+        ],
+        "summary": "改评测集",
+        "description": "PATCH 语义：不传的字段保持原值，description 传空串表示清空",
+        "operationId": "updateEvalDataset",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "datasetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "改成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "评测集"
+        ],
+        "summary": "删除评测集",
+        "description": "级联软删条目；已完成的实验不受影响（实验存的是快照）",
+        "operationId": "deleteEvalDataset",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "datasetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      }
+    },
+    "/v1/eval/datasets/{datasetId}/items": {
+      "post": {
+        "tags": [
+          "评测集"
+        ],
+        "summary": "批量新增条目",
+        "description": "单次最多 50 条，超出返回 40000",
+        "operationId": "addEvalDatasetItems",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "datasetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "items"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "input"
+                      ],
+                      "properties": {
+                        "input": {
+                          "type": "string",
+                          "maxLength": 32000
+                        },
+                        "expectedOutput": {
+                          "type": "string",
+                          "maxLength": 32000
+                        },
+                        "remark": {
+                          "type": "string",
+                          "maxLength": 500
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "新建的条目",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EvalDatasetItemVO"
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      }
+    },
+    "/v1/eval/datasets/{datasetId}/items/{itemId}": {
+      "delete": {
+        "tags": [
+          "评测集"
+        ],
+        "summary": "删除条目",
+        "operationId": "deleteEvalDatasetItem",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "datasetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "itemId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      }
+    },
+    "/v1/eval/evaluators": {
+      "post": {
+        "tags": [
+          "评估器"
+        ],
+        "summary": "创建评估器",
+        "operationId": "createEvalEvaluator",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "type",
+                  "config"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "model",
+                      "code"
+                    ]
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "config": {
+                    "type": "object",
+                    "description": "model: {modelId, prompt(须含 {{actualOutput}}), scoreRange}；code: {language=\"python\", code(须含 def evaluate), scoreRange}"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "创建成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EvalEvaluatorVO"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "评估器"
+        ],
+        "summary": "评估器列表",
+        "description": "不返回 config（提示词与代码正文长）",
+        "operationId": "listEvalEvaluators",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "model",
+                "code"
+              ]
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前用户的评估器",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "list": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/EvalEvaluatorVO"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "总条数"
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "当前页，从 1 起"
+                        },
+                        "pageSize": {
+                          "type": "integer"
+                        },
+                        "hasMore": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      }
+    },
+    "/v1/eval/evaluators/{evaluatorId}": {
+      "get": {
+        "tags": [
+          "评估器"
+        ],
+        "summary": "评估器详情",
+        "description": "含 config 全文，供编辑表单回填",
+        "operationId": "getEvalEvaluator",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "evaluatorId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "评估器详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EvalEvaluatorDetailVO"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "评估器"
+        ],
+        "summary": "改评估器",
+        "description": "PATCH 语义；改 type 时必须同时提供 config（两种结构不兼容）",
+        "operationId": "updateEvalEvaluator",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "evaluatorId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "model",
+                      "code"
+                    ]
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "config": {
+                    "type": "object",
+                    "description": "model: {modelId, prompt(须含 {{actualOutput}}), scoreRange}；code: {language=\"python\", code(须含 def evaluate), scoreRange}"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "改成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "评估器"
+        ],
+        "summary": "删除评估器",
+        "description": "不影响已完成实验的报告（报告存了名称与区间快照）",
+        "operationId": "deleteEvalEvaluator",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "evaluatorId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      }
+    },
+    "/v1/eval/experiments": {
+      "post": {
+        "tags": [
+          "实验与报告"
+        ],
+        "summary": "发起实验",
+        "description": "异步执行，立即返回 queued；前端轮询详情接口（建议 2 秒一次）直到终态。智能体必须属于当前用户且已发布。",
+        "operationId": "createEvalExperiment",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "datasetId",
+                  "agentId",
+                  "evaluatorIds"
+                ],
+                "properties": {
+                  "datasetId": {
+                    "type": "string"
+                  },
+                  "agentId": {
+                    "type": "string",
+                    "description": "评测对象，必须已发布"
+                  },
+                  "evaluatorIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "description": "缺省取评测集名称"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已受理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "experimentId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "example": "queued"
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "实验与报告"
+        ],
+        "summary": "实验列表",
+        "operationId": "listEvalExperiments",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "datasetId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前用户的实验",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "list": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/EvalExperimentVO"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "description": "总条数"
+                        },
+                        "page": {
+                          "type": "integer",
+                          "description": "当前页，从 1 起"
+                        },
+                        "pageSize": {
+                          "type": "integer"
+                        },
+                        "hasMore": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      }
+    },
+    "/v1/eval/experiments/{experimentId}": {
+      "get": {
+        "tags": [
+          "实验与报告"
+        ],
+        "summary": "实验详情",
+        "description": "含逐条得分；前端轮询这个接口判断是否结束",
+        "operationId": "getEvalExperiment",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "experimentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "实验详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EvalExperimentDetailVO"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      }
+    },
+    "/v1/eval/experiments/{experimentId}/report": {
+      "get": {
+        "tags": [
+          "实验与报告"
+        ],
+        "summary": "实验报告",
+        "description": "与详情同源，按问题优先重排：失败条目 + 最差条目（低分在前，默认前 10）",
+        "operationId": "getEvalExperimentReport",
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "experimentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "实验报告",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "0 为成功，非 0 见错误码表"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EvalReportVO"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "40000": {
+            "description": "参数校验失败（HTTP 200 + code 40000，JWT 域口径）"
+          },
+          "40400": {
+            "description": "资源不存在，或不属于当前用户（HTTP 200 + code 40400）"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1457,6 +2691,453 @@
             "type": "string"
           }
         }
+      },
+      "EvalDatasetVO": {
+        "type": "object",
+        "description": "评测集列表项",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "字符串 ID，19 位雪花值，前端不要转 Number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "itemCount": {
+            "type": "integer",
+            "description": "条目数"
+          },
+          "createdAt": {
+            "type": "string",
+            "example": "2026-11-22 10:00:00"
+          }
+        }
+      },
+      "EvalDatasetItemVO": {
+        "type": "object",
+        "description": "评测集条目",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string",
+            "description": "测试输入，执行时映射为单条 user 消息"
+          },
+          "expectedOutput": {
+            "type": "string",
+            "description": "预期输出，可为空"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        }
+      },
+      "EvalDatasetDetailVO": {
+        "type": "object",
+        "description": "评测集详情：头部 + 当前页条目",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "itemTotal": {
+            "type": "integer",
+            "description": "条目总数，items 只是当前页"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvalDatasetItemVO"
+            }
+          }
+        }
+      },
+      "EvalEvaluatorVO": {
+        "type": "object",
+        "description": "评估器列表项（不含 config）",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "model",
+              "code"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "scoreRange": {
+            "$ref": "#/components/schemas/EvalScoreRange"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        }
+      },
+      "EvalScoreRange": {
+        "type": "object",
+        "description": "分数区间；模型评估默认 0–100，代码评估默认 0–1",
+        "properties": {
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          }
+        }
+      },
+      "EvalEvaluatorDetailVO": {
+        "type": "object",
+        "description": "评估器详情：列表项 + config 全文",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "model",
+              "code"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "scoreRange": {
+            "$ref": "#/components/schemas/EvalScoreRange"
+          },
+          "config": {
+            "type": "object",
+            "description": "model: {modelId, prompt, scoreRange}；code: {language, code, scoreRange}"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "EvalExperimentVO": {
+        "type": "object",
+        "description": "实验列表项",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "datasetId": {
+            "type": "string"
+          },
+          "datasetName": {
+            "type": "string",
+            "description": "快照，源评测集改名或删除后仍是当时的值"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "agentName": {
+            "type": "string",
+            "description": "快照"
+          },
+          "evaluatorIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "partial"
+            ],
+            "description": "partial = 部分条目执行失败，其余有分"
+          },
+          "totalItems": {
+            "type": "integer"
+          },
+          "scoredItems": {
+            "type": "integer",
+            "description": "成功出分的条目数"
+          },
+          "failedItems": {
+            "type": "integer",
+            "description": "执行失败的条目数"
+          },
+          "averageScore": {
+            "type": "number",
+            "description": "所有评估器 × 所有成功条目的归一化平均分（0–1）；无有效分数时为 null"
+          },
+          "errorMessage": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        }
+      },
+      "EvalExperimentItemVO": {
+        "type": "object",
+        "description": "逐条结果",
+        "properties": {
+          "itemId": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string"
+          },
+          "expectedOutput": {
+            "type": "string"
+          },
+          "actualOutput": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scored",
+              "failed"
+            ]
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "tokens": {
+            "type": "integer"
+          },
+          "errorCode": {
+            "type": "string"
+          },
+          "errorMessage": {
+            "type": "string"
+          },
+          "scores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvalScoreVO"
+            }
+          }
+        }
+      },
+      "EvalScoreVO": {
+        "type": "object",
+        "description": "某个评估器对这一条的得分",
+        "properties": {
+          "evaluatorId": {
+            "type": "string"
+          },
+          "evaluatorName": {
+            "type": "string"
+          },
+          "evaluatorType": {
+            "type": "string",
+            "enum": [
+              "model",
+              "code"
+            ]
+          },
+          "score": {
+            "type": "number",
+            "description": "原始分，未归一化"
+          },
+          "scoreRange": {
+            "$ref": "#/components/schemas/EvalScoreRange"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scored",
+              "failed"
+            ]
+          },
+          "errorMessage": {
+            "type": "string"
+          }
+        }
+      },
+      "EvalExperimentDetailVO": {
+        "type": "object",
+        "description": "实验详情：列表项 + 逐条得分",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "datasetId": {
+            "type": "string"
+          },
+          "datasetName": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "agentName": {
+            "type": "string"
+          },
+          "evaluatorIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "partial"
+            ]
+          },
+          "totalItems": {
+            "type": "integer"
+          },
+          "scoredItems": {
+            "type": "integer"
+          },
+          "failedItems": {
+            "type": "integer"
+          },
+          "averageScore": {
+            "type": "number"
+          },
+          "errorMessage": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvalExperimentItemVO"
+            }
+          }
+        }
+      },
+      "EvalReportVO": {
+        "type": "object",
+        "description": "实验报告：按问题优先重排",
+        "properties": {
+          "experimentId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "datasetName": {
+            "type": "string"
+          },
+          "agentName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "totalItems": {
+                "type": "integer"
+              },
+              "scoredItems": {
+                "type": "integer"
+              },
+              "failedItems": {
+                "type": "integer"
+              },
+              "averageScore": {
+                "type": "number"
+              },
+              "evaluatorSummaries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "evaluatorId": {
+                      "type": "string"
+                    },
+                    "evaluatorName": {
+                      "type": "string"
+                    },
+                    "evaluatorType": {
+                      "type": "string"
+                    },
+                    "averageScore": {
+                      "type": "number"
+                    },
+                    "scoredItems": {
+                      "type": "integer"
+                    },
+                    "failedItems": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "worstItems": {
+            "type": "array",
+            "description": "得分最低的条目，低分在前，默认前 10"
+          },
+          "failedItems": {
+            "type": "array",
+            "description": "执行失败的条目，前端置顶展示"
+          }
+        }
       }
     },
     "responses": {
@@ -1545,6 +3226,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Authorization: Bearer sk-xxxxxxxx，明文只在创建或轮换时返回一次"
+      },
+      "CookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "access_token",
+        "description": "网页登录态（httpOnly Cookie）。测评管理属于控制台功能，走 JWT 域，不接受 API Key"
       }
     }
   },

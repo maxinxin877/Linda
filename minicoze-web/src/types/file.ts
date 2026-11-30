@@ -10,7 +10,7 @@ export interface FileItem {
   fileUrl: string;
   /** 文件大小（字节） */
   fileSize: number;
-  /** 分类：document（文档）、image（图片）、other（其他） */
+  /** 分类：file（文档）、image（图片）、other（其他） */
   fileType: 'avatar' | 'image' | 'file'; 
   /** 上传时间 */
   createdAt: string;

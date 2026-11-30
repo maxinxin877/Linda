@@ -97,6 +97,22 @@ class ModelMapperXmlTest {
     }
 
     @Test
+    @DisplayName("重名检查只比未删除的行（与 V2.9.3 部分唯一索引同口径）")
+    void countNameConflictShouldIgnoreSoftDeletedRows() {
+        String sql = sqlSessionFactory.getConfiguration()
+                .getMappedStatement(CONFIG_NS + "countNameConflict")
+                .getBoundSql(Map.of("createdBy", 1L, "name", "deepseek", "excludeId", 0L))
+                .getSql();
+
+        assertThat(sql).startsWith("SELECT COUNT(1)");
+        // 否定断言配对照：三条过滤都必须还在，只多出软删条件，避免把 where 删空也算通过
+        assertThat(sql).contains("created_by = ?");
+        assertThat(sql).contains("name = ?");
+        assertThat(sql).contains("id != ?");
+        assertThat(sql).contains("deleted_at IS NULL");
+    }
+
+    @Test
     @DisplayName("分页 SQL 必须有 LIMIT/OFFSET，计数 SQL 不能带排序")
     void shouldRenderPagingSql() {
         var configuration = sqlSessionFactory.getConfiguration();

@@ -76,8 +76,13 @@ function CreatePluginModal({ open, onClose, onCreated }: CreatePluginModalProps)
         >
           <Input.TextArea rows={3} placeholder="这个插件能做什么" />
         </Form.Item>
-        {/* DTO 上没写 @Size，但 DDL 是 VARCHAR(255)：超了会撞列宽变成 500，所以前端先限住 */}
-        <Form.Item label="图标 URL" name="icon" rules={[{ max: 255, message: '图标 URL 不能超过 255 字符' }]}>
+        {/* V1.6.9 之后 plugin.icon 是 TEXT 列，可放前端压缩过的 base64 data URL，不再是 VARCHAR(255) */}
+        <Form.Item
+          label="图标"
+          name="icon"
+          extra="可填外链，也可以填 base64 data URL；留空则使用内置图标"
+          rules={[{ max: 100000, message: '图标内容过长' }]}
+        >
           <Input placeholder="https://example.com/icon.png" />
         </Form.Item>
       </Form>

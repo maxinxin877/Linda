@@ -1,6 +1,7 @@
 package com.minicoze.server.common.model.agent;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 核心 A 到核心 E 的 Agent 配置快照。
@@ -60,6 +61,7 @@ public record AgentInfo(
         List<Long> kbs,
         List<Long> plugins,
         Integer toolCallLimit,
+        List<Map<String, Object>> bindingSnapshots,
         String visionConfigId,
         Long createdBy) {
     /** 兼容未配置工具轮数的旧构造点；NULL 由下游统一回退到默认值。 */
@@ -68,7 +70,18 @@ public record AgentInfo(
                      Integer historyTurns, List<Long> workflows, List<Long> kbs,
                      List<Long> plugins, Long createdBy) {
         this(versionId, systemPrompt, modelConfigId, modelProvider, modelName, temperature, topP,
-                maxTokens, historyTurns, workflows, kbs, plugins, null, null, createdBy);
+        maxTokens, historyTurns, workflows, kbs, plugins, null, List.of(), null, createdBy);
+    }
+
+    /** 兼容视觉模型接入前的完整构造点；绑定快照缺省为空。 */
+    public AgentInfo(Long versionId, String systemPrompt, Long modelConfigId, String modelProvider,
+                     String modelName, Double temperature, Double topP, Integer maxTokens,
+                     Integer historyTurns, List<Long> workflows, List<Long> kbs,
+                     List<Long> plugins, Integer toolCallLimit, String visionConfigId,
+                     Long createdBy) {
+        this(versionId, systemPrompt, modelConfigId, modelProvider, modelName, temperature, topP,
+                maxTokens, historyTurns, workflows, kbs, plugins, toolCallLimit, List.of(),
+                visionConfigId, createdBy);
     }
 
     /**

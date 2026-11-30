@@ -280,13 +280,15 @@ class ToolExecutor:
             #    （Python 不查库；工具名后缀只是 code，不是 id）
             workflow_id = self._ref_id_of(tool_name, tool_specs, what="工作流")
             try:
-                # 🔴 不传 agentId：核心 C 的 workflow_run 表没有 agent_id 列，
-                #    传过去也落不了库。「哪个 Agent 跑的」靠 trace_id 反查 agent_trace。
+                # 🔴 必须传 agentId：核心 C 用它选执行版本（有值→最新发布快照，
+                #    空值→草稿）。不传虽然不报错，但「发布」这个动作对 Agent 完全无效。
                 data = await client.run(
                     workflow_id=workflow_id,
+                    version_no=getattr(tool_specs[tool_name], "workflow_version_no", None),
                     tool_call_id=tool_call_id,
                     input_params=arguments,
                     message_id=self._tool_message_id(),
+                    agent_id=self.agent_id,
                 )
             except ToolExecutionUnavailable as exc:
                 raise RuntimeError(str(exc)) from exc

@@ -21,4 +21,9 @@ public interface AgentRunService {
      * @param agentId 目标 Agent（19 位雪花，字符串传）
      */
     Flux<AgentSseFrame> stream(Long userId, String agentId, RunRequestDTO request);
+
+    default Flux<AgentSseFrame> stream(Long userId, String agentId, RunRequestDTO request,
+                                       Long publishedVersionId) {
+        return stream(userId, agentId, request);
+    }
 }

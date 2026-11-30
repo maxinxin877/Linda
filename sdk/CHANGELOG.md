@@ -39,6 +39,29 @@
 
 所有失败都携带业务码 / HTTP 状态 / `traceId`，排障时提交 `traceId`。
 
+### 打包与示例工程
+
+- **Python SDK 补 `pyproject.toml`**：此前只有 `requirements.txt`，`pip install -e` 会报
+  "does not appear to be a Python project"，只能 `cd` 进目录靠当前目录隐式 import，
+  换个目录就 import 失败。现在可正常可编辑安装。
+- **新增 `sdk/demo/` 三语言示例工程**：`java-demo`（`mvn compile exec:java`）、
+  `python-demo`（`python main.py`）、`node-demo`（`node main.mjs`）。
+  三者输出格式一致，都演示同步 + 流式 + 引用 + usage + `401` 错误分支。
+
+### 文档修正：`run()` 返回的是信封
+
+三种语言的 `run()` 返回**完整信封** `{code, message, data, traceId}`，
+回答在 `data` 里。此前文档页与 SDK 页的示例写成了 `res.content` / `data["content"]`，
+照抄会 `KeyError`（Python）/ 拿到 `undefined`（Node）。已改为：
+
+| 语言 | 正确写法 |
+|---|---|
+| Python | `resp["data"]["content"]` |
+| Node.js | `resp.data.content` |
+| Java | `resp.content()` —— **例外**，SDK 构建 `RunResponse` 时已把 `data` 拆出来 |
+
+流式调用不受影响，回调参数直接是该帧载荷。
+
 ---
 
 ## 0.1.0

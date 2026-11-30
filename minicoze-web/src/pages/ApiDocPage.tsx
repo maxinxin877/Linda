@@ -1,4 +1,4 @@
-﻿// minicoze-web/src/pages/ApiDocPage.tsx
+// minicoze-web/src/pages/ApiDocPage.tsx
 // 开放平台 API 文档：对外调用方看的文档站。
 //
 // 版式对标 DeepSeek 的 API 文档站：顶部横幅 + 左侧二级导航 + 正文 + 右侧本页目录，
@@ -26,6 +26,52 @@ const { Title, Paragraph, Text } = Typography;
 
 const BASE_URL = 'http://localhost:8080/api';
 
+/**
+ * 三语言 SDK 的版本与分发状态。
+ *
+ * 这里的版本号必须与三处源文件一致：Java 的 pom.xml、Python 的 __version__、
+ * Node 的 package.json。改 SDK 版本时这里要跟着改，否则文档说的是旧版本。
+ */
+interface SdkVersionRow {
+  pkg: string;
+  version: string;
+  status: string;
+  statusEn: string;
+}
+
+const SDK_VERSIONS: SdkVersionRow[] = [
+  {
+    pkg: 'com.minicoze:minicoze-sdk-java',
+    version: '0.2.0-SNAPSHOT',
+    status: '仓库内，需 mvn install',
+    statusEn: 'In repo, needs mvn install'
+  },
+  {
+    pkg: 'minicoze-sdk-python',
+    version: '0.2.0',
+    status: '仓库内，pip install -e',
+    statusEn: 'In repo, pip install -e'
+  },
+  {
+    pkg: 'minicoze-sdk-node',
+    version: '0.2.0',
+    status: '仓库内，npm install 本地路径',
+    statusEn: 'In repo, npm install local path'
+  }
+];
+
+function sdkVersionColumns(lang: 'zh' | 'en'): ColumnsType<SdkVersionRow> {
+  return [
+    { title: lang === 'zh' ? '包名' : 'Package', dataIndex: 'pkg' },
+    { title: lang === 'zh' ? '版本' : 'Version', dataIndex: 'version', width: 160 },
+    {
+      title: lang === 'zh' ? '分发方式' : 'Distribution',
+      dataIndex: lang === 'zh' ? 'status' : 'statusEn',
+      width: 220
+    }
+  ];
+}
+
 /** 文档里出现的全部小节，按阅读顺序 */
 interface DocSection {
   id: string;
@@ -39,6 +85,8 @@ interface DocSection {
 const SECTIONS: DocSection[] = [
   { id: 'quickstart', title: '首次调用 API', titleEn: 'First API call', group: '快速开始', groupEn: 'Quickstart' },
   { id: 'clients', title: '接入方式', titleEn: 'Client libraries', group: '快速开始', groupEn: 'Quickstart' },
+  { id: 'sdk-quickstart', title: 'SDK 快速上手', titleEn: 'SDK quickstart', group: '快速开始', groupEn: 'Quickstart' },
+  { id: 'sdk-version', title: '版本与变更', titleEn: 'Versions', group: '快速开始', groupEn: 'Quickstart' },
   { id: 'auth', title: '鉴权', titleEn: 'Authentication', group: 'API 指南', groupEn: 'API guide' },
   { id: 'base', title: '基础信息', titleEn: 'Base URL', group: 'API 指南', groupEn: 'API guide' },
   { id: 'agent-tools', title: '接入 Agent 工具', titleEn: 'Agent tools', group: 'API 指南', groupEn: 'API guide' },
@@ -52,7 +100,7 @@ const SECTIONS: DocSection[] = [
 ];
 
 /** 代码块：等宽字体 + 一键复制 */
-function CodeBlock({ code, caption }: { code: string; caption?: string }) {
+function CodeBlock({ code, caption, lang = 'zh' }: { code: string; caption?: string; lang?: 'zh' | 'en' }) {
   const { token } = theme.useToken();
   const [copied, setCopied] = useState(false);
 
@@ -99,14 +147,14 @@ function CodeBlock({ code, caption }: { code: string; caption?: string }) {
         onClick={copy}
         style={{ position: 'absolute', top: caption ? 28 : 8, right: 8 }}
       >
-        {copied ? '已复制' : '复制'}
+        {lang === 'en' ? (copied ? 'Copied' : 'Copy') : (copied ? '已复制' : '复制')}
       </Button>
     </div>
   );
 }
 
 /** 多语言示例：顶部 tab 切换 curl / Python / Node.js / Java */
-function MultiCodeBlock({ items }: { items: { lang: string; code: string }[] }) {
+function MultiCodeBlock({ items, lang = 'zh' }: { items: { lang: string; code: string }[]; lang?: 'zh' | 'en' }) {
   const { token } = theme.useToken();
   const [active, setActive] = useState(items[0]?.lang ?? '');
   const current = items.find((i) => i.lang === active) ?? items[0];
@@ -126,35 +174,68 @@ function MultiCodeBlock({ items }: { items: { lang: string; code: string }[] }) 
           </Button>
         ))}
       </Space>
-      {current && <CodeBlock code={current.code} />}
+      {current && <CodeBlock code={current.code} lang={lang} />}
     </div>
   );
 }
 
-/** 参数表 */
+/**
+ * 参数表。
+ *
+ * 每个字段都带中英两份：文档站顶部有语言切换，只翻标题和段落、
+ * 表格里仍是中文，切过去等于没切。requiredEn 省略时回退到 required
+ * （错误码表那一列装的是「HTTP 400」这类值，两种语言本来就一样）。
+ */
 interface ParamRow {
+  /** 参数名或字段名；少数几行是中文短语（如「路径前缀」），那种要补 nameEn */
   name: string;
+  nameEn?: string;
+  /** 有的表这一列是数据类型，有的装的是中文短语（如「首帧」「参数校验失败」） */
   type: string;
+  typeEn?: string;
   required: string;
+  requiredEn?: string;
   desc: string;
+  descEn: string;
 }
 
-function ParamTable({ rows }: { rows: ParamRow[] }) {
-  const columns: ColumnsType<ParamRow> = [
-    { title: '参数', dataIndex: 'name', width: 160 },
-    { title: '类型', dataIndex: 'type', width: 110 },
-    { title: '必填', dataIndex: 'required', width: 80 },
-    { title: '说明', dataIndex: 'desc' }
+/** 供 ParamTable 渲染的行：已按语言挑好文案 */
+type ParamRowView = {
+  key: string;
+  nameText: string;
+  typeText: string;
+  requiredText: string;
+  descText: string;
+};
+
+function ParamTable({ rows, lang }: { rows: ParamRow[]; lang: 'zh' | 'en' }) {
+  const { token } = theme.useToken();
+  const isEn = lang === 'en';
+
+  const data: ParamRowView[] = rows.map((r) => ({
+    key: r.name,
+    nameText: isEn ? (r.nameEn ?? r.name) : r.name,
+    typeText: isEn ? (r.typeEn ?? r.type) : r.type,
+    requiredText: isEn ? (r.requiredEn ?? r.required) : r.required,
+    descText: isEn ? r.descEn : r.desc
+  }));
+
+  const columns: ColumnsType<ParamRowView> = [
+    { title: isEn ? 'Parameter' : '参数', dataIndex: 'nameText', width: 170 },
+    { title: isEn ? 'Type' : '类型', dataIndex: 'typeText', width: 120 },
+    { title: isEn ? 'Required' : '必填', dataIndex: 'requiredText', width: 90 },
+    { title: isEn ? 'Description' : '说明', dataIndex: 'descText' }
   ];
+
   return (
-    <Table<ParamRow>
+    <Table<ParamRowView>
       columns={columns}
-      dataSource={rows}
-      rowKey={(r) => r.name}
+      dataSource={data}
+      rowKey={(r) => r.key}
       pagination={false}
       size="small"
       bordered
-      style={{ marginBottom: 16 }}
+      style={{ marginBottom: token.marginMD }}
     />
   );
 }
@@ -288,33 +369,117 @@ usage.totalTokens / usage.ttftMs / usage.durationMs / requestId / traceId。
 `;
 
 const RUN_PARAMS: ParamRow[] = [
-  { name: 'messages', type: 'array', required: '是', desc: '对话消息数组，最多 50 条（含 system），总字符不超过 32000' },
-  { name: 'messages[].role', type: 'string', required: '是', desc: 'user / assistant / system' },
-  { name: 'messages[].content', type: 'string', required: '是', desc: '消息正文' },
-  { name: 'maxTokens', type: 'integer', required: '否', desc: '本次回复的最大 token 数' },
-  { name: 'temperature', type: 'number', required: '否', desc: '采样温度' },
-  { name: 'stream', type: 'boolean', required: '否', desc: '保留字段；/run 与 /stream 由路径区分，传了也不生效' }
+  {
+    name: 'messages', type: 'array', required: '是', requiredEn: 'yes',
+    desc: '对话消息数组，最多 50 条（含 system），总字符不超过 32000',
+    descEn: 'Array of messages, at most 50 including system messages, 32,000 characters in total'
+  },
+  {
+    name: 'messages[].role', type: 'string', required: '是', requiredEn: 'yes',
+    desc: 'user / assistant / system',
+    descEn: 'user / assistant / system'
+  },
+  {
+    name: 'messages[].content', type: 'string', required: '是', requiredEn: 'yes',
+    desc: '消息正文',
+    descEn: 'Message text'
+  },
+  {
+    name: 'maxTokens', type: 'integer', required: '否', requiredEn: 'no',
+    desc: '本次回复的最大 token 数',
+    descEn: 'Maximum tokens for this reply'
+  },
+  {
+    name: 'temperature', type: 'number', required: '否', requiredEn: 'no',
+    desc: '采样温度',
+    descEn: 'Sampling temperature'
+  },
+  {
+    name: 'stream', type: 'boolean', required: '否', requiredEn: 'no',
+    desc: '保留字段；/run 与 /stream 由路径区分，传了也不生效',
+    descEn: 'Reserved. /run and /stream are distinguished by path, so this field has no effect'
+  }
 ];
 
 const ERROR_ROWS: ParamRow[] = [
-  { name: '40000', type: '参数校验失败', required: 'HTTP 400', desc: 'messages 超 50 条、内容超 32000 字符、agentId 非数字、请求体不是合法 JSON' },
-  { name: '40100', type: '缺少或格式错误', required: 'HTTP 401', desc: '没有 Authorization 头，或不是 Bearer sk-xxx 格式' },
-  { name: '40101', type: 'Key 无效或已撤销', required: 'HTTP 401', desc: '查不到这把 Key，或它已被撤销。两种情况不给区分，避免探测' },
-  { name: '40400', type: '资源不存在', required: 'HTTP 404', desc: '智能体不存在，或该 API Key 无权访问它' },
-  { name: '42900', type: '超出限流', required: 'HTTP 429', desc: 'QPS 或日配额超限，响应头带 Retry-After（建议重试的秒数）' },
-  { name: '50201', type: 'Agent 服务不可用', required: 'HTTP 502', desc: '上游故障，可重试' },
-  { name: '50401', type: 'Agent 服务超时', required: 'HTTP 504', desc: '上游 60 秒未返回完整结果，可重试' },
-  { name: '50000', type: '服务内部错误', required: 'HTTP 500', desc: '未预期的异常，带 traceId 提交问题' }
+  {
+    name: '40000', type: '参数校验失败', typeEn: 'Invalid parameter', required: 'HTTP 400',
+    desc: 'messages 超 50 条、内容超 32000 字符、agentId 非数字、请求体不是合法 JSON',
+    descEn: 'More than 50 messages, content over 32,000 characters, non-numeric agentId, or a malformed JSON body'
+  },
+  {
+    name: '40100', type: '缺少或格式错误', typeEn: 'Missing or malformed', required: 'HTTP 401',
+    desc: '没有 Authorization 头，或不是 Bearer sk-xxx 格式',
+    descEn: 'No Authorization header, or it is not in the form "Bearer sk-xxx"'
+  },
+  {
+    name: '40101', type: 'Key 无效或已撤销', typeEn: 'Invalid or revoked key', required: 'HTTP 401',
+    desc: '查不到这把 Key，或它已被撤销。两种情况不给区分，避免探测',
+    descEn: 'The key does not exist or has been revoked. The two cases are deliberately not distinguished to prevent probing'
+  },
+  {
+    name: '40400', type: '资源不存在', typeEn: 'Not found', required: 'HTTP 404',
+    desc: '智能体不存在，或该 API Key 无权访问它',
+    descEn: 'The agent does not exist, or this key has no access to it'
+  },
+  {
+    name: '42900', type: '超出限流', typeEn: 'Rate limited', required: 'HTTP 429',
+    desc: 'QPS 或日配额超限，响应头带 Retry-After（建议重试的秒数）',
+    descEn: 'QPS or daily quota exceeded. The response carries Retry-After with the suggested retry delay in seconds'
+  },
+  {
+    name: '50201', type: 'Agent 服务不可用', typeEn: 'Agent service unavailable', required: 'HTTP 502',
+    desc: '上游故障，可重试',
+    descEn: 'Upstream failure. Safe to retry'
+  },
+  {
+    name: '50401', type: 'Agent 服务超时', typeEn: 'Agent service timeout', required: 'HTTP 504',
+    desc: '上游 60 秒未返回完整结果，可重试',
+    descEn: 'Upstream did not finish within 60 seconds. Safe to retry'
+  },
+  {
+    name: '50000', type: '服务内部错误', typeEn: 'Internal error', required: 'HTTP 500',
+    desc: '未预期的异常，带 traceId 提交问题',
+    descEn: 'Unexpected error. Include the traceId when reporting the issue'
+  }
 ];
 
 const SSE_ROWS: ParamRow[] = [
-  { name: 'start', type: '首帧', required: '', desc: '链路已建立，带 traceId' },
-  { name: 'token', type: '正文', required: '', desc: '增量文本，按序拼接即得完整回答。思维链不会出现在这里' },
-  { name: 'tool_call', type: '工具', required: '', desc: '开始调用某个工具' },
-  { name: 'tool_result', type: '工具', required: '', desc: '工具返回，按 toolCallId 与上一条配对' },
-  { name: 'reference', type: '引用', required: '', desc: '命中的知识库片段' },
-  { name: 'done', type: '结束', required: '', desc: '正常结束，带 token 用量与耗时' },
-  { name: 'error', type: '结束', required: '', desc: '异常结束，data 里带 code 与 message' }
+  {
+    name: 'start', type: '首帧', typeEn: 'First frame', required: '', requiredEn: '—',
+    desc: '链路已建立，带 traceId',
+    descEn: 'Stream established; carries the traceId'
+  },
+  {
+    name: 'token', type: '正文', typeEn: 'Body', required: '', requiredEn: '—',
+    desc: '增量文本，按序拼接即得完整回答。思维链不会出现在这里',
+    descEn: 'Incremental text; concatenate in order to get the full answer. Chain-of-thought never appears here'
+  },
+  {
+    name: 'tool_call', type: '工具', typeEn: 'Tool', required: '', requiredEn: '—',
+    desc: '开始调用某个工具',
+    descEn: 'A tool invocation begins'
+  },
+  {
+    name: 'tool_result', type: '工具', typeEn: 'Tool', required: '', requiredEn: '—',
+    desc: '工具返回，按 toolCallId 与上一条配对',
+    descEn: 'Tool result; pair it with the preceding tool_call by toolCallId'
+  },
+  {
+    name: 'reference', type: '引用', typeEn: 'Reference', required: '', requiredEn: '—',
+    desc: '命中的知识库片段',
+    descEn: 'A matched knowledge-base fragment'
+  },
+  {
+    name: 'done', type: '结束', typeEn: 'End', required: '', requiredEn: '—',
+    desc: '正常结束，带 token 用量与耗时',
+    descEn: 'Normal end; carries token usage and duration'
+  },
+  {
+    name: 'error', type: '结束', typeEn: 'End', required: '', requiredEn: '—',
+    desc: '异常结束，data 里带 code 与 message',
+    descEn: 'Abnormal end; data carries the code and message'
+  }
 ];
 
 const CURL_RUN = `curl -X POST '${BASE_URL}/v1/agents/run' \\
@@ -325,7 +490,7 @@ const CURL_RUN = `curl -X POST '${BASE_URL}/v1/agents/run' \\
 const PYTHON_RUN = `import requests
 
 response = requests.post(
-    "http://localhost:8080/api/v1/agents/run",
+    "${BASE_URL}/v1/agents/run",
     headers={
         "Authorization": "Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "Content-Type": "application/json",
@@ -339,7 +504,7 @@ print(data["content"])
 for ref in data.get("references", []):
     print(f"[{ref['score']:.4f}] {ref['docName']}")`;
 
-const NODE_RUN = `const res = await fetch('http://localhost:8080/api/v1/agents/run', {
+const NODE_RUN = `const res = await fetch('${BASE_URL}/v1/agents/run', {
   method: 'POST',
   headers: {
     Authorization: 'Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
@@ -357,7 +522,7 @@ console.log(body.data.content);
 );`;
 
 const JAVA_RUN = `MinicozeClient client = MinicozeClient.builder()
-    .baseUrl("http://localhost:8080/api")
+    .baseUrl("${BASE_URL}")
     .apiKey(System.getenv("MINICOZE_API_KEY"))
     .build();
 
@@ -374,7 +539,7 @@ const CURL_STREAM = `curl -N -X POST '${BASE_URL}/v1/agents/stream' \\
 const PYTHON_STREAM = `import requests
 
 with requests.post(
-    "http://localhost:8080/api/v1/agents/stream",
+    "${BASE_URL}/v1/agents/stream",
     headers={
         "Authorization": "Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "Accept": "text/event-stream",
@@ -387,7 +552,7 @@ with requests.post(
         if line.startswith("data:"):
             print(line[5:].strip())`;
 
-const NODE_STREAM = `const res = await fetch('http://localhost:8080/api/v1/agents/stream', {
+const NODE_STREAM = `const res = await fetch('${BASE_URL}/v1/agents/stream', {
   method: 'POST',
   headers: {
     Authorization: 'Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
@@ -663,8 +828,9 @@ export default function ApiDocPage() {
                 { lang: 'Node.js', code: NODE_RUN },
                 { lang: 'Java', code: JAVA_RUN }
               ]}
+              lang={lang}
             />
-            <CodeBlock caption={t('返回（data 里是结果，code 为 0 表示成功）', 'Response (code 0 means success)')} code={RESPONSE_SAMPLE} />
+            <CodeBlock caption={t('返回（data 里是结果，code 为 0 表示成功）', 'Response (code 0 means success)')} code={RESPONSE_SAMPLE} lang={lang} />
             <Alert
               type="info"
               showIcon
@@ -690,7 +856,129 @@ export default function ApiDocPage() {
                 { lang: 'Node.js', code: NODE_RUN },
                 { lang: 'Java', code: JAVA_RUN }
               ]}
+              lang={lang}
             />
+          </Section>
+
+          <Section id="sdk-quickstart" title={t('SDK 快速上手', 'SDK quickstart')} icon={<RocketOutlined />}>
+            <Paragraph>
+              {t(
+                '三个 SDK 目前随仓库分发，还没有发布到 Maven Central / PyPI / npm，所以安装指向本地路径。能力对齐：同步与流式双模式、指数退避重试、401 与业务码非 0 不重试、已吐出过帧就不再重试。',
+                'The three SDKs ship with the repository and are not yet published to Maven Central, PyPI or npm, so the install commands point at local paths. Feature parity: sync and stream, exponential backoff, no retry on 401 or non-zero business codes, and no retry once frames have been emitted.'
+              )}
+            </Paragraph>
+
+            <Text strong>{t('安装', 'Install')}</Text>
+            <MultiCodeBlock
+              items={[
+                {
+                  lang: 'Java',
+                  code: `<dependency>
+  <groupId>com.minicoze</groupId>
+  <artifactId>minicoze-sdk-java</artifactId>
+  <version>0.2.0-SNAPSHOT</version>
+</dependency>
+
+<!-- 仓库内使用：mvn install 到本地仓库 -->
+cd sdk/java/minicoze-sdk-java && mvn install -DskipTests`
+                },
+                {
+                  lang: 'Python',
+                  code: `# 仓库内使用（可编辑安装）
+pip install -e sdk/python/minicoze-sdk-python`
+                },
+                {
+                  lang: 'Node.js',
+                  code: `# 仓库内使用；需要 Node 18+（依赖原生 fetch）
+npm install ./sdk/node/minicoze-sdk-node`
+                }
+              ]}
+              lang={lang}
+            />
+
+            <Text strong>{t('最小调用', 'Minimal call')}</Text>
+            <MultiCodeBlock
+              items={[
+                {
+                  lang: 'Java',
+                  code: `MinicozeClient client = MinicozeClient.builder()
+    .baseUrl("${BASE_URL}")
+    .apiKey(System.getenv("MINICOZE_API_KEY"))
+    .build();
+
+RunResponse resp = client.run(RunRequest.of("你们的退货政策是什么"));
+System.out.println(resp.content());`
+                },
+                {
+                  lang: 'Python',
+                  code: `import os
+from minicoze import MinicozeClient
+
+client = MinicozeClient(
+    base_url="${BASE_URL}",
+    api_key=os.environ["MINICOZE_API_KEY"],
+)
+resp = client.run([{"role": "user", "content": "你们的退货政策是什么"}])
+# run() 返回完整信封 {code, message, data, traceId}，回答在 data 里
+print(resp["data"]["content"])`
+                },
+                {
+                  lang: 'Node.js',
+                  code: `import { MinicozeClient } from 'minicoze-sdk-node';
+
+const client = new MinicozeClient(
+  '${BASE_URL}',
+  process.env.MINICOZE_API_KEY!
+);
+const res = await client.run([
+  { role: 'user', content: '你们的退货政策是什么' }
+]);
+// run() 返回 { code, message, data, traceId }，回答在 data 里
+console.log(res.data.content);`
+                }
+              ]}
+              lang={lang}
+            />
+
+            <Alert
+              type="info"
+              showIcon
+              message={t('地址里不带 agentId', 'No agentId in the URL')}
+              description={t(
+                '智能体由 API Key 的绑定关系决定，换智能体只需换一把 Key。带 agentId 的旧地址 /v1/agents/{agentId}/run 仍然可用，已上线的调用方不必改动。',
+                'The agent comes from the API key binding, so switching agents only needs a different key. The old /v1/agents/{agentId}/run form still works; existing callers need no change.'
+              )}
+            />
+
+            <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+              {t(
+                '三种语言的能力差异、完整示例与各语言独立 demo 工程，见「SDK 与示例」页。',
+                'Full examples, the feature matrix and standalone demo projects are on the SDK page.'
+              )}
+            </Paragraph>
+          </Section>
+
+          <Section id="sdk-version" title={t('版本与变更', 'Versions')} icon={<ThunderboltOutlined />}>
+            <Paragraph>
+              {t(
+                '三种语言版本号保持一致，对外能力与错误语义对齐同一套约定。变更明细见仓库 sdk/CHANGELOG.md。',
+                'All three SDKs share the same version line and the same capability and error semantics. See sdk/CHANGELOG.md in the repository for details.'
+              )}
+            </Paragraph>
+            <Table<SdkVersionRow>
+              columns={sdkVersionColumns(lang)}
+              dataSource={SDK_VERSIONS}
+              rowKey={(r) => r.pkg}
+              pagination={false}
+              size="small"
+              bordered
+            />
+            <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0, fontSize: 13 }}>
+              {t(
+                'Java 的版本号带 -SNAPSHOT，因为只装在本地仓库、没有对外发布；Python 与 Node 的 0.2.0 也是仓库内版本，npm / PyPI 上搜不到同名包。',
+                'The Java artifact carries -SNAPSHOT because it is installed locally and not published; the Python and Node 0.2.0 builds are likewise repository-local and not on npm or PyPI.'
+              )}
+            </Paragraph>
           </Section>
 
           <Section id="auth" title={t('鉴权', 'Authentication')} icon={<ApiOutlined />}>
@@ -700,7 +988,7 @@ export default function ApiDocPage() {
                 'Every /v1/** endpoint expects the key in the request header:'
               )}
             </Paragraph>
-            <CodeBlock code={`Authorization: Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`} />
+            <CodeBlock code={`Authorization: Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`} lang={lang} />
             <Paragraph>
               {t(
                 '格式固定为 sk- 加 32 位字符，',
@@ -722,12 +1010,33 @@ export default function ApiDocPage() {
 
           <Section id="base" title={t('基础信息', 'Base URL')} icon={<ApiOutlined />}>
             <ParamTable
+              lang={lang}
               rows={[
-                { name: 'base_url', type: 'string', required: '是', desc: '服务地址。本地开发是 http://localhost:8080/api，生产环境替换成你的域名' },
-                { name: '路径前缀', type: 'string', required: '是', desc: '对外接口统一在 /v1 下，如 /v1/agents/run' },
-                { name: '鉴权', type: 'header', required: '是', desc: 'Authorization: Bearer sk-xxx' },
-                { name: '编码', type: 'string', required: '是', desc: '请求与响应均为 UTF-8' },
-                { name: '超时建议', type: 'integer', required: '否', desc: '同步 60s 封顶，建议客户端设 120s；流式最长 300s' }
+                {
+                  name: 'base_url', type: 'string', required: '是', requiredEn: 'yes',
+                  desc: '服务地址。本地开发是 http://localhost:8080/api，生产环境替换成你的域名',
+                  descEn: 'Service address. Use http://localhost:8080/api locally; replace it with your domain in production'
+                },
+                {
+                  name: '路径前缀', nameEn: 'Path prefix', type: 'string', required: '是', requiredEn: 'yes',
+                  desc: '对外接口统一在 /v1 下，如 /v1/agents/run',
+                  descEn: 'All public endpoints live under /v1, for example /v1/agents/run'
+                },
+                {
+                  name: '鉴权', nameEn: 'Authentication', type: 'header', required: '是', requiredEn: 'yes',
+                  desc: 'Authorization: Bearer sk-xxx',
+                  descEn: 'Authorization: Bearer sk-xxx'
+                },
+                {
+                  name: '编码', nameEn: 'Encoding', type: 'string', required: '是', requiredEn: 'yes',
+                  desc: '请求与响应均为 UTF-8',
+                  descEn: 'Both request and response are UTF-8'
+                },
+                {
+                  name: '超时建议', nameEn: 'Suggested timeout', type: 'integer', required: '否', requiredEn: 'no',
+                  desc: '同步 60s 封顶，建议客户端设 120s；流式最长 300s',
+                  descEn: 'Synchronous calls cap at 60s; set 120s on the client. Streaming can run up to 300s'
+                }
               ]}
             />
           </Section>
@@ -740,10 +1049,23 @@ export default function ApiDocPage() {
               )}
             </Paragraph>
             <ParamTable
+              lang={lang}
               rows={[
-                { name: 'references', type: 'array', required: '否', desc: '命中的知识库片段，含文档名、片段 ID 与相似度 score' },
-                { name: 'toolCalls', type: 'array', required: '否', desc: '工具调用记录，含工具名、状态、耗时与结果预览' },
-                { name: 'usage', type: 'object', required: '否', desc: 'token 用量与耗时：promptTokens / completionTokens / totalTokens / ttftMs / durationMs' }
+                {
+                  name: 'references', type: 'array', required: '否', requiredEn: 'no',
+                  desc: '命中的知识库片段，含文档名、片段 ID 与相似度 score',
+                  descEn: 'Matched knowledge fragments with document name, chunk ID and similarity score'
+                },
+                {
+                  name: 'toolCalls', type: 'array', required: '否', requiredEn: 'no',
+                  desc: '工具调用记录，含工具名、状态、耗时与结果预览',
+                  descEn: 'Tool call records with tool name, status, duration and a preview of the result'
+                },
+                {
+                  name: 'usage', type: 'object', required: '否', requiredEn: 'no',
+                  desc: 'token 用量与耗时：promptTokens / completionTokens / totalTokens / ttftMs / durationMs',
+                  descEn: 'Token usage and timings: promptTokens / completionTokens / totalTokens / ttftMs / durationMs'
+                }
               ]}
             />
             <Alert
@@ -765,7 +1087,7 @@ export default function ApiDocPage() {
                 'The agent comes from the key binding, so the URL carries no agentId. The whole answer is aggregated into one JSON response.'
               )}
             </Paragraph>
-            <ParamTable rows={RUN_PARAMS} />
+            <ParamTable rows={RUN_PARAMS} lang={lang} />
             <Alert
               type="info"
               showIcon
@@ -792,6 +1114,7 @@ export default function ApiDocPage() {
                 { lang: 'Node.js', code: NODE_STREAM },
                 { lang: 'Java', code: JAVA_STREAM }
               ]}
+              lang={lang}
             />
             <Alert
               type="warning"
@@ -811,8 +1134,8 @@ export default function ApiDocPage() {
                 'A stream starts with start and ends with done or error. Only done means success: an upstream timeout is a silent disconnect with no error frame.'
               )}
             </Paragraph>
-            <CodeBlock code={SSE_SAMPLE} />
-            <ParamTable rows={SSE_ROWS} />
+            <CodeBlock code={SSE_SAMPLE} lang={lang} />
+            <ParamTable rows={SSE_ROWS} lang={lang} />
           </Section>
 
           <Section id="errors" title={t('错误码', 'Error codes')} icon={<WarningOutlined />}>
@@ -822,7 +1145,7 @@ export default function ApiDocPage() {
                 'Every response body is {code, message, data, traceId}; code 0 means success. HTTP status aligns with code; for debugging look at code and traceId first.'
               )}
             </Paragraph>
-            <ParamTable rows={ERROR_ROWS} />
+            <ParamTable rows={ERROR_ROWS} lang={lang} />
             <Alert
               type="info"
               showIcon
@@ -842,12 +1165,22 @@ export default function ApiDocPage() {
               )}
             </Paragraph>
             <ParamTable
+              lang={lang}
               rows={[
-                { name: 'qps_limit', type: 'integer', required: '否', desc: '每秒请求上限，默认 10。超限返回 429，Retry-After 为 1' },
-                { name: 'daily_limit', type: 'integer', required: '否', desc: '每日调用量上限，默认 1000。超限返回 429，Retry-After 是距次日零点的秒数' }
+                {
+                  name: 'qps_limit', type: 'integer', required: '否', requiredEn: 'no',
+                  desc: '每秒请求上限，默认 10。超限返回 429，Retry-After 为 1',
+                  descEn: 'Requests per second, default 10. Exceeding it returns 429 with Retry-After set to 1'
+                },
+                {
+                  name: 'daily_limit', type: 'integer', required: '否', requiredEn: 'no',
+                  desc: '每日调用量上限，默认 1000。超限返回 429，Retry-After 是距次日零点的秒数',
+                  descEn: 'Daily call limit, default 1000. Exceeding it returns 429 with Retry-After set to the seconds until midnight'
+                }
               ]}
             />
             <CodeBlock
+              lang={lang}
               code={`HTTP/1.1 429
 Retry-After: 5587
 
@@ -872,12 +1205,33 @@ Retry-After: 5587
               )}
             </Paragraph>
             <ParamTable
+              lang={lang}
               rows={[
-                { name: 'usage.totalTokens', type: 'integer', required: '否', desc: '本次消耗的 token 总数（prompt + completion）' },
-                { name: 'usage.ttftMs', type: 'integer', required: '否', desc: '首字延迟，流式调用尤为关注' },
-                { name: 'usage.durationMs', type: 'integer', required: '否', desc: '端到端耗时' },
-                { name: 'requestId', type: 'string', required: '否', desc: '本次请求的业务 ID，排查时与 traceId 一起提供' },
-                { name: 'traceId', type: 'string', required: '否', desc: '链路追踪 ID，提交问题时一并附上' }
+                {
+                  name: 'usage.totalTokens', type: 'integer', required: '否', requiredEn: 'no',
+                  desc: '本次消耗的 token 总数（prompt + completion）',
+                  descEn: 'Total tokens consumed by this call (prompt + completion)'
+                },
+                {
+                  name: 'usage.ttftMs', type: 'integer', required: '否', requiredEn: 'no',
+                  desc: '首字延迟，流式调用尤为关注',
+                  descEn: 'Time to first token, especially relevant for streaming calls'
+                },
+                {
+                  name: 'usage.durationMs', type: 'integer', required: '否', requiredEn: 'no',
+                  desc: '端到端耗时',
+                  descEn: 'End-to-end duration'
+                },
+                {
+                  name: 'requestId', type: 'string', required: '否', requiredEn: 'no',
+                  desc: '本次请求的业务 ID，排查时与 traceId 一起提供',
+                  descEn: 'Business ID of this request; provide it together with the traceId when debugging'
+                },
+                {
+                  name: 'traceId', type: 'string', required: '否', requiredEn: 'no',
+                  desc: '链路追踪 ID，提交问题时一并附上',
+                  descEn: 'Distributed tracing ID; attach it when reporting an issue'
+                }
               ]}
             />
             <Paragraph type="secondary">

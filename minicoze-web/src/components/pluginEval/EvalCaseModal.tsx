@@ -271,7 +271,7 @@ function EvalCaseModal({ open, datasetId, tool, source, onClose, onSaved }: Eval
       <EvalAssertionEditor rows={rows} onChange={setRows} />
 
       {failure && (
-        <Alert style={{ marginTop: token.marginMD }} type="error" showIcon message="没有发送请求" description={failure} />
+        <Alert style={{ marginTop: token.marginMD }} type="error" showIcon message="操作失败" description={failure} />
       )}
     </Modal>
   );

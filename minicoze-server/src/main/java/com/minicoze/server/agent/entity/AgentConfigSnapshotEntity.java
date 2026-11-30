@@ -19,6 +19,8 @@ public class AgentConfigSnapshotEntity {
     @TableField(typeHandler = JsonbTypeHandler.class)
     private Map<String, Object> configJson;
     private String configHash;
+    private Integer bindingSnapshotFormat;
+    private Boolean bindingSnapshotComplete;
     private LocalDateTime createdAt;
 
     public Long getId() { return id; }
@@ -31,6 +33,10 @@ public class AgentConfigSnapshotEntity {
     public void setConfigJson(Map<String, Object> configJson) { this.configJson = configJson; }
     public String getConfigHash() { return configHash; }
     public void setConfigHash(String configHash) { this.configHash = configHash; }
+    public Integer getBindingSnapshotFormat() { return bindingSnapshotFormat; }
+    public void setBindingSnapshotFormat(Integer bindingSnapshotFormat) { this.bindingSnapshotFormat = bindingSnapshotFormat; }
+    public Boolean getBindingSnapshotComplete() { return bindingSnapshotComplete; }
+    public void setBindingSnapshotComplete(Boolean bindingSnapshotComplete) { this.bindingSnapshotComplete = bindingSnapshotComplete; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
 }

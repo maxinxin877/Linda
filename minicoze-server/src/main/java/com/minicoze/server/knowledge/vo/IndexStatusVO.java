@@ -13,7 +13,12 @@ public record IndexStatusVO(
         @Schema(description = "切片总数") Integer totalChunks,
         @Schema(description = "切片总字符数") Long totalChars,
         @Schema(description = "PDF 页数") Integer pageCount,
-        @Schema(description = "解析字符数") Long parsedChars) {
+        @Schema(description = "解析字符数") Long parsedChars,
+        @Schema(description = "PDF 实际解析策略：FAST/STANDARD/OCR/PRECISE（非 PDF 为 null）")
+        String parseStrategy,
+        @Schema(description = "解析耗时（毫秒）") Integer parseMs,
+        @Schema(description = "解析警告（质量门/降级原因，一行一条；无则为 null）")
+        String parseWarnings) {
 
     /** embeddedChunks 由 chunk_vector 实时计数，表无进度列。 */
     @Schema(description = "索引进度")

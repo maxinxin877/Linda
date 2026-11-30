@@ -32,7 +32,3 @@ export function readLastRunId(datasetId: string): string | null {
 export function writeLastRunId(datasetId: string, evalRunId: string): void {
   storage()?.setItem(KEY_PREFIX + datasetId, evalRunId);
 }
-
-export function clearLastRunId(datasetId: string): void {
-  storage()?.removeItem(KEY_PREFIX + datasetId);
-}
