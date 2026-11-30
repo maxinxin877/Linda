@@ -212,6 +212,12 @@ export interface ExperimentVO {
   datasetName: string;
   agentId: string;
   publishedVersionId: string | null;
+  /**
+   * 发布版本号（v3 里的 3）。
+   * 19 位版本 ID 对用户没有意义，展示时优先用这个；老数据可能为 null。
+   * 只有详情接口返回，列表接口没有这个字段。
+   */
+  publishedVersionNo?: number | null;
   caseId: string | null;
   agentName: string;
   /** 列表里只有 id，没有评估器名字 */

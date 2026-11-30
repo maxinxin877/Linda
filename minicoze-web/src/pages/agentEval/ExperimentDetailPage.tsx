@@ -248,6 +248,14 @@ export default function ExperimentDetailPage() {
     }
   ];
 
+  // 发布版本优先显示版本号（v3），拿不到才退回版本 ID 的后 6 位。
+  // 19 位雪花 ID 直接摆出来用户看不懂，而页面这行是给用户看的。
+  const versionLabel = data?.publishedVersionNo != null
+    ? `v${data.publishedVersionNo}`
+    : data?.publishedVersionId
+      ? `#${data.publishedVersionId.slice(-6)}`
+      : '—';
+
   const header = (
     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
       <Space direction="vertical" size={2}>
@@ -264,7 +272,13 @@ export default function ExperimentDetailPage() {
         </Space>
         {data && (
           <Text type="secondary" style={{ fontSize: 12 }}>
-            {data.datasetName} · {data.agentName} · 发布版本 {data.publishedVersionId ?? '—'} · 创建于 {formatDateTime(data.createdAt)}
+            {data.datasetName} · {data.agentName}
+            {' · 发布版本 '}
+            <Tooltip title={data.publishedVersionId ?? '未知版本'}>
+              <span style={{ textDecoration: 'underline dotted', cursor: 'help' }}>{versionLabel}</span>
+            </Tooltip>
+            {' · 开始于 '}
+            {data.startedAt ? formatDateTime(data.startedAt) : '—'}
           </Text>
         )}
       </Space>

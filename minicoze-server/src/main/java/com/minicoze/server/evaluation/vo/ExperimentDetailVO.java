@@ -24,6 +24,11 @@ public record ExperimentDetailVO(
         String datasetName,
         String agentId,
         String publishedVersionId,
+        /**
+         * 发布版本号（如 3 对应 v3）。19 位版本 ID 对用户没有意义，
+         * 前端要展示就展示这个；为 null 说明查不到版本记录（老数据）。
+         */
+        Integer publishedVersionNo,
         String caseId,
         String agentName,
         List<String> evaluatorIds,

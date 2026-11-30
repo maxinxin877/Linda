@@ -211,9 +211,10 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
                 String.valueOf(experiment.getDatasetId()),
                 experiment.getDatasetName(),
                 String.valueOf(experiment.getAgentId()),
-                experiment.getAgentName(),
                 experiment.getPublishedVersionId() == null ? null : String.valueOf(experiment.getPublishedVersionId()),
+                publishedVersionNo(experiment.getAgentId(), experiment.getPublishedVersionId()),
                 experiment.getCaseId() == null ? null : String.valueOf(experiment.getCaseId()),
+                experiment.getAgentName(),
                 splitIds(experiment.getEvaluatorIds()),
                 experiment.getStatus(),
                 nz(experiment.getTotalItems()),
@@ -378,9 +379,9 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
                 String.valueOf(e.getDatasetId()),
                 e.getDatasetName(),
                 String.valueOf(e.getAgentId()),
-                e.getAgentName(),
                 e.getPublishedVersionId() == null ? null : String.valueOf(e.getPublishedVersionId()),
                 e.getCaseId() == null ? null : String.valueOf(e.getCaseId()),
+                e.getAgentName(),
                 splitIds(e.getEvaluatorIds()),
                 e.getStatus(),
                 nz(e.getTotalItems()),
@@ -391,6 +392,23 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
                 e.getStartedAt(),
                 e.getFinishedAt(),
                 e.getCreatedAt());
+    }
+
+    /**
+     * 把发布版本 ID 换成版本号（如 3 对应 v3），供前端展示。
+     *
+     * <p>19 位雪花 ID 对用户没有意义，页面上显示「发布版本 2127425721244184577」
+     * 没人看得懂。版本号是业务语义（v3 = 第 3 次发布）。
+     *
+     * <p>查不到就返回 null，不抛错：老实验的版本记录可能已删，
+     * 这时候显示「—」比让整个详情接口失败合理。
+     */
+    private Integer publishedVersionNo(Long agentId, Long publishedVersionId) {
+        if (agentId == null || publishedVersionId == null) {
+            return null;
+        }
+        AgentVersionEntity version = agentVersionMapper.selectByVersionId(agentId, publishedVersionId);
+        return version == null ? null : version.getVersionNo();
     }
 
     private ExperimentDetailVO.ScoreVO toScoreVO(EvalExperimentScore s) {
