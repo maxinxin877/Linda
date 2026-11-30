@@ -14,6 +14,8 @@ import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
 
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,6 +23,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.minicoze.server.modelmanagement.service.AgentReferencePort;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
@@ -61,6 +65,24 @@ class ModelConfigServiceImplTest {
     private AgentReferencePort agentReferencePort;
 
     private ModelConfigServiceImpl service;
+
+    /**
+     * 预热 MyBatis-Plus 的 lambda 元数据缓存。
+     *
+     * <p>delete/updateStatus 用 {@code LambdaUpdateWrapper}，它依赖实体元数据；
+     * 纯单测没有 SqlSessionFactory，缓存未初始化时会在解析列名处抛
+     * “can not find lambda cache”。加 rerank 用例后方法执行顺序变化暴露了这个问题，
+     * 这里显式初始化一次，与 ChunkConfigPersistenceTest 的做法一致。
+     */
+    @BeforeAll
+    static void initTableInfo() {
+        if (TableInfoHelper.getTableInfo(ModelConfigEntity.class) == null) {
+            MapperBuilderAssistant assistant =
+                    new MapperBuilderAssistant(new MybatisConfiguration(), "");
+            assistant.setCurrentNamespace(ModelConfigServiceImplTest.class.getName());
+            TableInfoHelper.initTableInfo(assistant, ModelConfigEntity.class);
+        }
+    }
 
     @BeforeEach
     void setUp() {
@@ -155,6 +177,54 @@ class ModelConfigServiceImplTest {
         assertThat(vision.embeddingDim()).isNull();
         assertThat(video.modelType()).isEqualTo("video");
         assertThat(video.embeddingDim()).isNull();
+    }
+
+    @Test
+    @DisplayName("新建：rerank 模型维度必须为空（与 vision/video 同组）")
+    void createRerankModelWithoutDim() {
+        when(modelProviderMapper.selectAliveByCode("siliconflow"))
+                .thenReturn(provider("siliconflow", "硅基流动", "active"));
+        when(modelConfigMapper.countNameConflict(anyLong(), eq("重排模型"), eq(0L))).thenReturn(0L);
+        when(apiKeyCryptoService.encrypt(anyString()))
+                .thenReturn(new ApiKeyCryptoService.EncryptedApiKey("cipher", "iv", "sk-", "fp"));
+        when(modelConfigMapper.insert(any(ModelConfigEntity.class))).thenAnswer(inv -> {
+            ModelConfigEntity entity = inv.getArgument(0);
+            entity.setId(CONFIG_ID);
+            return 1;
+        });
+
+        ModelConfigVO rerank = service.create(new ModelConfigCreateDTO("siliconflow", "重排模型",
+                "BAAI/bge-reranker-v2-m3", "rerank", null, null, null, "sk-12345678", null), USER_ID);
+
+        assertThat(rerank.modelType()).isEqualTo("rerank");
+        assertThat(rerank.embeddingDim()).isNull();
+    }
+
+    @Test
+    @DisplayName("新建：rerank 带 embeddingDim → 40000（维度是 embedding 的专属契约）")
+    void createShouldRejectRerankWithDim() {
+        when(modelProviderMapper.selectAliveByCode("siliconflow"))
+                .thenReturn(provider("siliconflow", "硅基流动", "active"));
+
+        assertThatThrownBy(() -> service.create(new ModelConfigCreateDTO("siliconflow", "重排模型",
+                "BAAI/bge-reranker-v2-m3", "rerank", 1024, null, null, "sk-12345678", null), USER_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
+    }
+
+    @Test
+    @DisplayName("新建：anthropic 服务商下不能建 rerank（该协议没有重排接口）→ 40000")
+    void createShouldRejectRerankUnderAnthropicProvider() {
+        ModelProviderEntity anthropic = provider("anthropic", "Anthropic", "active");
+        anthropic.setProtocol("anthropic");
+        when(modelProviderMapper.selectAliveByCode("anthropic")).thenReturn(anthropic);
+
+        assertThatThrownBy(() -> service.create(new ModelConfigCreateDTO("anthropic", "重排模型",
+                "rerank-english-v3.0", "rerank", null, null, null, "sk-12345678", null), USER_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getCode())
+                .isEqualTo(ErrorCode.PARAM_INVALID.getCode());
     }
 
     @Test

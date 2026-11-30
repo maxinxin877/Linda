@@ -211,6 +211,7 @@ function buildItemResults(
         status: 'failed',
         durationMs: 30000,
         tokens: null,
+        traceId: null,
         errorCode: '50002',
         errorMessage: '智能体调用超时，未拿到回答',
         scores
@@ -225,6 +226,7 @@ function buildItemResults(
       status: 'scored',
       durationMs: 620 + index * 140,
       tokens: 260 + index * 35,
+      traceId: null,
       errorCode: null,
       errorMessage: null,
       scores
@@ -281,6 +283,8 @@ function toVO(exp: MockExperiment): ExperimentVO {
     datasetId: exp.datasetId,
     datasetName: exp.datasetName,
     agentId: exp.agentId,
+    publishedVersionId: null,
+    caseId: null,
     agentName: exp.agentName,
     evaluatorIds: exp.evaluatorIds,
     status,

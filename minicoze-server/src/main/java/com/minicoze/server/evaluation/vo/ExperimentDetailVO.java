@@ -23,6 +23,8 @@ public record ExperimentDetailVO(
         String datasetId,
         String datasetName,
         String agentId,
+        String publishedVersionId,
+        String caseId,
         String agentName,
         List<String> evaluatorIds,
         String status,
@@ -45,6 +47,7 @@ public record ExperimentDetailVO(
             String status,
             Integer durationMs,
             Integer tokens,
+            String traceId,
             String errorCode,
             String errorMessage,
             List<ScoreVO> scores

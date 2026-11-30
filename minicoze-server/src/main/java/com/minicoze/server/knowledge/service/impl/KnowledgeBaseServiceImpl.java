@@ -152,13 +152,16 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                     dto.chunkConfig().overlap(), dto.chunkConfig().boundary()).toMap());
         }
         // 库级解析配置：不传 = 全关（与上线前一致）
+        requireVisionModelWhenEnabled(dto.parseConfig());
         if (dto.parseConfig() != null) {
             entity.setParseConfig(new com.minicoze.server.knowledge.parser.ParseConfig(
                     Boolean.TRUE.equals(dto.parseConfig().removeHeaderFooter()),
                     Boolean.TRUE.equals(dto.parseConfig().removePageNumbers()),
                     Boolean.TRUE.equals(dto.parseConfig().removeDuplicateBlocks()),
                     Boolean.TRUE.equals(dto.parseConfig().tableDualVersion()),
-                    Boolean.TRUE.equals(dto.parseConfig().contextEnhancement())).toMap());
+                    Boolean.TRUE.equals(dto.parseConfig().contextEnhancement()),
+                    Boolean.TRUE.equals(dto.parseConfig().cloudOcr()),
+                    Boolean.TRUE.equals(dto.parseConfig().cloudVlm()), dto.parseConfig().vlmModelConfigId()).toMap());
         }
         entity.setCreatedBy(CurrentUserHolder.requireUserId());
         entity.setCreatedAt(LocalDateTime.now());
@@ -412,7 +415,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         KnowledgeBaseEntity entity = requireOwned(kbId);
         boolean clear = dto == null || (dto.removeHeaderFooter() == null && dto.removePageNumbers() == null
                 && dto.removeDuplicateBlocks() == null && dto.tableDualVersion() == null
-                && dto.contextEnhancement() == null);
+                && dto.contextEnhancement() == null
+                && dto.cloudOcr() == null && dto.cloudVlm() == null
+                && dto.vlmModelConfigId() == null);
         if (clear) {
             knowledgeBaseMapper.update(null, new LambdaUpdateWrapper<KnowledgeBaseEntity>()
                     .eq(KnowledgeBaseEntity::getId, kbId)
@@ -421,12 +426,15 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             entity.setParseConfig(null);
             return toVO(entity);
         }
+        requireVisionModelWhenEnabled(dto);
         ParseConfig config = new ParseConfig(
                 Boolean.TRUE.equals(dto.removeHeaderFooter()),
                 Boolean.TRUE.equals(dto.removePageNumbers()),
                 Boolean.TRUE.equals(dto.removeDuplicateBlocks()),
                 Boolean.TRUE.equals(dto.tableDualVersion()),
-                Boolean.TRUE.equals(dto.contextEnhancement()));
+                Boolean.TRUE.equals(dto.contextEnhancement()),
+                Boolean.TRUE.equals(dto.cloudOcr()),
+                Boolean.TRUE.equals(dto.cloudVlm()), dto.vlmModelConfigId());
         Map<String, Object> raw = config.toMap();
         KnowledgeBaseEntity patch = new KnowledgeBaseEntity();
         patch.setParseConfig(raw);
@@ -602,6 +610,22 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     /** 库级解析配置 → 视图；库里没配就是 null（前端展示「全关」） */
+    /**
+     * 开启「视觉模型兜底」时必须选一条可用的 vision 模型。
+     *
+     * 为什么在保存时拦：解析时才校验只能事后降级，用户会以为兜底生效了；
+     * 保存时校验能把「选错类型 / 选了停用模型」直接挡在配置阶段。
+     */
+    private void requireVisionModelWhenEnabled(com.minicoze.server.knowledge.dto.ParseConfigDTO dto) {
+        if (dto == null || !Boolean.TRUE.equals(dto.cloudVlm())) {
+            return;
+        }
+        if (dto.vlmModelConfigId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "开启视觉模型兜底时必须选择视觉模型");
+        }
+        modelCatalogClient.requireVisionModel(dto.vlmModelConfigId(), CurrentUserHolder.requireUserId());
+    }
+
     private ParseConfigVO toParseConfigVO(Map<String, Object> raw) {
         if (raw == null || raw.isEmpty()) {
             return null;
@@ -611,7 +635,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             return null;
         }
         return new ParseConfigVO(config.removeHeaderFooter(), config.removePageNumbers(),
-                config.removeDuplicateBlocks(), config.tableDualVersion(), config.contextEnhancement());
+                config.removeDuplicateBlocks(), config.tableDualVersion(), config.contextEnhancement(),
+                config.cloudOcr(), config.cloudVlm(), config.vlmModelConfigId());
     }
 
     /**

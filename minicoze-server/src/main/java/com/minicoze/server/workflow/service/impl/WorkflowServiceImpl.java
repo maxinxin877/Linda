@@ -151,8 +151,14 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     @Override
     public Map<String,Object> runWorkflow(String workflowId, JsonNode inputParams, String traceId, String toolCallId, String agentId) {
+        return runWorkflow(workflowId, null, inputParams, traceId, toolCallId, agentId);
+    }
+
+    @Override
+    public Map<String,Object> runWorkflow(String workflowId, Integer versionNo, JsonNode inputParams,
+                                          String traceId, String toolCallId, String agentId) {
         WorkflowEntity workflow = getEntityOrThrow(workflowId);
-        ResolvedGraph resolved = resolveGraphForRun(workflow, agentId);
+        ResolvedGraph resolved = resolveGraphForRun(workflow, agentId, versionNo);
         CanvasGraphDTO graph = resolved.graph();
         WorkflowRunEntity runEntity = createRun(workflow, inputParams, traceId, toolCallId);
 
@@ -557,7 +563,15 @@ public class WorkflowServiceImpl implements WorkflowService {
      * <p>没有发布过时降级为草稿并打 warn：宁可让演示/联调能跑，也不要 Agent 直接报错，
      * 但日志必须留痕，因为这种执行的版本不可复现。
      */
-    private ResolvedGraph resolveGraphForRun(WorkflowEntity workflow, String agentId) {
+    private ResolvedGraph resolveGraphForRun(WorkflowEntity workflow, String agentId, Integer requestedVersionNo) {
+        if (requestedVersionNo != null) {
+            WorkflowVersionEntity version = workflowVersionMapper.selectOne(
+                    new LambdaQueryWrapper<WorkflowVersionEntity>()
+                            .eq(WorkflowVersionEntity::getWorkflowId, workflow.getId())
+                            .eq(WorkflowVersionEntity::getVersionNo, requestedVersionNo));
+            if (version == null) throw new BusinessException(ErrorCode.NOT_FOUND, "指定工作流版本不存在");
+            return new ResolvedGraph(parseGraph(version.getDefinition()), version.getVersionNo());
+        }
         if (agentId == null || agentId.isBlank()) {
             return new ResolvedGraph(parseGraph(workflow.getDefinition()), null);
         }
@@ -567,6 +581,10 @@ public class WorkflowServiceImpl implements WorkflowService {
             return new ResolvedGraph(parseGraph(workflow.getDefinition()), null);
         }
         return new ResolvedGraph(parseGraph(published.getDefinition()), published.getVersionNo());
+    }
+
+    private ResolvedGraph resolveGraphForRun(WorkflowEntity workflow, String agentId) {
+        return resolveGraphForRun(workflow, agentId, null);
     }
 
     private void putDefinitionVersion(Map<String, Object> data, ResolvedGraph resolved) {
@@ -615,6 +633,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         map.put("name", w.getName());
         map.put("description", w.getDescription() != null ? w.getDescription() : "");
         map.put("inputSchema", publishedSchema != null ? publishedSchema : w.getInputSchema());
+        map.put("versionNo", latestVersionNo(w.getId()));
         return map;
     }
 

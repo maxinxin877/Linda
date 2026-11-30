@@ -13,13 +13,13 @@ export interface KnowledgeBaseItem {
   description: string | null;
   embeddingModelId: string | null;
   /**
-   * ⚠️ 建库时写入的文本快照，不跟随模型变更。
+   * 建库时写入的文本快照，不跟随模型变更。
    * 展示真实生效的模型要按 embeddingModelId 查 /models/{id}。
    */
   embeddingModel: string | null;
   embeddingDim: number | null;
   status: string;
-  /** ⚠️ 后端仅统计已 READY 的文档 —— 这是「检索就绪数」，不是库里的文档总数。真实总数看 getKnowledgeBaseStats().totalDocs */
+  /** 后端仅统计已 READY 的文档 —— 这是「检索就绪数」，不是库里的文档总数。真实总数看 getKnowledgeBaseStats().totalDocs */
   documentCount: number;
   /** 库级默认召回条数；null = 继承全局默认 */
   defaultTopK?: number | null;
@@ -43,6 +43,14 @@ export interface KnowledgeBaseItem {
   effectiveHybridAlpha?: number | null;
   /** 库级单文档命中上限（0~50）；null = 继承全局默认（per-doc-limit，默认 2）；0 = 该库显式关闭限额 */
   maxHitsPerDocument?: number | null;
+    /** 邻窗扩展半径：0 = 关闭，1 = 前后各扩展 1 条，2 = 前后各扩展 2 条 */
+  expandNeighbors?: number;
+  /** 是否启用 Rerank */
+  rerankEnabled?: boolean;
+  /** Rerank 模型 ID；null = 未配置 */
+  rerankModelId?: string | null;
+  /** Rerank 重排数量：1~50；null = 使用本次 topK */
+  rerankTopN?: number | null;
   createdAt: string;
   /** 最后更新时间：改名/改描述/状态变更/文档增删都会刷新 */
   updatedAt?: string | null;
@@ -71,6 +79,97 @@ export interface PageResult<T> {
   list: T[];
 }
 
+
+/** 索引健康检查：汇总数据 */
+export interface IndexHealthSummary {
+  totalDocuments: number;
+  healthyDocuments: number;
+  processingDocuments: number;
+  failedDocuments: number;
+  issueDocuments: number;
+  totalChunks: number;
+  missingVectors: number;
+  mismatchedVectors: number;
+  emptyReadyDocuments: number;
+  countMismatchDocuments: number;
+  fullVectorRebuildDocuments: number;
+}
+
+/** 索引健康检查：问题文档 */
+export interface IndexHealthIssueDocument {
+  documentId: string;
+  documentName: string;
+  status: string;
+  storedChunkCount: number;
+  actualChunkCount: number;
+  missingVectors: number;
+  mismatchedVectors: number;
+  malformedVectors: number;
+  issueCodes: string[];
+  suggestions: string[];
+}
+
+/** 索引健康检查：修复建议预览（只读，不执行修复） */
+export interface IndexHealthRepairPreview {
+  incrementalVectorDocuments: number;
+  blockedVectorDocuments: number;
+  fullVectorRebuildDocuments: number;
+  reparseDocuments: number;
+  requiresOverwriteConfirmation: boolean;
+  notes: string[];
+}
+
+/** 与后端 IndexHealthVO 对齐 */
+export interface IndexHealthResult {
+  kbId: string;
+  kbStatus: string;
+  embeddingDim: number | null;
+  libraryIssues: string[];
+  summary: IndexHealthSummary;
+  issuePage: PageResult<IndexHealthIssueDocument>;
+  repairPreview: IndexHealthRepairPreview;
+}
+
+/** 索引健康检查分页参数 */
+export interface IndexHealthQuery {
+  page?: number;
+  pageSize?: number;
+}
+
+/** 检索记录：与后端 RetrieveTraceVO 对齐 */
+export interface RetrieveTraceItem {
+  id: number;
+  traceId: string;
+  queryText: string;
+  kbIds: string[];
+  hitChunkIds: string[];
+  topK: number;
+  minScore: number | null;
+  returnedCount: number;
+  top1Score: number | null;
+  latencyMs: number;
+  createdAt: string;
+
+  /** 本次生效的混合检索权重，null = 纯向量 */
+  hybridAlpha?: number | null;
+  /** 词法路候选数 */
+  lexicalHits?: number;
+  /** 向量路候选数 */
+  vectorHits?: number;
+  /** 是否执行了 Rerank */
+  rerankApplied?: boolean;
+  /** Rerank 耗时 */
+  rerankMs?: number | null;
+}
+
+/** 检索记录分页参数 */
+export interface RetrieveTraceQuery {
+  page?: number;
+  pageSize?: number;
+  traceId?: string;
+}
+
+
 /** 列表排序字段（后端 SORT_FIELDS） */
 export type KnowledgeSort = 'created_at' | 'updated_at' | 'name';
 
@@ -89,7 +188,7 @@ export interface KnowledgeQuery {
 
 /**
  * 知识库分页列表。
- * ⚠️ 后端单页上限 100（超出按 100 截断），需要更多请分页拉。
+ * 后端单页上限 100（超出按 100 截断），需要更多请分页拉。
  *
  * @param options.silent 传 true 时失败不弹全局错误提示，由调用方自己处理
  *   （详情页用它探测「我的库是不是被停用了」，那次探测失败不该变成红 toast）
@@ -109,7 +208,7 @@ export const getKnowledgeBase = (kbId: string, options?: { silent?: boolean }) =
 /**
  * 从任意异常里取业务错误码。
  *
- * ⚠️ 后端有一部分业务错误走的是 **HTTP 4xx + body.code**（比如「文档不存在」是
+ * 后端有一部分业务错误走的是 **HTTP 4xx + body.code**（比如「文档不存在」是
  * HTTP 404 + code 40400）。这种响应 axios 走的是 HTTP 错误分支，抛出来的是
  * AxiosError 而不是 ApiError，直接读 error.code 读不到业务码 ——
  * 必须回落到 error.response.data.code，否则「文档没了」会被误当成「网络异常」。
@@ -178,19 +277,38 @@ export const createKnowledgeBase = (body: {
   hybridAlpha?: number | null;
   /** 库级单文档命中上限（0~50）；不传 = 继承全局默认（per-doc-limit，默认 2）；0 = 关闭限额 */
   maxHitsPerDocument?: number | null;
+    /** 邻窗扩展半径：0~2；不传使用后端默认 0 */
+  expandNeighbors?: number;
+  /** 是否启用 Rerank；不传使用后端默认 false */
+  rerankEnabled?: boolean;
+  /** Rerank 模型 ID */
+  rerankModelId?: string | null;
+  /** Rerank TopN：1~50 */
+  rerankTopN?: number | null;
 }) => http.post<KnowledgeBaseItem>('/knowledge-bases', body);
 
-/** ⚠️ 后端禁止改 embeddingModelId/Dim（传了即 40000），这里只开放名称、描述与图标 */
+/** 后端禁止改 embeddingModelId/Dim（传了即 40000），这里只开放名称、描述与图标 */
 export const updateKnowledgeBase = (
   kbId: string,
   body: { name?: string; description?: string; iconType?: string; iconValue?: string }
 ) => http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}`, body);
 
 /**
- * 更新库级检索配置（topK / 阈值 / 混合检索权重 α / 单文档命中上限）。
+ * 更新库级检索配置。
  *
- * ⚠️ 独立端点：这里字段传 null 的语义是「清空库级值、恢复继承全局默认」，
- * 与 updateKnowledgeBase 里「null = 不改」不同。
+ * 注意各字段的 null / 不传语义不同：
+ * - topK / scoreThreshold / hybridAlpha / maxHitsPerDocument：
+ *   null = 清空库级值，恢复继承全局默认。
+ * - expandNeighbors：
+ *   不传 = 保留原值；0 = 关闭；范围 0~2。
+ * - rerankEnabled：
+ *   不传 = 保留原值；false = 关闭。
+ * - rerankModelId：
+ *   null = 清空模型。
+ * - rerankTopN：
+ *   null = 使用本次 topK。
+ *
+ * Rerank 字段按后端约定整组更新，提交时注意同时处理相关字段。
  */
 export const updateKnowledgeBaseRetrieveConfig = (
   kbId: string,
@@ -199,6 +317,12 @@ export const updateKnowledgeBaseRetrieveConfig = (
     scoreThreshold?: number | null;
     hybridAlpha?: number | null;
     maxHitsPerDocument?: number | null;
+
+    expandNeighbors?: number;
+
+    rerankEnabled?: boolean;
+    rerankModelId?: string | null;
+    rerankTopN?: number | null;
   }
 ) => http.put<KnowledgeBaseItem>(`/knowledge-bases/${kbId}/retrieve-config`, body);
 
@@ -265,6 +389,59 @@ export const reindexKnowledgeBase = (
  */
 export const getKnowledgeBaseStats = (kbId: string, options?: { silent?: boolean }) =>
   http.get<KnowledgeBaseStats>(`/knowledge-bases/${kbId}/stats`, options);
+
+
+/**
+ * 知识库索引健康检查。
+ *
+ * 只读接口：
+ * - 汇总文档、切片和向量健康情况；
+ * - 分页返回存在问题的文档；
+ * - 返回重建建议预览，不会自动执行修复。
+ *
+ * 默认 page=1、pageSize=20，后端负责参数校验。
+ */
+export const getKnowledgeBaseIndexHealth = (
+  kbId: string,
+  params?: IndexHealthQuery,
+  options?: { silent?: boolean }
+) =>
+  http.get<IndexHealthResult>(
+    `/knowledge-bases/${kbId}/index-health`,
+    {
+      ...options,
+      params,
+    }
+  );
+
+/**
+ * 按知识库分页查询检索记录。
+ */
+export const getKnowledgeBaseRetrieveTraces = (
+  kbId: string,
+  params?: RetrieveTraceQuery,
+  options?: { silent?: boolean }
+) =>
+  http.get<PageResult<RetrieveTraceItem>>(
+    `/knowledge-bases/${kbId}/retrieve-traces`,
+    {
+      ...options,
+      params,
+    }
+  );
+
+/**
+ * 按 traceId 查询该链路下的全部检索记录。
+ */
+export const getRetrieveTracesByTraceId = (
+  traceId: string,
+  options?: { silent?: boolean }
+) =>
+  http.get<RetrieveTraceItem[]>(
+    `/retrieve-traces/${encodeURIComponent(traceId)}`,
+    options
+  );
+
 
 /** 与后端 EmbeddingProbeVO 对齐 */
 export interface EmbeddingProbe {

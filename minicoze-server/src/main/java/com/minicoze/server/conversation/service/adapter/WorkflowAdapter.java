@@ -86,9 +86,10 @@ public class WorkflowAdapter implements WorkflowPort {
                     code,
                     name,
                     description,
-                    // 接 toParameters 而不是写死 EMPTY_PARAMETERS：核心 C 现在会返回
-                    // inputSchema，模型据此才知道工作流要什么入参，否则只能盲猜。
-                    toParameters(resolveInputSchema(raw))));
+                    // 同时保留输入 schema 和发布版本号：前者让模型知道参数，
+                    // 后者让 Agent 运行固定的工作流发布版本。
+                    toParameters(resolveInputSchema(raw)),
+                    toInteger(raw.get("versionNo"))));
         }
 
         log.info("[workflow-adapter] 工作流元数据 workflowIds={} 查到={} 下发={}",
@@ -184,5 +185,12 @@ public class WorkflowAdapter implements WorkflowPort {
         }
         String s = v.toString().trim();
         return s.isEmpty() ? null : s;
+    }
+
+    private static Integer toInteger(Object v) {
+        if (v instanceof Number n) return n.intValue();
+        if (v == null || v.toString().isBlank()) return null;
+        try { return Integer.valueOf(v.toString().trim()); }
+        catch (NumberFormatException ex) { return null; }
     }
 }

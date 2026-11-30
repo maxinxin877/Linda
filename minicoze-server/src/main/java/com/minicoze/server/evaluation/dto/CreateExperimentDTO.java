@@ -19,10 +19,17 @@ public record CreateExperimentDTO(
         @NotBlank(message = "agentId 不能为空")
         String agentId,
 
+        String publishedVersionId,
+
+        String caseId,
+
         @NotEmpty(message = "至少选择一个评估器")
         List<String> evaluatorIds,
 
         @Size(max = 128, message = "实验名称最多 128 字符")
         String name
 ) {
+    public CreateExperimentDTO(String datasetId, String agentId, List<String> evaluatorIds, String name) {
+        this(datasetId, agentId, null, null, evaluatorIds, name);
+    }
 }

@@ -126,7 +126,7 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1); // 抢到
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(parsed("hello world"));
+        when(parserRegistry.parse(any(), eq("txt"), any())).thenReturn(parsed("hello world"));
         when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null), new ChunkResult("chunk-b", null, null)));
         // chunkMapper.insert 要给自增 id：用 doAnswer 回填
         doAnswer(inv -> {
@@ -151,7 +151,7 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(parsed("hello world"));
+        when(parserRegistry.parse(any(), eq("txt"), any())).thenReturn(parsed("hello world"));
         when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null), new ChunkResult("chunk-b", null, null)));
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
@@ -175,7 +175,7 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(parsed("hello world"));
+        when(parserRegistry.parse(any(), eq("txt"), any())).thenReturn(parsed("hello world"));
         when(chunker.chunk(any(), any())).thenReturn(List.of(
                 new ChunkResult("chunk-a", null, null),
                 new ChunkResult("chunk-b", null, null),
@@ -206,7 +206,7 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(parsed("hello world"));
+        when(parserRegistry.parse(any(), eq("txt"), any())).thenReturn(parsed("hello world"));
         when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null), new ChunkResult("chunk-b", null, null)));
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
@@ -245,7 +245,7 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(parsed("hello world"));
+        when(parserRegistry.parse(any(), eq("txt"), any())).thenReturn(parsed("hello world"));
         when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null), new ChunkResult("chunk-b", null, null)));
         doAnswer(inv -> {
             KnowledgeChunkEntity row = inv.getArgument(0, KnowledgeChunkEntity.class);
@@ -303,7 +303,7 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(new ParsedDocument("txt", 1,
+        when(parserRegistry.parse(any(), eq("txt"), any())).thenReturn(new ParsedDocument("txt", 1,
                 List.of(DocBlock.paragraph("正文", 1), DocBlock.paragraph("12", 1))));
         when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null)));
         doAnswer(inv -> {
@@ -329,7 +329,7 @@ class DocumentIndexJobTest {
         when(knowledgeBaseMapper.selectById(3L)).thenReturn(kb());
         when(documentMapper.update(isNull(), any())).thenReturn(1);
         when(fileFetcher.fetch(any())).thenReturn("hello".getBytes());
-        when(parserRegistry.parse(any(), eq("txt"))).thenReturn(new ParsedDocument("txt", 1,
+        when(parserRegistry.parse(any(), eq("txt"), any())).thenReturn(new ParsedDocument("txt", 1,
                 List.of(DocBlock.paragraph("正文", 1), DocBlock.paragraph("12", 1))));
         when(chunker.chunk(any(), any())).thenReturn(List.of(new ChunkResult("chunk-a", null, null)));
         doAnswer(inv -> {

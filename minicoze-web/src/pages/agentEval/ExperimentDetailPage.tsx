@@ -1,5 +1,5 @@
 // minicoze-web/src/pages/agentEval/ExperimentDetailPage.tsx
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
@@ -7,8 +7,11 @@ import {
   Card,
   Col,
   Descriptions,
+  Drawer,
+  Progress,
   Row,
   Space,
+  Spin,
   Table,
   Tabs,
   Tag,
@@ -16,7 +19,7 @@ import {
   Typography
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, ReloadOutlined, LinkOutlined, CopyOutlined, DownOutlined, UpOutlined } from '@ant-design/icons';
 import { getExperimentReport } from '../../api/agentEval';
 import type {
   ExperimentItemVO,
@@ -27,15 +30,56 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/status';
 import { errorTypeOf } from '../../utils/errorType';
 import { formatDateTime } from '../../utils/formatDateTime';
 import ExperimentStatusTag, { ItemStatusTag } from '../../components/agentEval/StatusTag';
-import { AverageScoreCell, RawScoreCell } from '../../components/agentEval/ScoreCell';
+import { AverageScoreCell } from '../../components/agentEval/ScoreCell';
 import { formatDuration, formatMs } from '../../components/agentEval/formatDuration';
 import { isTerminal } from '../../components/agentEval/evalStatus';
 import { useExperimentPoll } from '../../components/agentEval/useExperimentPoll';
+import { MarkdownBlock } from '../../components/chat/PreviewMarkdown';
+import './ExperimentDetailPage.css';
 
 const { Title, Text, Paragraph } = Typography;
 
 /** 报告条目：失败 + 最差分都用它渲染，字段是后端 ItemBrief 的子集 */
 type ReportItem = ExperimentReportVO['worstItems'][number];
+
+function ExpandableContent({ content, markdown = false, expanded, onToggle, className }: {
+  content: string;
+  markdown?: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  className?: string;
+}) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [canExpand, setCanExpand] = useState(false);
+
+  useLayoutEffect(() => {
+    const element = contentRef.current;
+    if (!element) return;
+    const measure = () => setCanExpand(element.scrollHeight > 240);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [content, markdown]);
+
+  return (
+    <div className={className}>
+      <div ref={contentRef} style={!expanded && canExpand ? { maxHeight: 240, overflow: 'hidden' } : undefined}>
+        {markdown ? <MarkdownBlock content={content} /> : <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{content}</div>}
+      </div>
+      {canExpand && (
+        <Button type="link" size="small" icon={expanded ? <UpOutlined /> : <DownOutlined />} onClick={onToggle} style={{ paddingInline: 0 }}>
+          {expanded ? '收起' : '展开全文'}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function scoreLabel(score: ExperimentScoreVO) {
+  if (score.score === null || score.scoreRange === null) return '—';
+  return `${score.score} / ${score.scoreRange.max}`;
+}
 
 export default function ExperimentDetailPage() {
   const navigate = useNavigate();
@@ -46,6 +90,14 @@ export default function ExperimentDetailPage() {
   const [report, setReport] = useState<ExperimentReportVO | null>(null);
   const [reportError, setReportError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [selectedItem, setSelectedItem] = useState<ExperimentItemVO | null>(null);
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
+
+  useEffect(() => setExpandedSections({}), [selectedItem?.itemId]);
+
+  const toggleSection = (key: string) => {
+    setExpandedSections((current) => ({ ...current, [key]: !current[key] }));
+  };
 
   // 报告只读一次：终态后后端数据不再变，没必要跟着轮询反复拉
   useEffect(() => {
@@ -69,35 +121,15 @@ export default function ExperimentDetailPage() {
     };
   }, [experimentId, data?.status, data?.finishedAt, reloadKey]);
 
-  const scoreColumns: ColumnsType<ExperimentScoreVO> = [
-    { title: '评估器', dataIndex: 'evaluatorName', width: 140 },
-    {
-      title: '打分',
-      dataIndex: 'score',
-      width: 110,
-      render: (score: number | null, record) => <RawScoreCell score={score} range={record.scoreRange} />
-    },
-    { title: '状态', dataIndex: 'status', width: 100, render: (status: ExperimentScoreVO['status']) => <ItemStatusTag status={status} /> },
-    {
-      title: '理由 / 错误',
-      key: 'reason',
-      render: (_, record) => (
-        <Text type={record.status === 'failed' ? 'danger' : 'secondary'} style={{ fontSize: 12 }}>
-          {record.status === 'failed' ? (record.errorMessage ?? '评估器执行失败') : (record.reason ?? '—')}
-        </Text>
-      )
-    }
-  ];
-
-  const renderScores = (scores: ExperimentScoreVO[]) => (
-    <Table<ExperimentScoreVO>
-      rowKey="evaluatorId"
-      size="small"
-      columns={scoreColumns}
-      dataSource={scores ?? []}
-      pagination={false}
-      locale={{ emptyText: '无评估结果' }}
-    />
+  const renderScoreSummary = (scores: ExperimentScoreVO[]) => (
+    <Space size={[4, 4]} wrap>
+      {(scores ?? []).map((score) => (
+        <Tag key={score.evaluatorId} color={score.status === 'failed' ? 'error' : 'blue'}>
+          {score.evaluatorName}：{scoreLabel(score)}
+        </Tag>
+      ))}
+      {(!scores || scores.length === 0) && <Text type="secondary">—</Text>}
+    </Space>
   );
 
   const itemColumns: ColumnsType<ExperimentItemVO> = [
@@ -118,7 +150,9 @@ export default function ExperimentDetailPage() {
       title: '预期输出',
       dataIndex: 'expectedOutput',
       width: 200,
-      render: (value: string | null) => (value ? <Text style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{value}</Text> : <Text type="secondary">—</Text>)
+      render: (value: string | null) => (value
+        ? <Paragraph className="eval-detail-cell" style={{ margin: 0, fontSize: 12 }} ellipsis={{ rows: 3 }}>{value}</Paragraph>
+        : <Text type="secondary">—</Text>)
     },
     {
       title: '实际输出',
@@ -126,7 +160,7 @@ export default function ExperimentDetailPage() {
       width: 220,
       render: (value: string | null, record) => (
         value
-          ? <Text style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{value}</Text>
+          ? <Paragraph className="eval-detail-cell" style={{ margin: 0, fontSize: 12 }} ellipsis={{ rows: 3 }}>{value}</Paragraph>
           : <Text type="danger" style={{ fontSize: 12 }}>{record.errorMessage ?? '—'}</Text>
       )
     },
@@ -148,10 +182,25 @@ export default function ExperimentDetailPage() {
       )
     },
     {
+      title: '链路',
+      key: 'trace',
+      width: 100,
+      render: (_, record) => record.traceId
+        ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/app/traces/${record.traceId}`} target="_blank">查看</Button>
+        : <Text type="secondary">—</Text>
+    },
+    {
       title: '各评估器打分',
       key: 'scores',
       width: 420,
-      render: (_, record) => renderScores(record.scores ?? [])
+      render: (_, record) => renderScoreSummary(record.scores ?? [])
+    },
+    {
+      title: '操作',
+      key: 'action',
+      fixed: 'right',
+      width: 86,
+      render: (_, record) => <Button type="link" size="small" onClick={() => setSelectedItem(record)}>详情</Button>
     }
   ];
 
@@ -206,14 +255,16 @@ export default function ExperimentDetailPage() {
           <Button size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate('/app/eval')}>
             返回
           </Button>
-          <Title level={4} style={{ margin: 0 }}>
-            {data?.name ?? '评测实验'}
-          </Title>
+          <Tooltip title={data?.name ?? '评测实验'}>
+            <Title level={4} ellipsis style={{ margin: 0, maxWidth: 'min(52vw, 560px)' }}>
+              {data?.name ?? '评测实验'}
+            </Title>
+          </Tooltip>
           {data && <ExperimentStatusTag status={data.status} />}
         </Space>
         {data && (
           <Text type="secondary" style={{ fontSize: 12 }}>
-            {data.datasetName} · {data.agentName}
+            {data.datasetName} · {data.agentName} · 发布版本 {data.publishedVersionId ?? '—'}
           </Text>
         )}
       </Space>
@@ -249,14 +300,27 @@ export default function ExperimentDetailPage() {
 
     content = (
       <>
-        {running && (
-          <Alert
-            type="info"
-            showIcon
-            message="评测正在执行"
-            description={`已完成 ${data.scoredItems + data.failedItems} / ${data.totalItems} 条，页面每 2 秒自动刷新。跑完后自动出报告。`}
-            style={{ marginBottom: 16 }}
-          />
+        {running && (() => {
+          const completed = data.scoredItems + data.failedItems;
+          const hasProgress = data.totalItems > 0;
+          const percent = hasProgress ? Math.min(100, Math.round((completed / data.totalItems) * 100)) : 0;
+          return (
+            <div className="eval-running-progress">
+              <Space align="center" size={10}>
+                <Spin size="small" />
+                <Text strong>{data.status === 'queued' ? '评测排队中' : '评测正在执行'}</Text>
+                <ExperimentStatusTag status={data.status} />
+              </Space>
+              <div className="eval-running-progress__meta">
+                <Text type="secondary">已完成 {completed} / {data.totalItems} 条</Text>
+                <Text type="secondary">页面每 2 秒自动更新</Text>
+              </div>
+              {hasProgress && <Progress percent={percent} size="small" showInfo />}
+            </div>
+          );
+        })()}
+        {running && error && data && (
+          <Alert type="warning" showIcon message="进度更新暂时失败" description="系统将继续尝试获取最新结果。" style={{ marginBottom: 16 }} />
         )}
         {data.status === 'failed' && (
           <Alert
@@ -306,7 +370,9 @@ export default function ExperimentDetailPage() {
                   dataSource={data.items ?? []}
                   scroll={{ x: 'max-content' }}
                   pagination={{ pageSize: 20, showTotal: (count) => `共 ${count} 条` }}
-                  locale={{ emptyText: <EmptyState type="list" title="还没有结果" description="实验开始后会逐条产出结果" /> }}
+                  locale={{ emptyText: running
+                    ? <div className="eval-running-empty"><Spin /><Text strong>{data.scoredItems + data.failedItems > 0 ? '评测结果正在生成' : '正在等待首条评测结果'}</Text><Text type="secondary">评测任务正在执行，结果将在生成后显示</Text></div>
+                    : <EmptyState type="list" title="还没有结果" description="实验完成后没有可展示的结果" /> }}
                 />
               )
             },
@@ -376,6 +442,74 @@ export default function ExperimentDetailPage() {
     <div>
       {header}
       {content}
+      <Drawer
+        title={selectedItem ? `第 ${(data ? data.items.findIndex((item) => item.itemId === selectedItem.itemId) : 0) + 1} 条结果` : '结果详情'}
+        open={selectedItem !== null}
+        onClose={() => setSelectedItem(null)}
+        width={Math.min(860, window.innerWidth - 24)}
+        extra={selectedItem?.traceId ? (
+          <Button type="link" icon={<LinkOutlined />} href={`/app/traces/${selectedItem.traceId}`} target="_blank">查看链路</Button>
+        ) : null}
+        styles={{ body: { padding: '12px 24px 28px' } }}
+      >
+        {selectedItem && (
+          <Space direction="vertical" size={20} style={{ width: '100%' }}>
+            <div className="eval-detail-summary">
+              <div><Text type="secondary">评测状态</Text><div><ItemStatusTag status={selectedItem.status} /></div></div>
+              <div><Text type="secondary">执行耗时</Text><div><Text strong>{formatMs(selectedItem.durationMs)}</Text></div></div>
+              <div><Text type="secondary">Token 消耗</Text><div><Text strong>{selectedItem.tokens ?? '—'}</Text></div></div>
+            </div>
+            <section className="eval-detail-section">
+              <Text strong>输入问题</Text>
+              <div className="eval-detail-muted-block">
+                <ExpandableContent content={selectedItem.input} expanded={Boolean(expandedSections.input)} onToggle={() => toggleSection('input')} />
+              </div>
+            </section>
+            <section className="eval-detail-section">
+              <Text strong>预期输出</Text>
+              {selectedItem.expectedOutput ? (
+                <div className="eval-detail-muted-block">
+                  <ExpandableContent content={selectedItem.expectedOutput} expanded={Boolean(expandedSections.expected)} onToggle={() => toggleSection('expected')} />
+                </div>
+              ) : <Text type="secondary" className="eval-detail-empty">未设置预期输出</Text>}
+            </section>
+            <section className="eval-detail-section">
+              <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
+                <Text strong>Agent 实际回答</Text>
+                {selectedItem.actualOutput && <Button type="text" size="small" icon={<CopyOutlined />} onClick={() => void navigator.clipboard?.writeText(selectedItem.actualOutput ?? '')}>复制</Button>}
+              </Space>
+              <div className="eval-detail-answer">
+                {selectedItem.actualOutput ? (
+                  <ExpandableContent content={selectedItem.actualOutput} markdown expanded={Boolean(expandedSections.answer)} onToggle={() => toggleSection('answer')} />
+                ) : <Text type="danger">{selectedItem.errorMessage ?? '—'}</Text>}
+              </div>
+            </section>
+            {selectedItem.errorMessage && (
+              <Alert type="error" showIcon message="执行错误" description={selectedItem.errorMessage} />
+            )}
+            <section className="eval-detail-section">
+              <Text strong>评估器评分</Text>
+              <Space direction="vertical" size={10} style={{ width: '100%', marginTop: 8 }}>
+                {(selectedItem.scores ?? []).length === 0 && <Text type="secondary">—</Text>}
+                {(selectedItem.scores ?? []).map((score) => {
+                  const key = `score-${score.evaluatorId}`;
+                  const reason = score.status === 'failed' ? (score.errorMessage ?? '评估器执行失败') : (score.reason ?? '—');
+                  return (
+                    <div className="eval-score-card" key={score.evaluatorId}>
+                      <Space align="center" wrap>
+                        <Text strong>{score.evaluatorName}</Text>
+                        <ItemStatusTag status={score.status} />
+                        <Text>{scoreLabel(score)}</Text>
+                      </Space>
+                      <ExpandableContent content={reason} markdown expanded={Boolean(expandedSections[key])} onToggle={() => toggleSection(key)} className="eval-score-reason" />
+                    </div>
+                  );
+                })}
+              </Space>
+            </section>
+          </Space>
+        )}
+      </Drawer>
     </div>
   );
 }

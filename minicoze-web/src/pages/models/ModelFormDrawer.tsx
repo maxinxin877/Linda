@@ -297,6 +297,15 @@ export default function ModelFormDrawer({ open, mode, record, providers, onClose
           />
         ) : null}
 
+        {modelType === 'rerank' ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message="重排模型按 OpenAI 兼容约定调用 {baseUrl}/rerank，baseUrl 填到 /v1 这一层；各厂商请求字段略有差异，暂不支持一键探活。"
+          />
+        ) : null}
+
         {needsEmbeddingDim(modelType) ? (
           <Form.Item
             name="embeddingDim"

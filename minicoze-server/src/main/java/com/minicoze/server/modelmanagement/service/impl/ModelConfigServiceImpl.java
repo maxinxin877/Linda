@@ -37,6 +37,7 @@ public class ModelConfigServiceImpl implements ModelConfigService {
 
     private static final String TYPE_CHAT = "chat";
     private static final String TYPE_EMBEDDING = "embedding";
+    private static final String TYPE_RERANK = "rerank";
     private static final String STATUS_ACTIVE = "active";
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 100;
@@ -75,6 +76,11 @@ public class ModelConfigServiceImpl implements ModelConfigService {
             throw new BusinessException(ErrorCode.PARAM_INVALID,
                     "Anthropic 协议不提供向量化接口，Embedding 模型请选择 OpenAI 兼容服务商");
         }
+        // Anthropic 协议也没有 /rerank 端点：重排模型同样只能走 OpenAI 兼容服务商
+        if (TYPE_RERANK.equals(modelType) && "anthropic".equalsIgnoreCase(provider.getProtocol())) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "Anthropic 协议不提供重排接口，Rerank 模型请选择 OpenAI 兼容服务商");
+        }
         String baseUrl = baseUrlValidator.validate(dto.baseUrl(), "baseUrl");
 
         String name = dto.name().trim();
@@ -110,7 +116,8 @@ public class ModelConfigServiceImpl implements ModelConfigService {
         try {
             modelConfigMapper.insert(entity);
         } catch (DuplicateKeyException ex) {
-            // uk_model_config_name（含软删记录）兜底
+            // uk_model_config_name_active（部分唯一索引，只约束未软删的行）兜底：
+            // 上面的查重与插入之间有竞态，两个请求可能同时通过查重，插入时仍会撞索引
             throw new BusinessException(ErrorCode.MODEL_NAME_EXISTS, "模型名称已存在：" + name);
         }
         return ModelVoAssembler.config(entity, provider.getName());
@@ -230,7 +237,8 @@ public class ModelConfigServiceImpl implements ModelConfigService {
                 .isNull(ModelConfigEntity::getDeletedAt)
                 .set(ModelConfigEntity::getDeletedAt, now)
                 .set(ModelConfigEntity::getUpdatedAt, now));
-        // 软删后 name 仍占用 uk_model_config_name，不可复用（接口文档 4.5 备注）
+        // V2.9.3 起改按部分唯一索引 uk_model_config_name_active 约束：软删行不再占名，
+        // 同名可以重建（旧约束 uk_model_config_name 已 drop，排查时别再按旧名去找）
     }
 
     @Override
@@ -352,7 +360,7 @@ public class ModelConfigServiceImpl implements ModelConfigService {
                         "embedding 模型必须指定 embeddingDim 且大于 0");
             }
         } else if (embeddingDim != null) {
-            // chat / vision / video 都不允许带向量维度：维度是 embedding 的专属契约（核心 B 索引要用）
+            // chat / vision / video / rerank 都不允许带向量维度：维度是 embedding 的专属契约（核心 B 索引要用）
             throw new BusinessException(ErrorCode.PARAM_INVALID,
                     modelType + " 模型不能指定 embeddingDim");
         }

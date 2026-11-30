@@ -239,6 +239,20 @@ class ModelProbeServiceImplTest {
     }
 
     @Test
+    @DisplayName("rerank 探活：直接给 UNSUPPORTED，一次上游都不打（各厂商 /rerank 字段不一致）")
+    void shouldReportUnsupportedForRerank() {
+        when(configMapper.selectAliveById(5L)).thenReturn(rerankConfig());
+        when(providerMapper.selectAliveByCode("deepseek")).thenReturn(provider("active"));
+
+        ModelProbeResultVO result = service.probe(5L, 100L);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.reason()).isEqualTo("UNSUPPORTED");
+        assertThat(result.message()).contains("重排");
+        assertThat(result.httpStatus()).isNull();
+    }
+
+    @Test
     @DisplayName("video 探活：直接给 UNSUPPORTED，一次上游都不打（避免白烧配额）")
     void shouldReportUnsupportedForVideo() {
         when(configMapper.selectAliveById(3L)).thenReturn(videoConfig());
@@ -353,6 +367,15 @@ class ModelProbeServiceImplTest {
         config.setProviderCode("volcengine");
         config.setModelName("doubao-seedance-1-0-pro-250528");
         config.setModelType("video");
+        return config;
+    }
+
+    /** 重排模型：走 /rerank，各厂商字段不一致，没有统一探活口径 */
+    private static ModelConfigEntity rerankConfig() {
+        ModelConfigEntity config = chatConfig();
+        config.setId(5L);
+        config.setModelName("BAAI/bge-reranker-v2-m3");
+        config.setModelType("rerank");
         return config;
     }
 

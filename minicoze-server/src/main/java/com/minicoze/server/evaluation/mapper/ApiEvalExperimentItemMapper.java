@@ -21,11 +21,11 @@ public interface ApiEvalExperimentItemMapper extends BaseMapper<EvalExperimentIt
     @Insert({"<script>",
             "INSERT INTO api_eval_experiment_item",
             "(id, experiment_id, item_id, input, expected_output, actual_output, status,",
-            " duration_ms, tokens, error_code, error_message, created_at)",
+            " duration_ms, tokens, trace_id, error_code, error_message, created_at)",
             "VALUES",
             "<foreach collection='list' item='it' separator=','>",
             "(#{it.id}, #{it.experimentId}, #{it.itemId}, #{it.input}, #{it.expectedOutput},",
-            " #{it.actualOutput}, #{it.status}, #{it.durationMs}, #{it.tokens},",
+            " #{it.actualOutput}, #{it.status}, #{it.durationMs}, #{it.tokens}, #{it.traceId},",
             " #{it.errorCode}, #{it.errorMessage}, #{it.createdAt})",
             "</foreach>",
             "</script>"})

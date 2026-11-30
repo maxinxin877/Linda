@@ -22,6 +22,12 @@ __pycache__/
 venv/
 .pytest_cache/
 
+# 可编辑安装（pip install -e）会在包目录旁生成 *.egg-info，
+# 里面是打包元数据，随环境变化，不该入库
+*.egg-info/
+build/
+dist/
+
 # 环境变量：只提交 .env.example
 .env
 .env.local

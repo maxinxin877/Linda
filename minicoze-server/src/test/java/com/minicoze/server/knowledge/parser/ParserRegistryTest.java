@@ -74,10 +74,24 @@ class ParserRegistryTest {
     @Test
     @DisplayName("真实的五个解析器能装进注册表且互不冲突")
     void realParsersDoNotConflict() {
+        // PdfDocumentParser 现在委托策略编排层；这里只需要一个可用的实例，
+        // 缺省配置（只开 fast）不会触发任何外部调用。
+        com.minicoze.server.knowledge.parser.pdf.PdfParseProperties properties =
+                new com.minicoze.server.knowledge.parser.pdf.PdfParseProperties();
+        com.minicoze.server.knowledge.parser.pdf.PdfParseService pdfParseService =
+                new com.minicoze.server.knowledge.parser.pdf.PdfParseService(
+                        new com.minicoze.server.knowledge.parser.pdf.PdfTypeDetector(),
+                        new com.minicoze.server.knowledge.parser.pdf.PdfQualityGate(properties),
+                        properties,
+                        java.util.List.of(new com.minicoze.server.knowledge.parser.pdf.FastPdfStrategy()),
+                        java.util.Optional.empty(),
+                        java.util.Optional.empty(),
+                        java.util.Optional.empty());
+
         ParserRegistry registry = new ParserRegistry(java.util.List.of(
                 new MarkdownDocumentParser(),
                 new TxtDocumentParser(),
-                new PdfDocumentParser(),
+                new PdfDocumentParser(pdfParseService),
                 new DocxDocumentParser(),
                 new DocDocumentParser()));
 

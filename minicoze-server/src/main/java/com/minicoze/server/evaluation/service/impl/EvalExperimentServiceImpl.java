@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.minicoze.server.agent.entity.AgentEntity;
 import com.minicoze.server.agent.mapper.AgentMapper;
+import com.minicoze.server.agent.entity.AgentVersionEntity;
+import com.minicoze.server.agent.mapper.AgentVersionMapper;
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
 import com.minicoze.server.evaluation.dto.CreateExperimentDTO;
@@ -12,6 +14,7 @@ import com.minicoze.server.evaluation.entity.EvalEvaluator;
 import com.minicoze.server.evaluation.entity.EvalExperiment;
 import com.minicoze.server.evaluation.entity.EvalExperimentItem;
 import com.minicoze.server.evaluation.entity.EvalExperimentScore;
+import com.minicoze.server.evaluation.entity.EvalDatasetItem;
 import com.minicoze.server.evaluation.mapper.ApiEvalDatasetItemMapper;
 import com.minicoze.server.evaluation.mapper.ApiEvalDatasetMapper;
 import com.minicoze.server.evaluation.mapper.ApiEvalEvaluatorMapper;
@@ -61,6 +64,7 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
     private final ApiEvalDatasetItemMapper datasetItemMapper;
     private final ApiEvalEvaluatorMapper evaluatorMapper;
     private final AgentMapper agentMapper;
+    private final AgentVersionMapper agentVersionMapper;
     private final EvalExecutionEngine executionEngine;
 
     public EvalExperimentServiceImpl(ApiEvalExperimentMapper experimentMapper,
@@ -70,6 +74,7 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
                                      ApiEvalDatasetItemMapper datasetItemMapper,
                                      ApiEvalEvaluatorMapper evaluatorMapper,
                                      AgentMapper agentMapper,
+                                     AgentVersionMapper agentVersionMapper,
                                      EvalExecutionEngine executionEngine) {
         this.experimentMapper = experimentMapper;
         this.experimentItemMapper = experimentItemMapper;
@@ -78,6 +83,7 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
         this.datasetItemMapper = datasetItemMapper;
         this.evaluatorMapper = evaluatorMapper;
         this.agentMapper = agentMapper;
+        this.agentVersionMapper = agentVersionMapper;
         this.executionEngine = executionEngine;
     }
 
@@ -87,9 +93,11 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
 
         EvalDataset dataset = requireOwnedDataset(dto.datasetId(), userId);
         AgentEntity agent = requireRunnableAgent(dto.agentId(), userId);
+        Long publishedVersionId = resolvePublishedVersion(dto.publishedVersionId(), agent);
+        Long caseId = resolveCase(dto.caseId(), dataset.getId());
         List<EvalEvaluator> evaluators = requireOwnedEvaluators(dto.evaluatorIds(), userId);
 
-        long itemCount = datasetItemMapper.countByDataset(dataset.getId());
+        long itemCount = caseId == null ? datasetItemMapper.countByDataset(dataset.getId()) : 1;
         if (itemCount == 0) {
             // 空集跑出来的实验没有意义，早点拦住比让用户等一轮更快
             throw new BusinessException(ErrorCode.PARAM_INVALID, "评测集还没有数据，先添加条目");
@@ -99,6 +107,8 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
         experiment.setUserId(userId);
         experiment.setDatasetId(dataset.getId());
         experiment.setAgentId(agent.getId());
+        experiment.setPublishedVersionId(publishedVersionId);
+        experiment.setCaseId(caseId);
         experiment.setName(dto.name() == null || dto.name().isBlank()
                 ? dataset.getName() : dto.name().trim());
         experiment.setStatus(STATUS_QUEUED);
@@ -116,6 +126,33 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
         // 落库成功后再提交，避免引擎跑起来时读不到记录
         executionEngine.submit(experiment.getId());
         return new Created(String.valueOf(experiment.getId()), STATUS_QUEUED);
+    }
+
+    private Long resolvePublishedVersion(String rawVersionId, AgentEntity agent) {
+        Long current = agent.getPublishedVersionId();
+        if (current == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "Agent 尚未发布");
+        }
+        Long requested = rawVersionId == null || rawVersionId.isBlank()
+                ? current : ParseSupport.parseId(rawVersionId, "publishedVersionId");
+        if (!current.equals(requested)) {
+            throw new BusinessException(ErrorCode.AGENT_DRAFT_CONFLICT, "发布版本已变化，请刷新后重试");
+        }
+        AgentVersionEntity version = agentVersionMapper.selectByVersionId(agent.getId(), requested);
+        if (version == null || !"PUBLISHED".equals(version.getVersionType())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "发布版本不存在");
+        }
+        return requested;
+    }
+
+    private Long resolveCase(String rawCaseId, Long datasetId) {
+        if (rawCaseId == null || rawCaseId.isBlank()) return null;
+        Long caseId = ParseSupport.parseId(rawCaseId, "caseId");
+        EvalDatasetItem item = datasetItemMapper.selectById(caseId);
+        if (item == null || !datasetId.equals(item.getDatasetId()) || item.getDeletedAt() != null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "评测用例不存在或不属于该评测集");
+        }
+        return caseId;
     }
 
     @Override
@@ -162,6 +199,7 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
                     item.getStatus(),
                     item.getDurationMs(),
                     item.getTokens(),
+                    item.getTraceId(),
                     item.getErrorCode(),
                     item.getErrorMessage(),
                     scoreVOs));
@@ -174,6 +212,8 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
                 experiment.getDatasetName(),
                 String.valueOf(experiment.getAgentId()),
                 experiment.getAgentName(),
+                experiment.getPublishedVersionId() == null ? null : String.valueOf(experiment.getPublishedVersionId()),
+                experiment.getCaseId() == null ? null : String.valueOf(experiment.getCaseId()),
                 splitIds(experiment.getEvaluatorIds()),
                 experiment.getStatus(),
                 nz(experiment.getTotalItems()),
@@ -339,6 +379,8 @@ public class EvalExperimentServiceImpl implements EvalExperimentService {
                 e.getDatasetName(),
                 String.valueOf(e.getAgentId()),
                 e.getAgentName(),
+                e.getPublishedVersionId() == null ? null : String.valueOf(e.getPublishedVersionId()),
+                e.getCaseId() == null ? null : String.valueOf(e.getCaseId()),
                 splitIds(e.getEvaluatorIds()),
                 e.getStatus(),
                 nz(e.getTotalItems()),

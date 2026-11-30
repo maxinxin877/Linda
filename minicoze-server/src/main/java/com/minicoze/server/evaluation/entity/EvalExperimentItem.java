@@ -31,6 +31,7 @@ public class EvalExperimentItem {
     private String status;
     private Integer durationMs;
     private Integer tokens;
+    private String traceId;
     private String errorCode;
     private String errorMessage;
     private LocalDateTime createdAt;
@@ -53,6 +54,8 @@ public class EvalExperimentItem {
     public void setDurationMs(Integer durationMs) { this.durationMs = durationMs; }
     public Integer getTokens() { return tokens; }
     public void setTokens(Integer tokens) { this.tokens = tokens; }
+    public String getTraceId() { return traceId; }
+    public void setTraceId(String traceId) { this.traceId = traceId; }
     public String getErrorCode() { return errorCode; }
     public void setErrorCode(String errorCode) { this.errorCode = errorCode; }
     public String getErrorMessage() { return errorMessage; }

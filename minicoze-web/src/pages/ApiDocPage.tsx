@@ -26,6 +26,52 @@ const { Title, Paragraph, Text } = Typography;
 
 const BASE_URL = 'http://localhost:8080/api';
 
+/**
+ * 三语言 SDK 的版本与分发状态。
+ *
+ * 这里的版本号必须与三处源文件一致：Java 的 pom.xml、Python 的 __version__、
+ * Node 的 package.json。改 SDK 版本时这里要跟着改，否则文档说的是旧版本。
+ */
+interface SdkVersionRow {
+  pkg: string;
+  version: string;
+  status: string;
+  statusEn: string;
+}
+
+const SDK_VERSIONS: SdkVersionRow[] = [
+  {
+    pkg: 'com.minicoze:minicoze-sdk-java',
+    version: '0.2.0-SNAPSHOT',
+    status: '仓库内，需 mvn install',
+    statusEn: 'In repo, needs mvn install'
+  },
+  {
+    pkg: 'minicoze-sdk-python',
+    version: '0.2.0',
+    status: '仓库内，pip install -e',
+    statusEn: 'In repo, pip install -e'
+  },
+  {
+    pkg: 'minicoze-sdk-node',
+    version: '0.2.0',
+    status: '仓库内，npm install 本地路径',
+    statusEn: 'In repo, npm install local path'
+  }
+];
+
+function sdkVersionColumns(lang: 'zh' | 'en'): ColumnsType<SdkVersionRow> {
+  return [
+    { title: lang === 'zh' ? '包名' : 'Package', dataIndex: 'pkg' },
+    { title: lang === 'zh' ? '版本' : 'Version', dataIndex: 'version', width: 160 },
+    {
+      title: lang === 'zh' ? '分发方式' : 'Distribution',
+      dataIndex: lang === 'zh' ? 'status' : 'statusEn',
+      width: 220
+    }
+  ];
+}
+
 /** 文档里出现的全部小节，按阅读顺序 */
 interface DocSection {
   id: string;
@@ -39,6 +85,8 @@ interface DocSection {
 const SECTIONS: DocSection[] = [
   { id: 'quickstart', title: '首次调用 API', titleEn: 'First API call', group: '快速开始', groupEn: 'Quickstart' },
   { id: 'clients', title: '接入方式', titleEn: 'Client libraries', group: '快速开始', groupEn: 'Quickstart' },
+  { id: 'sdk-quickstart', title: 'SDK 快速上手', titleEn: 'SDK quickstart', group: '快速开始', groupEn: 'Quickstart' },
+  { id: 'sdk-version', title: '版本与变更', titleEn: 'Versions', group: '快速开始', groupEn: 'Quickstart' },
   { id: 'auth', title: '鉴权', titleEn: 'Authentication', group: 'API 指南', groupEn: 'API guide' },
   { id: 'base', title: '基础信息', titleEn: 'Base URL', group: 'API 指南', groupEn: 'API guide' },
   { id: 'agent-tools', title: '接入 Agent 工具', titleEn: 'Agent tools', group: 'API 指南', groupEn: 'API guide' },
@@ -442,7 +490,7 @@ const CURL_RUN = `curl -X POST '${BASE_URL}/v1/agents/run' \\
 const PYTHON_RUN = `import requests
 
 response = requests.post(
-    "http://localhost:8080/api/v1/agents/run",
+    "${BASE_URL}/v1/agents/run",
     headers={
         "Authorization": "Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "Content-Type": "application/json",
@@ -456,7 +504,7 @@ print(data["content"])
 for ref in data.get("references", []):
     print(f"[{ref['score']:.4f}] {ref['docName']}")`;
 
-const NODE_RUN = `const res = await fetch('http://localhost:8080/api/v1/agents/run', {
+const NODE_RUN = `const res = await fetch('${BASE_URL}/v1/agents/run', {
   method: 'POST',
   headers: {
     Authorization: 'Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
@@ -474,7 +522,7 @@ console.log(body.data.content);
 );`;
 
 const JAVA_RUN = `MinicozeClient client = MinicozeClient.builder()
-    .baseUrl("http://localhost:8080/api")
+    .baseUrl("${BASE_URL}")
     .apiKey(System.getenv("MINICOZE_API_KEY"))
     .build();
 
@@ -491,7 +539,7 @@ const CURL_STREAM = `curl -N -X POST '${BASE_URL}/v1/agents/stream' \\
 const PYTHON_STREAM = `import requests
 
 with requests.post(
-    "http://localhost:8080/api/v1/agents/stream",
+    "${BASE_URL}/v1/agents/stream",
     headers={
         "Authorization": "Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "Accept": "text/event-stream",
@@ -504,7 +552,7 @@ with requests.post(
         if line.startswith("data:"):
             print(line[5:].strip())`;
 
-const NODE_STREAM = `const res = await fetch('http://localhost:8080/api/v1/agents/stream', {
+const NODE_STREAM = `const res = await fetch('${BASE_URL}/v1/agents/stream', {
   method: 'POST',
   headers: {
     Authorization: 'Bearer sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
@@ -810,6 +858,127 @@ export default function ApiDocPage() {
               ]}
               lang={lang}
             />
+          </Section>
+
+          <Section id="sdk-quickstart" title={t('SDK 快速上手', 'SDK quickstart')} icon={<RocketOutlined />}>
+            <Paragraph>
+              {t(
+                '三个 SDK 目前随仓库分发，还没有发布到 Maven Central / PyPI / npm，所以安装指向本地路径。能力对齐：同步与流式双模式、指数退避重试、401 与业务码非 0 不重试、已吐出过帧就不再重试。',
+                'The three SDKs ship with the repository and are not yet published to Maven Central, PyPI or npm, so the install commands point at local paths. Feature parity: sync and stream, exponential backoff, no retry on 401 or non-zero business codes, and no retry once frames have been emitted.'
+              )}
+            </Paragraph>
+
+            <Text strong>{t('安装', 'Install')}</Text>
+            <MultiCodeBlock
+              items={[
+                {
+                  lang: 'Java',
+                  code: `<dependency>
+  <groupId>com.minicoze</groupId>
+  <artifactId>minicoze-sdk-java</artifactId>
+  <version>0.2.0-SNAPSHOT</version>
+</dependency>
+
+<!-- 仓库内使用：mvn install 到本地仓库 -->
+cd sdk/java/minicoze-sdk-java && mvn install -DskipTests`
+                },
+                {
+                  lang: 'Python',
+                  code: `# 仓库内使用（可编辑安装）
+pip install -e sdk/python/minicoze-sdk-python`
+                },
+                {
+                  lang: 'Node.js',
+                  code: `# 仓库内使用；需要 Node 18+（依赖原生 fetch）
+npm install ./sdk/node/minicoze-sdk-node`
+                }
+              ]}
+              lang={lang}
+            />
+
+            <Text strong>{t('最小调用', 'Minimal call')}</Text>
+            <MultiCodeBlock
+              items={[
+                {
+                  lang: 'Java',
+                  code: `MinicozeClient client = MinicozeClient.builder()
+    .baseUrl("${BASE_URL}")
+    .apiKey(System.getenv("MINICOZE_API_KEY"))
+    .build();
+
+RunResponse resp = client.run(RunRequest.of("你们的退货政策是什么"));
+System.out.println(resp.content());`
+                },
+                {
+                  lang: 'Python',
+                  code: `import os
+from minicoze import MinicozeClient
+
+client = MinicozeClient(
+    base_url="${BASE_URL}",
+    api_key=os.environ["MINICOZE_API_KEY"],
+)
+resp = client.run([{"role": "user", "content": "你们的退货政策是什么"}])
+# run() 返回完整信封 {code, message, data, traceId}，回答在 data 里
+print(resp["data"]["content"])`
+                },
+                {
+                  lang: 'Node.js',
+                  code: `import { MinicozeClient } from 'minicoze-sdk-node';
+
+const client = new MinicozeClient(
+  '${BASE_URL}',
+  process.env.MINICOZE_API_KEY!
+);
+const res = await client.run([
+  { role: 'user', content: '你们的退货政策是什么' }
+]);
+// run() 返回 { code, message, data, traceId }，回答在 data 里
+console.log(res.data.content);`
+                }
+              ]}
+              lang={lang}
+            />
+
+            <Alert
+              type="info"
+              showIcon
+              message={t('地址里不带 agentId', 'No agentId in the URL')}
+              description={t(
+                '智能体由 API Key 的绑定关系决定，换智能体只需换一把 Key。带 agentId 的旧地址 /v1/agents/{agentId}/run 仍然可用，已上线的调用方不必改动。',
+                'The agent comes from the API key binding, so switching agents only needs a different key. The old /v1/agents/{agentId}/run form still works; existing callers need no change.'
+              )}
+            />
+
+            <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+              {t(
+                '三种语言的能力差异、完整示例与各语言独立 demo 工程，见「SDK 与示例」页。',
+                'Full examples, the feature matrix and standalone demo projects are on the SDK page.'
+              )}
+            </Paragraph>
+          </Section>
+
+          <Section id="sdk-version" title={t('版本与变更', 'Versions')} icon={<ThunderboltOutlined />}>
+            <Paragraph>
+              {t(
+                '三种语言版本号保持一致，对外能力与错误语义对齐同一套约定。变更明细见仓库 sdk/CHANGELOG.md。',
+                'All three SDKs share the same version line and the same capability and error semantics. See sdk/CHANGELOG.md in the repository for details.'
+              )}
+            </Paragraph>
+            <Table<SdkVersionRow>
+              columns={sdkVersionColumns(lang)}
+              dataSource={SDK_VERSIONS}
+              rowKey={(r) => r.pkg}
+              pagination={false}
+              size="small"
+              bordered
+            />
+            <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0, fontSize: 13 }}>
+              {t(
+                'Java 的版本号带 -SNAPSHOT，因为只装在本地仓库、没有对外发布；Python 与 Node 的 0.2.0 也是仓库内版本，npm / PyPI 上搜不到同名包。',
+                'The Java artifact carries -SNAPSHOT because it is installed locally and not published; the Python and Node 0.2.0 builds are likewise repository-local and not on npm or PyPI.'
+              )}
+            </Paragraph>
           </Section>
 
           <Section id="auth" title={t('鉴权', 'Authentication')} icon={<ApiOutlined />}>

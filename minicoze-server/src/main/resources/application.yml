@@ -232,6 +232,64 @@ minicoze:
       # 允许 fileUrl 指向私网/回环地址：仅本地联调（file server 在 127.0.0.1）打开，
       # 生产必须 false —— 打开等于允许 SSRF 打内网与云元数据地址
       allow-private-addresses: ${KNOWLEDGE_FILE_FETCH_ALLOW_PRIVATE_ADDRESSES:false}
+    # 内容清洗的全局默认（库级开关仍按 parse_config 快照）
+    clean:
+      # 文本规范化：NBSP/全角空格归一、零宽/软连字符剔除、空白压缩。
+      # 纯噪声清理，不改语义；关闭后与改造前完全一致（用于回退对比）。
+      normalize-text: ${KNOWLEDGE_CLEAN_NORMALIZE_TEXT:true}
+    # PDF 解析策略：探测 → 按复杂度路由。缺省 fast+standard；云端 OCR/VLM 由库级开关决定是否真正调用。
+    # 打开 standard 会调用 minicoze-ai 的表格子服务；OCR/VLM 还需要 ACK 凭据与库级许可。
+    pdf:
+      max-pages: ${KNOWLEDGE_PDF_MAX_PAGES:500}
+      # 解析增强总预算（MinerU + OCR + VLM 合计毫秒）；用尽后停在已有结果，避免撞索引 30 分钟兜底
+      supplement-budget-ms: ${KNOWLEDGE_PDF_SUPPLEMENT_BUDGET_MS:900000}
+      # 缺省 fast+standard：表格候选页会调 minicoze-ai 的 pdfplumber 子服务；
+      # 子服务不可用时自动降级为 fast 并记 warning，不影响入库。
+      enabled-strategies: ${KNOWLEDGE_PDF_STRATEGIES:fast,standard}
+      detect:
+        text-chars-per-page: ${KNOWLEDGE_PDF_TEXT_CHARS_PER_PAGE:300}
+        scan-chars-per-page: ${KNOWLEDGE_PDF_SCAN_CHARS_PER_PAGE:50}
+        garbled-ratio-max: ${KNOWLEDGE_PDF_GARBLED_RATIO_MAX:0.02}
+        image-coverage-scan: ${KNOWLEDGE_PDF_IMAGE_COVERAGE_SCAN:0.5}
+      table-service:
+        enabled: ${KNOWLEDGE_PDF_TABLE_SERVICE_ENABLED:true}
+        base-url: ${AI_SERVICE_URL:http://localhost:8000}
+        path: /internal/parse/pdf-tables
+        connect-timeout-ms: 3000
+        read-timeout-ms: 60000
+        max-pages-per-call: 30
+      ocr:
+        # 全局总闸：库级「云端识别」开关打开后，还必须这里开启且配了 AK 才会真正调用
+        enabled: ${KNOWLEDGE_PDF_OCR_ENABLED:true}
+        max-pages-per-doc: ${KNOWLEDGE_PDF_OCR_MAX_PAGES:50}
+        # OCR 平均置信度低于该值的页升级给视觉模型（0 = 厂商未返回置信度，不据此升级）
+        min-confidence: ${KNOWLEDGE_PDF_OCR_MIN_CONFIDENCE:0.6}
+        # 与 OSS 可复用同一把 AccessKey，前提是该 RAM 身份有 OCR 权限
+        access-key-id: ${ALIYUN_OCR_ACCESS_KEY_ID:}
+        access-key-secret: ${ALIYUN_OCR_ACCESS_KEY_SECRET:}
+        endpoint: ${ALIYUN_OCR_ENDPOINT:ocr-api.cn-hangzhou.aliyuncs.com}
+        region-id: ${ALIYUN_OCR_REGION_ID:cn-hangzhou}
+        dpi: ${KNOWLEDGE_PDF_OCR_DPI:200}
+        connect-timeout-ms: 3000
+        read-timeout-ms: 15000
+        # 单页调用最小间隔，避免触发厂商 QPS 限流
+        min-interval-ms: 200
+      vlm:
+        enabled: ${KNOWLEDGE_PDF_VLM_ENABLED:true}
+        max-pages-per-doc: 20
+        # 单页图片最长边上限（像素）：超过先等比缩小，避免 base64 请求体过大
+        max-image-side: ${KNOWLEDGE_PDF_VLM_MAX_IMAGE_SIDE:1600}
+      # 本地 MinerU 整篇兜底：Fast/Standard 之后，低质量页占比过高或完全没有文本层时整篇解析
+      mineru:
+        enabled: ${KNOWLEDGE_PDF_MINERU_ENABLED:false}
+        base-url: ${AI_SERVICE_URL:http://localhost:8000}
+        path: /internal/parse/pdf-mineru
+        tier: ${KNOWLEDGE_PDF_MINERU_TIER:standard}
+        # 低质量页占比达到该值触发（0.3 = 30%）
+        low-quality-ratio: ${KNOWLEDGE_PDF_MINERU_RATIO:0.3}
+        connect-timeout-ms: 5000
+        # 整篇解析可能几十秒到几分钟
+        read-timeout-ms: 600000
   cors:
     # 逗号分隔；生产经 Nginx 同源访问时应收窄或关闭
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

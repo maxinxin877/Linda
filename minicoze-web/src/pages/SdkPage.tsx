@@ -69,8 +69,11 @@ function CodeBlock({ code }: { code: string }) {
 const JAVA_INSTALL = `<dependency>
   <groupId>com.minicoze</groupId>
   <artifactId>minicoze-sdk-java</artifactId>
-  <version>${SDK_VERSION}</version>
-</dependency>`;
+  <version>0.2.0-SNAPSHOT</version>
+</dependency>
+
+# 仓库内使用：先装进本地仓库，demo 才能解析到坐标
+cd sdk/java/minicoze-sdk-java && mvn install -DskipTests`;
 
 const JAVA_RUN = `MinicozeClient client = MinicozeClient.builder()
     .baseUrl("http://localhost:8080/api")
@@ -85,22 +88,23 @@ System.out.println("token: " + resp.usage().totalTokens());
 resp.references().forEach(r ->
         System.out.println("[" + r.score() + "] " + r.docName()));`;
 
-const JAVA_STREAM = `client.stream(RunRequest.of("你们的退货政策是什么"), new StreamHandler() {
-    @Override public void onDelta(String delta) {
-        System.out.print(delta);
+const JAVA_STREAM = `// 7 个回调参数都是 JsonNode（原始帧载荷），按需覆盖
+client.stream(RunRequest.of("你们的退货政策是什么"), new StreamHandler() {
+    @Override public void onDelta(JsonNode data) {
+        System.out.print(data.path("delta").asText());
     }
     @Override public void onReference(JsonNode data) {
         System.out.println("\\n[引用] " + data.path("docName").asText());
     }
-    @Override public void onError(MinicozeException ex) {
-        System.err.println("失败 code=" + ex.getCode() + " traceId=" + ex.getTraceId());
+    @Override public void onError(JsonNode data) {
+        System.err.println("失败 code=" + data.path("code").asInt());
     }
 });`;
 
-const PY_INSTALL = `pip install -r requirements.txt
+const PY_INSTALL = `# 可编辑安装：任意目录都能 import，改 SDK 不用重装
+pip install -e sdk/python/minicoze-sdk-python
 
-# 仓库内使用
-cd sdk/python/minicoze-sdk-python`;
+# 需要 Python 3.8+；依赖只有 requests`;
 
 const PY_RUN = `import os
 from minicoze import MinicozeClient
@@ -111,8 +115,10 @@ client = MinicozeClient(
 )
 
 # 智能体由 API Key 的绑定关系决定，不用传 agent_id
-data = client.run([{"role": "user", "content": "你们的退货政策是什么"}])
+resp = client.run([{"role": "user", "content": "你们的退货政策是什么"}])
 
+# run() 返回完整信封 {code, message, data, traceId}，回答与引用都在 data 里
+data = resp["data"]
 print(data["content"])
 for ref in data.get("references", []):
     print(f"[{ref['score']:.4f}] {ref['docName']}")`;
@@ -131,9 +137,11 @@ class Printer(StreamHandler):
 
 client.stream([{"role": "user", "content": "你好"}], Printer())`;
 
-const NODE_INSTALL = `npm install minicoze-sdk-node
+const NODE_INSTALL = `# 还没发布到 npm，装仓库内的本地路径；需要 Node 18+（依赖原生 fetch）
+npm install ./sdk/node/minicoze-sdk-node
 
-# 需要 Node 18+（依赖原生 fetch）`;
+# 从源码使用时要先构建，dist/ 不入库
+cd sdk/node/minicoze-sdk-node && npm install && npm run build`;
 
 const NODE_RUN = `import { MinicozeClient } from 'minicoze-sdk-node';
 
@@ -147,9 +155,10 @@ const res = await client.run([
   { role: 'user', content: '你们的退货政策是什么' }
 ]);
 
-console.log(res.content);
-console.log('token:', res.usage?.totalTokens);
-(res.references ?? []).forEach((r) =>
+// run() 返回 { code, message, data, traceId }，回答与引用都在 data 里
+console.log(res.data.content);
+console.log('token:', res.data.usage?.totalTokens);
+(res.data.references ?? []).forEach((r) =>
   console.log(\`[\${r.score.toFixed(4)}] \${r.docName}\`)
 );`;
 
@@ -275,6 +284,10 @@ export default function SdkPage() {
           带 agentId 的旧写法仍然可用（
           <Text code>{'{baseUrl}/v1/agents/{agentId}/run'}</Text>
           ），已上线的调用方不必改动；新接入建议用不带 ID 的地址。
+        </Paragraph>
+        <Paragraph type="secondary" style={{ marginBottom: 0, fontSize: token.fontSizeSM }}>
+          Java 的 Maven 坐标版本是 <Text code>0.2.0-SNAPSHOT</Text>（只装本地仓库，未发布）；
+          三个语言各有一个可直接运行的 demo 工程，在仓库 <Text code>sdk/demo/</Text> 下。
         </Paragraph>
       </Card>
 

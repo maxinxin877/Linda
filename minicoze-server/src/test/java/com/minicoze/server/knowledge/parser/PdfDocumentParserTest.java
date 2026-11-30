@@ -5,6 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.minicoze.server.common.ErrorCode;
 import com.minicoze.server.common.exception.BusinessException;
+import com.minicoze.server.knowledge.parser.pdf.FastPdfStrategy;
+import com.minicoze.server.knowledge.parser.pdf.PdfParseProperties;
+import com.minicoze.server.knowledge.parser.pdf.PdfParseService;
+import com.minicoze.server.knowledge.parser.pdf.PdfQualityGate;
+import com.minicoze.server.knowledge.parser.pdf.PdfTypeDetector;
+import com.minicoze.server.knowledge.parser.pdf.PdfTypeDetector;
+import com.minicoze.server.knowledge.parser.pdf.StandardPdfStrategy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
@@ -13,6 +20,8 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +37,33 @@ import org.junit.jupiter.api.Test;
 @DisplayName("PDF 解析")
 class PdfDocumentParserTest {
 
-    private final PdfDocumentParser parser = new PdfDocumentParser();
+    private final PdfParseProperties properties = new PdfParseProperties();
+
+    /** 缺省配置只开 fast：Standard 的客户端不可用，保证不会被路由到 */
+    private final com.minicoze.server.knowledge.parser.pdf.PdfTableClient unavailableTableClient =
+            new com.minicoze.server.knowledge.parser.pdf.PdfTableClient() {
+                @Override
+                public boolean available() {
+                    return false;
+                }
+
+                @Override
+                public TableExtraction extract(byte[] pdfBytes, java.util.List<Integer> pages) {
+                    throw new IllegalStateException("表格服务未启用");
+                }
+            };
+
+    private final PdfParseService pdfParseService = new PdfParseService(
+            new PdfTypeDetector(),
+            new PdfQualityGate(properties),
+            properties,
+            List.of(new FastPdfStrategy(),
+                    new StandardPdfStrategy(unavailableTableClient, properties)),
+            java.util.Optional.empty(),
+            java.util.Optional.empty(),
+            java.util.Optional.empty());
+
+    private final PdfDocumentParser parser = new PdfDocumentParser(pdfParseService);
 
     private byte[] pdf(int pages, String... lines) throws IOException {
         try (PDDocument document = new PDDocument();
@@ -88,6 +123,48 @@ class PdfDocumentParserTest {
     }
 
     @Test
+    @DisplayName("加密 PDF → 44017，文案提示已加密（不是笼统的“解析失败”）")
+    void encryptedPdfFailsWithClearMessage() throws IOException {
+        byte[] bytes;
+        try (PDDocument document = new PDDocument();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage();
+            document.addPage(page);
+            try (PDPageContentStream stream = new PDPageContentStream(document, page)) {
+                stream.beginText();
+                stream.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                stream.newLineAtOffset(50, 700);
+                stream.showText("Encrypted content");
+                stream.endText();
+            }
+            document.protect(new StandardProtectionPolicy(
+                    "owner-password", "user-password", new AccessPermission()));
+            document.save(out);
+            bytes = out.toByteArray();
+        }
+
+        assertThatThrownBy(() -> parser.parse(bytes, "pdf"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    BusinessException ex = (BusinessException) e;
+                    assertThat(ex.getCode()).isEqualTo(ErrorCode.DOCUMENT_PARSE_FAILED.getCode());
+                    assertThat(ex.getMessage()).contains("加密");
+                });
+    }
+
+    @Test
+    @DisplayName("页数上限在逐页抽取前生效：探测阶段就拒绝，不解析整篇")
+    void detectorRejectsTooManyPagesBeforeExtraction() throws IOException {
+        PdfParseProperties tight = new PdfParseProperties();
+        tight.setMaxPages(1);
+        PdfTypeDetector detector = new PdfTypeDetector(tight);
+
+        assertThatThrownBy(() -> detector.probe(pdf(2, "a", "b")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("页数超过上限");
+    }
+
+    @Test
     @DisplayName("坏字节 → 44017（解析失败），不是别的异常")
     void corruptBytesFailWithParseError() {
         assertThatThrownBy(() -> parser.parse("not a pdf".getBytes(), "pdf"))
@@ -130,5 +207,52 @@ class PdfDocumentParserTest {
 
         assertThat(parsed.pageCount()).isZero();
         assertThat(parsed.blocks()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("缺省配置只走 FAST，并记录策略与耗时（可观测字段）")
+    void fastStrategyIsRecorded() throws IOException {
+        ParsedDocument parsed = parser.parse(pdf(1, "Hello content"), "pdf");
+
+        assertThat(parsed.strategy()).isEqualTo("FAST");
+        assertThat(parsed.parseMs()).isGreaterThanOrEqualTo(0);
+        assertThat(parsed.warnings()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("超过 max-pages → 44017，并说明是页数超限")
+    void tooManyPagesFailsFast() throws IOException {
+        properties.setMaxPages(1);
+
+        assertThatThrownBy(() -> parser.parse(pdf(2, "a", "b"), "pdf"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    BusinessException ex = (BusinessException) e;
+                    assertThat(ex.getCode()).isEqualTo(ErrorCode.DOCUMENT_PARSE_FAILED.getCode());
+                    assertThat(ex.getMessage()).contains("页数超过上限");
+                });
+    }
+
+    @Test
+    @DisplayName("扫描件错误文案点明「疑似扫描件」，不再只说不支持")
+    void scannedPdfMessageMentionsScan() throws IOException {
+        byte[] bytes;
+        try (PDDocument document = new PDDocument();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage();
+            document.addPage(page);
+            try (PDPageContentStream stream = new PDPageContentStream(document, page)) {
+                stream.moveTo(50, 700);
+                stream.lineTo(300, 700);
+                stream.stroke();
+            }
+            document.save(out);
+            bytes = out.toByteArray();
+        }
+
+        assertThatThrownBy(() -> parser.parse(bytes, "pdf"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getMessage())
+                        .contains("扫描件"));
     }
 }

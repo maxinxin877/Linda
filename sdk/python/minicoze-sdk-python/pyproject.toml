@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+# 为什么必须补这个文件：之前只有 requirements.txt，那只能装依赖，装不了 SDK 本身。
+# 调用方 `pip install -e sdk/python/minicoze-sdk-python` 会直接报
+#   "does not appear to be a Python project: neither 'setup.py' nor 'pyproject.toml' found"
+# 于是只能 cd 进去靠 cwd 隐式 import，换个目录就 import 失败 ——
+# 这不符合「能直接 clone 跑起来」的要求。
+
+[project]
+name = "minicoze-sdk-python"
+version = "0.2.0"
+description = "MiniCoze open platform Python SDK (sync + streaming, built-in retry and SSE parsing)"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "Proprietary" }
+dependencies = [
+    "requests>=2.31",
+]
+
+[project.urls]
+Changelog = "https://github.com/zhutao-offer/MiniCoze/blob/feature/v0.2/merge-preview/sdk/CHANGELOG.md"
+
+[tool.setuptools]
+# 包目录就在本文件同级，不需要 src 布局
+packages = ["minicoze"]

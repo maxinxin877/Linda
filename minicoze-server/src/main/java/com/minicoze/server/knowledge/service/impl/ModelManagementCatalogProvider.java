@@ -92,6 +92,27 @@ public class ModelManagementCatalogProvider implements ModelCatalogClient {
                 "Embedding 模型配置不存在或无权使用，请选择你自己创建的模型");
     }
 
+    @Override
+    public VisionModel requireVisionModel(Long modelConfigId, Long viewerId) {
+        if (modelConfigId == null) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "开启视觉模型兜底时必须选择视觉模型");
+        }
+        for (EmbeddingModel model : fetchAll(false, "vision", viewerId)) {
+            if (!modelConfigId.equals(model.id())) {
+                continue;
+            }
+            if (!"active".equalsIgnoreCase(model.status())) {
+                throw new BusinessException(ErrorCode.MODEL_STATUS_ILLEGAL, "视觉模型配置已停用");
+            }
+            if (!"vision".equalsIgnoreCase(model.modelType())) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "所选模型不是视觉理解类型");
+            }
+            return new VisionModel(model.id(), model.name(), model.modelName(),
+                    model.providerCode(), model.status(), model.modelType());
+        }
+        throw new BusinessException(ErrorCode.MODEL_CONFIG_NOT_FOUND, "视觉模型配置不存在或已删除");
+    }
+
     /**
      * 翻页拉全。
      *
