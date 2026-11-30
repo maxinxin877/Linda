@@ -1,0 +1,16 @@
+{
+  "name": "minicoze-demo-node",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "MiniCoze Node.js SDK 示例工程（同步 + 流式 + 错误处理）",
+  "scripts": {
+    "start": "node main.mjs"
+  },
+  "dependencies": {
+    "minicoze-sdk-node": "file:../../node/minicoze-sdk-node"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
