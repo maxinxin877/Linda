@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -85,7 +88,9 @@ class ApiChatServiceImplTest {
 
     private void stubAgent(AgentInfo info) {
         when(agentInfoProvider.getIfAvailable()).thenReturn(infoProvider);
-        when(infoProvider.find(anyLong(), anyBoolean())).thenReturn(info);
+        // 三参版本：外部 API 会带 publishedVersionId（评测要固定版本），
+    // 只桩两参会让 Mockito 走默认方法委托，参数对不上 -> PotentialStubbingProblem
+    when(infoProvider.find(anyLong(), anyBoolean(), nullable(Long.class))).thenReturn(info);
         AgentRuntimeContext.AgentConfig config = new AgentRuntimeContext.AgentConfig(
                 AGENT_ID, 7L, 3L, "deepseek-chat", "https://x", "sk-x",
                 "", 0.7, 0.9, 8192, "deepseek", Map.of(), null);
@@ -104,7 +109,9 @@ class ApiChatServiceImplTest {
      */
     private void stubAgentLookupOnly(AgentInfo info) {
         when(agentInfoProvider.getIfAvailable()).thenReturn(infoProvider);
-        when(infoProvider.find(anyLong(), anyBoolean())).thenReturn(info);
+        // 三参版本：外部 API 会带 publishedVersionId（评测要固定版本），
+    // 只桩两参会让 Mockito 走默认方法委托，参数对不上 -> PotentialStubbingProblem
+    when(infoProvider.find(anyLong(), anyBoolean(), nullable(Long.class))).thenReturn(info);
     }
 
     // ---- 越权校验 ----
@@ -152,7 +159,9 @@ class ApiChatServiceImplTest {
         service.begin(req(msg("user", "你好")), TRACE_ID, OWNER_ID);
 
         // 草稿版本可能是半成品，让外部流量打上去等于把未完成的产品暴露给客户
-        verify(infoProvider).find(AGENT_ID, false);
+        // 外部 API 现在会把 publishedVersionId 一起传下来（null 表示不固定版本），
+    // 断言仍是「不接受草稿」这一条语义
+    verify(infoProvider).find(eq(AGENT_ID), eq(false), isNull());
     }
 
     // ---- 落库范围 ----

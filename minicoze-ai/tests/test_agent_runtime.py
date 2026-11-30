@@ -218,8 +218,9 @@ def _patch_tool_client(monkeypatch):
 
         # 🔴 agent_id 必传：核心 C 用它选执行版本（有值→发布快照，空→草稿）。
         #    桩必须接住它并记录下来，否则「没传 agentId」这类退化无法被断言。
+        # version_no：核心 C 二期支持固定工作流版本（评测复现用），调用方会传
         async def run(self, *, workflow_id, tool_call_id,
-                      input_params, message_id=None, agent_id=None):
+                      input_params, message_id=None, agent_id=None, version_no=None):
             if state["should_fail"]:
                 raise tool_module.ToolExecutionUnavailable("模拟工作流服务不可用")
             executed.append({
@@ -231,6 +232,7 @@ def _patch_tool_client(monkeypatch):
                 "message_id": message_id,
                 # 🔴 断言用：漏传 agentId 会让 Agent 永远跑草稿
                 "agent_id": agent_id,
+                "version_no": version_no,
             })
             # 🔴 返回形状按核心 C 文档：{runId, success, result}
             return {
