@@ -1,39 +1,94 @@
 .agent-eval-create-page {
-  max-width: 1040px;
+  width: min(100%, 840px);
+  box-sizing: border-box;
   margin: 0 auto;
   padding: 0 16px 32px;
-}
-
-.agent-eval-create-card {
-  max-width: 980px;
-  margin: 0 auto;
 }
 
 .agent-eval-create-form {
   width: 100%;
 }
+.agent-eval-create-form > .ant-form-item { margin-bottom: 22px; }
 
-.agent-eval-published-box {
-  margin: 0 0 20px;
-  padding: 12px 14px;
-  border: 1px solid #dce6f2;
-  border-radius: 8px;
-  background: #f7fbff;
+.agent-eval-object-section {
+  margin-bottom: 24px;
+}
+
+.agent-eval-object-label {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.agent-eval-object-content {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.agent-eval-object-selected-meta { display: flex; align-items: flex-start; gap: 12px; margin-top: 14px; }
+
+.agent-eval-object-icon {
+  margin-top: 3px;
+  color: #2389f5;
+  font-size: 22px;
+}
+
+.agent-eval-object-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.agent-eval-object-name {
+  max-width: 100%;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.agent-eval-version,
+.agent-eval-object-note {
+  font-size: 12px;
+}
+.agent-eval-version-row { display: flex; align-items: center; gap: 6px; }
+.agent-eval-object-note { display: block; margin-top: 2px; }
+
+.agent-eval-dataset-scope-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 20px;
 }
 
 .agent-eval-create-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 16px;
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid #edf2f7;
+  justify-content: flex-end;
+  margin-top: 28px;
+}
+
+.agent-eval-submit-button {
+  background: #2389f5 !important;
+  border-color: #2389f5 !important;
+  color: #fff !important;
+}
+
+.agent-eval-submit-button:hover {
+  background: #1768d1 !important;
+  border-color: #1768d1 !important;
+}
+
+.agent-eval-submit-button:active {
+  background: #1257b0 !important;
+  border-color: #1257b0 !important;
 }
 
 @media (max-width: 640px) {
   .agent-eval-create-page {
     padding-inline: 8px;
+  }
+
+  .agent-eval-dataset-scope-grid {
+    grid-template-columns: 1fr;
+    column-gap: 0;
   }
 
   .agent-eval-create-footer {

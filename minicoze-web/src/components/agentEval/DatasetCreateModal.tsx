@@ -21,8 +21,8 @@ interface FormValues {
 /**
  * 评测集的新建与改名共用一个弹窗。
  *
- * 改名走 PATCH：只传填过的字段，没动的保持原值，所以 description 为空时不能传空串过去，
- * 得连字段一起省略 —— 传空串会被后端理解成「把描述清空」。
+ * 改名走 PATCH：后端语义是「不传 = 保持原值，传空串 = 清空」。表单里描述是预填可见的，
+ * 用户把它删光就是在要求清空，所以编辑态必须把空串传过去，不能省略字段。
  */
 function DatasetCreateModal({ open, onClose, onSaved, editing }: DatasetCreateModalProps) {
   const { token } = theme.useToken();
@@ -48,7 +48,7 @@ function DatasetCreateModal({ open, onClose, onSaved, editing }: DatasetCreateMo
       const description = values.description?.trim();
       if (editing) {
         // PATCH 返回 Result<Void>（data=null），拿不到 VO；用原对象回填，列表随后会重新拉
-        await updateDataset(editing.id, description ? { name, description } : { name });
+        await updateDataset(editing.id, { name, description: description ?? '' });
         onSaved(editing);
       } else {
         const saved = await createDataset(description ? { name, description } : { name });

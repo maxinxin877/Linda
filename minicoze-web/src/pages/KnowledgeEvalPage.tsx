@@ -44,7 +44,7 @@ function KnowledgeEvalPage() {
   const [kbName, setKbName] = useState('知识库');
   const [sets, setSets] = useState<KnowledgeEvalSet[]>([]);
   const [selectedSetId, setSelectedSetId] = useState<string>();
-  const selectedSet = sets.find((item) => item.setId === selectedSetId) ?? null;
+  const selectedSet = sets.find((item) => item.evalSetId === selectedSetId) ?? null;
   const [cases, setCases] = useState<KnowledgeEvalCase[]>([]);
   const [loading, setLoading] = useState(true);
   const [caseLoading, setCaseLoading] = useState(false);
@@ -78,8 +78,8 @@ function KnowledgeEvalPage() {
       setSets(nextSets);
       setKbName(kb?.name ?? '知识库');
       setSelectedSetId((current) =>
-        current && nextSets.some((item) => item.setId === current)
-          ? current : nextSets[0]?.setId
+        current && nextSets.some((item) => item.evalSetId === current)
+          ? current : nextSets[0]?.evalSetId
       );
     } catch {
       setLoadError('评测集暂时无法加载。接口可能尚未部署，后端完成后可直接联调。');
@@ -130,11 +130,12 @@ function KnowledgeEvalPage() {
   };
   const saveSet = async () => {
     if (!kbId) return;
-    const values = await setForm.validateFields();
+    const values = await setForm.validateFields().catch(() => null);
+    if (!values) return;
     setSaving(true);
     try {
       const body = { name: values.name.trim(), description: values.description?.trim() || '' };
-      if (editingSet) await updateKnowledgeEvalSet(kbId, editingSet.setId, body);
+      if (editingSet) await updateKnowledgeEvalSet(kbId, editingSet.evalSetId, body);
       else await createKnowledgeEvalSet(kbId, body);
       message.success(editingSet ? '评测集已更新' : '评测集已创建');
       setSetModalOpen(false);
@@ -151,7 +152,7 @@ function KnowledgeEvalPage() {
       okButtonProps: { danger: true },
       onOk: async () => {
         if (!kbId) return;
-        await deleteKnowledgeEvalSet(kbId, item.setId);
+        await deleteKnowledgeEvalSet(kbId, item.evalSetId);
         message.success('评测集已删除');
         setRefreshKey((v) => v + 1);
       },
@@ -192,7 +193,8 @@ function KnowledgeEvalPage() {
 
   const saveCase = async () => {
     if (!kbId || !selectedSetId) return;
-    const values = await caseForm.validateFields();
+    const values = await caseForm.validateFields().catch(() => null);
+    if (!values) return;
     setSaving(true);
     try {
       const body = {
@@ -300,16 +302,16 @@ function KnowledgeEvalPage() {
             {loading ? <div style={{ padding: 32, textAlign: 'center' }}><Spin /></div> : sets.length === 0 ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有评测集" />
             ) : sets.map((item) => (
-              <div key={item.setId} onClick={() => { setSelectedSetId(item.setId); setRunResult(null); }}
+              <div key={item.evalSetId} onClick={() => { setSelectedSetId(item.evalSetId); setRunResult(null); }}
                 style={{ padding: '12px 10px', borderRadius: 8, cursor: 'pointer', marginBottom: 4,
-                  background: selectedSetId === item.setId ? token.colorPrimaryBg : 'transparent',
-                  border: `1px solid ${selectedSetId === item.setId ? token.colorPrimaryBorder : 'transparent'}` }}>
+                  background: selectedSetId === item.evalSetId ? token.colorPrimaryBg : 'transparent',
+                  border: `1px solid ${selectedSetId === item.evalSetId ? token.colorPrimaryBorder : 'transparent'}` }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                   <Text strong ellipsis>{item.name}</Text>
                   <Text type="secondary" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{item.caseCount} 条</Text>
                 </div>
                 {item.description && <Paragraph type="secondary" ellipsis={{ rows: 2 }} style={{ margin: '4px 0 0', fontSize: 12 }}>{item.description}</Paragraph>}
-                {selectedSetId === item.setId && <div style={{ marginTop: 8, display: 'flex', gap: 4 }}>
+                {selectedSetId === item.evalSetId && <div style={{ marginTop: 8, display: 'flex', gap: 4 }}>
                   <Button size="small" icon={<EditOutlined />} onClick={(e) => { e.stopPropagation(); openEditSet(item); }}>编辑</Button>
                   <Button size="small" danger icon={<DeleteOutlined />} onClick={(e) => { e.stopPropagation(); removeSet(item); }}>删除</Button>
                 </div>}

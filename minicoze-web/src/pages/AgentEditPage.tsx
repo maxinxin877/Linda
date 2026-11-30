@@ -92,6 +92,10 @@ export default function AgentEditPage() {
   });
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [workspaceResizing, setWorkspaceResizing] = useState(false);
+  const [composerHeight, setComposerHeight] = useState(() => {
+    const stored = Number(window.localStorage.getItem('lingda-agent-composer-height'));
+    return Number.isFinite(stored) && stored >= 58 && stored <= 400 ? stored : 128;
+  });
   const [modeSelectOpen, setModeSelectOpen] = useState(false);
   const [expandedTextField, setExpandedTextField] = useState<'systemPrompt' | 'welcomeMessage' | null>(null);
   const [expandedTextDrafts, setExpandedTextDrafts] = useState({ systemPrompt: '', welcomeMessage: '' });
@@ -164,6 +168,31 @@ export default function AgentEditPage() {
     const stopResize = () => {
       setWorkspaceResizing(false);
       document.body.classList.remove('agent-workspace-resizing');
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', stopResize);
+      window.removeEventListener('pointercancel', stopResize);
+    };
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopResize);
+    window.addEventListener('pointercancel', stopResize);
+  };
+  const startComposerResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    const composer = event.currentTarget.closest('.agent-preview__composer');
+    const previewColumn = event.currentTarget.closest('.agent-preview-column');
+    if (!composer || !previewColumn) return;
+    const startY = event.clientY;
+    const startHeight = composerHeight;
+    const maxHeight = Math.max(58, previewColumn.getBoundingClientRect().height * 0.5);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    document.body.classList.add('agent-composer-resizing');
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      const next = Math.min(maxHeight, Math.max(58, startHeight + startY - moveEvent.clientY));
+      setComposerHeight(next);
+      window.localStorage.setItem('lingda-agent-composer-height', String(Math.round(next)));
+    };
+    const stopResize = () => {
+      document.body.classList.remove('agent-composer-resizing');
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', stopResize);
       window.removeEventListener('pointercancel', stopResize);
@@ -404,6 +433,30 @@ export default function AgentEditPage() {
   const resourceDirty = selectedResources.length !== initialResources.length
     || selectedResources.some((id, index) => id !== initialResources[index])
     || hasResourceSettingsChanged;
+  const isDirty = hasUnsavedChanges || resourceDirty;
+  const requestLeave = (target: string) => {
+    if (!isDirty) {
+      navigate(target);
+      return;
+    }
+    modal.confirm({
+      title: '放弃未保存修改？',
+      content: '当前页面有尚未保存的配置，离开后这些修改将丢失。',
+      okText: '放弃并离开',
+      cancelText: '继续编辑',
+      centered: true,
+      onOk: () => navigate(target)
+    });
+  };
+  useEffect(() => {
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!isDirty) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
   const allResourcesBound = resourceOptions.length > 0
     && resourceOptions.every((item) => selectedResources.includes(resourceId(item)));
   const availableResourceOptions = resourceOptions.filter((item) => !selectedResources.includes(resourceId(item)));
@@ -551,7 +604,9 @@ export default function AgentEditPage() {
     let values: AgentInput & AgentDraft;
     try {
       values = await form.validateFields();
-      await save(values);
+      // 预览需要先把当前表单同步为可运行草稿，但这不是用户主动点击保存，
+      // 因此静默保存，避免聊天发送弹出「当前基础配置未发生变化」提示。
+      await save(values, false);
     } catch (error) {
       if (error && typeof error === 'object' && 'errorFields' in error) return;
       setPreviewError(error instanceof Error ? error.message : '保存草稿失败，无法预览');
@@ -704,7 +759,7 @@ export default function AgentEditPage() {
       <Space className="agent-edit-shell" direction="vertical" size={22} style={{ width: '100%' }}>
         <div className="agent-edit-toolbar">
           <div className="agent-edit-toolbar-main">
-            <Button className="agent-edit-back" icon={<ArrowLeftOutlined className="agent-back-icon" />} onClick={() => navigate('/app/agents')} aria-label="返回 Agent 列表" />
+            <Button className="agent-edit-back" icon={<ArrowLeftOutlined className="agent-back-icon" />} onClick={() => requestLeave('/app/agents')} aria-label="返回 Agent 列表" />
             <span className="agent-edit-toolbar-divider" aria-hidden="true" />
             <span className="agent-edit-identity-icon agent-bot-container" aria-hidden="true">
               <RobotOutlined className="agent-bot-icon" />
@@ -763,9 +818,9 @@ export default function AgentEditPage() {
             style={previewOpen ? { gridTemplateColumns: `minmax(420px, ${workspaceRatio}fr) 8px minmax(380px, ${100 - workspaceRatio}fr)` } : undefined}
           >
             <Col className="agent-config-column" xs={24} lg={15}>
-              <Card className="agent-basic-card" title={<div className="model-config-heading"><span className="model-config-icon"><SettingOutlined /></span><span><strong>基础设置</strong><small>定义 Agent 的身份、角色与对话方式</small></span></div>}>
+              <Card className="agent-basic-card" title={<div className="model-config-heading"><span className="model-config-icon"><SettingOutlined /></span><span><strong>基础设置</strong></span></div>}>
                 <section className="basic-settings-group">
-                  <div className="basic-settings-group-heading"><span className="model-config-bar" /><span><strong>基本信息</strong><small>设置 Agent 的基本身份信息</small></span></div>
+                  <div className="basic-settings-group-heading"><span className="model-config-bar" /><span><strong>基本信息</strong></span></div>
                   <Form.Item name="name" label="名称" rules={[{ required: true }]}>
                     <Input maxLength={100} />
                   </Form.Item>
@@ -774,7 +829,7 @@ export default function AgentEditPage() {
                   </Form.Item>
                 </section>
                 <section className="basic-settings-group basic-settings-dialogue">
-                  <div className="basic-settings-group-heading"><span className="model-config-bar" /><span><strong>对话设定</strong><small>定义 Agent 的行为和交互方式</small></span></div>
+                  <div className="basic-settings-group-heading"><span className="model-config-bar" /><span><strong>对话设定</strong></span></div>
                   <Form.Item name="systemPrompt" label={<div className="agent-long-text-label"><span>System Prompt</span>
                     <Tooltip title="展开编辑">
                       <Button type="text" className="agent-long-text-expand" icon={<ExpandOutlined />} aria-label="展开编辑 System Prompt" onClick={() => openExpandedText('systemPrompt')}>展开编辑</Button>
@@ -791,7 +846,7 @@ export default function AgentEditPage() {
                   </Form.Item>
                 </section>
               </Card>
-              <Card className="agent-model-card" title={<div className="model-config-heading"><span className="model-config-icon"><RobotOutlined /></span><span><strong>模型配置</strong><small>配置 Agent 的模型与生成行为</small></span><span className="model-config-badge">LLM Settings</span></div>}>
+              <Card className="agent-model-card" title={<div className="model-config-heading"><span className="model-config-icon"><RobotOutlined /></span><span><strong>模型配置</strong></span><span className="model-config-badge">LLM Settings</span></div>}>
                 <section className="model-config-section">
                   <h3><span className="model-config-bar" />基础模型</h3>
                   <div className="model-select-shell">
@@ -863,7 +918,7 @@ export default function AgentEditPage() {
               <section className="resource-panel">
                 <div className="resource-panel-heading">
                   <span className="model-config-icon"><AppstoreOutlined /></span>
-                  <span><strong>能力与资源</strong><small>为 Agent 配置可调用的知识与能力</small></span>
+                  <span><strong>能力与资源</strong></span>
                   <span className="resource-total">共 {resourceNames['knowledge-bases'].length + resourceNames.plugins.length + resourceNames.workflows.length} 项绑定</span>
                 </div>
                 <div className="resource-categories">
@@ -928,19 +983,21 @@ export default function AgentEditPage() {
                   onSend={() => void sendPreview()}
                   onReset={() => void resetPreview()}
                   onClose={() => setPreviewOpen(false)}
+                  composerHeight={composerHeight}
+                  onComposerResizeStart={startComposerResize}
                 />
               </Col>
             )}
           </Row>
           <div className="agent-edit-actions">
-            <Button onClick={() => navigate('/app/agents')}>取消</Button>
+            <Button onClick={() => requestLeave('/app/agents')}>取消</Button>
             <Space>
-              {hasUnsavedChanges || resourceDirty ? (
+              {isDirty ? (
                 <Tag color="gold">未保存修改</Tag>
               ) : (
                 publicationStateLoaded && agent?.publishedVersionId && agent.hasUnpublishedChanges && (
                   <Tag color="orange">待发布修改</Tag>
-                )
+                ) || (publicationStateLoaded && <Tag color="green">已保存</Tag>)
               )}
               <Button type="primary" htmlType="submit" loading={saving}>
                 保存配置

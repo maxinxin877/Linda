@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { CloseOutlined, SendOutlined } from '@ant-design/icons';
 import { AnswerUsageLine } from './AnswerUsageLine';
 import { MarkdownBlock } from './PreviewMarkdown';
@@ -21,6 +21,8 @@ interface AgentPreviewPanelProps {
   onSend: () => void;
   onReset: () => void;
   onClose: () => void;
+  composerHeight: number;
+  onComposerResizeStart: (event: ReactPointerEvent<HTMLButtonElement>) => void;
 }
 
 /**
@@ -43,7 +45,9 @@ export default function AgentPreviewPanel({
   onInputChange,
   onSend,
   onReset,
-  onClose
+  onClose,
+  composerHeight,
+  onComposerResizeStart
 }: AgentPreviewPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -136,7 +140,16 @@ export default function AgentPreviewPanel({
         )}
       </div>
 
-      <div className="agent-preview__composer">
+      <div className={`agent-preview__composer${composerHeight <= 80 ? ' is-compact' : ' is-expanded'}`} style={{ height: composerHeight }}>
+        <button
+          type="button"
+          className="agent-preview__composer-resizer"
+          aria-label="调整消息输入框高度"
+          title="拖动调整输入框高度"
+          onPointerDown={onComposerResizeStart}
+        >
+          <span aria-hidden="true" />
+        </button>
         <div className="agent-preview__composer-box">
           <textarea
             className="agent-preview__input"

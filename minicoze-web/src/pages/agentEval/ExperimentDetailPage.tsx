@@ -272,13 +272,10 @@ export default function ExperimentDetailPage() {
         </Space>
         {data && (
           <Text type="secondary" style={{ fontSize: 12 }}>
-            {data.datasetName} · {data.agentName}
-            {' · 发布版本 '}
+            {data.datasetName} · {data.agentName} · 发布版本{' '}
             <Tooltip title={data.publishedVersionId ?? '未知版本'}>
               <span style={{ textDecoration: 'underline dotted', cursor: 'help' }}>{versionLabel}</span>
             </Tooltip>
-            {' · 开始于 '}
-            {data.startedAt ? formatDateTime(data.startedAt) : '—'}
           </Text>
         )}
       </Space>

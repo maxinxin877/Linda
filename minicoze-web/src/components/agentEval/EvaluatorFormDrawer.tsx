@@ -87,9 +87,8 @@ function EvaluatorFormDrawer({ open, onClose, onSaved, editing }: EvaluatorFormD
       const description = values.description?.trim();
 
       if (editing) {
-        const body: UpdateEvaluatorRequest = description
-          ? { name, description, config: values.config }
-          : { name, config: values.config };
+        // 描述预填可见，用户删光就是要清空；后端 PATCH 空串=清空、不传=保持，所以空串也要传
+        const body: UpdateEvaluatorRequest = { name, description: description ?? '', config: values.config };
         // PATCH 返回 Result<Void>（data=null），用原对象回填，列表随后重新拉
         await updateEvaluator(editing.id, body);
         onSaved(editing);

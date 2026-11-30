@@ -75,7 +75,16 @@ export default function ModelEvaluatorFields() {
       <Form.Item
         label="评估提示词"
         name={['config', 'prompt']}
-        rules={[{ required: true, whitespace: true, message: '请输入评估提示词' }]}
+        rules={[
+          { required: true, whitespace: true, message: '请输入评估提示词' },
+          {
+            validator: (_, value: string | undefined) => (
+              value && value.includes('{{actualOutput}}')
+                ? Promise.resolve()
+                : Promise.reject(new Error('提示词必须包含 {{actualOutput}}，否则模型不知道要评什么'))
+            )
+          }
+        ]}
       >
         <Input.TextArea rows={7} placeholder="让模型按什么标准打分" style={{ fontFamily: 'monospace' }} />
       </Form.Item>

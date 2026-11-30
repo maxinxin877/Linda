@@ -154,7 +154,7 @@ export default function EvaluatorListPane() {
               type="list"
               title="还没有评估器"
               description="评估器负责打分：模型评估让 LLM 按提示词打分，代码评估自己写打分函数"
-              action={<Button type="primary" icon={<PlusOutlined />} onClick={() => setDrawerOpen(true)}>新建评估器</Button>}
+              action={<Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); setDrawerOpen(true); }}>新建评估器</Button>}
             />
           )
         }}
